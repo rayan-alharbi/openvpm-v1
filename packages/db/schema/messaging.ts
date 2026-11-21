@@ -10,6 +10,7 @@ import {
   integer,
   timestamp,
   check,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 import { baseColumns } from "./common";
@@ -180,6 +181,11 @@ export const locationMessaging = pgTable(
   (t) => ({
     practiceIdx: index("location_messaging_practice_idx").on(t.practiceId),
     senderIdx: index("location_messaging_sender_idx").on(t.senderE164),
+    locationTenantFk: foreignKey({
+      columns: [t.practiceId, t.locationId],
+      foreignColumns: [locations.practiceId, locations.id],
+      name: "location_messaging_location_tenant_fk",
+    }),
   }),
 );
 
@@ -225,6 +231,11 @@ export const smsSuppressions = pgTable(
       t.practiceId,
       t.deletedAt,
     ),
+    locationTenantFk: foreignKey({
+      columns: [t.practiceId, t.locationId],
+      foreignColumns: [locations.practiceId, locations.id],
+      name: "sms_suppressions_location_tenant_fk",
+    }),
   }),
 );
 

@@ -1,5 +1,10 @@
 import { offlineFieldRouter } from "./offline-field";
 import { labReportsRouter } from "./lab-reports";
+import { labOrdersRouter } from "./lab-orders";
+import { saudiBillingRouter } from "./saudi-billing";
+import { zatcaRouter } from "./zatca";
+import { posRouter } from "./pos";
+import { clinicalRouter } from "./clinical";
 import { createRouter } from "../trpc";
 import { authRouter } from "./auth";
 import { clientsRouter } from "./clients";
@@ -17,6 +22,7 @@ import { portalRouter } from "./portal";
 import { settingsRouter } from "./settings";
 import { communicationsRouter } from "./communications";
 import { inventoryRouter } from "./inventory";
+import { inventoryLedgerRouter } from "./inventory-ledger";
 import { dataRouter } from "./data";
 import { aiRouter } from "./ai";
 import { webhooksRouter } from "./webhooks";
@@ -39,6 +45,9 @@ import { bookingRouter } from "./booking";
 import { careRemindersRouter } from "./care-reminders";
 import { migrationArchiveRouter } from "./migration-archive";
 import { visitTreatmentPlansRouter } from "./visit-treatment-plans";
+import { herdsRouter } from "./herds";
+import { catalogRouter } from "./catalog";
+import { fieldVisitsRouter } from "./field-visits";
 
 export const appRouter = createRouter({
   auth: authRouter,
@@ -59,6 +68,7 @@ export const appRouter = createRouter({
   settings: settingsRouter,
   communications: communicationsRouter,
   inventory: inventoryRouter,
+  inventoryLedger: inventoryLedgerRouter,
   data: dataRouter,
   ai: aiRouter,
   webhooks: webhooksRouter,
@@ -81,6 +91,14 @@ export const appRouter = createRouter({
   careReminders: careRemindersRouter,
   migrationArchive: migrationArchiveRouter,
   visitTreatmentPlans: visitTreatmentPlansRouter,
+  herds: herdsRouter,
+  catalog: catalogRouter,
+  fieldVisits: fieldVisitsRouter,
+  labOrders: labOrdersRouter,
+  saudiBilling: saudiBillingRouter,
+  zatca: zatcaRouter,
+  pos: posRouter,
+  clinical: clinicalRouter,
 });
 
 export type AppRouter = typeof appRouter;

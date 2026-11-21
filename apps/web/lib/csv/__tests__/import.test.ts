@@ -95,6 +95,37 @@ describe("parseCsv", () => {
     expect(normalizeKey("First Name")).toBe("firstname");
     expect(normalizeKey("first_name")).toBe("firstname");
   });
+
+  it("normalizeKey supports Arabic Unicode headers and Arabic-Indic digits", () => {
+    expect(normalizeKey("الاسم")).toBe("الاسم");
+    expect(normalizeKey("رقم الهوية")).toBe("رقمالهوية");
+    expect(normalizeKey("رقم_الهوية")).toBe("رقمالهوية");
+    expect(normalizeKey("الحيازة")).toBe("الحيازة");
+    expect(normalizeKey("القطيع")).toBe("القطيع");
+    expect(normalizeKey("«الاسم»")).toBe("الاسم");
+    expect(normalizeKey("”القطيع“")).toBe("القطيع");
+    expect(normalizeKey("هاتف 1")).toBe("هاتف1");
+    expect(normalizeKey("هاتف ١")).toBe("هاتف1");
+    expect(normalizeKey("الإسم الأول")).toBe("الاسمالاول");
+  });
+
+  it("parseCsv handles Arabic quotes, embedded commas, and multiline values", () => {
+    const csv = [
+      "الاسم,العنوان,ملاحظات",
+      '«خالد بن فهد»,"الرياض، حي النرجس, طريق الملك فهد","مربي إبل\nمجاهيم معتمد"',
+      '“شركة الصياهد للثروة”,“القصيم, بريدة”,سجل تجاري موثق',
+    ].join("\r\n");
+
+    const result = parseCsv(csv);
+    expect(result.errors).toEqual([]);
+    expect(result.headers).toEqual(["الاسم", "العنوان", "ملاحظات"]);
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]!["الاسم"]).toBe("خالد بن فهد");
+    expect(result.rows[0]!["العنوان"]).toBe("الرياض، حي النرجس, طريق الملك فهد");
+    expect(result.rows[0]!["ملاحظات"]).toBe("مربي إبل\nمجاهيم معتمد");
+    expect(result.rows[1]!["الاسم"]).toBe("شركة الصياهد للثروة");
+    expect(result.rows[1]!["العنوان"]).toBe("القصيم, بريدة");
+  });
 });
 
 describe("csvToClientRecords", () => {
@@ -600,5 +631,25 @@ describe("csvToServiceRecords", () => {
     expect(imprecise.errors).toEqual([
       "Row 1: default price must be a non-negative currency amount.",
     ]);
+  });
+
+  it("parses price with Arabic-Indic numerals and Arabic decimal separator (٫)", () => {
+    const result = csvToServiceRecords(
+      "Service ID,Name,Price,Taxable\nsvc-sa-1,كشف بيطري للماشية,٧٥٫٥٠,yes\nsvc-sa-2,تطعيم إبل,١٥٠,true",
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.records).toHaveLength(2);
+    expect(result.records[0]).toMatchObject({
+      externalServiceId: "svc-sa-1",
+      name: "كشف بيطري للماشية",
+      defaultPrice: "75.50",
+      taxable: true,
+    });
+    expect(result.records[1]).toMatchObject({
+      externalServiceId: "svc-sa-2",
+      name: "تطعيم إبل",
+      defaultPrice: "150.00",
+      taxable: true,
+    });
   });
 });

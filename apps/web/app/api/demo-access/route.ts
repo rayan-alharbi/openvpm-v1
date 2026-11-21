@@ -13,6 +13,7 @@ import {
   normalizeDemoAccessEmail,
 } from "@/lib/demo-access";
 import { AUTH_EMAIL_MAX_LENGTH } from "@/lib/auth-input-policy";
+import { knownDeviceCookieSecure } from "@/lib/known-device";
 import { withSystem } from "@/lib/tenant-db";
 import {
   rateLimit,
@@ -244,7 +245,10 @@ export async function POST(request: Request) {
   );
   response.cookies.set(DEMO_ACCESS_COOKIE_NAME, token, {
     httpOnly: true,
-    secure: new URL(request.url).protocol === "https:",
+    secure:
+      new URL(request.url).protocol === "https:" ||
+      request.headers.get("x-forwarded-proto") === "https" ||
+      knownDeviceCookieSecure(),
     sameSite: "lax",
     path: "/",
     maxAge: DEMO_ACCESS_TTL_SECONDS,

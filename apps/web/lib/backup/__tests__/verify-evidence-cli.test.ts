@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { PRACTICE_EXPORT_SECTIONS } from "../export";
 
-const script = resolve("scripts/verify-backup-evidence.mjs");
+const script = existsSync(resolve("scripts/verify-backup-evidence.mjs"))
+  ? resolve("scripts/verify-backup-evidence.mjs")
+  : resolve(__dirname, "../../../scripts/verify-backup-evidence.mjs");
 const tempDirectories: string[] = [];
 const practiceId = "11111111-1111-4111-8111-111111111111";
 const backupDate = "2026-08-10";
@@ -22,6 +24,7 @@ function evidenceFixture(
     beforeLabReports?: boolean;
     providerNullVersion?: boolean;
     formatVersion?: number;
+    includeSaudiSections?: boolean;
   } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), "openvpm-backup-evidence-"));
@@ -41,13 +44,18 @@ function evidenceFixture(
     { id: "patient-2" },
     { id: "patient-3" },
   ];
+  if (options.includeSaudiSections) {
+    sections.herds = [{ id: "herd-1", name: "Al-Safwa Camels" }];
+    sections.zatcaInvoices = [{ id: "inv-1", uuid: "z-1" }];
+    sections.inventoryBatches = [{ id: "batch-1", batchNumber: "B123" }];
+  }
   const counts = Object.fromEntries(
     Object.keys(sections).map((section) => [
       section,
       sections[section]!.length,
     ]),
   );
-  const formatVersion = options.formatVersion ?? 9;
+  const formatVersion = options.formatVersion ?? 10;
   const objectBody = Buffer.from(
     JSON.stringify({
       formatVersion,
@@ -151,7 +159,7 @@ describe("backup recovery evidence CLI", () => {
     const result = run(evidenceFixture({ formatVersion: 7 }));
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("exportFormatVersion must be 9");
+    expect(result.stderr).toContain("exportFormatVersion must be 10");
   });
 
   it("checks catalog counts against the actual canonical section arrays", () => {
@@ -204,5 +212,95 @@ describe("backup recovery evidence CLI", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toMatch(/byte length|checksum/);
+  });
+
+  it("verifies backup evidence containing populated Saudi sections", () => {
+    const result = run(evidenceFixture({ includeSaudiSections: true }));
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed).toMatchObject({
+      status: "artifact_integrity_verified",
+      exportFormatVersion: 10,
+      counts: expect.objectContaining({
+        clients: 2,
+        patients: 3,
+        herds: 1,
+        zatcaInvoices: 1,
+        inventoryBatches: 1,
+      }),
+    });
+  });
+
+  it("checks catalog counts against actual Saudi section arrays", () => {
+    const fixture = evidenceFixture({ includeSaudiSections: true });
+    const backup = JSON.parse(
+      readFileSync(fixture.objectPath, "utf8"),
+    ) as Record<string, unknown>;
+    backup.herds = [];
+    const objectBody = Buffer.from(JSON.stringify(backup));
+    writeFileSync(fixture.objectPath, objectBody);
+    const objectChecksum = sha256(objectBody);
+    const catalog = JSON.parse(
+      readFileSync(fixture.catalogPath, "utf8"),
+    ) as Record<string, unknown>;
+    catalog.checksumSha256 = objectChecksum;
+    catalog.fileSizeBytes = objectBody.byteLength;
+    catalog.objectKey =
+      `database-backups/v2/${practiceId}/${backupDate}/` +
+      `${objectChecksum}.json`;
+    const catalogBody = Buffer.from(JSON.stringify(catalog));
+    writeFileSync(fixture.catalogPath, catalogBody);
+    fixture.catalogKey =
+      `database-backup-catalog/v2/${practiceId}/${backupDate}/` +
+      `${sha256(catalogBody)}.json`;
+
+    const result = run(fixture);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "backup object count for herds does not match its actual rows",
+    );
+  });
+
+  it("rejects catalog counts with negative numbers (bounds checking)", () => {
+    const fixture = evidenceFixture();
+    const catalog = JSON.parse(
+      readFileSync(fixture.catalogPath, "utf8"),
+    ) as Record<string, unknown>;
+    (catalog.counts as Record<string, number>).clients = -1;
+    const catalogBody = Buffer.from(JSON.stringify(catalog));
+    writeFileSync(fixture.catalogPath, catalogBody);
+    fixture.catalogKey =
+      `database-backup-catalog/v2/${practiceId}/${backupDate}/` +
+      `${sha256(catalogBody)}.json`;
+
+    const result = run(fixture);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "catalog counts contains an invalid section count",
+    );
+  });
+
+  it("rejects catalog reporting size over 50 MB bound", () => {
+    const fixture = evidenceFixture();
+    const catalog = JSON.parse(
+      readFileSync(fixture.catalogPath, "utf8"),
+    ) as Record<string, unknown>;
+    catalog.fileSizeBytes = 50_000_001;
+    const catalogBody = Buffer.from(JSON.stringify(catalog));
+    writeFileSync(fixture.catalogPath, catalogBody);
+    fixture.catalogKey =
+      `database-backup-catalog/v2/${practiceId}/${backupDate}/` +
+      `${sha256(catalogBody)}.json`;
+
+    const result = run(fixture);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "cataloged backup exceeds the supported 50 MB restore cap",
+    );
   });
 });

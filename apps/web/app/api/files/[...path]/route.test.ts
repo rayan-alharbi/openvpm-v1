@@ -91,6 +91,9 @@ vi.mock("@/lib/tenant-db", () => ({
 
 const { GET } = await import("./route");
 const { UPLOAD_FILE_MAX_BYTES } = await import("@/lib/upload-limits");
+const { generateAttachmentSignedToken } = await import(
+  "@/lib/attachment-tokens"
+);
 
 function fileRequest(path: string) {
   return new Request(`https://openvpm.test/api/files/${path}`) as never;
@@ -547,4 +550,210 @@ it("rejects a revoked lab PDF session even when the clinical role remains author
   const path = [mocks.practiceId, "lab-results", "report"];
   expect((await GET(fileRequest(path.join("/")), routeContext(path))).status).toBe(403);
   expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+});
+
+describe("signed attachment tokens and cashier confidentiality", () => {
+  const secret = "test-secret-at-least-32-characters-long";
+
+  it("serves private file when a valid signed token is provided", async () => {
+    process.env.NEXTAUTH_SECRET = secret;
+    const fileKey = `${mocks.practiceId}/documents/spec-sheet.pdf`;
+    const token = generateAttachmentSignedToken({
+      practiceId: mocks.practiceId,
+      fileKey,
+      userId: mocks.userId,
+      role: "veterinarian",
+      expiresInSeconds: 300,
+    });
+
+    mocks.selectResults.push([
+      mocks.fileMetadata({
+        fileName: "spec-sheet.pdf",
+        mimeType: "application/pdf",
+        category: "documents",
+        documentType: "general",
+      }),
+    ]);
+    mocks.readPrimaryObject.mockResolvedValue({
+      status: "available",
+      body: new TextEncoder().encode("%PDF-1.7\nspec-sheet"),
+      contentType: "application/pdf",
+    });
+
+    const path = [mocks.practiceId, "documents", "spec-sheet.pdf"];
+    const response = await GET(
+      fileRequest(`${path.join("/")}?token=${token}`),
+      routeContext(path),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.getServerSession).not.toHaveBeenCalled();
+    expect(await response.text()).toBe("%PDF-1.7\nspec-sheet");
+  });
+
+  it("rejects expired signed token with 401 and error message", async () => {
+    process.env.NEXTAUTH_SECRET = secret;
+    const fileKey = `${mocks.practiceId}/documents/spec-sheet.pdf`;
+    const token = generateAttachmentSignedToken({
+      practiceId: mocks.practiceId,
+      fileKey,
+      userId: mocks.userId,
+      role: "veterinarian",
+      expiresInSeconds: -10,
+    });
+
+    const path = [mocks.practiceId, "documents", "spec-sheet.pdf"];
+    const response = await GET(
+      fileRequest(`${path.join("/")}?token=${token}`),
+      routeContext(path),
+    );
+
+    expect(response.status).toBe(401);
+    const body = await response.json();
+    expect(body.error).toBe("Attachment link expired");
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects tampered signed token with 403 and error message", async () => {
+    process.env.NEXTAUTH_SECRET = secret;
+    const fileKey = `${mocks.practiceId}/documents/spec-sheet.pdf`;
+    const token = generateAttachmentSignedToken({
+      practiceId: mocks.practiceId,
+      fileKey,
+      userId: mocks.userId,
+      role: "veterinarian",
+      expiresInSeconds: 300,
+    });
+
+    const [payload, sig] = token.split(".");
+    const tampered = `${payload}.${sig?.slice(0, -4)}XXXX`;
+
+    const path = [mocks.practiceId, "documents", "spec-sheet.pdf"];
+    const response = await GET(
+      fileRequest(`${path.join("/")}?token=${tampered}`),
+      routeContext(path),
+    );
+
+    expect(response.status).toBe(403);
+    const body = await response.json();
+    expect(body.error).toBe("Invalid attachment signature");
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("strictly forbids cashier session from accessing lab results", async () => {
+    mocks.selectResults.push([
+      { id: mocks.userId, role: "cashier", sessionVersion: 1 },
+    ]);
+    const path = [mocks.practiceId, "lab-results", "blood-panel.pdf"];
+    const response = await GET(fileRequest(path.join("/")), routeContext(path));
+
+    expect(response.status).toBe(403);
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("strictly forbids cashier session from accessing medical documents", async () => {
+    mocks.selectResults.push(
+      [{ id: mocks.userId, role: "cashier", sessionVersion: 1 }],
+      [
+        mocks.fileMetadata({
+          fileName: "exam-notes.pdf",
+          mimeType: "application/pdf",
+          category: "documents",
+          documentType: "medical",
+        }),
+      ],
+    );
+    const path = [mocks.practiceId, "documents", "exam-notes.pdf"];
+    const response = await GET(fileRequest(path.join("/")), routeContext(path));
+
+    expect(response.status).toBe(403);
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("strictly forbids cashier signed token from accessing clinical documents", async () => {
+    process.env.NEXTAUTH_SECRET = secret;
+    const fileKey = `${mocks.practiceId}/documents/clinical-exam.pdf`;
+    const token = generateAttachmentSignedToken({
+      practiceId: mocks.practiceId,
+      fileKey,
+      userId: mocks.userId,
+      role: "cashier",
+      expiresInSeconds: 300,
+    });
+
+    mocks.selectResults.push([
+      mocks.fileMetadata({
+        fileName: "clinical-exam.pdf",
+        mimeType: "application/pdf",
+        category: "documents",
+        documentType: "clinical",
+      }),
+    ]);
+
+    const path = [mocks.practiceId, "documents", "clinical-exam.pdf"];
+    const response = await GET(
+      fileRequest(`${path.join("/")}?token=${token}`),
+      routeContext(path),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("strictly forbids cashier signed token from accessing lab results", async () => {
+    process.env.NEXTAUTH_SECRET = secret;
+    const fileKey = `${mocks.practiceId}/lab-results/urinalysis.pdf`;
+    const token = generateAttachmentSignedToken({
+      practiceId: mocks.practiceId,
+      fileKey,
+      userId: mocks.userId,
+      role: "cashier",
+      expiresInSeconds: 300,
+    });
+
+    const path = [mocks.practiceId, "lab-results", "urinalysis.pdf"];
+    const response = await GET(
+      fileRequest(`${path.join("/")}?token=${token}`),
+      routeContext(path),
+    );
+
+    expect(response.status).toBe(403);
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
+
+  it("permits cashier session to access non-medical invoice documents", async () => {
+    mocks.selectResults.push(
+      [{ id: mocks.userId, role: "cashier", sessionVersion: 1 }],
+      [
+        mocks.fileMetadata({
+          fileName: "invoice-1001.pdf",
+          mimeType: "application/pdf",
+          category: "documents",
+          documentType: "invoice",
+        }),
+      ],
+    );
+    mocks.readPrimaryObject.mockResolvedValue({
+      status: "available",
+      body: new TextEncoder().encode("%PDF-1.7\ninvoice"),
+      contentType: "application/pdf",
+    });
+
+    const path = [mocks.practiceId, "documents", "invoice-1001.pdf"];
+    const response = await GET(fileRequest(path.join("/")), routeContext(path));
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("%PDF-1.7\ninvoice");
+  });
+
+  it("rejects suspended session account with 403", async () => {
+    mocks.selectResults.push([
+      { id: mocks.userId, role: "veterinarian", sessionVersion: 1, isSuspended: true },
+    ]);
+    const path = [mocks.practiceId, "documents", "report.pdf"];
+    const response = await GET(fileRequest(path.join("/")), routeContext(path));
+
+    expect(response.status).toBe(403);
+    expect(mocks.readPrimaryObject).not.toHaveBeenCalled();
+  });
 });

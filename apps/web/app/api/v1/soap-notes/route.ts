@@ -11,6 +11,7 @@ import {
   validationError,
   withErrorHandling,
 } from "@/lib/compat/shared/errors";
+import { handleIdempotency } from "@/lib/compat/shared/idempotency";
 import { readJsonRequestBody } from "@/lib/request-json";
 import {
   type SoapNoteCreate,
@@ -107,8 +108,9 @@ export async function POST(req: Request) {
   const auth = await authenticateApiKey(req, "records:write");
   if (!auth.ok) return auth.response;
 
-  return withErrorHandling(async () => {
-    const body = await readJsonRequestBody(req);
+  return handleIdempotency(req, auth.ctx.practiceId, () =>
+    withErrorHandling(async () => {
+      const body = await readJsonRequestBody(req);
     if (!body.ok) {
       if (body.reason === "too_large") {
         return apiError("Request body too large", 413);
@@ -210,5 +212,6 @@ export async function POST(req: Request) {
     });
 
     return NextResponse.json({ data: apiSoapNote }, { status: 201 });
-  });
+    }, req)
+  );
 }

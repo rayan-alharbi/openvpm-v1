@@ -13,6 +13,7 @@ const COUNTRY_LOCALE: Record<string, string> = {
   IT: "it-IT",
   JP: "ja-JP",
   MX: "es-MX",
+  SA: "ar-SA",
 };
 
 export function localeForCountry(country?: string | null): string {
@@ -36,14 +37,91 @@ export function formatCurrency(
   }).format(Number.isFinite(n) ? (n as number) : 0);
 }
 
-export function formatDate(date: Date | string, country?: string | null): string {
+export function formatDate(
+  date: Date | string,
+  country?: string | null,
+  options?: Intl.DateTimeFormatOptions & { hijri?: boolean },
+): string {
   const d = typeof date === "string" ? new Date(date) : date;
-  return new Intl.DateTimeFormat(localeForCountry(country), {
+  const baseLocale = localeForCountry(country);
+  const locale = options?.hijri
+    ? `${baseLocale}-u-ca-islamic-umalqura`
+    : baseLocale;
+  const { hijri: _hijri, ...formatOptions } = options ?? {};
+  return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
     // Date-only values must not shift by the runtime's timezone.
     timeZone: "UTC",
+    ...formatOptions,
+  }).format(d);
+}
+
+export const RIYADH_TIMEZONE = "Asia/Riyadh";
+
+/**
+ * Format a date in the Asia/Riyadh timezone using Gregorian calendar (standard operational date).
+ */
+export function formatRiyadhDate(
+  date: Date | string,
+  country: string = "SA",
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  return new Intl.DateTimeFormat(localeForCountry(country), {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone: RIYADH_TIMEZONE,
+    ...options,
+  }).format(d);
+}
+
+/**
+ * Format a date and time in the Asia/Riyadh timezone using Gregorian calendar.
+ */
+export function formatRiyadhDateTime(
+  date: Date | string,
+  country: string = "SA",
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  return new Intl.DateTimeFormat(localeForCountry(country), {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: RIYADH_TIMEZONE,
+    ...options,
+  }).format(d);
+}
+
+/**
+ * Format a date in the Hijri calendar (Umm al-Qura).
+ *
+ * NOTE ON ARCHITECTURE:
+ * Operational day comparisons (scheduling, appointments, invoice due dates,
+ * trial boundaries, medication schedules) MUST remain strictly decoupled on the
+ * Gregorian calendar in the clinic's operational timezone (Asia/Riyadh).
+ * Hijri date formatting is purely an optional presentation-tier / cultural display option.
+ */
+export function formatHijriDate(
+  date: Date | string,
+  locale: string = "ar-SA",
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  const baseLocale = locale.includes("-u-ca-")
+    ? locale
+    : `${locale}-u-ca-islamic-umalqura`;
+  return new Intl.DateTimeFormat(baseLocale, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    timeZone: RIYADH_TIMEZONE,
+    ...options,
   }).format(d);
 }
 
@@ -75,6 +153,8 @@ export function regionDefaults(country?: string | null): RegionDefaults {
     case "JP":
       // Editable standard-rate default, not a Japanese tax-compliance engine.
       return { currency: "jpy", taxRatePercent: "10.00", timezone: "Asia/Tokyo" };
+    case "SA":
+      return { currency: "sar", taxRatePercent: "15.00", timezone: "Asia/Riyadh" };
     default:
       return { currency: "usd", taxRatePercent: "8.00", timezone: "America/New_York" };
   }

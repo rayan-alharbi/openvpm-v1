@@ -17,6 +17,8 @@ import {
   Bot,
   FlaskConical,
   Archive,
+  Tractor,
+  Store,
 } from "lucide-react";
 
 export type UserRole =
@@ -47,6 +49,8 @@ const baseItems: {
   { href: "/", label: "Dashboard", icon: LayoutDashboard, roles: allRoles },
   { href: "/patients", label: "Patients", icon: PawPrint, roles: allRoles },
   { href: "/clients", label: "Clients", icon: Users, roles: allRoles },
+  { href: "/farms", label: "Livestock & Herds", icon: Tractor, roles: allRoles },
+  { href: "/field-visits", label: "Field Visits", icon: Tractor, roles: allRoles },
   { href: "/schedule", label: "Schedule", icon: Calendar, roles: allRoles },
   { href: "/records", label: "Records", icon: FileText, roles: allRoles },
   {
@@ -55,6 +59,7 @@ const baseItems: {
     icon: FlaskConical,
     roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
   },
+  { href: "/pos", label: "Point of Sale", icon: Store, roles: allRoles },
   { href: "/billing", label: "Billing", icon: Receipt, roles: allRoles },
   { href: "/inventory", label: "Inventory", icon: Package, roles: allRoles },
   { href: "/inbox", label: "Inbox", icon: MessageSquare, roles: allRoles },
@@ -105,6 +110,7 @@ const baseItems: {
 
 export const CORE_PATHS = [
   "/",
+  "/pos",
   "/schedule",
   "/patients",
   "/clients",
@@ -115,6 +121,9 @@ export type NavigationItem = (typeof baseItems)[number] & {
   description: string;
 };
 const descriptions: Record<string, string> = {
+  "/pos": "Point of sale cash register, shift reconciliation, and fast Saudi VAT checkout",
+  "/farms": "Breeders, agricultural holdings, herds, and MEWA livestock registry",
+  "/field-visits": "Field visits, herd clinical examinations, and mobile veterinary operations",
   "/records": "Clinical notes and patient records",
   "/lab-results": "Review incoming laboratory results",
   "/inventory": "Stock, products and supplies",

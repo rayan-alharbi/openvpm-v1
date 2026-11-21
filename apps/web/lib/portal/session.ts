@@ -11,6 +11,12 @@ import {
 
 const PORTAL_SESSION_COOKIE_DEV = "openvpm_portal_session";
 const PORTAL_SESSION_COOKIE_PROD = "__Host-openvpm_portal_session";
+const PORTAL_COOKIE_NAMES = new Set([
+  PORTAL_SESSION_COOKIE_PROD,
+  PORTAL_SESSION_COOKIE_DEV,
+]);
+
+type Env = Record<string, string | undefined>;
 
 export type PortalSessionClient = {
   id: string;
@@ -21,16 +27,28 @@ export type PortalSessionClient = {
   phone: string | null;
 };
 
-export function portalSessionCookieName(): string {
-  return process.env.NODE_ENV === "production"
+export function portalSessionCookieSecure(env: Env = process.env): boolean {
+  return (
+    (env.NODE_ENV ?? process.env.NODE_ENV) === "production" ||
+    env.VERCEL === "1" ||
+    (env.NEXTAUTH_URL?.trim().toLowerCase().startsWith("https://") ?? false) ||
+    (env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase().startsWith("https://") ?? false)
+  );
+}
+
+export function portalSessionCookieName(env: Env = process.env): string {
+  return portalSessionCookieSecure(env)
     ? PORTAL_SESSION_COOKIE_PROD
     : PORTAL_SESSION_COOKIE_DEV;
 }
 
-export function portalSessionCookieOptions(now = new Date()) {
+export function portalSessionCookieOptions(
+  now = new Date(),
+  env: Env = process.env,
+) {
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: portalSessionCookieSecure(env),
     sameSite: "lax" as const,
     path: "/",
     expires: new Date(now.getTime() + PORTAL_SESSION_ABSOLUTE_TTL_MS),
@@ -40,21 +58,29 @@ export function portalSessionCookieOptions(now = new Date()) {
 
 export function portalSessionTokenFromCookie(
   cookieHeader: string | null | undefined,
+  env: Env = process.env,
 ): string | null {
   if (!cookieHeader) return null;
-  const expectedName = portalSessionCookieName();
+  const preferredName = portalSessionCookieName(env);
+  let fallbackValue: string | null = null;
   for (const part of cookieHeader.split(";")) {
     const separator = part.indexOf("=");
     if (separator < 0) continue;
     const name = part.slice(0, separator).trim();
-    if (name !== expectedName) continue;
     const value = part.slice(separator + 1).trim();
-    return /^[0-9a-f]+$/i.test(value) &&
-      value.length === PORTAL_SESSION_TOKEN_MAX_LENGTH
-      ? value.toLowerCase()
-      : null;
+    const isValidToken =
+      /^[0-9a-f]+$/i.test(value) &&
+      value.length === PORTAL_SESSION_TOKEN_MAX_LENGTH;
+    if (!isValidToken) continue;
+
+    if (name === preferredName) {
+      return value.toLowerCase();
+    }
+    if (PORTAL_COOKIE_NAMES.has(name) && !fallbackValue) {
+      fallbackValue = value.toLowerCase();
+    }
   }
-  return null;
+  return fallbackValue;
 }
 
 export function portalSessionExpiresAt(now = new Date()): Date {

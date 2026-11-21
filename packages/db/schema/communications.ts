@@ -136,6 +136,8 @@ export const webhooks = pgTable(
     url: varchar("url", { length: 512 }).notNull(),
     events: jsonb("events").notNull().default([]),
     secret: varchar("secret", { length: 255 }).notNull(),
+    previousSecret: varchar("previous_secret", { length: 255 }),
+    secretRotatedAt: timestamp("secret_rotated_at", { withTimezone: true }),
     active: boolean("active").notNull().default(true),
   },
   (table) => ({

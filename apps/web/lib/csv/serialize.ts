@@ -27,9 +27,29 @@
  */
 
 // OWASP's list (= + - @ tab CR) plus LF, because importers normalize CR to LF.
-const FORMULA_TRIGGER = /^'*[=+\-@\t\r\n]/;
-const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+export const FORMULA_TRIGGER = /^'*(?:[=+\-@\t\r\n]|[ \u00A0\u3000]+[=+\-@])/;
+export const PLAIN_NUMBER =
+  /^[+-]?(?:(?:[\d\u0660-\u0669\u06F0-\u06F9]{1,3}(?:[,٬][\d\u0660-\u0669\u06F0-\u06F9]{3})+(?:[.\u066B][\d\u0660-\u0669\u06F0-\u06F9]*)?)|(?:[\d\u0660-\u0669\u06F0-\u06F9]+(?:[.\u066B][\d\u0660-\u0669\u06F0-\u06F9]*)?|[.\u066B][\d\u0660-\u0669\u06F0-\u06F9]+)(?:[eE][+-]?\d+)?)$/;
 const NEEDS_QUOTES = /[",;\t\r\n]/;
+
+/** UTF-8 Byte Order Mark (\uFEFF), required by Excel on Windows to read UTF-8 CSVs without corruption. */
+export const UTF8_BOM = "\uFEFF";
+
+/**
+ * Prepend a UTF-8 BOM to CSV text if it does not already start with one.
+ * Ensures Microsoft Excel on Windows parses Arabic, CJK, and other non-ASCII text correctly.
+ */
+export function withUtf8Bom(csv: string): string {
+  if (csv.charCodeAt(0) === 0xfeff || csv.startsWith(UTF8_BOM)) {
+    return csv;
+  }
+  return `${UTF8_BOM}${csv}`;
+}
+
+export interface CsvSerializeOptions {
+  /** When true, prepends the UTF-8 BOM (\uFEFF) to the serialized CSV string. */
+  bom?: boolean;
+}
 
 /** Prefix a single quote when `text` would be read as a spreadsheet formula. */
 export function neutralizeCsvFormula(text: string): string {
@@ -39,7 +59,9 @@ export function neutralizeCsvFormula(text: string): string {
 
 /** Inverse of `neutralizeCsvFormula`, applied when importing CSV cells. */
 export function unescapeCsvFormulaPrefix(text: string): string {
-  return /^'(?='*[=+\-@\t\r\n])/.test(text) ? text.slice(1) : text;
+  return /^'(?='*(?:[=+\-@\t\r\n]|[ \u00A0\u3000]+[=+\-@]))/.test(text)
+    ? text.slice(1)
+    : text;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -65,26 +87,41 @@ export function csvCell(value: unknown): string {
 }
 
 /** Serialize rows (first row is usually the header) to RFC 4180 CSV text. */
-export function rowsToCsv(rows: readonly (readonly unknown[])[]): string {
-  return rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+export function rowsToCsv(
+  rows: readonly (readonly unknown[])[],
+  options?: CsvSerializeOptions,
+): string {
+  const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  return options?.bom ? withUtf8Bom(csv) : csv;
 }
 
 /**
  * Serialize objects to CSV, using the first record's keys as the header row.
  * Returns an empty string when there are no records.
  */
-export function recordsToCsv(records: readonly Record<string, unknown>[]): string {
-  if (records.length === 0) return "";
+export function recordsToCsv(
+  records: readonly Record<string, unknown>[],
+  options?: CsvSerializeOptions,
+): string {
+  if (records.length === 0) return options?.bom ? withUtf8Bom("") : "";
   const headers = Object.keys(records[0]!);
-  return rowsToCsv([
-    headers,
-    ...records.map((record) => headers.map((header) => record[header])),
-  ]);
+  return rowsToCsv(
+    [
+      headers,
+      ...records.map((record) => headers.map((header) => record[header])),
+    ],
+    options,
+  );
 }
 
-/** Trigger a browser download of CSV text. Client components only. */
+/**
+ * Trigger a browser download of CSV text. Client components only.
+ * Prepends the UTF-8 Byte Order Mark (\uFEFF) so Excel on Windows opens Arabic
+ * and other non-ASCII characters cleanly without garbling them into Windows-1252/ANSI.
+ */
 export function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const content = withUtf8Bom(csv);
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

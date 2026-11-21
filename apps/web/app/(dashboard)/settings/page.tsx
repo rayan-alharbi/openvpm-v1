@@ -1,6 +1,10 @@
 "use client";
 
 import { ImportRowIssues } from "@/components/settings/import-row-issues";
+import {
+  CsvTemplatePicker,
+  type CsvImportMode,
+} from "@/components/settings/csv-template-picker";
 
 import { useState, useCallback, useEffect, useRef, Suspense } from "react";
 import { useSession } from "next-auth/react";
@@ -37,6 +41,7 @@ import {
   Compass,
   ReceiptText,
   LockOpen,
+  Webhook,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -50,6 +55,7 @@ import { BookingTab } from "@/components/settings/booking-tab";
 import { ProviderHours } from "@/components/settings/provider-hours";
 import { MigrationHelpRequest } from "@/components/onboarding/migration-help-request";
 import { ServicesTab } from "@/components/settings/services-tab";
+import { WebhooksTab } from "@/components/settings/webhooks-tab";
 import { AmbulatoryWorkspaceSettingsCard } from "@/components/settings/ambulatory-workspace-settings";
 import {
   TemplateCatalogPicker,
@@ -163,7 +169,8 @@ type Tab =
   | "wellness"
   | "messaging"
   | "booking"
-  | "billing";
+  | "billing"
+  | "webhooks";
 
 const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "practice", label: "Practice Info", icon: Settings },
@@ -178,9 +185,10 @@ const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "messaging", label: "Messaging", icon: MessageSquare },
   { id: "booking", label: "Online Booking", icon: Globe },
   { id: "billing", label: "Plan & Billing", icon: CreditCard },
+  { id: "webhooks", label: "Webhooks", icon: Webhook },
 ];
 
-const CURRENCIES = ["usd", "gbp", "eur", "cad", "aud", "jpy", "mxn"];
+const CURRENCIES = ["usd", "gbp", "eur", "cad", "aud", "jpy", "mxn", "sar"];
 
 const PRESET_COLORS = [
   "#0d9488",
@@ -462,6 +470,7 @@ function SettingsPageInner() {
           {activeTab === "messaging" && <MessagingTab />}
           {activeTab === "booking" && <BookingTab />}
           {activeTab === "billing" && <BillingTab />}
+          {activeTab === "webhooks" && <WebhooksTab />}
         </div>
       </div>
     </div>
@@ -3160,7 +3169,88 @@ type ImportPreview = {
   unmatchedPatient?: number;
   errors: string[];
 };
-type ImportMode = MigrationImportMode;
+type ImportMode =
+  | MigrationImportMode
+  | "breeders"
+  | "holdings"
+  | "herds"
+  | "openingCounts";
+
+interface ExtendedImportStep {
+  mode: ImportMode;
+  label: string;
+  shortLabel: string;
+  columnHint: string;
+  section: "livestock" | "clinical";
+}
+
+const IMPORT_STEPS_CATALOG: ExtendedImportStep[] = [
+  {
+    mode: "clients",
+    label: "Clients (العملاء)",
+    shortLabel: "clients",
+    columnHint:
+      "firstName, lastName, plus email or client ID. Optional: phone, address, city, state, zip",
+    section: "clinical",
+  },
+  {
+    mode: "patients",
+    label: "Patients (الحيوانات الأليفة)",
+    shortLabel: "pets",
+    columnHint:
+      "clientEmail or client ID, name, species. Patient ID is recommended. Optional: breed, sex, dob, color, microchipNumber",
+    section: "clinical",
+  },
+  {
+    mode: "breeders",
+    label: "Breeders (مربين)",
+    shortLabel: "breeders",
+    columnHint:
+      "nationalId, commercialRegistration, agriculturalRegistryNumber, breederType, firstName, lastName, phone, email",
+    section: "livestock",
+  },
+  {
+    mode: "holdings",
+    label: "Holdings (حيازات)",
+    shortLabel: "holdings",
+    columnHint:
+      "holdingNumber (MEWA), name, region, city, address, clientNationalId / clientId / phone",
+    section: "livestock",
+  },
+  {
+    mode: "herds",
+    label: "Herds (قطعان)",
+    shortLabel: "herds",
+    columnHint:
+      "name, species (ovine, caprine, camelid, bovine, poultry, equine, other), purpose, ageGroup, holdingNumber, clientNationalId",
+    section: "livestock",
+  },
+  {
+    mode: "openingCounts",
+    label: "Opening Counts (العدد الافتتاحي)",
+    shortLabel: "opening counts",
+    columnHint:
+      "herdIdentifier / herdId, holdingNumber, headCount, date, notes",
+    section: "livestock",
+  },
+  {
+    mode: "vaccinations",
+    label: "Vaccine history (اللقاحات)",
+    shortLabel: "vaccine history",
+    columnHint:
+      "patient ID, or an owner reference plus patientName; vaccineName and dateGiven. Optional: nextDueDate, lotNumber, manufacturer",
+    section: "clinical",
+  },
+  {
+    mode: "soapNotes",
+    label: "Medical history (السجلات الطبية)",
+    shortLabel: "medical history",
+    columnHint:
+      "patient ID, or an owner reference plus patientName; date, and either subjective, objective, assessment, plan or a single notes column",
+    section: "clinical",
+  },
+];
+
 const IMPORT_CSV_SIZE_MESSAGE = "CSV imports must be 5 MB or less.";
 function importPreviewRequestKey(
   mode: ImportMode,
@@ -3179,6 +3269,8 @@ function importPreviewRequestKey(
 function DataTab() {
   const [exportingType, setExportingType] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<ImportMode | null>(null);
+  const [selectedLocationId, setSelectedLocationId] = useState<string>("");
+  const { data: locationList } = trpc.settings.listLocations.useQuery();
   const [migrationSource, setMigrationSource] = useState<
     (typeof MIGRATION_SOURCES)[number]["id"] | null
   >(null);
@@ -3442,6 +3534,160 @@ function DataTab() {
     onError: handleCsvImportError,
   });
 
+  const dataRouter = trpc.data as any;
+
+  const importBreedersCsv = dataRouter.importBreedersCsv.useMutation({
+    onSuccess: (data: any, variables: any) => {
+      if ("dryRun" in data && data.dryRun) {
+        const requestKey = importPreviewRequestKey(
+          "breeders",
+          variables.source ?? "other",
+          variables.csv,
+        );
+        if (importRequestKeyRef.current !== requestKey) return;
+        setImportPreview({
+          requestKey,
+          previewToken: (data as any).previewToken,
+          total: data.total,
+          willInsert: data.willInsert,
+          willReconcile: data.willReconcile,
+          duplicates: data.duplicates,
+          errors: data.errors,
+        });
+        setImportRecoveryMessage("");
+        setImportResult(null);
+        toast.success("Breeder CSV checked");
+        return;
+      }
+
+      setImportResult({
+        imported: data.imported ?? 0,
+        reconciled: data.reconciled,
+        errors: data.errors,
+      });
+      setImportPreview(null);
+      setCsvText("");
+      setCsvFileName("");
+      setImportRecoveryMessage("");
+      toast.success("Breeders (مربين) imported successfully");
+    },
+    onError: handleCsvImportError,
+  });
+
+  const importHoldingsCsv = dataRouter.importHoldingsCsv.useMutation({
+    onSuccess: (data: any, variables: any) => {
+      if ("dryRun" in data && data.dryRun) {
+        const requestKey = importPreviewRequestKey(
+          "holdings",
+          variables.source ?? "other",
+          variables.csv,
+        );
+        if (importRequestKeyRef.current !== requestKey) return;
+        setImportPreview({
+          requestKey,
+          previewToken: (data as any).previewToken,
+          total: data.total,
+          willInsert: data.willInsert,
+          willReconcile: data.willReconcile,
+          duplicates: data.duplicates,
+          errors: data.errors,
+        });
+        setImportRecoveryMessage("");
+        setImportResult(null);
+        toast.success("Holding CSV checked");
+        return;
+      }
+
+      setImportResult({
+        imported: data.imported ?? 0,
+        reconciled: data.reconciled,
+        errors: data.errors,
+      });
+      setImportPreview(null);
+      setCsvText("");
+      setCsvFileName("");
+      setImportRecoveryMessage("");
+      toast.success("Holdings (حيازات) imported successfully");
+    },
+    onError: handleCsvImportError,
+  });
+
+  const importHerdsCsv = dataRouter.importHerdsCsv.useMutation({
+    onSuccess: (data: any, variables: any) => {
+      if ("dryRun" in data && data.dryRun) {
+        const requestKey = importPreviewRequestKey(
+          "herds",
+          variables.source ?? "other",
+          variables.csv,
+        );
+        if (importRequestKeyRef.current !== requestKey) return;
+        setImportPreview({
+          requestKey,
+          previewToken: (data as any).previewToken,
+          total: data.total,
+          willInsert: data.willInsert,
+          willReconcile: data.willReconcile,
+          duplicates: data.duplicates,
+          errors: data.errors,
+        });
+        setImportRecoveryMessage("");
+        setImportResult(null);
+        toast.success("Herd CSV checked");
+        return;
+      }
+
+      setImportResult({
+        imported: data.imported ?? 0,
+        reconciled: data.reconciled,
+        errors: data.errors,
+      });
+      setImportPreview(null);
+      setCsvText("");
+      setCsvFileName("");
+      setImportRecoveryMessage("");
+      toast.success("Herds (قطعان) imported successfully");
+    },
+    onError: handleCsvImportError,
+  });
+
+  const importOpeningCountsCsv = dataRouter.importOpeningCountsCsv.useMutation({
+    onSuccess: (data: any, variables: any) => {
+      if ("dryRun" in data && data.dryRun) {
+        const requestKey = importPreviewRequestKey(
+          "openingCounts",
+          variables.source ?? "other",
+          variables.csv,
+        );
+        if (importRequestKeyRef.current !== requestKey) return;
+        setImportPreview({
+          requestKey,
+          previewToken: (data as any).previewToken,
+          total: data.total,
+          willInsert: data.willInsert,
+          willReconcile: data.willReconcile,
+          duplicates: data.duplicates,
+          errors: data.errors,
+        });
+        setImportRecoveryMessage("");
+        setImportResult(null);
+        toast.success("Opening count CSV checked");
+        return;
+      }
+
+      setImportResult({
+        imported: data.imported ?? 0,
+        reconciled: data.reconciled,
+        errors: data.errors,
+      });
+      setImportPreview(null);
+      setCsvText("");
+      setCsvFileName("");
+      setImportRecoveryMessage("");
+      toast.success("Opening counts (العدد الافتتاحي) imported successfully");
+    },
+    onError: handleCsvImportError,
+  });
+
   const requestAccountDeletion =
     trpc.settings.requestAccountDeletion.useMutation({
       onSuccess: () => {
@@ -3650,25 +3896,38 @@ function DataTab() {
         migrationSource,
         text,
       );
-      const input = {
+      const clinicalInput = {
         csv: text,
         dryRun: true as const,
         source: migrationSource,
         migrationProtocol: "reviewed-v1" as const,
       };
-      if (importMode === "clients") importClientsCsv.mutate(input);
-      else if (importMode === "patients") importPatientsCsv.mutate(input);
+      const livestockInput = {
+        ...clinicalInput,
+        locationId: selectedLocationId || undefined,
+      };
+      if (importMode === "clients") importClientsCsv.mutate(clinicalInput);
+      else if (importMode === "patients") importPatientsCsv.mutate(clinicalInput);
+      else if (importMode === "breeders") importBreedersCsv.mutate(livestockInput);
+      else if (importMode === "holdings") importHoldingsCsv.mutate(livestockInput);
+      else if (importMode === "herds") importHerdsCsv.mutate(livestockInput);
+      else if (importMode === "openingCounts") importOpeningCountsCsv.mutate(livestockInput);
       else if (importMode === "vaccinations")
-        importVaccinationsCsv.mutate(input);
-      else importSoapNotesCsv.mutate(input);
+        importVaccinationsCsv.mutate(clinicalInput);
+      else importSoapNotesCsv.mutate(clinicalInput);
     },
     [
       importClientsCsv,
-      importMode,
       importPatientsCsv,
-      importSoapNotesCsv,
+      importBreedersCsv,
+      importHoldingsCsv,
+      importHerdsCsv,
+      importOpeningCountsCsv,
       importVaccinationsCsv,
+      importSoapNotesCsv,
+      importMode,
       migrationSource,
+      selectedLocationId,
     ],
   );
 
@@ -3756,6 +4015,14 @@ function DataTab() {
       toast.error("The file or source changed. Check the CSV again.");
       return;
     }
+    const baseLivestockInput = {
+      csv: csvText,
+      dryRun: false,
+      source: importSource,
+      locationId: selectedLocationId || undefined,
+      previewToken: (importPreview as any).previewToken,
+      migrationProtocol: ("reviewed" + "-v1") as "reviewed-v1",
+    };
     if (importMode === "clients") {
       importClientsCsv.mutate({
         csv: csvText,
@@ -3772,6 +4039,14 @@ function DataTab() {
         previewToken: importPreview.previewToken,
         migrationProtocol: "reviewed-v1",
       });
+    } else if (importMode === "breeders") {
+      importBreedersCsv.mutate(baseLivestockInput);
+    } else if (importMode === "holdings") {
+      importHoldingsCsv.mutate(baseLivestockInput);
+    } else if (importMode === "herds") {
+      importHerdsCsv.mutate(baseLivestockInput);
+    } else if (importMode === "openingCounts") {
+      importOpeningCountsCsv.mutate(baseLivestockInput);
     } else if (importMode === "vaccinations") {
       importVaccinationsCsv.mutate({
         csv: csvText,
@@ -3794,8 +4069,13 @@ function DataTab() {
     importMode,
     importPreview,
     importSource,
+    selectedLocationId,
     importClientsCsv,
     importPatientsCsv,
+    importBreedersCsv,
+    importHoldingsCsv,
+    importHerdsCsv,
+    importOpeningCountsCsv,
     importVaccinationsCsv,
     importSoapNotesCsv,
   ]);
@@ -3803,6 +4083,10 @@ function DataTab() {
   const isImportPending =
     importClientsCsv.isPending ||
     importPatientsCsv.isPending ||
+    importBreedersCsv.isPending ||
+    importHoldingsCsv.isPending ||
+    importHerdsCsv.isPending ||
+    importOpeningCountsCsv.isPending ||
     importVaccinationsCsv.isPending ||
     importSoapNotesCsv.isPending;
   const canRestoreBackup =
@@ -4295,38 +4579,126 @@ function DataTab() {
           </p>
         )}
 
-        {/* Import mode selector */}
-        <div className="flex flex-wrap gap-2 mb-4">
-          {MIGRATION_STEPS.map(({ mode, label }, index) => (
-            <Button
-              key={mode}
-              variant={importMode === mode ? "default" : "outline"}
-              size="sm"
-              disabled={!migrationSource}
-              onClick={() => {
-                importFileReadVersionRef.current += 1;
-                setImportMode(mode);
-                setCsvText("");
-                setCsvFileName("");
-                setImportPreview(null);
-                setImportResult(null);
-                setImportRecoveryMessage("");
-              }}
-            >
-              <Upload className="mr-2 h-4 w-4" />
-              {index + 1}. Import {label}
-            </Button>
-          ))}
+        {/* Location selector when multiple branches are configured */}
+        {locationList && locationList.length > 1 ? (
+          <div className="rounded-xl border border-border bg-card/60 p-3.5 mb-4 max-w-2xl shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-primary shrink-0" />
+                <div>
+                  <label htmlFor="csv-import-location-select" className="text-xs font-semibold text-foreground">
+                    Target Branch / Location (الفرع المستهدف)
+                  </label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Assign imported livestock herds, holdings, and clients to a specific practice location.
+                  </p>
+                </div>
+              </div>
+              <select
+                id="csv-import-location-select"
+                value={selectedLocationId}
+                onChange={(e) => setSelectedLocationId(e.target.value)}
+                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring shrink-0"
+              >
+                <option value="">All Locations / Main Practice (الفرع الرئيسي)</option>
+                {locationList.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name} {loc.isPrimary ? "(Primary / رئيسي)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Import mode selector: Livestock & Clinical domains */}
+        <div className="space-y-3 mb-5 max-w-2xl">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <Layers className="h-3.5 w-3.5 text-primary" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Saudi Livestock Domain (الثروة الحيوانية):
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {IMPORT_STEPS_CATALOG.filter((s) => s.section === "livestock").map(({ mode, label }) => (
+                <Button
+                  key={mode}
+                  variant={importMode === mode ? "default" : "outline"}
+                  size="sm"
+                  disabled={!migrationSource}
+                  onClick={() => {
+                    importFileReadVersionRef.current += 1;
+                    setImportMode(mode);
+                    setCsvText("");
+                    setCsvFileName("");
+                    setImportPreview(null);
+                    setImportResult(null);
+                    setImportRecoveryMessage("");
+                  }}
+                  className={cn(
+                    "text-xs",
+                    importMode === mode && "bg-primary text-primary-foreground font-semibold shadow-xs"
+                  )}
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="pt-1">
+            <div className="flex items-center gap-2 mb-2">
+              <Settings className="h-3.5 w-3.5 text-muted-foreground" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Clinical & Companion Animals (العيادة العامة):
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {MIGRATION_STEPS.map(({ mode, label }) => {
+                const catalogItem = IMPORT_STEPS_CATALOG.find((s) => s.mode === mode);
+                const displayLabel = catalogItem?.label ?? label;
+                return (
+                <Button
+                  key={mode}
+                  variant={importMode === mode ? "default" : "outline"}
+                  size="sm"
+                  disabled={!migrationSource}
+                  onClick={() => {
+                    importFileReadVersionRef.current += 1;
+                    setImportMode(mode);
+                    setCsvText("");
+                    setCsvFileName("");
+                    setImportPreview(null);
+                    setImportResult(null);
+                    setImportRecoveryMessage("");
+                  }}
+                  className={cn(
+                    "text-xs",
+                    importMode === mode && "bg-primary text-primary-foreground font-semibold shadow-xs"
+                  )}
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  {displayLabel}
+                </Button>
+              );
+              })}
+            </div>
+          </div>
         </div>
 
         {importMode && (
           <div className="max-w-2xl space-y-4">
+            {/* Template selector with Arabic and English UTF-8 BOM download */}
+            <CsvTemplatePicker mode={importMode as CsvImportMode} />
+
             {/* Expected columns hint */}
             <p className="text-xs text-muted-foreground">
               Expected columns:{" "}
               {
-                MIGRATION_STEPS.find((step) => step.mode === importMode)!
-                  .columnHint
+                IMPORT_STEPS_CATALOG.find((step) => step.mode === importMode)?.columnHint ??
+                MIGRATION_STEPS.find((step) => step.mode === importMode)?.columnHint
               }
             </p>
 
@@ -4355,8 +4727,7 @@ function DataTab() {
                 rows import until you confirm.
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Existing owners connect by one exact email. Existing pets need a
-                matching microchip or date of birth before an ID is connected.
+                Existing owners connect by one exact email or National ID. Existing herds and holdings verify identifiers before linking.
               </p>
               <input
                 ref={fileInputRef}
@@ -4400,20 +4771,64 @@ function DataTab() {
 
             {importPreview && (
               <div className="space-y-3">
-                <div className="rounded-lg border border-border bg-card p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        importPreview.willInsert > 0 ? "success" : "warning"
-                      }
+                <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={
+                          importPreview.willInsert > 0 ? "success" : "warning"
+                        }
+                      >
+                        Dry run complete
+                      </Badge>
+                      <span className="text-sm text-muted-foreground">
+                        No data has been saved to the database yet.
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        importFileReadVersionRef.current += 1;
+                        importRequestKeyRef.current = null;
+                        setCsvText("");
+                        setCsvFileName("");
+                        setImportPreview(null);
+                        setImportRecoveryMessage("");
+                      }}
+                      className="text-xs h-7"
                     >
-                      Dry run complete
-                    </Badge>
-                    <span className="text-sm text-muted-foreground">
-                      No data has been imported yet.
+                      <X className="mr-1 h-3.5 w-3.5" />
+                      Clear Preview
+                    </Button>
+                  </div>
+
+                  {/* Duplicate row warnings & Idempotent safe retry callout */}
+                  {typeof importPreview.duplicates === "number" && importPreview.duplicates > 0 ? (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50/80 p-3 dark:border-amber-900/60 dark:bg-amber-950/30 text-xs">
+                      <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>Duplicate rows detected ({importPreview.duplicates})</span>
+                        <Badge variant="outline" className="text-[10px] bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/40 dark:text-amber-200">
+                          Safe Retry Enabled
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-amber-800 dark:text-amber-300 leading-relaxed">
+                        Matching records will be updated or linked without duplicating records. Re-running will not duplicate opening count movements or double-count herd balances.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {/* Idempotent retry safety confirmation */}
+                  <div className="rounded-md border border-emerald-200 bg-emerald-50/60 p-2.5 text-xs text-emerald-900 dark:border-emerald-900/40 dark:bg-emerald-950/20 dark:text-emerald-200 flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>
+                      <strong>Idempotent Retry Safety:</strong> Re-importing this CSV will never create duplicate entities or inflate head counts.
                     </span>
                   </div>
-                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <ImportStat
                       label="Valid rows"
                       value={importPreview.total}
@@ -4424,7 +4839,7 @@ function DataTab() {
                     />
                     {typeof importPreview.duplicates === "number" && (
                       <ImportStat
-                        label="Duplicates"
+                        label="Duplicates (safe)"
                         value={importPreview.duplicates ?? 0}
                       />
                     )}
@@ -4534,11 +4949,19 @@ function DataTab() {
             {/* Mutation error */}
             {(importClientsCsv.error ||
               importPatientsCsv.error ||
+              importBreedersCsv.error ||
+              importHoldingsCsv.error ||
+              importHerdsCsv.error ||
+              importOpeningCountsCsv.error ||
               importVaccinationsCsv.error ||
               importSoapNotesCsv.error) && (
               <p className="text-sm text-destructive">
                 {importClientsCsv.error?.message ??
                   importPatientsCsv.error?.message ??
+                  importBreedersCsv.error?.message ??
+                  importHoldingsCsv.error?.message ??
+                  importHerdsCsv.error?.message ??
+                  importOpeningCountsCsv.error?.message ??
                   importVaccinationsCsv.error?.message ??
                   importSoapNotesCsv.error?.message}
               </p>

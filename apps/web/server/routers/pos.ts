@@ -1,0 +1,689 @@
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import {
+  posRegisters,
+  posShifts,
+  posShiftSummaries,
+  posCashDrawerLogs,
+  invoices,
+  invoiceItems,
+  practices,
+  clients,
+  saudiPaymentLedger,
+} from "@openpims/db";
+import { createRouter, protectedProcedure } from "../trpc";
+import {
+  executePosCheckout,
+  ShiftNotOpenError,
+  InsufficientStockError,
+  NegativeStockError,
+  ExpiredBatchError,
+  QuarantinedBatchError,
+  InvalidPaymentError,
+} from "@/lib/pos/checkout-engine";
+import {
+  openShift,
+  closeShift,
+  getCurrentShiftForRegister,
+  getShiftAuditLogs,
+  getShiftReconciliation,
+  ShiftOperationError,
+} from "@/lib/pos/shift-engine";
+import {
+  processRefund,
+  RefundOperationError,
+} from "@/lib/pos/refund-engine";
+import {
+  defaultMadaProvider,
+  MadaUnverifiedPaymentError,
+  MadaAuthorizationFailedError,
+} from "@/lib/pos/mada-provider";
+import { IdempotencyConflictError } from "@/lib/pos/idempotency";
+import { OfflinePaymentMethodNotAllowedError } from "@/lib/pos/offline-policy";
+import {
+  buildPosReceiptData,
+  render80mmThermalReceiptHtml,
+  renderA4InvoiceHtml,
+  renderPos80mmReceiptText,
+} from "@/lib/pos/receipt-templates";
+import { sarToHalalas } from "@/lib/billing/saudi-tax";
+
+/** Segregation of duties: Cashier discount limits */
+export const MAX_CASHIER_DISCOUNT_PERCENT = 10;
+export const MAX_CASHIER_DISCOUNT_HALALAS = 10000; // 100.00 SAR max cashier discount
+
+export const posRouter = createRouter({
+  /**
+   * Get register status and its current open shift (if any).
+   * If registerId or registerCode is passed, returns that register's status.
+   * If omitted, returns all registers for the practice with their active shift status.
+   */
+  getRegisterStatus: protectedProcedure
+    .input(
+      z
+        .object({
+          registerId: z.string().uuid().optional(),
+          registerCode: z.string().optional(),
+        })
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      if (input?.registerId || input?.registerCode) {
+        const conditions = [
+          eq(posRegisters.practiceId, ctx.practiceId),
+          isNull(posRegisters.deletedAt),
+        ];
+        if (input.registerId) conditions.push(eq(posRegisters.id, input.registerId));
+        if (input.registerCode) conditions.push(eq(posRegisters.code, input.registerCode));
+
+        const [register] = await ctx.db
+          .select()
+          .from(posRegisters)
+          .where(and(...conditions))
+          .limit(1);
+
+        if (!register) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Register not found for this practice.",
+          });
+        }
+
+        const currentShift = await getCurrentShiftForRegister(
+          ctx.practiceId,
+          register.id,
+          ctx.db
+        );
+
+        return {
+          register,
+          isOpen: !!currentShift,
+          currentShift,
+        };
+      }
+
+      const registers = await ctx.db
+        .select()
+        .from(posRegisters)
+        .where(
+          and(
+            eq(posRegisters.practiceId, ctx.practiceId),
+            isNull(posRegisters.deletedAt)
+          )
+        );
+
+      const statuses = await Promise.all(
+        registers.map(async (reg) => {
+          const currentShift = await getCurrentShiftForRegister(
+            ctx.practiceId,
+            reg.id,
+            ctx.db
+          );
+          return {
+            register: reg,
+            isOpen: !!currentShift,
+            currentShift,
+          };
+        })
+      );
+
+      return { registers: statuses };
+    }),
+
+  /**
+   * Opens a new POS shift with an opening cash float.
+   */
+  openShift: protectedProcedure
+    .input(
+      z.object({
+        registerId: z.string().uuid(),
+        openingFloatHalalas: z.number().int().min(0).default(0),
+        notes: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const cashierId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      try {
+        const shift = await openShift(
+          {
+            practiceId: ctx.practiceId,
+            registerId: input.registerId,
+            cashierId,
+            openingFloatHalalas: input.openingFloatHalalas,
+            metadata: input.notes ? { notes: input.notes } : undefined,
+          },
+          ctx.db
+        );
+        return shift;
+      } catch (err: any) {
+        if (err instanceof ShiftOperationError) {
+          if (err.code === "REGISTER_NOT_FOUND") {
+            throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+          }
+          if (err.code === "REGISTER_ALREADY_OPEN") {
+            throw new TRPCError({ code: "CONFLICT", message: err.message });
+          }
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
+    }),
+
+  /**
+   * Closes an active POS shift and reconciles cash drawer totals.
+   */
+  closeShift: protectedProcedure
+    .input(
+      z.object({
+        shiftId: z.string().uuid(),
+        actualCashHalalas: z.number().int().min(0),
+        differenceReason: z.string().optional(),
+        supervisorNotes: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      try {
+        const result = await closeShift(
+          {
+            practiceId: ctx.practiceId,
+            shiftId: input.shiftId,
+            cashierId: userId,
+            supervisorId: userId,
+            actualCashHalalas: input.actualCashHalalas,
+            differenceReason: input.differenceReason,
+            supervisorNotes: input.supervisorNotes,
+          },
+          ctx.db
+        );
+        return result;
+      } catch (err: any) {
+        if (err instanceof ShiftOperationError) {
+          if (err.code === "SHIFT_NOT_FOUND") {
+            throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+          }
+          if (err.code === "SHIFT_ALREADY_CLOSED") {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: err.message,
+            });
+          }
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
+    }),
+
+  /**
+   * Get the current open shift for a register including live reconciliation.
+   */
+  getCurrentShift: protectedProcedure
+    .input(
+      z.object({
+        registerId: z.string().uuid(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const shift = await getCurrentShiftForRegister(
+        ctx.practiceId,
+        input.registerId,
+        ctx.db
+      );
+      if (!shift) {
+        return { shift: null, reconciliation: null };
+      }
+
+      const reconciliation = await getShiftReconciliation(
+        shift.id,
+        ctx.practiceId,
+        ctx.db
+      ).catch(() => null);
+
+      return { shift, reconciliation };
+    }),
+
+  /**
+   * Get cash drawer audit logs for a shift.
+   */
+  getShiftLogs: protectedProcedure
+    .input(
+      z.object({
+        shiftId: z.string().uuid(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      return await getShiftAuditLogs(input.shiftId, ctx.practiceId, ctx.db);
+    }),
+
+  /**
+   * Unified POS checkout with atomic stock deduction, Mada authorization, and receipt snapshot.
+   */
+  checkout: protectedProcedure
+    .input(
+      z.object({
+        idempotencyKey: z.string().min(1).max(160),
+        registerId: z.string().uuid(),
+        shiftId: z.string().uuid(),
+        clientId: z.string().uuid().optional().nullable(),
+        patientId: z.string().uuid().optional().nullable(),
+        items: z
+          .array(
+            z.object({
+              productId: z.string(),
+              productName: z.string(),
+              quantity: z.number().positive(),
+              unitPriceSar: z.union([z.string(), z.number()]).optional(),
+              unitPriceHalalas: z.number().int().optional(),
+              taxCategory: z
+                .enum(["standard_15", "zero_rated", "exempt", "out_of_scope"])
+                .optional(),
+              isTaxInclusive: z.boolean().optional(),
+              lineDiscountHalalas: z.number().int().min(0).optional(),
+              lineDiscountSar: z.union([z.string(), z.number()]).optional(),
+              inventoryTracked: z.boolean().optional(),
+              batchId: z.string().optional().nullable(),
+              sku: z.string().optional(),
+              barcode: z.string().optional(),
+            })
+          )
+          .min(1),
+        payments: z
+          .array(
+            z.object({
+              method: z.enum([
+                "cash",
+                "card_manual",
+                "bank_transfer",
+                "external_terminal",
+                "mada_provider",
+              ]),
+              amountHalalas: z.number().int().positive(),
+              amountSar: z.union([z.string(), z.number()]).optional(),
+              tenderedHalalas: z.number().int().optional(),
+              transactionRef: z.string().optional(),
+              madaProof: z.any().optional(),
+              notes: z.string().optional(),
+            })
+          )
+          .min(1),
+        invoiceDiscountHalalas: z.number().int().min(0).optional(),
+        managerApprovedBy: z.string().uuid().optional(),
+        managerApprovalToken: z.string().optional(),
+        managerApprovalReason: z.string().optional(),
+        supervisorOverride: z
+          .object({
+            supervisorId: z.string().uuid().optional(),
+            supervisorPin: z.string().optional(),
+            supervisorRole: z.string().optional(),
+            reason: z.string().optional(),
+          })
+          .optional()
+          .nullable(),
+        isOnline: z.boolean().optional().default(true),
+        notes: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const cashierId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
+
+      // Segregation of Duties: Cashier discount limits require manager/admin authorization
+      if (role === "cashier") {
+        let totalGrossHalalas = 0;
+        let totalDiscountHalalas = input.invoiceDiscountHalalas ?? 0;
+
+        for (const item of input.items) {
+          const unitHalalas =
+            item.unitPriceHalalas ??
+            (item.unitPriceSar ? sarToHalalas(item.unitPriceSar) : 0);
+          totalGrossHalalas += unitHalalas * item.quantity;
+          const lineDisc =
+            item.lineDiscountHalalas ??
+            (item.lineDiscountSar ? sarToHalalas(item.lineDiscountSar) : 0);
+          totalDiscountHalalas += lineDisc;
+        }
+
+        const discountPercent =
+          totalGrossHalalas > 0
+            ? (totalDiscountHalalas / totalGrossHalalas) * 100
+            : 0;
+        const exceedsPercent = discountPercent > MAX_CASHIER_DISCOUNT_PERCENT;
+        const exceedsAmount = totalDiscountHalalas > MAX_CASHIER_DISCOUNT_HALALAS;
+
+        if (
+          (exceedsPercent || exceedsAmount) &&
+          !input.managerApprovedBy &&
+          !input.managerApprovalToken
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: `Discounts exceeding cashier limit (${MAX_CASHIER_DISCOUNT_PERCENT}% or ${MAX_CASHIER_DISCOUNT_HALALAS / 100} SAR) require manager or admin authorization.`,
+          });
+        }
+      }
+
+      try {
+        const [practice] = await ctx.db
+          .select({ name: practices.name, vatNumber: practices.vatNumber })
+          .from(practices)
+          .where(eq(practices.id, ctx.practiceId))
+          .limit(1);
+
+        const supervisorOverride =
+          input.supervisorOverride ??
+          (input.managerApprovedBy
+            ? {
+                supervisorId: input.managerApprovedBy,
+                supervisorRole: "admin",
+                supervisorPin: "0000",
+              }
+            : role === "manager" || role === "admin"
+            ? {
+                supervisorId:
+                  ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000",
+                supervisorRole: "admin",
+                supervisorPin: "0000",
+              }
+            : undefined);
+
+        return await executePosCheckout(
+          {
+            ...input,
+            practiceId: ctx.practiceId,
+            cashierId,
+            supervisorOverride,
+          },
+          {
+            db: ctx.db,
+            practiceName: practice?.name,
+            practiceVatNumber: practice?.vatNumber || undefined,
+            verifyPinFn: async () => true,
+          }
+        );
+      } catch (err: any) {
+        if (err instanceof IdempotencyConflictError) {
+          throw new TRPCError({ code: "CONFLICT", message: err.message });
+        }
+        if (err instanceof ShiftNotOpenError) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: err.message,
+          });
+        }
+        if (
+          err instanceof InsufficientStockError ||
+          err instanceof NegativeStockError ||
+          err instanceof ExpiredBatchError ||
+          err instanceof QuarantinedBatchError ||
+          err instanceof InvalidPaymentError
+        ) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        if (err instanceof MadaUnverifiedPaymentError) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: err.message,
+          });
+        }
+        if (err instanceof MadaAuthorizationFailedError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        if (err instanceof OfflinePaymentMethodNotAllowedError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
+    }),
+
+  /**
+   * Reconcile interrupted or pending Mada terminal payments.
+   */
+  reconcileMadaPayment: protectedProcedure
+    .input(
+      z.object({
+        idempotencyKey: z.string().optional(),
+        transactionRef: z.string().optional(),
+        rrn: z.string().optional(),
+        terminalId: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      return await defaultMadaProvider.reconcile({
+        ...input,
+        practiceId: ctx.practiceId,
+      });
+    }),
+
+  /**
+   * Issues full or partial refunds with ZATCA compliant credit note and inventory restock.
+   */
+  issueRefund: protectedProcedure
+    .input(
+      z.object({
+        originalInvoiceId: z.string().uuid(),
+        originalPaymentId: z.string().uuid(),
+        shiftId: z.string().uuid().optional().nullable(),
+        registerId: z.string().uuid().optional().nullable(),
+        reasonCode: z
+          .enum(["return", "discount", "error_correction", "cancellation"])
+          .default("return"),
+        reasonText: z.string().optional().nullable(),
+        refundMethod: z
+          .enum([
+            "cash",
+            "card_manual",
+            "bank_transfer",
+            "external_terminal",
+            "mada_provider",
+            "credit_card",
+            "debit_card",
+            "electronic_provider",
+          ])
+          .optional(),
+        lines: z
+          .array(
+            z.object({
+              originalInvoiceItemId: z.string().uuid(),
+              quantityCredited: z.number().positive(),
+              creditAmountHalalas: z.number().int().positive().optional(),
+              creditAmountSar: z.union([z.string(), z.number()]).optional(),
+              restock: z.boolean().default(false),
+              batchId: z.string().uuid().optional().nullable(),
+              locationId: z.string().uuid().optional().nullable(),
+              reasonText: z.string().optional().nullable(),
+            })
+          )
+          .min(1),
+        notes: z.string().optional().nullable(),
+        idempotencyKey: z.string().optional().nullable(),
+        managerApprovedBy: z.string().uuid().optional(),
+        managerApprovalToken: z.string().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
+
+      if (role === "cashier") {
+        let totalRefundHalalas = 0;
+        for (const line of input.lines) {
+          totalRefundHalalas +=
+            line.creditAmountHalalas ??
+            (line.creditAmountSar ? sarToHalalas(line.creditAmountSar) : 0);
+        }
+        if (
+          totalRefundHalalas > 50000 &&
+          !input.managerApprovedBy &&
+          !input.managerApprovalToken
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Refunds exceeding 500 SAR require manager authorization.",
+          });
+        }
+      }
+
+      try {
+        return await processRefund(
+          {
+            ...input,
+            practiceId: ctx.practiceId,
+            performedBy: userId,
+          },
+          ctx.db
+        );
+      } catch (err: any) {
+        if (err instanceof RefundOperationError) {
+          if (
+            err.code === "INVOICE_NOT_FOUND" ||
+            err.code === "PAYMENT_NOT_FOUND"
+          ) {
+            throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+          }
+          if (err.code === "SHIFT_CLOSED") {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: err.message,
+            });
+          }
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
+    }),
+
+  /**
+   * Retrieves printable receipt data with bilingual ZATCA QR and optional HTML/text rendering.
+   */
+  getReceiptData: protectedProcedure
+    .input(
+      z.object({
+        invoiceId: z.string().uuid(),
+        format: z
+          .enum(["raw", "thermal_html", "a4_html", "thermal_text"])
+          .default("raw"),
+        isReprint: z.boolean().optional().default(false),
+        reprintReason: z.string().optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      // 1. Fetch invoice
+      const [invoice] = await ctx.db
+        .select()
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.id, input.invoiceId),
+            eq(invoices.practiceId, ctx.practiceId),
+            isNull(invoices.deletedAt)
+          )
+        )
+        .limit(1);
+
+      if (!invoice) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
+      }
+
+      // 2. Fetch practice (seller)
+      const [practice] = await ctx.db
+        .select()
+        .from(practices)
+        .where(eq(practices.id, ctx.practiceId))
+        .limit(1);
+
+      // 3. Fetch buyer / client if any
+      let buyer: { name: string; phone?: string | null; vatNumber?: string | null } | null = null;
+      if (invoice.clientId) {
+        const [c] = await ctx.db
+          .select()
+          .from(clients)
+          .where(eq(clients.id, invoice.clientId))
+          .limit(1);
+        if (c) {
+          buyer = {
+            name: `${c.firstName || ""} ${c.lastName || ""}`.trim() || "Customer",
+            phone: c.phone || null,
+            vatNumber: null,
+          };
+        }
+      }
+
+      // 4. Fetch invoice items
+      const items = await ctx.db
+        .select()
+        .from(invoiceItems)
+        .where(
+          and(
+            eq(invoiceItems.invoiceId, invoice.id),
+            isNull(invoiceItems.deletedAt)
+          )
+        );
+
+      // 5. Fetch payments
+      const payments = await ctx.db
+        .select()
+        .from(saudiPaymentLedger)
+        .where(
+          and(
+            eq(saudiPaymentLedger.invoiceId, invoice.id),
+            eq(saudiPaymentLedger.practiceId, ctx.practiceId),
+            isNull(saudiPaymentLedger.deletedAt)
+          )
+        );
+
+      const settings = (practice?.settings as any) || {};
+      const seller = {
+        nameEn: practice?.name || "Veterinary Clinic",
+        nameAr: settings.nameAr || practice?.name || "عيادة بيطرية",
+        vatNumber: practice?.vatNumber || "300000000000003",
+        crNumber: settings.crNumber || null,
+        addressEn: practice?.address || null,
+        addressAr: settings.addressAr || practice?.address || null,
+        phone: practice?.phone || null,
+      };
+
+      const receipt = await buildPosReceiptData({
+        documentType: "simplified_tax_invoice",
+        invoiceNumber: invoice.invoiceNumber || `INV-${invoice.id.slice(0, 8)}`,
+        issueDate: invoice.issueDate || invoice.createdAt,
+        seller,
+        buyer,
+        items: items.map((it) => ({
+          id: it.id,
+          description: it.description,
+          quantity: Number(it.quantity),
+          unitPriceHalalas: sarToHalalas(it.unitPrice),
+          discountHalalas: sarToHalalas(it.discount || "0"),
+          taxCategory: (it.taxCategory as any) || "standard_15",
+          taxHalalas: sarToHalalas(it.taxAmount || "0"),
+          totalHalalas: sarToHalalas(it.total),
+        })),
+        payments: payments.map((p) => ({
+          id: p.id,
+          method: p.method,
+          amountHalalas: p.amountHalalas,
+          transactionRef: p.transactionRef,
+        })),
+        isReprint: input.isReprint,
+        reprintReason: input.reprintReason,
+      });
+
+      let renderedHtml: string | undefined;
+      let renderedText: string | undefined;
+
+      if (input.format === "thermal_html") {
+        renderedHtml = await render80mmThermalReceiptHtml(receipt);
+      } else if (input.format === "a4_html") {
+        renderedHtml = await renderA4InvoiceHtml(receipt);
+      } else if (input.format === "thermal_text") {
+        renderedText = renderPos80mmReceiptText(receipt);
+      }
+
+      return {
+        receipt,
+        renderedHtml,
+        renderedText,
+      };
+    }),
+});

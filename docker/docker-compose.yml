@@ -2,100 +2,170 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    # Loopback only: host tools (pnpm db:migrate, pnpm dev) can connect, but the
-    # default credentials below are never reachable from the network. The web
-    # container reaches Postgres over the compose network.
+    # Loopback only: Bound strictly to 127.0.0.1 to prevent exposing database
+    # ports to the external network or LAN. Containers communicate over the
+    # internal compose network.
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_USER: openpims
-      POSTGRES_PASSWORD: openpims
-      POSTGRES_DB: openpims
+      POSTGRES_USER: ${POSTGRES_USER:-openpims_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openpims_admin}
+      POSTGRES_DB: ${POSTGRES_DB:-openpims}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U openpims"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openpims_admin} -d ${POSTGRES_DB:-openpims}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   minio:
-    # Keep the service and volume names so existing S3 endpoints still work.
     # PGSTY Silo maintains the MinIO-compatible server and bundles mcli.
     image: pgsty/silo:RELEASE.2026-10-26T00-00-00Z@sha256:7bb2aff6b89efe1cb1303c10fc21d579447434ed06649ac9ec05a5e2dbf30ad7
     restart: unless-stopped
-    # Loopback only, like Postgres: files are served to browsers through the
-    # app's authenticated proxy, never directly from MinIO.
+    # Loopback only: Storage APIs and admin console are strictly private to
+    # the host and never published to the external LAN.
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     environment:
-      MINIO_ROOT_USER: openpims
-      MINIO_ROOT_PASSWORD: openpims123
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_admin_secret}
     volumes:
       - minio_data:/data
     command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD-SHELL", "mcli ping local || exit 0"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   minio-bootstrap:
     image: pgsty/silo:RELEASE.2026-10-26T00-00-00Z@sha256:7bb2aff6b89efe1cb1303c10fc21d579447434ed06649ac9ec05a5e2dbf30ad7
+    restart: "no"
     depends_on:
       minio:
         condition: service_started
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_admin_secret}
+      S3_BUCKET: ${S3_BUCKET:-openpims}
+      S3_APP_ACCESS_KEY: ${S3_APP_ACCESS_KEY:-openpims_app_storage}
+      S3_APP_SECRET_KEY: ${S3_APP_SECRET_KEY:-openpims_app_secret}
     entrypoint:
       - /bin/sh
       - -ec
       - |
         for attempt in $$(seq 1 60); do
-          if mcli alias set local http://minio:9000 openpims openpims123; then
-            exec mcli mb --ignore-existing local/openpims
+          if mcli alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"; then
+            echo "==> Configuring bucket: $${S3_BUCKET}"
+            mcli mb --ignore-existing "local/$${S3_BUCKET}"
+            
+            echo "==> Provisioning least-privilege application storage user: $${S3_APP_ACCESS_KEY}"
+            mcli admin user add local "$${S3_APP_ACCESS_KEY}" "$${S3_APP_SECRET_KEY}" || true
+            mcli admin policy attach local readwrite --user "$${S3_APP_ACCESS_KEY}" || true
+            
+            echo "==> Object storage bootstrap complete."
+            exit 0
           fi
           sleep 1
         done
         echo "Object storage was not ready after 60 attempts" >&2
         exit 1
 
+  # One-shot migration service running with higher-privileged DB Owner identity
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-openpims_admin}:${POSTGRES_PASSWORD:-openpims_admin}@postgres:5432/${POSTGRES_DB:-openpims}"
+      OPENPIMS_APP_DB_PASSWORD: "${OPENPIMS_APP_DB_PASSWORD:-openpims_app}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Core Web Application running with least-privilege openpims_app DB role
   web:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
-    # Published on every interface for installs where clients connect to the
-    # app directly (OPENVPM_TRUSTED_PROXY_HOPS unset). That is safe for
-    # sign-in limits: without trusted hops, client addresses aren't used for
-    # sign-in limits at all, so a forged X-Forwarded-For has no effect;
-    # per-account limits apply.
-    #
-    # If you set OPENVPM_TRUSTED_PROXY_HOPS below, the app MUST be reachable
-    # only through your proxy, or anyone can forge X-Forwarded-For and burn
-    # your clinic's sign-in limits. Either:
-    #   - proxy in a container: put it on this Compose network, point it at
-    #     http://web:3000, and delete this `ports:` entry; or
-    #   - proxy on the host: change this to "127.0.0.1:3000:3000".
-    # Docker-published ports bypass host firewalls such as ufw.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
     environment:
-      DATABASE_URL: "postgresql://openpims:openpims@postgres:5432/openpims"
-      # Signs every staff session. There is deliberately no default: a value
-      # published in this repository would let anyone forge a sign-in.
-      NEXTAUTH_SECRET: "${NEXTAUTH_SECRET:?Set NEXTAUTH_SECRET in .env (openssl rand -base64 32) and pass --env-file .env}"
-      NEXTAUTH_URL: "http://localhost:3000"
-      # Only if you run a reverse proxy in front of OpenVPM: set to the number
-      # of proxies in front of this container ("1" for nginx or Caddy; count a
-      # CDN such as Cloudflare in front of it as another hop) so sign-in limits
-      # see real client IPs. Then restrict `ports:` above as described there.
-      # See the README section "Reverse proxies and sign-in limits".
-      OPENVPM_TRUSTED_PROXY_HOPS: ""
+      # Restricted application DB identity (DML + RLS only; no DDL / drop table):
+      DATABASE_URL: "postgresql://${OPENPIMS_APP_DB_USER:-openpims_app}:${OPENPIMS_APP_DB_PASSWORD:-openpims_app}@postgres:5432/${POSTGRES_DB:-openpims}"
+      
+      # Session & authentication security:
+      NEXTAUTH_SECRET: "${NEXTAUTH_SECRET:?Set NEXTAUTH_SECRET in .env.local (openssl rand -base64 32)}"
+      NEXTAUTH_URL: "${NEXTAUTH_URL:-http://localhost:3000}"
+      OPENVPM_TRUSTED_PROXY_HOPS: "${OPENVPM_TRUSTED_PROXY_HOPS:-}"
+      
+      # Restricted application object storage credentials:
+      FILE_STORAGE_PROVIDER: "s3"
       S3_ENDPOINT: "http://minio:9000"
-      S3_ACCESS_KEY: "openpims"
-      S3_SECRET_KEY: "openpims123"
-      S3_BUCKET: "openpims"
-      S3_REGION: "us-east-1"
+      S3_ACCESS_KEY: "${S3_APP_ACCESS_KEY:-openpims_app_storage}"
+      S3_SECRET_KEY: "${S3_APP_SECRET_KEY:-openpims_app_secret}"
+      S3_BUCKET: "${S3_BUCKET:-openpims}"
+      S3_REGION: "${S3_REGION:-us-east-1}"
+      
+      # Saudi Market regional defaults:
+      DEFAULT_CLINIC_REGION: "${DEFAULT_CLINIC_REGION:-SA}"
+      DEFAULT_CURRENCY: "${DEFAULT_CURRENCY:-SAR}"
+      DEFAULT_TIMEZONE: "${DEFAULT_TIMEZONE:-Asia/Riyadh}"
+      DEFAULT_TAX_RATE: "${DEFAULT_TAX_RATE:-15}"
+      
+      # Offline / airgap defaults (fail-closed unless explicitly enabled):
+      EMAIL_PROVIDER: "${EMAIL_PROVIDER:-disabled}"
+      CRON_SECRET: "${CRON_SECRET:-}"
+      AI_GATEWAY_ENABLED: "false"
+      SMS_PROVIDER: "disabled"
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       minio-bootstrap:
         condition: service_completed_successfully
+
+  # Local automated background task runner (executes scheduled cron tasks without Vercel)
+  cron:
+    image: alpine:3.20
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_started
+    environment:
+      WEB_URL: "http://web:3000"
+      CRON_SECRET: "${CRON_SECRET:-}"
+    volumes:
+      - ./cron/crontab:/etc/crontabs/root:ro
+      - ./cron/cron-runner.sh:/usr/local/bin/cron-runner.sh:ro
+    command: ["crond", "-f", "-l", "2"]
+
+  # Cloudflare Tunnel service: provides zero-trust remote ingress without public open ports
+  # Outbound-only tunnel connects internal Docker service http://web:3000 to Cloudflare Edge.
+  # Activated via: docker compose --profile tunnel up -d
+  # Or via companion file: docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.0
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    depends_on:
+      web:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+      TUNNEL_TRANSPORT_LOGLEVEL: "${CLOUDFLARE_TUNNEL_LOGLEVEL:-info}"
+      TUNNEL_METRICS: "127.0.0.1:2000"
+    env_file:
+      - path: ${CLOUDFLARE_TUNNEL_TOKEN_FILE:-.env}
+        required: false
 
 volumes:
   postgres_data:

@@ -19,9 +19,11 @@
     "db:baseline": "pnpm --filter @openpims/db db:baseline",
     "db:studio": "pnpm --filter @openpims/db db:studio",
     "clean": "turbo clean",
+    "vitest": "node apps/web/node_modules/vitest/vitest.mjs --config apps/web/vitest.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "verify:oss-release": "node scripts/verify-oss-release.mjs"
+    "verify:oss-release": "node scripts/verify-oss-release.mjs",
+    "verify:docker:tunnel": "node scripts/verify-tunnel-compose.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",

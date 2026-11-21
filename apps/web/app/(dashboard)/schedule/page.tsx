@@ -23,6 +23,8 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { PrepareFieldVisitLink } from "@/components/patients/prepare-field-visit-link";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
+import { Bdi } from "@/lib/i18n/bdi";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
@@ -62,6 +64,13 @@ import {
   layoutOverlaps,
   type OverlapPosition,
 } from "@/lib/scheduling/overlap-layout";
+import {
+  calculateRescheduledAppointment,
+  pointerPositionToY,
+  isDropTargetValid,
+  yToSnappedSlot,
+  getAppointmentDuration,
+} from "@/lib/scheduling/slot-coordinates";
 
 // --- Constants ---
 
@@ -143,8 +152,9 @@ function canSendAppointmentRemindersRole(role?: string | null): boolean {
 
 // --- Helpers ---
 
-function formatDate(date: Date): string {
-  return date.toLocaleDateString("en-US", {
+function formatDate(date: Date, locale: string = "en-US"): string {
+  const loc = locale === "ar" ? "ar-SA" : "en-US";
+  return date.toLocaleDateString(loc, {
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -289,9 +299,14 @@ function buildDayLanes(
   return lanes;
 }
 
-function formatToolbarDate(date: Date, view: CalendarView): string {
+function formatToolbarDate(
+  date: Date,
+  view: CalendarView,
+  locale: string = "en-US"
+): string {
+  const loc = locale === "ar" ? "ar-SA" : "en-US";
   if (view === "month") {
-    return date.toLocaleDateString("en-US", {
+    return date.toLocaleDateString(loc, {
       month: "long",
       year: "numeric",
     });
@@ -306,22 +321,22 @@ function formatToolbarDate(date: Date, view: CalendarView): string {
       start.getFullYear() === end.getFullYear();
 
     if (sameMonth) {
-      return `${start.toLocaleDateString("en-US", {
+      return `${start.toLocaleDateString(loc, {
         month: "short",
       })} ${start.getDate()}-${end.getDate()}, ${end.getFullYear()}`;
     }
 
-    return `${start.toLocaleDateString("en-US", {
+    return `${start.toLocaleDateString(loc, {
       month: "short",
       day: "numeric",
-    })} - ${end.toLocaleDateString("en-US", {
+    })} - ${end.toLocaleDateString(loc, {
       month: "short",
       day: "numeric",
       year: "numeric",
     })}`;
   }
 
-  return formatDate(date);
+  return formatDate(date, locale);
 }
 
 function getSnappedTimeFromY(y: number): string {
@@ -373,7 +388,31 @@ type Appointment = {
   roomId: string | null;
   locationName: string | null;
   locationId: string | null;
+  updatedAt?: Date | string | null;
 };
+
+// --- Drag-and-Drop Types ---
+
+type DragState = {
+  appointmentId: string;
+  originalStartTime: string;
+  originalEndTime: string;
+  /** Pixel offset from pointer to top of appointment card */
+  pointerOffsetY: number;
+  /** Current ghost Y position (pixels from calendar top) */
+  ghostY: number;
+  /** Current ghost height (pixels) */
+  ghostHeight: number;
+  /** Snapped start time string for preview */
+  previewTime: string;
+  /** Whether the drop position is inside the valid grid */
+  isValidDrop: boolean;
+};
+
+/** Returns true if an appointment status allows drag-rescheduling. */
+function isDraggableStatus(status: string): boolean {
+  return status === "scheduled" || status === "confirmed";
+}
 
 // --- Components ---
 
@@ -447,11 +486,15 @@ function AppointmentBlock({
   timeZone,
   onClick,
   position,
+  canDrag,
+  onDragStart,
 }: {
   appointment: Appointment;
   timeZone?: string | null;
   onClick: () => void;
   position?: OverlapPosition;
+  canDrag?: boolean;
+  onDragStart?: (e: React.PointerEvent, appointment: Appointment, cardTop: number) => void;
 }) {
   const start = new Date(appointment.startTime);
   const end = new Date(appointment.endTime);
@@ -477,6 +520,28 @@ function AppointmentBlock({
       }}
     >
       <div className="flex items-center gap-1.5 font-medium text-foreground truncate">
+        {canDrag && onDragStart && (
+          <span
+            role="button"
+            aria-label="Drag to reschedule"
+            className="drag-handle shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground/60 hover:text-muted-foreground touch-none select-none"
+            style={{ touchAction: "none" }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onDragStart(e, appointment, top);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                onClick();
+              }
+            }}
+            tabIndex={0}
+          >
+            ⠿
+          </span>
+        )}
         <StatusDot status={appointment.status} />
         <span className="truncate">{appointment.patientName || "Unknown Patient"}</span>
       </div>
@@ -498,6 +563,9 @@ function DayCalendar({
   nowTop,
   onSlotClick,
   onAppointmentClick,
+  onDragReschedule,
+  calendarDate,
+  canRescheduleAppointment,
 }: {
   appointments: Appointment[];
   timeZone?: string | null;
@@ -505,6 +573,14 @@ function DayCalendar({
   nowTop: number;
   onSlotClick?: (y: number) => void;
   onAppointmentClick: (appointment: Appointment) => void;
+  onDragReschedule?: (
+    id: string,
+    newStartTime: string,
+    newEndTime: string,
+    expectedUpdatedAt: string | null
+  ) => void;
+  calendarDate?: Date;
+  canRescheduleAppointment?: (appointment: Appointment) => boolean;
 }) {
   // A real clinic day: one lane per doctor (plus a Team lane for
   // unassigned/tech work). With one provider or none it stays the single
@@ -512,17 +588,243 @@ function DayCalendar({
   const lanes = buildDayLanes(appointments);
   const showLanes = lanes.length > 1;
 
+  // Drag state
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const columnRef = useRef<HTMLDivElement>(null);
+  const dragDataRef = useRef<{
+    appointment: Appointment;
+    scrollTopAtDragStart: number;
+  } | null>(null);
+
+  // Scroll while dragging near edges
+  const autoScrollRef = useRef<number | null>(null);
+
+  const stopAutoScroll = () => {
+    if (autoScrollRef.current !== null) {
+      cancelAnimationFrame(autoScrollRef.current);
+      autoScrollRef.current = null;
+    }
+  };
+
+  const getCalendarY = (clientY: number, pointerOffsetY: number): number => {
+    const container = scrollContainerRef.current;
+    if (!container) return 0;
+    const rect = container.getBoundingClientRect();
+    return pointerPositionToY({
+      clientY,
+      containerTop: rect.top,
+      scrollTop: container.scrollTop,
+      pointerOffsetY,
+    });
+  };
+
+  const getSnappedGhostFromY = (
+    rawY: number,
+    durationMs: number
+  ): { ghostY: number; previewTime: string; height: number } => {
+    const durationMinutes = Math.round(durationMs / 60000);
+    const slot = yToSnappedSlot(rawY, {
+      startHour: START_HOUR,
+      endHour: END_HOUR,
+      hourHeight: HOUR_HEIGHT,
+      intervalMinutes: 15,
+      durationMinutes,
+      timeZone,
+    });
+    const height = (durationMinutes / 60) * HOUR_HEIGHT;
+    return {
+      ghostY: slot.snappedY,
+      previewTime: slot.timeString,
+      height,
+    };
+  };
+
+  const getIsInsideGrid = (clientX: number, clientY: number): boolean => {
+    const container = scrollContainerRef.current;
+    if (!container) return false;
+    const rect = container.getBoundingClientRect();
+    return isDropTargetValid({
+      clientX,
+      clientY,
+      gridRect: rect,
+    });
+  };
+
+  const handleDragStart = (
+    e: React.PointerEvent,
+    appointment: Appointment,
+    cardTop: number
+  ) => {
+    if (!onDragReschedule) return;
+    if (!isDraggableStatus(appointment.status)) return;
+    if (canRescheduleAppointment && !canRescheduleAppointment(appointment)) return;
+
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+    const startMs = new Date(appointment.startTime).getTime();
+    const endMs = new Date(appointment.endTime).getTime();
+    const durationMs = endMs - startMs;
+
+    const container = scrollContainerRef.current;
+    const scrollTop = container?.scrollTop ?? 0;
+    // Offset within card where user clicked (relative to card top)
+    const container2 = container?.getBoundingClientRect();
+    const calY = container2
+      ? e.clientY - container2.top + scrollTop
+      : 0;
+    const pointerOffsetY = calY - cardTop;
+
+    const { ghostY, previewTime, height } = getSnappedGhostFromY(
+      calY - pointerOffsetY,
+      durationMs
+    );
+
+    dragDataRef.current = {
+      appointment,
+      scrollTopAtDragStart: scrollTop,
+    };
+
+    setDragState({
+      appointmentId: appointment.id,
+      originalStartTime: String(appointment.startTime),
+      originalEndTime: String(appointment.endTime),
+      pointerOffsetY,
+      ghostY,
+      ghostHeight: height,
+      previewTime,
+      isValidDrop: true,
+    });
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragState || !dragDataRef.current) return;
+    e.preventDefault();
+
+    const { appointment } = dragDataRef.current;
+    const startMs = new Date(appointment.startTime).getTime();
+    const endMs = new Date(appointment.endTime).getTime();
+    const durationMs = endMs - startMs;
+
+    const rawY = getCalendarY(e.clientY, dragState.pointerOffsetY);
+    const isValid = getIsInsideGrid(e.clientX, e.clientY);
+    const { ghostY, previewTime, height } = getSnappedGhostFromY(rawY, durationMs);
+
+    setDragState((prev) =>
+      prev
+        ? {
+            ...prev,
+            ghostY,
+            ghostHeight: height,
+            previewTime,
+            isValidDrop: isValid,
+          }
+        : null
+    );
+
+    // Auto-scroll when near edges
+    const container = scrollContainerRef.current;
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      const edgeThreshold = 60;
+      const scrollSpeed = 8;
+
+      stopAutoScroll();
+
+      if (e.clientY < rect.top + edgeThreshold) {
+        const scroll = () => {
+          container.scrollTop -= scrollSpeed;
+          autoScrollRef.current = requestAnimationFrame(scroll);
+        };
+        autoScrollRef.current = requestAnimationFrame(scroll);
+      } else if (e.clientY > rect.bottom - edgeThreshold) {
+        const scroll = () => {
+          container.scrollTop += scrollSpeed;
+          autoScrollRef.current = requestAnimationFrame(scroll);
+        };
+        autoScrollRef.current = requestAnimationFrame(scroll);
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    stopAutoScroll();
+    if (!dragState || !dragDataRef.current || !onDragReschedule || !calendarDate) {
+      setDragState(null);
+      dragDataRef.current = null;
+      return;
+    }
+
+    const { appointment } = dragDataRef.current;
+    const isValid = dragState.isValidDrop && getIsInsideGrid(e.clientX, e.clientY);
+
+    if (!isValid) {
+      // Drop outside grid — cancel cleanly
+      setDragState(null);
+      dragDataRef.current = null;
+      return;
+    }
+
+    const rawY = getCalendarY(e.clientY, dragState.pointerOffsetY);
+    const rescheduled = calculateRescheduledAppointment({
+      originalStartTime: appointment.startTime,
+      originalEndTime: appointment.endTime,
+      calendarDate,
+      targetY: rawY,
+      config: {
+        startHour: START_HOUR,
+        endHour: END_HOUR,
+        hourHeight: HOUR_HEIGHT,
+        intervalMinutes: 15,
+        timeZone,
+      },
+    });
+
+    const newStartIso = rescheduled.startTime;
+    const newEndIso = rescheduled.endTime;
+
+    // Skip if unchanged
+    const originalStartIso = new Date(appointment.startTime).toISOString();
+    if (newStartIso === originalStartIso) {
+      setDragState(null);
+      dragDataRef.current = null;
+      return;
+    }
+
+    const expectedUpdatedAt = appointment.updatedAt
+      ? new Date(appointment.updatedAt as string | Date).toISOString()
+      : null;
+
+    setDragState(null);
+    dragDataRef.current = null;
+
+    onDragReschedule(appointment.id, newStartIso, newEndIso, expectedUpdatedAt);
+  };
+
+  const handlePointerCancel = () => {
+    stopAutoScroll();
+    setDragState(null);
+    dragDataRef.current = null;
+  };
+
   const laneColumn = (laneAppointments: Appointment[], key: string) => {
     const layout = buildOverlapLayout(laneAppointments);
+    const isDraggingInThisLane = dragState
+      ? laneAppointments.some((a) => a.id === dragState.appointmentId)
+      : false;
+
     return (
       <div
         key={key}
+        ref={key === "all" || (!showLanes && key) ? columnRef : undefined}
         className={cn(
           "relative flex-1 border-l border-border",
-          onSlotClick && "cursor-pointer"
+          onSlotClick && !dragState && "cursor-pointer"
         )}
         style={{ height: CALENDAR_HEIGHT, minWidth: showLanes ? 160 : undefined }}
         onClick={(e) => {
+          if (dragState) return;
           if (!onSlotClick) return;
           if ((e.target as HTMLElement).closest("button")) return;
           const rect = e.currentTarget.getBoundingClientRect();
@@ -541,15 +843,47 @@ function DayCalendar({
           </div>
         )}
 
-        {laneAppointments.map((appt) => (
-          <AppointmentBlock
-            key={appt.id}
-            appointment={appt}
-            timeZone={timeZone}
-            onClick={() => onAppointmentClick(appt)}
-            position={layout.get(appt.id)}
-          />
-        ))}
+        {/* Ghost / drop preview indicator */}
+        {dragState && isDraggingInThisLane && (
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute left-1 right-1 rounded-md border-2 border-dashed z-20 flex items-start px-2 py-1 text-xs font-medium",
+              dragState.isValidDrop
+                ? "border-primary bg-primary/10 text-primary"
+                : "border-destructive bg-destructive/10 text-destructive"
+            )}
+            style={{
+              top: dragState.ghostY,
+              height: dragState.ghostHeight,
+            }}
+          >
+            {dragState.isValidDrop ? dragState.previewTime : "Cancel"}
+          </div>
+        )}
+
+        {laneAppointments.map((appt) => {
+          const isDragging = dragState?.appointmentId === appt.id;
+          const canDrag =
+            !!onDragReschedule &&
+            isDraggableStatus(appt.status) &&
+            (!canRescheduleAppointment || canRescheduleAppointment(appt));
+          return (
+            <AppointmentBlock
+              key={appt.id}
+              appointment={appt}
+              timeZone={timeZone}
+              onClick={() => {
+                if (dragState) return;
+                onAppointmentClick(appt);
+              }}
+              position={layout.get(appt.id)}
+              canDrag={canDrag}
+              onDragStart={canDrag ? handleDragStart : undefined}
+            />
+          );
+          void isDragging; // used for opacity below via CSS
+        })}
       </div>
     );
   };
@@ -582,8 +916,15 @@ function DayCalendar({
           )}
 
           <div
+            ref={scrollContainerRef}
             className="flex overflow-y-auto"
-            style={{ maxHeight: "calc(100vh - 220px)" }}
+            style={{
+              maxHeight: "calc(100vh - 220px)",
+              touchAction: "pan-y",
+            }}
+            onPointerMove={dragState ? handlePointerMove : undefined}
+            onPointerUp={dragState ? handlePointerUp : undefined}
+            onPointerCancel={dragState ? handlePointerCancel : undefined}
           >
             <TimeSlots />
 
@@ -2490,6 +2831,7 @@ export default function SchedulePage() {
 function SchedulePageContent() {
   const searchParams = useSearchParams();
   const { data: session } = useSession();
+  const { t, locale, isRtl } = useTranslation();
   const userRole = session?.user?.role;
   const canCreateAppointments = canCreateAppointmentsRole(userRole);
   const canUpdateAppointmentStatus = canUpdateAppointmentStatusRole(userRole);
@@ -2589,6 +2931,21 @@ function SchedulePageContent() {
     () => sortAppointments(verifiedAppointmentsData ?? []),
     [verifiedAppointmentsData]
   );
+
+  // Optimistic overrides for drag-and-drop rescheduling (id -> partial appointment)
+  const [optimisticOverrides, setOptimisticOverrides] = useState<
+    Map<string, { startTime: string; endTime: string }>
+  >(new Map());
+
+  // Merge server appointments with any pending optimistic drag overrides
+  const appointmentsWithOptimistic = useMemo(() => {
+    if (optimisticOverrides.size === 0) return appointments;
+    return appointments.map((appt) => {
+      const override = optimisticOverrides.get(appt.id);
+      if (!override) return appt;
+      return { ...appt, ...override };
+    });
+  }, [appointments, optimisticOverrides]);
   const scheduleReady =
     !scheduleError &&
     !isScheduleLoading &&
@@ -2596,7 +2953,7 @@ function SchedulePageContent() {
     Boolean(verifiedCalendarSettings && verifiedAppointmentsData);
   const canUseScheduleInteractions = canCreateAppointments && scheduleReady;
   const selectedAppointmentFromList = selectedAppointment
-    ? appointments.find((appt) => appt.id === selectedAppointment.id) ?? null
+    ? appointmentsWithOptimistic.find((appt) => appt.id === selectedAppointment.id) ?? null
     : null;
   const selectedAppointmentStillListed = Boolean(selectedAppointmentFromList);
   const appointmentsByDate = useMemo(
@@ -2689,6 +3046,82 @@ function SchedulePageContent() {
     rescheduleAppointment.mutate(input);
   };
 
+  /**
+   * Drag-and-drop reschedule: optimistically update local state, then call
+   * the server. On conflict or error, roll back to original times and show
+   * a toast. On success, invalidate schedule query once.
+   */
+  const handleDragReschedule = (
+    id: string,
+    newStartTime: string,
+    newEndTime: string,
+    expectedUpdatedAt: string | null
+  ) => {
+    // Find original appointment for rollback
+    const original = appointments.find((a) => a.id === id);
+    if (!original) return;
+    const rollbackStart = String(original.startTime);
+    const rollbackEnd = String(original.endTime);
+
+    // Optimistic update
+    setOptimisticOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(id, { startTime: newStartTime, endTime: newEndTime });
+      return next;
+    });
+
+    rescheduleAppointment.mutate(
+      {
+        id,
+        startTime: newStartTime,
+        endTime: newEndTime,
+        locationId: original.locationId ?? "",
+        doctorId: original.doctorId ?? null,
+        roomId: original.roomId ?? null,
+        ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+      },
+      {
+        onSuccess: (result) => {
+          // Clear optimistic override — refetch will update state
+          setOptimisticOverrides((prev) => {
+            const next = new Map(prev);
+            next.delete(id);
+            return next;
+          });
+          toast.success(
+            result.confirmationRequired
+              ? "Appointment moved; contact the client and confirm the new time"
+              : "Appointment updated"
+          );
+          utils.appointments.list.invalidate();
+        },
+        onError: (err) => {
+          // Roll back optimistic update
+          setOptimisticOverrides((prev) => {
+            const next = new Map(prev);
+            next.delete(id);
+            return next;
+          });
+          // Explicitly restore in case server state hasn't re-fetched
+          setOptimisticOverrides((prev) => {
+            const next = new Map(prev);
+            next.set(id, { startTime: rollbackStart, endTime: rollbackEnd });
+            return next;
+          });
+          toast.error(err.message);
+          // Clear rollback override after a short delay so UI stays at original
+          setTimeout(() => {
+            setOptimisticOverrides((prev) => {
+              const next = new Map(prev);
+              next.delete(id);
+              return next;
+            });
+          }, 500);
+        },
+      }
+    );
+  };
+
   const handleCancelRecurringSeries = (seriesId: string) => {
     if (
       !window.confirm(
@@ -2758,9 +3191,9 @@ function SchedulePageContent() {
   ]);
 
   const viewOptions: { id: CalendarView; label: string }[] = [
-    { id: "day", label: "Day" },
-    { id: "week", label: "Week" },
-    { id: "month", label: "Month" },
+    { id: "day", label: locale === "ar" ? "يوم" : "Day" },
+    { id: "week", label: locale === "ar" ? "أسبوع" : "Week" },
+    { id: "month", label: locale === "ar" ? "شهر" : "Month" },
   ];
 
   // Current time indicator position
@@ -2792,8 +3225,8 @@ function SchedulePageContent() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Schedule</h2>
-          <p className="text-sm text-muted-foreground">Appointment calendar</p>
+          <h2 className="font-heading text-xl font-semibold">{t.nav.schedule}</h2>
+          <p className="text-sm text-muted-foreground">{t.appointments.title}</p>
         </div>
         <CalendarSubscribe />
       </div>
@@ -2810,7 +3243,7 @@ function SchedulePageContent() {
               className="h-11 w-11 sm:h-9 sm:w-9"
               aria-label="Previous date range"
             >
-              <ChevronLeft className="h-4 w-4" />
+              {isRtl ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </Button>
             <Button
               variant={isToday ? "secondary" : "outline"}
@@ -2818,7 +3251,7 @@ function SchedulePageContent() {
               onClick={goToday}
               className="h-11 sm:h-9"
             >
-              Today
+              {locale === "ar" ? "اليوم" : "Today"}
             </Button>
             <Button
               variant="outline"
@@ -2827,16 +3260,16 @@ function SchedulePageContent() {
               className="h-11 w-11 sm:h-9 sm:w-9"
               aria-label="Next date range"
             >
-              <ChevronRight className="h-4 w-4" />
+              {isRtl ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
             </Button>
           </div>
 
-          <h3 className="min-w-0 truncate text-right text-sm font-medium sm:text-left">
-            {formatToolbarDate(currentDate, view)}
+          <h3 className="min-w-0 truncate text-start text-sm font-medium">
+            {formatToolbarDate(currentDate, view, locale)}
           </h3>
         </div>
 
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:flex-nowrap">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ms-auto sm:w-auto sm:flex-nowrap">
           {/* View toggle */}
           <div className="grid h-11 w-full grid-cols-3 rounded-md border border-border sm:flex sm:h-9 sm:w-auto">
             {viewOptions.map((option, index) => (
@@ -2846,9 +3279,9 @@ function SchedulePageContent() {
                 onClick={() => setView(option.id)}
                 className={cn(
                   "min-h-11 px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0",
-                  index > 0 && "border-l border-border",
-                  index === 0 && "rounded-l-md",
-                  index === viewOptions.length - 1 && "rounded-r-md",
+                  index > 0 && "border-s border-border",
+                  index === 0 && "rounded-s-md",
+                  index === viewOptions.length - 1 && "rounded-e-md",
                   view === option.id
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:bg-muted"
@@ -2862,7 +3295,7 @@ function SchedulePageContent() {
           {/* Doctor filter */}
           {scheduleLocations.length > 1 && (
             <div className="relative min-w-0 flex-1 sm:flex-none">
-              <MapPin className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <MapPin className="absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
               <select
                 aria-label="Filter schedule by clinic location"
                 value={locationFilter}
@@ -2870,9 +3303,9 @@ function SchedulePageContent() {
                   setLocationFilter(event.target.value);
                   setSelectedAppointment(null);
                 }}
-                className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background pl-8 pr-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
+                className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background ps-8 pe-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
               >
-                <option value="all">All Locations</option>
+                <option value="all">{locale === "ar" ? "جميع الفروع" : "All Locations"}</option>
                 {scheduleLocations.map((location) => (
                   <option key={location.id} value={location.id}>
                     {location.name}
@@ -2883,13 +3316,13 @@ function SchedulePageContent() {
           )}
 
           <div className="relative min-w-0 flex-1 sm:flex-none">
-            <Filter className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+            <Filter className="absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <select
               value={doctorFilter}
               onChange={(e) => setDoctorFilter(e.target.value)}
-              className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background pl-8 pr-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
+              className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background ps-8 pe-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
             >
-              <option value="all">All Doctors</option>
+              <option value="all">{locale === "ar" ? "جميع الأطباء" : "All Doctors"}</option>
               {doctors?.map((doc) => (
                 <option key={doc.id} value={doc.id}>
                   {providerDisplayName(doc.name)}
@@ -2908,8 +3341,8 @@ function SchedulePageContent() {
                 openBookingForm(currentDate);
               }}
             >
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              New Appointment
+              <Plus className="me-1.5 h-3.5 w-3.5" />
+              {t.appointments.newAppointment}
             </Button>
           )}
         </div>
@@ -3017,7 +3450,7 @@ function SchedulePageContent() {
         )
       ) : (
         <DayCalendar
-          appointments={appointments}
+          appointments={appointmentsWithOptimistic}
           timeZone={calendarTimeZone}
           showNowLine={showDayNowLine}
           nowTop={nowTop}
@@ -3027,6 +3460,11 @@ function SchedulePageContent() {
               : undefined
           }
           onAppointmentClick={setSelectedAppointment}
+          onDragReschedule={canUseScheduleInteractions ? handleDragReschedule : undefined}
+          calendarDate={currentDate}
+          canRescheduleAppointment={(appt) =>
+            isDraggableStatus(appt.status)
+          }
         />
           )}
           </div>

@@ -74,6 +74,13 @@ import {
   recordActivationAfterClientCreated,
 } from "@/lib/funnel-events-server";
 import { migrationImportFingerprint } from "@/lib/import/fingerprint";
+import {
+  processBreedersCsv,
+  processHoldingsCsv,
+  processHerdsCsv,
+  processOpeningCountsCsv,
+  processUnifiedLivestockCsv,
+} from "../lib/livestock-import";
 
 const adminProcedure = protectedProcedure.use(requireRole("admin"));
 export { IMPORT_CSV_MAX_BYTES, IMPORT_MAX_ROWS } from "@/lib/import/policy";
@@ -3989,5 +3996,85 @@ export const dataRouter = createRouter({
         );
         return { imported: plan.rows.length, errors: combinedErrors };
       });
+    }),
+
+  importBreedersCsv: adminProcedure
+    .input(
+      z.object({
+        csv: z.string().min(1, "CSV text cannot be empty"),
+        dryRun: z.boolean().optional().default(false),
+        source: z.string().optional().default("other"),
+        locationId: z.string().uuid().optional().nullable(),
+        previewToken: z.string().uuid().optional(),
+        migrationProtocol: z.literal("reviewed-v1").optional(),
+        batchSize: z.number().int().min(1).max(1000).optional().default(100),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      return processBreedersCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
+    }),
+
+  importHoldingsCsv: adminProcedure
+    .input(
+      z.object({
+        csv: z.string().min(1, "CSV text cannot be empty"),
+        dryRun: z.boolean().optional().default(false),
+        source: z.string().optional().default("other"),
+        locationId: z.string().uuid().optional().nullable(),
+        previewToken: z.string().uuid().optional(),
+        migrationProtocol: z.literal("reviewed-v1").optional(),
+        batchSize: z.number().int().min(1).max(1000).optional().default(100),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      return processHoldingsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
+    }),
+
+  importHerdsCsv: adminProcedure
+    .input(
+      z.object({
+        csv: z.string().min(1, "CSV text cannot be empty"),
+        dryRun: z.boolean().optional().default(false),
+        source: z.string().optional().default("other"),
+        locationId: z.string().uuid().optional().nullable(),
+        previewToken: z.string().uuid().optional(),
+        migrationProtocol: z.literal("reviewed-v1").optional(),
+        batchSize: z.number().int().min(1).max(1000).optional().default(100),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      return processHerdsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
+    }),
+
+  importOpeningCountsCsv: adminProcedure
+    .input(
+      z.object({
+        csv: z.string().min(1, "CSV text cannot be empty"),
+        dryRun: z.boolean().optional().default(false),
+        source: z.string().optional().default("other"),
+        locationId: z.string().uuid().optional().nullable(),
+        previewToken: z.string().uuid().optional(),
+        migrationProtocol: z.literal("reviewed-v1").optional(),
+        batchSize: z.number().int().min(1).max(1000).optional().default(100),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      return processOpeningCountsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
+    }),
+
+  importLivestockCsv: adminProcedure
+    .input(
+      z.object({
+        csv: z.string().min(1, "CSV text cannot be empty"),
+        dryRun: z.boolean().optional().default(false),
+        source: z.string().optional().default("other"),
+        locationId: z.string().uuid().optional().nullable(),
+        previewToken: z.string().uuid().optional(),
+        migrationProtocol: z.literal("reviewed-v1").optional(),
+        batchSize: z.number().int().min(1).max(1000).optional().default(100),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      return processUnifiedLivestockCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
     }),
 });

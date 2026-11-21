@@ -80,3 +80,8 @@ export const backupRuns = pgTable(
     ),
   }),
 );
+
+export type BackupRun = typeof backupRuns.$inferSelect;
+export type NewBackupRun = typeof backupRuns.$inferInsert;
+export type BackupRunStatus = (typeof backupRunStatusEnum.enumValues)[number];
+

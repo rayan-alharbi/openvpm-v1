@@ -7,6 +7,8 @@ import { PawMark } from "@/components/brand/paw-mark";
 import { trpc } from "@/lib/trpc";
 import { hexToHslString, initials } from "@/lib/utils";
 import { DEFAULT_PORTAL_BRAND_COLOR } from "@/lib/portal/branding";
+import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 type PortalThemeStyle = CSSProperties & {
   "--primary"?: string;
@@ -15,6 +17,7 @@ type PortalThemeStyle = CSSProperties & {
 
 export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const { t } = useTranslation();
   const [signingOut, setSigningOut] = useState(false);
   const isAccessExchange = pathname.startsWith("/portal/access/");
   const client = trpc.portal.getClient.useQuery(
@@ -75,19 +78,22 @@ export function PortalShell({ children }: { children: ReactNode }) {
               <p className="truncate text-sm font-semibold text-gray-900">
                 {practiceName}
               </p>
-              <p className="text-sm font-medium text-primary">Pet Portal</p>
+              <p className="text-sm font-medium text-primary">{t.portal.portalTitle}</p>
             </div>
           </div>
-          {client.data ? (
-            <button
-              type="button"
-              onClick={signOut}
-              disabled={signingOut}
-              className="shrink-0 text-sm font-medium text-gray-500 hover:text-gray-800 disabled:opacity-60"
-            >
-              {signingOut ? "Signing out…" : "Sign out"}
-            </button>
-          ) : null}
+          <div className="flex items-center gap-3">
+            <LanguageSwitcher variant="minimal" />
+            {client.data ? (
+              <button
+                type="button"
+                onClick={signOut}
+                disabled={signingOut}
+                className="shrink-0 text-sm font-medium text-gray-500 hover:text-gray-800 disabled:opacity-60"
+              >
+                {signingOut ? t.common.loading : t.nav.logout}
+              </button>
+            ) : null}
+          </div>
         </div>
       </header>
       <main id="main-content" className="mx-auto max-w-4xl px-4 py-6">

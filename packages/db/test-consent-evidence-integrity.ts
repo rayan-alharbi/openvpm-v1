@@ -4,6 +4,7 @@
  *
  *   DATABASE_URL=... OPENPIMS_APP_DATABASE_URL=... pnpm db:consent-evidence:test
  */
+import "./env";
 import { createHash, randomUUID } from "crypto";
 import postgres, { type Sql } from "postgres";
 

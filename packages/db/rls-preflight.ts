@@ -1,4 +1,4 @@
-import { config } from "dotenv";
+import { loadDbEnv } from "./env";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
@@ -129,7 +129,7 @@ function nonBlankEnv(name: string): string | undefined {
 }
 
 async function main(): Promise<number> {
-  config({ path: "../../.env" });
+  loadDbEnv();
   const url = nonBlankEnv("DATABASE_URL");
   if (!url) {
     console.error("DATABASE_URL not set");

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isNull } from "drizzle-orm";
 import { db } from "@openpims/db/client";
-import { practices } from "@openpims/db";
+import { backupRuns, practices } from "@openpims/db";
 import { exportPracticeData, backupKey } from "@/lib/backup/export";
 import {
   readPrimaryObject,
@@ -9,6 +9,7 @@ import {
   normalizeS3VersionId,
   replicaStorageIncludesPractice,
   replicaStorageReadiness,
+  replicaStorageRequired,
   replicaStorageRolloutEnabled,
   uploadManagedFile,
   uploadReplicaFile,
@@ -237,6 +238,31 @@ export async function GET(request: Request) {
       },
     });
 
+    const completedAt = new Date();
+    const runStatus: "ok" | "degraded" =
+      failed > 0 || replicaFailed > 0 ? "degraded" : "ok";
+    const replicaEnabled = replicaStorageRolloutEnabled();
+    const replicaRequired = replicaStorageRequired();
+
+    await withSystem(db, (tx) =>
+      tx.insert(backupRuns).values({
+        startedAt,
+        completedAt,
+        runDateUtc,
+        status: runStatus,
+        practices: allPractices.length,
+        primaryVerified: ok,
+        primaryFailed: failed,
+        oversized,
+        nearLimit,
+        maxExportBytes,
+        replicaEnabled,
+        replicaRequired,
+        replicaVerified: replicaOk,
+        replicaFailed,
+      }),
+    );
+
     return NextResponse.json({
       date: runDateUtc,
       practices: allPractices.length,
@@ -258,6 +284,28 @@ export async function GET(request: Request) {
       status: "failed",
       detail: message,
     });
+    try {
+      await withSystem(db, (tx) =>
+        tx.insert(backupRuns).values({
+          startedAt,
+          completedAt: new Date(),
+          runDateUtc,
+          status: "failed",
+          practices: 0,
+          primaryVerified: 0,
+          primaryFailed: 0,
+          oversized: 0,
+          nearLimit: 0,
+          maxExportBytes: 0,
+          replicaEnabled: replicaStorageRolloutEnabled(),
+          replicaRequired: replicaStorageRequired(),
+          replicaVerified: 0,
+          replicaFailed: 0,
+        }),
+      );
+    } catch (insertError) {
+      console.error("Failed to record failed backup run:", insertError);
+    }
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 },

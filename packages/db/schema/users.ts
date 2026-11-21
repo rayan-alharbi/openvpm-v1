@@ -11,11 +11,28 @@ import {
   index,
   uniqueIndex,
   jsonb,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 import { baseColumns } from "./common";
 import { practices } from "./practices";
 import { locations } from "./practices";
+
+export const USER_ROLES = [
+  "admin",
+  "veterinarian",
+  "technician",
+  "front_desk",
+  "viewer",
+  "manager",
+  "lab_tech",
+  "inventory_clerk",
+  "cashier",
+  "accountant",
+  "api_service",
+] as const;
+
+export type UserRole = (typeof USER_ROLES)[number];
 
 export const userRoleEnum = pgEnum("user_role", [
   "admin",
@@ -25,6 +42,13 @@ export const userRoleEnum = pgEnum("user_role", [
   // Read-only access — can view everything in their practice but cannot
   // mutate. Useful for running OpenVPM as a parallel backup/secondary.
   "viewer",
+  // Enhanced roles for Saudi & OpenVPM
+  "manager",
+  "lab_tech",
+  "inventory_clerk",
+  "cashier",
+  "accountant",
+  "api_service",
 ]);
 
 export const users = pgTable(
@@ -41,6 +65,10 @@ export const users = pgTable(
     // clinic owner can remain the required administrator while also appearing
     // as a veterinarian provider for scheduling and clinical sign-off.
     isVeterinarian: boolean("is_veterinarian").notNull().default(false),
+    /** Whether account is suspended from logging in or maintaining active sessions. */
+    isSuspended: boolean("is_suspended").notNull().default(false),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    suspendedReason: text("suspended_reason"),
     practiceId: uuid("practice_id")
       .notNull()
       .references(() => practices.id),
@@ -75,9 +103,19 @@ export const users = pgTable(
       table.deletedAt
     ),
     roleIdx: index("users_role_idx").on(table.practiceId, table.role),
+    locationTenantFk: foreignKey({
+      columns: [table.practiceId, table.locationId],
+      foreignColumns: [locations.practiceId, locations.id],
+      name: "users_location_tenant_fk",
+    }),
     veterinarianIdx: index("users_veterinarian_idx").on(
       table.practiceId,
       table.isVeterinarian,
+      table.deletedAt
+    ),
+    suspendedIdx: index("users_suspended_idx").on(
+      table.practiceId,
+      table.isSuspended,
       table.deletedAt
     ),
     mfaActiveShapeCheck: check(

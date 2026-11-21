@@ -11,7 +11,7 @@ import {
 const repoRoot = resolve(process.cwd(), "../..");
 
 function readRepoFile(path: string): string {
-  return readFileSync(resolve(repoRoot, path), "utf8");
+  return readFileSync(resolve(repoRoot, path), "utf8").replace(/\r\n/g, "\n");
 }
 
 describe("committed Drizzle migrations", () => {

@@ -159,6 +159,7 @@ const rescheduleAppointmentInput = z
     doctorId: z.string().guid().nullable().optional(),
     roomId: z.string().guid().nullable().optional(),
     locationId: z.string().guid().optional(),
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
   })
   .superRefine((input, ctx) => {
     if (!isAppointmentDateTimeRangeValid(input.startTime, input.endTime)) {
@@ -578,6 +579,7 @@ export const appointmentsRouter = createRouter({
           roomId: appointments.roomId,
           locationName: locations.name,
           locationId: appointments.locationId,
+          updatedAt: appointments.updatedAt,
         })
         .from(appointments)
         .leftJoin(
@@ -707,6 +709,7 @@ export const appointmentsRouter = createRouter({
           roomId: appointments.roomId,
           locationName: locations.name,
           locationId: appointments.locationId,
+          updatedAt: appointments.updatedAt,
         })
         .from(appointments)
         .leftJoin(
@@ -1734,6 +1737,7 @@ export const appointmentsRouter = createRouter({
           status: appointments.status,
           startTime: appointments.startTime,
           endTime: appointments.endTime,
+          updatedAt: appointments.updatedAt,
           patientId: appointments.patientId,
           clientId: appointments.clientId,
           doctorId: appointments.doctorId,
@@ -1764,6 +1768,17 @@ export const appointmentsRouter = createRouter({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Appointment not found",
+        });
+      }
+      if (
+        input.expectedUpdatedAt &&
+        current.updatedAt?.toISOString() !==
+          new Date(input.expectedUpdatedAt).toISOString()
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Appointment changed while rescheduling. Refresh and try again.",
         });
       }
       if (current.status !== "scheduled" && current.status !== "confirmed") {

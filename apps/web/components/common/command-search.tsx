@@ -23,9 +23,13 @@ import {
   FlaskConical,
   BellRing,
   Archive,
+  Tractor,
+  Building2,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
+import { useTranslation, Bdi } from "@/lib/i18n";
+import { Badge } from "@/components/ui/badge";
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
@@ -55,6 +59,12 @@ const navigationItems: CommandItemConfig[] = [
   { label: "Dashboard", href: "/", Icon: BarChart3, roles: allRoles },
   { label: "Patients", href: "/patients", Icon: PawPrint, roles: allRoles },
   { label: "Clients", href: "/clients", Icon: Users, roles: allRoles },
+  {
+    label: "Livestock & Herds",
+    href: "/farms",
+    Icon: Tractor,
+    roles: allRoles,
+  },
   { label: "Schedule", href: "/schedule", Icon: Calendar, roles: allRoles },
   {
     label: "Whiteboard",
@@ -112,6 +122,18 @@ const quickActionItems: CommandItemConfig[] = [
     Icon: DollarSign,
     roles: ["admin", "front_desk"],
   },
+  {
+    label: "New Holding",
+    href: "/farms?action=new-holding",
+    Icon: Building2,
+    roles: ["admin", "veterinarian", "technician", "front_desk"],
+  },
+  {
+    label: "New Herd",
+    href: "/farms?action=new-herd",
+    Icon: Tractor,
+    roles: ["admin", "veterinarian", "technician", "front_desk"],
+  },
 ];
 
 function isUserRole(role?: string | null): role is UserRole {
@@ -125,6 +147,7 @@ export function CommandSearch({
   open: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const router = useRouter();
   const { data: session, status } = useSession();
   const role = isUserRole(session?.user?.role) ? session.user.role : undefined;
@@ -133,6 +156,32 @@ export function CommandSearch({
 
   const debouncedSearch = useDebounce(search, 200);
   const hasQuery = debouncedSearch.trim().length >= 1;
+
+  const navLabelMap: Record<string, string> = {
+    "/": t.nav.dashboard,
+    "/patients": t.nav.patients,
+    "/clients": t.nav.clients,
+    "/farms": t.nav.farms,
+    "/schedule": t.nav.schedule,
+    "/whiteboard": t.nav.whiteboard,
+    "/records": t.nav.records,
+    "/lab-results": t.nav.labInbox,
+    "/billing": t.nav.billing,
+    "/inventory": t.nav.inventory,
+    "/inbox": t.nav.inbox,
+    "/recalls": t.nav.recalls,
+    "/care-reminders": t.nav.careReminders,
+    "/migration-archive": t.nav.importedHistory,
+    "/settings": t.nav.settings,
+  };
+
+  const quickActionLabelMap: Record<string, string> = {
+    "/clients/new": t.nav.newClient,
+    "/patients/new": t.nav.newPatient,
+    "/billing/new": t.nav.newInvoice,
+    "/farms?action=new-holding": t.farms.actions.addHolding,
+    "/farms?action=new-herd": t.farms.actions.addHerd,
+  };
 
   const patients = trpc.patients.search.useQuery(
     { query: debouncedSearch },
@@ -144,11 +193,17 @@ export function CommandSearch({
     { enabled: open && hasQuery && canUseCommandSearch },
   );
 
+  const herdsSearch = trpc.herds.search.useQuery(
+    { query: debouncedSearch },
+    { enabled: open && hasQuery && canUseCommandSearch },
+  );
+
   const checkingSearchAccess = hasQuery && status === "loading";
   const isSearching =
     hasQuery &&
     (checkingSearchAccess ||
-      (canUseCommandSearch && (patients.isFetching || clients.isFetching)));
+      (canUseCommandSearch &&
+        (patients.isFetching || clients.isFetching || herdsSearch.isFetching)));
   const searchAccessUnavailable =
     hasQuery && !checkingSearchAccess && !canUseCommandSearch;
   const searchUnavailable =
@@ -157,6 +212,7 @@ export function CommandSearch({
     !isSearching &&
     (Boolean(patients.error) ||
       Boolean(clients.error) ||
+      Boolean(herdsSearch.error) ||
       !patients.data ||
       !clients.data);
   const visibleNavigationItems =
@@ -182,13 +238,25 @@ export function CommandSearch({
   const patientResults =
     searchUnavailable || !patients.data ? [] : patients.data;
   const clientResults = searchUnavailable || !clients.data ? [] : clients.data;
-  const hasResults = patientResults.length > 0 || clientResults.length > 0;
+  const holdingResults =
+    searchUnavailable || !herdsSearch.data?.holdings
+      ? []
+      : herdsSearch.data.holdings;
+  const herdResults =
+    searchUnavailable || !herdsSearch.data?.herds
+      ? []
+      : herdsSearch.data.herds;
+  const hasResults =
+    patientResults.length > 0 ||
+    clientResults.length > 0 ||
+    holdingResults.length > 0 ||
+    herdResults.length > 0;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-[20vh]"
       role="dialog"
-      aria-label="Search"
+      aria-label={t.search.searchModalTitle}
       aria-modal="true"
     >
       <div className="fixed inset-0 bg-black/50" onClick={onClose} />
@@ -196,14 +264,14 @@ export function CommandSearch({
         <Command className="flex flex-col" shouldFilter={!hasQuery}>
           <div className="flex items-center border-b border-border px-3">
             {isSearching ? (
-              <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+              <Loader2 className="me-2 h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
             ) : (
-              <Search className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <Search className="me-2 h-4 w-4 shrink-0 text-muted-foreground" />
             )}
             <Command.Input
               value={search}
               onValueChange={setSearch}
-              placeholder="Search patients, clients, or navigate..."
+              placeholder={t.search.searchPlaceholderExtended}
               className="flex h-11 w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
             />
             <button
@@ -219,7 +287,7 @@ export function CommandSearch({
               <div className="px-3 py-6 text-center text-sm text-muted-foreground">
                 <AlertCircle className="mx-auto mb-2 h-5 w-5 text-destructive" />
                 <p className="font-medium text-foreground">
-                  Unable to load search results
+                  {t.search.unableToLoadResults}
                 </p>
                 <p className="mt-1">
                   Retry before deciding this client or patient is missing.
@@ -229,10 +297,11 @@ export function CommandSearch({
                   onClick={() => {
                     void patients.refetch();
                     void clients.refetch();
+                    void herdsSearch.refetch();
                   }}
                   className="mt-3 rounded-md border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
                 >
-                  Retry search
+                  {t.search.retrySearch}
                 </button>
               </div>
             )}
@@ -241,7 +310,7 @@ export function CommandSearch({
               <div className="px-3 py-6 text-center text-sm text-muted-foreground">
                 <AlertCircle className="mx-auto mb-2 h-5 w-5 text-destructive" />
                 <p className="font-medium text-foreground">
-                  Unable to confirm search access
+                  {t.search.unableToConfirmAccess}
                 </p>
                 <p className="mt-1">
                   Close and reopen search after your session is ready.
@@ -255,14 +324,14 @@ export function CommandSearch({
               !searchUnavailable &&
               !hasResults && (
                 <Command.Empty className="px-3 py-6 text-center text-sm text-muted-foreground">
-                  No patients or clients found.
+                  {t.search.noResults}
                 </Command.Empty>
               )}
 
-            {/* Live search results */}
+            {/* Live search results: Patients */}
             {hasQuery && !searchUnavailable && patientResults.length > 0 && (
               <Command.Group
-                heading="Patients"
+                heading={t.search.patientsHeading}
                 className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {patientResults.map((patient) => (
@@ -284,7 +353,7 @@ export function CommandSearch({
                     )}
                     {(patient.clientFirstName || patient.clientLastName) && (
                       <span className="text-muted-foreground">
-                        Owner:{" "}
+                        {t.search.ownerLabel}{" "}
                         {[patient.clientFirstName, patient.clientLastName]
                           .filter(Boolean)
                           .join(" ")}
@@ -295,9 +364,10 @@ export function CommandSearch({
               </Command.Group>
             )}
 
+            {/* Live search results: Clients */}
             {hasQuery && !searchUnavailable && clientResults.length > 0 && (
               <Command.Group
-                heading="Clients"
+                heading={t.search.clientsHeading}
                 className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {clientResults.map((client) => (
@@ -321,10 +391,94 @@ export function CommandSearch({
               </Command.Group>
             )}
 
+            {/* Live search results: Holdings / Farms */}
+            {hasQuery && !searchUnavailable && holdingResults.length > 0 && (
+              <Command.Group
+                heading={t.search.holdingsHeading}
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {holdingResults.map((holding) => (
+                  <Command.Item
+                    key={`holding-${holding.id}`}
+                    value={`holding-${holding.id}-${holding.name}-${holding.holdingNumber}`}
+                    onSelect={() =>
+                      navigate(
+                        `/farms?holdingId=${holding.id}&breederId=${holding.clientId}`,
+                      )
+                    }
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                  >
+                    <Building2 className="h-4 w-4 text-primary shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-foreground">
+                          {holding.name}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[10px] px-1.5 py-0"
+                        >
+                          <Bdi>{holding.holdingNumber}</Bdi>
+                        </Badge>
+                      </div>
+                      <span className="text-xs text-muted-foreground truncate">
+                        {holding.city}، {holding.region}
+                        {holding.clientFirstName
+                          ? ` • ${holding.clientFirstName} ${holding.clientLastName}`
+                          : ""}
+                      </span>
+                    </div>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
+            {/* Live search results: Herds */}
+            {hasQuery && !searchUnavailable && herdResults.length > 0 && (
+              <Command.Group
+                heading={t.search.herdsHeading}
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+              >
+                {herdResults.map((herd) => (
+                  <Command.Item
+                    key={`herd-${herd.id}`}
+                    value={`herd-${herd.id}-${herd.name}-${herd.species}`}
+                    onSelect={() =>
+                      navigate(
+                        `/farms?herdId=${herd.id}&holdingId=${herd.holdingId}&breederId=${herd.clientId}`,
+                      )
+                    }
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                  >
+                    <Tractor className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-foreground">
+                          {herd.name}
+                        </span>
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] px-1.5 py-0"
+                        >
+                          {herd.currentCount ?? 0} {t.farms.badges.headCount}
+                        </Badge>
+                      </div>
+                      <span className="text-xs text-muted-foreground truncate">
+                        {herd.holdingName ? `${herd.holdingName} • ` : ""}
+                        {herd.clientFirstName
+                          ? `${herd.clientFirstName} ${herd.clientLastName}`
+                          : ""}
+                      </span>
+                    </div>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
+
             {/* Navigation (shown when no search query) */}
             {!hasQuery && visibleNavigationItems.length > 0 && (
               <Command.Group
-                heading="Navigation"
+                heading={t.search.navigation}
                 className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {visibleNavigationItems.map(({ label, href, Icon }) => (
@@ -334,7 +488,7 @@ export function CommandSearch({
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
                   >
                     <Icon className="h-4 w-4" />
-                    {label}
+                    {navLabelMap[href] ?? label}
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -342,7 +496,7 @@ export function CommandSearch({
 
             {!hasQuery && visibleQuickActionItems.length > 0 && (
               <Command.Group
-                heading="Quick Actions"
+                heading={t.search.quickActions}
                 className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {visibleQuickActionItems.map(({ label, href, Icon }) => (
@@ -352,7 +506,7 @@ export function CommandSearch({
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
                   >
                     <Icon className="h-4 w-4" />
-                    {label}
+                    {quickActionLabelMap[href] ?? label}
                   </Command.Item>
                 ))}
               </Command.Group>

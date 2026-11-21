@@ -859,6 +859,35 @@ export function criticalDatabaseContract(): DeclaredDatabaseObject[] {
       table,
       name,
     })),
+    ...[
+      ["users", "users_location_tenant_fk"],
+      ["products", "products_location_tenant_fk"],
+      ["location_messaging", "location_messaging_location_tenant_fk"],
+      ["sms_suppressions", "sms_suppressions_location_tenant_fk"],
+      ["patients", "patients_client_tenant_fk"],
+      ["invoices", "invoices_client_tenant_fk"],
+      ["invoices", "invoices_patient_tenant_fk"],
+      ["invoices", "invoices_appointment_tenant_fk"],
+    ].map(([table, name]) => ({
+      kind: "constraint" as const,
+      table,
+      name,
+    })),
+    {
+      kind: "rls_policy" as const,
+      table: "auth_tokens",
+      name: "tenant_isolation",
+    },
+    {
+      kind: "rls_policy" as const,
+      table: "sessions",
+      name: "system_only",
+    },
+    {
+      kind: "rls_policy" as const,
+      table: "verification_tokens",
+      name: "system_only",
+    },
   ];
 
   return objects;

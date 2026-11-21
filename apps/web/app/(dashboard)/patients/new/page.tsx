@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import {
   CLIENT_SEARCH_MAX_LENGTH,
   isClientSearchInputValid,
@@ -96,6 +98,7 @@ function canManagePatientFormRole(role?: string | null): boolean {
 function NewPatientForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { t, isRtl } = useTranslation();
   const [form, setForm] = useState({
     clientId: "",
     name: "",
@@ -232,15 +235,15 @@ function NewPatientForm() {
         onClick={() => router.push("/patients")}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Patients
+        <ArrowLeft className={cn("h-4 w-4", isRtl ? "ms-2 rotate-180" : "me-2")} />
+        {t.patients.title}
       </Button>
 
-      <h2 className="font-heading text-xl font-semibold">New Patient</h2>
+      <h2 className="font-heading text-xl font-semibold">{t.patients.newPatient}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {firstClinicDay
           ? "First clinic day, step 2 of 3: add this owner's pet. Booking is next."
-          : "Add a new patient record"}
+          : t.patients.managePatientsSubtitle}
       </p>
 
       {error && (
@@ -329,13 +332,13 @@ function NewPatientForm() {
 
         <div>
           <label className="text-sm font-medium" htmlFor="name">
-            Patient Name *
+            {t.patients.name} *
           </label>
           <Input
             id="name"
             value={form.name}
             onChange={(e) => updateField("name", e.target.value)}
-            placeholder="Patient name"
+            placeholder={t.patients.name}
             className="mt-1"
             maxLength={PATIENT_NAME_MAX_LENGTH}
             required
@@ -345,7 +348,7 @@ function NewPatientForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="species">
-              Species *
+              {t.patients.species} *
             </label>
             <select
               id="species"
@@ -362,13 +365,13 @@ function NewPatientForm() {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="breed">
-              Breed
+              {t.patients.breed}
             </label>
             <Input
               id="breed"
               value={form.breed}
               onChange={(e) => updateField("breed", e.target.value)}
-              placeholder="Breed"
+              placeholder={t.patients.breed}
               className="mt-1"
               maxLength={PATIENT_BREED_MAX_LENGTH}
             />
@@ -378,7 +381,7 @@ function NewPatientForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="sex">
-              Sex
+              {t.patients.sex}
             </label>
             <select
               id="sex"
@@ -396,7 +399,7 @@ function NewPatientForm() {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="dob">
-              Date of Birth
+              {t.patients.dateOfBirth}
             </label>
             <Input
               id="dob"
@@ -412,26 +415,26 @@ function NewPatientForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="color">
-              Color/Markings
+              {t.patients.color}
             </label>
             <Input
               id="color"
               value={form.color}
               onChange={(e) => updateField("color", e.target.value)}
-              placeholder="e.g., Black and white"
+              placeholder={t.patients.color}
               className="mt-1"
               maxLength={PATIENT_COLOR_MAX_LENGTH}
             />
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="microchipNumber">
-              Microchip Number
+              {t.patients.microchip}
             </label>
             <Input
               id="microchipNumber"
               value={form.microchipNumber}
               onChange={(e) => updateField("microchipNumber", e.target.value)}
-              placeholder="Microchip ID"
+              placeholder={t.patients.microchip}
               className="mt-1"
               maxLength={PATIENT_MICROCHIP_NUMBER_MAX_LENGTH}
             />
@@ -443,14 +446,14 @@ function NewPatientForm() {
             type="submit"
             disabled={!canSubmit || createPatient.isPending}
           >
-            {createPatient.isPending ? "Creating..." : "Create Patient"}
+            {createPatient.isPending ? t.common.loading : t.patients.newPatient}
           </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => router.push("/patients")}
           >
-            Cancel
+            {t.actions.cancel}
           </Button>
         </div>
       </form>

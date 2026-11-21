@@ -11,9 +11,15 @@ type PracticeExportFixture = {
 
 const mocks = vi.hoisted(() => {
   const db = {};
+  const backupRunsInsertValues = vi.fn(async () => undefined);
+  const backupRunsInsert = vi.fn(() => ({
+    values: backupRunsInsertValues,
+  }));
 
   return {
     db,
+    backupRunsInsert,
+    backupRunsInsertValues,
     alertOps: vi.fn(async () => undefined),
     backupKey: vi.fn(
       (practiceId: string, dateYmd: string) =>
@@ -77,6 +83,7 @@ const mocks = vi.hoisted(() => {
       ready: false,
       detail: "Independent object replica is not configured",
     })),
+    replicaStorageRequired: vi.fn(() => false),
     replicaStorageRolloutEnabled: vi.fn(() => false),
     replicaStorageIncludesPractice: vi.fn(() => true),
     withSystem: vi.fn(async (_db: unknown, fn: (tx: unknown) => unknown) =>
@@ -89,6 +96,7 @@ const mocks = vi.hoisted(() => {
             ]),
           })),
         })),
+        insert: backupRunsInsert,
       }),
     ),
     withTenantReadOnlySnapshot: vi.fn(
@@ -133,6 +141,7 @@ vi.mock("@/lib/s3", () => ({
   readReplicaObject: mocks.readReplicaObject,
   replicaStorageIncludesPractice: mocks.replicaStorageIncludesPractice,
   replicaStorageReadiness: mocks.replicaStorageReadiness,
+  replicaStorageRequired: mocks.replicaStorageRequired,
   replicaStorageRolloutEnabled: mocks.replicaStorageRolloutEnabled,
 }));
 
@@ -214,7 +223,23 @@ describe("backup cron", () => {
       replicaFailed: 0,
     });
 
-    expect(mocks.withSystem).toHaveBeenCalledTimes(1);
+    expect(mocks.withSystem).toHaveBeenCalledTimes(2);
+    expect(mocks.backupRunsInsertValues).toHaveBeenCalledWith({
+      startedAt: expect.any(Date),
+      completedAt: expect.any(Date),
+      runDateUtc: "2026-06-28",
+      status: "ok",
+      practices: 2,
+      primaryVerified: 2,
+      primaryFailed: 0,
+      oversized: 0,
+      nearLimit: 0,
+      maxExportBytes: expect.any(Number),
+      replicaEnabled: false,
+      replicaRequired: false,
+      replicaVerified: 0,
+      replicaFailed: 0,
+    });
     expect(mocks.withTenantReadOnlySnapshot).toHaveBeenCalledTimes(2);
     expect(mocks.exportPracticeData).toHaveBeenNthCalledWith(
       1,
@@ -702,6 +727,69 @@ describe("backup cron", () => {
         status: "failed",
         detail: "database unavailable",
       });
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("records backup run into backup_runs with status degraded and replica stats when replica fails", async () => {
+    mocks.replicaStorageRolloutEnabled.mockReturnValue(true);
+    mocks.replicaStorageRequired.mockReturnValue(true);
+    mocks.replicaStorageReadiness.mockReturnValue({
+      intended: true,
+      ready: true,
+      detail: "Replica storage envs present",
+    });
+    mocks.readReplicaObject.mockResolvedValue({ status: "failed" });
+
+    const response = await GET(
+      new Request("https://openvpm.test/api/cron/backup"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.backupRunsInsertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "degraded",
+        runDateUtc: "2026-06-28",
+        practices: 2,
+        primaryVerified: 2,
+        primaryFailed: 0,
+        replicaEnabled: true,
+        replicaRequired: true,
+        replicaVerified: 0,
+        replicaFailed: 2,
+      }),
+    );
+  });
+
+  it("records failed status with zero counts in backup_runs on crash", async () => {
+    mocks.withSystem
+      .mockRejectedValueOnce(new Error("database unavailable"))
+      .mockImplementationOnce(async (_db: unknown, fn: (tx: unknown) => unknown) =>
+        fn({ insert: mocks.backupRunsInsert }),
+      );
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+
+    try {
+      const response = await GET(
+        new Request("https://openvpm.test/api/cron/backup"),
+      );
+      expect(response.status).toBe(500);
+      expect(mocks.backupRunsInsertValues).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "failed",
+          practices: 0,
+          primaryVerified: 0,
+          primaryFailed: 0,
+          oversized: 0,
+          nearLimit: 0,
+          maxExportBytes: 0,
+          replicaVerified: 0,
+          replicaFailed: 0,
+        }),
+      );
     } finally {
       consoleError.mockRestore();
     }

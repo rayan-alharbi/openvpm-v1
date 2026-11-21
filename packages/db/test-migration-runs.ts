@@ -2,6 +2,7 @@
  * Real-Postgres migration-run concurrency and rollback verification.
  * Run after committed migrations and RLS have been applied.
  */
+import "./env";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";

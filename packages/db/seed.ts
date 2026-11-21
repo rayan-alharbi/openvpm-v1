@@ -1,5 +1,4 @@
-import { config } from "dotenv";
-config({ path: "../../.env" });
+import "./env";
 import crypto from "crypto";
 import { eq } from "drizzle-orm";
 import { db } from "./client";
@@ -34,6 +33,11 @@ import {
   treatmentTemplateItems,
   careReminders,
   visitCloseouts,
+  holdings,
+  breederProfiles,
+  herds,
+  herdIdentifiers,
+  herdHeadCountLedger,
 } from "./schema/index";
 
 // Pre-hashed bcrypt value for "password123"
@@ -1778,6 +1782,209 @@ async function seed() {
       .where(eq(clients.id, owner.id));
     console.log("Docs capture: one recall contact made sendable");
   }
+
+  // =========================================================================
+  // 24. Saudi Livestock, Breeders, Holdings & Herds
+  // =========================================================================
+  console.log("Seeding Saudi livestock breeders, holdings, and herds...");
+
+  // 1. Breeders (Individual & Commercial Establishment)
+  const [breederClient1, breederClient2] = await db
+    .insert(clients)
+    .values([
+      {
+        practiceId: practice.id,
+        firstName: "خالد",
+        lastName: "بن فهد العتيبي",
+        email: "khaled.alotaibi@example.sa",
+        phone: "+966505123456",
+        address: "حي النرجس - طريق الأمير فيصل",
+        city: "الرياض",
+        state: "الرياض",
+        zip: "13324",
+        preferredContactMethod: "phone",
+        notes: "مربي إبل أصايل ومواشي معتمد",
+      },
+      {
+        practiceId: practice.id,
+        firstName: "شركة الصياهد",
+        lastName: "للثروة الحيوانية",
+        email: "info@alsayahid.example.sa",
+        phone: "+966555888999",
+        address: "المنطقة الزراعية - طريق عسيلان",
+        city: "بريدة",
+        state: "القصيم",
+        zip: "51411",
+        preferredContactMethod: "email",
+        notes: "منشأة تجارية للإنتاج الحيواني ومزارع الأغنام النموذجية",
+      },
+    ])
+    .returning();
+
+  await db.insert(breederProfiles).values([
+    {
+      practiceId: practice.id,
+      clientId: breederClient1!.id,
+      breederType: "individual",
+      nationalId: "1098765432",
+      agriculturalRegistryNumber: "AGRI-776102",
+      notes: "ملف مربي فردي موثق بوزارة البيئة والمياه والزراعة",
+    },
+    {
+      practiceId: practice.id,
+      clientId: breederClient2!.id,
+      breederType: "commercial_entity",
+      commercialRegistration: "1010892741",
+      agriculturalRegistryNumber: "AGRI-993411",
+      notes: "سجل تجاري زراعي لتربية وتجارة الماشية",
+    },
+  ]);
+
+  // 2. Holdings
+  const [holding1, holding2] = await db
+    .insert(holdings)
+    .values([
+      {
+        practiceId: practice.id,
+        clientId: breederClient1!.id,
+        name: "حيازة الوادي",
+        holdingNumber: "HW-99281",
+        region: "الرياض",
+        city: "الخرج",
+        address: "وادي الدواسر - طريق المزارع",
+        latitude: "24.7136000",
+        longitude: "46.6753000",
+        contactName: "خالد بن فهد العتيبي",
+        contactPhone: "+966505123456",
+        isPrimary: true,
+        notes: "حيازة مخصصة لإبل المزاين والمجاهيم",
+      },
+      {
+        practiceId: practice.id,
+        clientId: breederClient2!.id,
+        name: "مزرعة القصيم للإنتاج",
+        holdingNumber: "HW-44102",
+        region: "القصيم",
+        city: "بريدة",
+        address: "طريق عسيلان الزراعي",
+        latitude: "26.3260000",
+        longitude: "43.9750000",
+        contactName: "سعد المهيدب",
+        contactPhone: "+966555888999",
+        isPrimary: true,
+        notes: "مزرعة نموذجية لتربية الأغنام النعيمية والنجدية",
+      },
+    ])
+    .returning();
+
+  // 3. Herds
+  const [herd1, herd2] = await db
+    .insert(herds)
+    .values([
+      {
+        practiceId: practice.id,
+        clientId: breederClient1!.id,
+        holdingId: holding1!.id,
+        name: "قطيع الصفر",
+        species: "camelid",
+        purpose: "beauty",
+        ageGroup: "حيران وبكار",
+        currentCount: 85,
+        status: "active",
+        notes: "إبل مزاين صنف ممتاز مشاركة في مهرجان الملك عبدالعزيز للإبل",
+      },
+      {
+        practiceId: practice.id,
+        clientId: breederClient2!.id,
+        holdingId: holding2!.id,
+        name: "قطيع النعيمي",
+        species: "ovine",
+        purpose: "meat",
+        ageGroup: "طليان ورخال",
+        currentCount: 120,
+        status: "active",
+        notes: "أغنام نعيمي صنف بلدي للتسمين والإنتاج",
+      },
+    ])
+    .returning();
+
+  // 4. MEWA Identifiers
+  await db.insert(herdIdentifiers).values([
+    {
+      practiceId: practice.id,
+      herdId: herd1!.id,
+      identifierType: "MEWA",
+      identifierValue: "MEWA-CAMEL-8501",
+      source: "MEWA_REGISTRY",
+      issuedAt: daysAgo(180),
+      notes: "رقم تسجيل قطيع الإبل الرسمي",
+    },
+    {
+      practiceId: practice.id,
+      herdId: herd2!.id,
+      identifierType: "MEWA",
+      identifierValue: "MEWA-OVINE-1201",
+      source: "MEWA_REGISTRY",
+      issuedAt: daysAgo(90),
+      notes: "رقم حصر الثروة الحيوانية للضأن",
+    },
+  ]);
+
+  // 5. Opening Ledger Entries
+  await db.insert(herdHeadCountLedger).values([
+    {
+      practiceId: practice.id,
+      herdId: herd1!.id,
+      movementType: "opening",
+      delta: 85,
+      headCountAfter: 85,
+      reason: "الرصيد الافتتاحي لحصر قطيع الإبل",
+      recordedBy: vetUsers[0]!.id,
+      createdAt: daysAgo(60),
+    },
+    {
+      practiceId: practice.id,
+      herdId: herd2!.id,
+      movementType: "opening",
+      delta: 120,
+      headCountAfter: 120,
+      reason: "الرصيد الافتتاحي للقطيع",
+      recordedBy: vetUsers[0]!.id,
+      createdAt: daysAgo(45),
+    },
+  ]);
+
+  // 6. Sample Clinical Visit servedCount records (total herd count intact)
+  await db.insert(herdHeadCountLedger).values([
+    {
+      practiceId: practice.id,
+      herdId: herd1!.id,
+      movementType: "adjustment",
+      delta: 0,
+      headCountAfter: 85,
+      servedCount: 25,
+      reason: "زيارة فحص دوري وتحصين ضد الجدري والتسمم المعوي",
+      notes: "تم فحص 25 رأساً من الحيران والبكار وتقديم اللقاحات اللازمة",
+      referenceType: "clinical_visit",
+      recordedBy: vetUsers[0]!.id,
+      createdAt: daysAgo(15),
+    },
+    {
+      practiceId: practice.id,
+      herdId: herd2!.id,
+      movementType: "adjustment",
+      delta: 0,
+      headCountAfter: 120,
+      servedCount: 40,
+      reason: "زيارة مسح وبائي وعلاج طفيليات داخلية وخارجية",
+      notes: "تم تجريع ورش 40 رأساً في حظيرة التسمين",
+      referenceType: "clinical_visit",
+      recordedBy: vetUsers[0]!.id,
+      createdAt: daysAgo(7),
+    },
+  ]);
+
+  console.log("Saudi livestock: 2 breeders, 2 holdings, 2 herds, 4 ledger entries seeded.");
 
   // =========================================================================
   // Done!

@@ -13,7 +13,8 @@
     "test:sms-concurrency": "MESSAGING_PROVISIONING_ENABLED=false MESSAGING_INBOUND_ENABLED=false MESSAGING_SENDING_ENABLED=false SMS_CONCURRENCY_DB_INTEGRATION=1 vitest run lib/messaging/__tests__/sms-concurrency-drill.integration.test.ts",
     "migration:preflight-archives": "tsx scripts/preflight-migration-archives.ts",
     "backup:verify-evidence": "node scripts/verify-backup-evidence.mjs",
-    "backup:recover-practice": "tsx scripts/recover-practice.ts"
+    "backup:recover-practice": "tsx scripts/recover-practice.ts",
+    "mcp:server": "tsx bin/mcp-server.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.86",
@@ -71,6 +72,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@openpims/config": "workspace:*",
     "@types/bcryptjs": "^2.4.0",
     "@types/node": "^20.0.0",

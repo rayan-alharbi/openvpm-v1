@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
 import { PawMark } from "@/components/brand/paw-mark";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
+import { useTranslation } from "@/lib/i18n";
 import { cn, initials, isValidEmail } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
@@ -441,6 +443,7 @@ function RegisterPageInner({
               OpenVPM
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500 sm:gap-3 sm:text-sm">
+              <LanguageSwitcher variant="minimal" />
               <span className="whitespace-nowrap">Step 1 of 4</span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
@@ -502,6 +505,7 @@ function RegisterPageInner({
               OpenVPM
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500 sm:gap-3 sm:text-sm">
+              <LanguageSwitcher variant="minimal" />
               <span className="whitespace-nowrap">Step 2 of 4</span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
@@ -624,6 +628,7 @@ function RegisterPageInner({
               OpenVPM
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-500 sm:gap-3 sm:text-sm">
+              <LanguageSwitcher variant="minimal" />
               <span className="whitespace-nowrap">Step 3 of 4</span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
@@ -691,9 +696,12 @@ function RegisterPageInner({
               </span>
               OpenVPM {cloudIntent ? "Cloud" : ""}
             </Link>
-            <span className="text-xs font-medium text-slate-500">
-              Step 4 of 4
-            </span>
+            <div className="flex items-center gap-3">
+              <LanguageSwitcher variant="minimal" />
+              <span className="text-xs font-medium text-slate-500">
+                Step 4 of 4
+              </span>
+            </div>
           </div>
 
           <h1 className="mt-8 font-heading text-3xl font-bold tracking-tight text-slate-950">

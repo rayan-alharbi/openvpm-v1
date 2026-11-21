@@ -30,9 +30,15 @@ import { recordActivationAfterAppointmentCreated } from "@/lib/funnel-events-ser
 import {
   withErrorHandling,
   apiError,
+  badRequest,
   validationError,
 } from "@/lib/compat/shared/errors";
-import { parsePagination, paginated } from "@/lib/compat/shared/pagination";
+import {
+  parsePagination,
+  parseCursorPagination,
+  paginated,
+} from "@/lib/compat/shared/pagination";
+import { handleIdempotency } from "@/lib/compat/shared/idempotency";
 import { isUuid } from "@/lib/compat/shared/validation";
 import { readJsonRequestBody } from "@/lib/request-json";
 import {
@@ -280,6 +286,12 @@ export async function GET(req: Request) {
 
   return withErrorHandling(async () => {
     const { searchParams } = new URL(req.url);
+
+    const cursorResult = parseCursorPagination(searchParams);
+    if (!cursorResult.ok) {
+      return badRequest(cursorResult.error);
+    }
+
     const { limit, offset } = parsePagination(searchParams);
     const clientId = searchParams.get("client_id");
     const patientId = searchParams.get("patient_id");
@@ -342,7 +354,7 @@ export async function GET(req: Request) {
         paginated(rows.map(toApiAppointment), { limit, offset }, total)
       );
     });
-  });
+  }, req);
 }
 
 // POST /api/v1/appointments — create an appointment for the authenticated practice.
@@ -350,17 +362,18 @@ export async function POST(req: Request) {
   const auth = await authenticateApiKey(req, "appointments:write");
   if (!auth.ok) return auth.response;
 
-  return withErrorHandling(async () => {
-    const body = await readJsonRequestBody(req);
-    if (!body.ok) {
-      if (body.reason === "too_large") {
-        return apiError("Request body too large", 413);
+  return handleIdempotency(req, auth.ctx.practiceId, () =>
+    withErrorHandling(async () => {
+      const body = await readJsonRequestBody(req);
+      if (!body.ok) {
+        if (body.reason === "too_large") {
+          return apiError("Request body too large", 413);
+        }
+        return apiError("Request body must be valid JSON", 400);
       }
-      return apiError("Request body must be valid JSON", 400);
-    }
 
-    const parsed = AppointmentCreateSchema.safeParse(body.data);
-    if (!parsed.success) return validationError(parsed.error);
+      const parsed = AppointmentCreateSchema.safeParse(body.data);
+      if (!parsed.success) return validationError(parsed.error);
 
     const result = await withTenant(db, auth.ctx.practiceId, async (tx) => {
       const activePractice = await assertActivePractice(tx, auth.ctx.practiceId);
@@ -446,5 +459,6 @@ export async function POST(req: Request) {
     );
 
     return NextResponse.json({ data: apiAppointment }, { status: 201 });
-  });
+    }, req)
+  );
 }

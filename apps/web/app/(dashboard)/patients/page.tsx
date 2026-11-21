@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
 import { TableSkeleton } from "@/components/common/loading";
 import { PATIENT_SEARCH_MAX_LENGTH } from "@/lib/patients/policy";
+import { useTranslation } from "@/lib/i18n";
 import {
   PATIENT_SPECIES_EMOJI,
   PATIENT_SPECIES_OPTIONS,
@@ -49,6 +50,7 @@ function formatSex(sex: string | null): string {
 
 export default function PatientsPage() {
   const router = useRouter();
+  const { t, tPlural } = useTranslation();
   const { data: session } = useSession();
   const [search, setSearch] = useState("");
   const [species, setSpecies] = useState<SpeciesFilter>("");
@@ -70,9 +72,9 @@ export default function PatientsPage() {
     <div>
       <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Patients</h2>
+          <h2 className="font-heading text-xl font-semibold">{t.patients.title}</h2>
           <p className="text-sm text-muted-foreground">
-            Manage patient records
+            {t.patients.managePatientsSubtitle}
           </p>
         </div>
         <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
@@ -82,8 +84,8 @@ export default function PatientsPage() {
               onClick={() => router.push("/patients/duplicates")}
               className="h-11 w-full sm:h-10 sm:w-auto"
             >
-              <GitMerge className="mr-2 h-4 w-4" />
-              Review duplicates
+              <GitMerge className="me-2 h-4 w-4" />
+              {t.patients.reviewDuplicates}
             </Button>
           ) : null}
           {canManagePatients && (
@@ -91,8 +93,8 @@ export default function PatientsPage() {
               onClick={() => router.push("/patients/new")}
               className="h-11 w-full sm:h-10 sm:w-auto"
             >
-              <Plus className="mr-2 h-4 w-4" />
-              New Patient
+              <Plus className="me-2 h-4 w-4" />
+              {t.patients.newPatient}
             </Button>
           )}
         </div>
@@ -100,13 +102,13 @@ export default function PatientsPage() {
 
       <div className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4">
         <div className="relative w-full min-w-0 sm:max-w-sm sm:flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search patients or owners..."
+            placeholder={t.patients.searchPatients}
             value={search}
             maxLength={PATIENT_SEARCH_MAX_LENGTH}
             onChange={(e) => setSearch(e.target.value)}
-            className="h-11 pl-9 sm:h-10"
+            className="h-11 ps-9 sm:h-10"
           />
         </div>
         <select
@@ -114,7 +116,8 @@ export default function PatientsPage() {
           onChange={(e) => setSpecies(e.target.value as SpeciesFilter)}
           className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10 sm:w-auto"
         >
-          {speciesOptions.map((opt) => (
+          <option value="">{t.patients.allSpecies}</option>
+          {PATIENT_SPECIES_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
@@ -122,7 +125,7 @@ export default function PatientsPage() {
         </select>
         {data && (
           <p className="text-sm text-muted-foreground sm:shrink-0">
-            {data.total} patient{data.total !== 1 ? "s" : ""}
+            {tPlural(data.total, t.patients.pluralCount)}
           </p>
         )}
       </div>
@@ -189,20 +192,20 @@ export default function PatientsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/50">
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Name
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.patients.nameHeader}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Breed
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.patients.breedHeader}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Owner
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.patients.ownerHeader}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Sex
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.patients.sexHeader}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Status
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.patients.status}
                   </th>
                 </tr>
               </thead>
@@ -214,7 +217,7 @@ export default function PatientsPage() {
                     className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                   >
                     <td className="px-4 py-3 font-medium">
-                      <span className="mr-1.5">
+                      <span className="me-1.5">
                         {speciesEmoji[patient.species ?? "other"] ??
                           "\uD83D\uDC3E"}
                       </span>
@@ -261,17 +264,17 @@ export default function PatientsPage() {
           className="mt-6"
           icon={PawPrint}
           title={
-            hasFilters ? "No patients match your filters" : "No patients yet"
+            hasFilters ? t.patients.emptySearchTitle : t.patients.emptyTitle
           }
           description={
             hasFilters
-              ? "Clear the search or species filter to broaden the list."
-              : "Create a patient record once the owner client is in OpenVPM."
+              ? t.patients.emptySearchDesc
+              : t.patients.emptyDesc
           }
           action={
             !hasFilters && canManagePatients
               ? {
-                  label: "Add your first patient",
+                  label: t.patients.addFirstPatient,
                   onClick: () => router.push("/patients/new"),
                   icon: Plus,
                 }

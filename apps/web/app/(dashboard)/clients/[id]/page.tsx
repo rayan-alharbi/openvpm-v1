@@ -33,6 +33,7 @@ import {
 } from "@/components/tour/guide-signals";
 import { toast } from "sonner";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { BreederLivestockPanel } from "./breeder-livestock-panel";
 import {
   formatClinicalDate,
   formatClinicalDateTime,
@@ -320,6 +321,12 @@ export default function ClientDetailPage() {
       <WellnessEnrollmentPanel
         client={client}
         canManageWellnessMemberships={canManageWellnessMemberships}
+      />
+
+      <BreederLivestockPanel
+        clientId={client.id}
+        clientName={`${client.firstName} ${client.lastName}`}
+        clientCity={client.city}
       />
 
       <div className="mt-6">

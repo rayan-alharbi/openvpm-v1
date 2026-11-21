@@ -24,6 +24,7 @@ import {
 import { useSidebarPins } from "@/lib/use-sidebar-pins";
 import { SidebarTools } from "./sidebar-tools";
 import { PawMark } from "@/components/brand/paw-mark";
+import { useTranslation } from "@/lib/i18n";
 
 type SidebarProps = {
   className?: string;
@@ -40,11 +41,39 @@ export function Sidebar({
 }: SidebarProps = {}) {
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
+  const { t, dir } = useTranslation();
   const { data: session, status } = useSession();
   const role = isUserRole(session?.user?.role) ? session.user.role : undefined;
   const { data: branding } = trpc.settings.getBranding.useQuery();
   const isCollapsed = collapsible && collapsed;
   const canShowNav = status === "authenticated" && role !== undefined;
+
+  function getLocalizedNavLabel(href: string, fallback: string): string {
+    const map: Record<string, string> = {
+      "/": t.nav.dashboard,
+      "/pos": (t.nav as any).pos ?? (dir === "rtl" ? "نقطة البيع" : "Point of Sale"),
+      "/patients": t.nav.patients,
+      "/clients": t.nav.clients,
+      "/farms": t.nav.farms,
+      "/field-visits": t.nav.fieldVisits ?? fallback,
+      "/schedule": t.nav.schedule,
+      "/records": t.nav.records,
+      "/lab-results": t.nav.labInbox,
+      "/lab-reports": t.nav.labInbox,
+      "/billing": t.nav.billing,
+      "/inventory": t.nav.inventory,
+      "/inbox": t.nav.inbox,
+      "/recalls": t.nav.recalls,
+      "/care-reminders": t.nav.careReminders,
+      "/migration-archive": t.nav.importedHistory,
+      "/whiteboard": t.nav.whiteboard,
+      "/agent": t.nav.agent,
+      "/controlled-substances": t.nav.controlledSubstances,
+      "/reports": t.nav.reports,
+      "/settings": t.nav.settings,
+    };
+    return map[href] ?? fallback;
+  }
   const { data: unreadInbox } = trpc.communications.listConversations.useQuery(
     { inboxFilter: "unread", limit: 1, offset: 0 },
     {
@@ -90,12 +119,13 @@ export function Sidebar({
 
   function navLink(item: NavigationItem) {
     const active = isNavigationActive(item.href, pathname);
+    const label = getLocalizedNavLabel(item.href, item.label);
     return (
       <Link
         href={item.href}
         data-tour={`nav-${item.href}`}
-        aria-label={item.label}
-        title={isCollapsed ? item.label : undefined}
+        aria-label={label}
+        title={isCollapsed ? label : undefined}
         aria-current={active ? "page" : undefined}
         onClick={onNavigate}
         className={cn(
@@ -114,11 +144,11 @@ export function Sidebar({
             />
           )}
         </span>
-        {!isCollapsed && <span className="truncate">{item.label}</span>}
+        {!isCollapsed && <span className="truncate">{label}</span>}
         {!isCollapsed && item.href === "/inbox" && unreadInboxCount > 0 && (
           <span
             aria-label={`${unreadInboxCount} unread inbox conversations`}
-            className="ml-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground"
+            className="ms-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground"
           >
             {unreadInboxLabel}
           </span>
@@ -130,7 +160,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "flex h-screen flex-col border-r border-border bg-surface transition-all duration-150",
+        "flex h-screen flex-col border-r rtl:border-r-0 rtl:border-l border-border bg-surface transition-all duration-150",
         width === "full" ? "w-full" : isCollapsed ? "w-16" : "w-60",
         className,
       )}
@@ -286,10 +316,11 @@ export function Sidebar({
             </div>
             <button
               onClick={() => signOut({ callbackUrl: "/login" })}
-              aria-label="Sign out"
+              aria-label={t.nav.logout}
+              title={t.nav.logout}
               className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <LogOut className="h-4 w-4" />
+              <LogOut className="h-4 w-4 rtl:rotate-180" />
             </button>
           </div>
         )}
@@ -300,9 +331,9 @@ export function Sidebar({
             className="flex w-full items-center justify-center rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             {collapsed ? (
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
             ) : (
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
             )}
           </button>
         )}

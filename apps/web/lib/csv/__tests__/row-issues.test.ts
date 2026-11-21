@@ -9,7 +9,14 @@ describe("CSV repair summaries", () => {
     const original = [...errors];
     const summary = summarizeRowIssues(errors);
     expect(summary.affectedRows).toBe(25);
-    expect(summary.groups[0]).toEqual({ message: "name is required.", count: 25, rows: Array.from({ length: 20 }, (_, i) => i + 1), remaining: 5 });
+    expect(summary.groups[0]).toEqual({
+      message: "name is required.",
+      field: "name",
+      reason: "name is required.",
+      count: 25,
+      rows: Array.from({ length: 20 }, (_, i) => i + 1),
+      remaining: 5,
+    });
     expect(summary.groups[1]).toMatchObject({ count: 1, rows: [1] });
     expect(summary.fileIssues).toEqual(["CSV is missing a species column."]);
     expect(errors).toEqual(original);
@@ -38,8 +45,8 @@ describe("CSV repair summaries", () => {
     const parsed = parseCsv(report!);
     expect(parsed.errors).toEqual([]);
     expect(parsed.rows).toEqual([
-      { "OpenVPM data row": "1", "OpenVPM issues": "Missing owner.", Name: "Doe, Jane", Note: "line one\nline two" },
-      { "OpenVPM data row": "3", "OpenVPM issues": "Missing species.; Check date.", Name: "Other", Note: 'She said "hello"' },
+      { "Row Number": "1", Field: "owner", "Error Reason": "Missing owner.", Name: "Doe, Jane", Note: "line one\nline two" },
+      { "Row Number": "3", Field: "species; date", "Error Reason": "Missing species.; Check date.", Name: "Other", Note: 'She said "hello"' },
     ]);
   });
 
@@ -50,13 +57,22 @@ describe("CSV repair summaries", () => {
   });
 
   it("neutralizes spreadsheet formulas in values and headers without colliding with source columns", () => {
-    const report = rowIssuesCsv('OpenVPM data row,=header,Other\n=CMD(),+123,@SUM(A1)', ["Row 1: =DANGEROUS()"]);
+    const report = rowIssuesCsv('Row Number,=header,Other\n=CMD(),+123,@SUM(A1)', ["Row 1: =DANGEROUS()"]);
     const parsed = parseCsv(report!);
-    expect(parsed.headers).toContain("OpenVPM data row_report");
+    expect(parsed.headers).toContain("Row Number_report");
     expect(parsed.headers).toContain("'=header");
-    expect(report).toContain('"1","\'=DANGEROUS()","\'=CMD()","\'+123","\'@SUM(A1)"');
+    expect(report).toContain('"1","general","\'=DANGEROUS()","\'=CMD()","\'+123","\'@SUM(A1)"');
     // Re-import removes the spreadsheet escape without altering source values.
-    expect(parsed.rows[0]).toMatchObject({ "OpenVPM data row": "=CMD()", "\'=header": "+123", Other: "@SUM(A1)", "OpenVPM issues": "=DANGEROUS()" });
+    expect(parsed.rows[0]).toMatchObject({ "Row Number": "=CMD()", "\'=header": "+123", Other: "@SUM(A1)", "Error Reason": "=DANGEROUS()" });
+  });
+
+  it("supports legacyHeaders option for backwards compatibility", () => {
+    const csv = 'Name,Note\nDoe,text';
+    const report = rowIssuesCsv(csv, ["Row 1: Missing owner."], { legacyHeaders: true });
+    const parsed = parseCsv(report!);
+    expect(parsed.headers).toContain("OpenVPM data row");
+    expect(parsed.headers).toContain("OpenVPM issues");
+    expect(parsed.rows[0]).toMatchObject({ "OpenVPM data row": "1", "OpenVPM issues": "Missing owner.", Name: "Doe" });
   });
 
   it("does not fabricate rows from malformed CSV or invalid row positions", () => {

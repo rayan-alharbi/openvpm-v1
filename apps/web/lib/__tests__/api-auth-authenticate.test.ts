@@ -602,4 +602,97 @@ describe("authenticateApiKey", () => {
       { enforced: true },
     );
   });
+
+  it("rejects revoked API keys (where deletedAt is set) with 401", async () => {
+    mocks.selectResults.push([
+      {
+        id: "key_revoked",
+        practiceId: "practice_123",
+        keyHash: "stored-hash",
+        scopes: ["herds:read"],
+        deletedAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    ]);
+    mocks.bcryptCompare.mockResolvedValueOnce(true);
+
+    const result = await authenticateApiKey(
+      apiRequest(VALID_SHAPED_KEY),
+      "herds:read",
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(401);
+      await expect(result.response.json()).resolves.toEqual({
+        error: { message: "Invalid API key." },
+      });
+    }
+  });
+
+  it("rejects narrow-scoped keys missing requested scope with 403", async () => {
+    mocks.selectResults.push([
+      {
+        id: "key_narrow",
+        practiceId: "practice_123",
+        keyHash: "stored-hash",
+        scopes: ["herds:read"],
+      },
+    ]);
+    mocks.selectResults.push(ACTIVE_PRACTICE);
+    mocks.bcryptCompare.mockResolvedValueOnce(true);
+
+    const result = await authenticateApiKey(
+      apiRequest(VALID_SHAPED_KEY),
+      "herds:write",
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(403);
+      await expect(result.response.json()).resolves.toEqual({
+        error: { message: "API key missing required scope: herds:write" },
+      });
+    }
+  });
+
+  it("extracts and returns X-Correlation-ID in context and error responses", async () => {
+    // 1. In error response
+    const errReq = new Request("https://openvpm.test/api/v1/clients", {
+      headers: {
+        "x-correlation-id": "custom-trace-999",
+      },
+    });
+    const errResult = await authenticateApiKey(errReq, "clients:read");
+    expect(errResult.ok).toBe(false);
+    if (!errResult.ok) {
+      expect(errResult.response.status).toBe(401);
+      expect(errResult.response.headers.get("X-Correlation-ID")).toBe(
+        "custom-trace-999",
+      );
+    }
+
+    // 2. In success context
+    mocks.selectResults.push([
+      {
+        id: "key_123",
+        practiceId: "practice_123",
+        keyHash: "stored-hash",
+        scopes: ["clients:read"],
+      },
+    ]);
+    mocks.selectResults.push(ACTIVE_PRACTICE);
+    mocks.bcryptCompare.mockResolvedValueOnce(true);
+
+    const successReq = new Request("https://openvpm.test/api/v1/clients", {
+      headers: {
+        authorization: `Bearer ${VALID_SHAPED_KEY}`,
+        "x-correlation-id": "custom-trace-999",
+      },
+    });
+    const successResult = await authenticateApiKey(successReq, "clients:read");
+    expect(successResult.ok).toBe(true);
+    if (successResult.ok) {
+      expect(successResult.ctx.correlationId).toBe("custom-trace-999");
+    }
+  });
 });

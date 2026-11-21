@@ -1,0 +1,475 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Plus,
+  CheckCircle2,
+  XCircle,
+  Package,
+  Stethoscope,
+  FlaskConical,
+  Syringe,
+  Trash2,
+  Clock,
+  Layers,
+  Archive,
+} from "lucide-react";
+import {
+  FieldVisitItem,
+  FieldVisitItemStatus,
+  FieldVisitItemType,
+} from "./types";
+import {
+  MOCK_CATALOG_ITEMS,
+} from "./mock-data";
+import {
+  formatSAR,
+  getItemStatusBadge,
+  getItemTypeLabel,
+} from "./utils";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+interface ItemsTableProps {
+  items: FieldVisitItem[];
+  onAddItem: (item: Omit<FieldVisitItem, "id" | "fieldVisitId">) => void;
+  onUpdateItemStatus: (itemId: string, status: FieldVisitItemStatus) => void;
+  onRemoveItem: (itemId: string) => void;
+  readOnly?: boolean;
+  defaultHeadCount?: number | null;
+}
+
+export function ItemsTable({
+  items,
+  onAddItem,
+  onUpdateItemStatus,
+  onRemoveItem,
+  readOnly = false,
+  defaultHeadCount,
+}: ItemsTableProps) {
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [itemType, setItemType] = useState<FieldVisitItemType>("service");
+  const [selectedCatalogId, setSelectedCatalogId] = useState<string>("");
+  const [customName, setCustomName] = useState<string>("");
+  const [itemHeadCount, setItemHeadCount] = useState<string>(
+    defaultHeadCount !== null && defaultHeadCount !== undefined
+      ? String(defaultHeadCount)
+      : ""
+  );
+  const [quantity, setQuantity] = useState<number>(1);
+  const [unitPriceSAR, setUnitPriceSAR] = useState<string>("0");
+  const [notes, setNotes] = useState<string>("");
+
+  const handleSelectCatalog = (catId: string) => {
+    setSelectedCatalogId(catId);
+    const cat = MOCK_CATALOG_ITEMS.find((c) => c.id === catId);
+    if (cat) {
+      setItemType(cat.type);
+      setCustomName(cat.name);
+      setUnitPriceSAR((cat.unitPriceCents / 100).toFixed(2));
+    }
+  };
+
+  const handleSaveNewItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customName.trim()) return;
+
+    const unitCents = Math.round(parseFloat(unitPriceSAR || "0") * 100);
+    const parsedHeadCount =
+      itemHeadCount.trim() === "" ? null : parseInt(itemHeadCount, 10);
+    const totalCents = unitCents * (quantity || 1);
+
+    onAddItem({
+      itemType,
+      name: customName.trim(),
+      catalogItemId: selectedCatalogId || null,
+      headCountCovered: isNaN(parsedHeadCount as number)
+        ? null
+        : parsedHeadCount,
+      quantity: quantity || 1,
+      unitPriceCents: unitCents,
+      totalPriceCents: totalCents,
+      status: "executed",
+      inventoryDeducted: false,
+      notes: notes.trim() || null,
+      executionProvenance: "تنفيذ فوري أثناء الزيارة الميدانية",
+    });
+
+    // Reset Form
+    setIsAddOpen(false);
+    setSelectedCatalogId("");
+    setCustomName("");
+    setQuantity(1);
+    setUnitPriceSAR("0");
+    setNotes("");
+  };
+
+  const totalCents = items.reduce(
+    (sum, item) => (item.status !== "cancelled" ? sum + item.totalPriceCents : sum),
+    0
+  );
+
+  const getItemIcon = (type: FieldVisitItemType) => {
+    switch (type) {
+      case "service":
+        return <Syringe className="h-4 w-4 text-emerald-600" />;
+      case "examination":
+        return <Stethoscope className="h-4 w-4 text-blue-600" />;
+      case "test":
+        return <FlaskConical className="h-4 w-4 text-purple-600" />;
+      case "consumable":
+        return <Package className="h-4 w-4 text-amber-600" />;
+      default:
+        return <Layers className="h-4 w-4 text-muted-foreground" />;
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-sm space-y-4">
+      {/* Header and Add Item Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
+        <div>
+          <h3 className="text-base font-semibold text-foreground">
+            جدول الخدمات والفحوصات والمستهلكات المنفذة
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            تسجيل كل إجراء سريري أو فحص أو مستهلك مع عدد الرؤوس الخاص به وحالة خصم المخزون
+          </p>
+        </div>
+
+        {!readOnly && (
+          <Button
+            size="sm"
+            onClick={() => setIsAddOpen(true)}
+            className="h-9 px-3.5 gap-1.5 self-start sm:self-auto"
+          >
+            <Plus className="h-4 w-4" />
+            <span>إضافة خدمة أو مستهلك</span>
+          </Button>
+        )}
+      </div>
+
+      {/* Modal / Inline Add Form */}
+      {isAddOpen && (
+        <form
+          onSubmit={handleSaveNewItem}
+          className="p-4 rounded-xl border border-primary/40 bg-primary/5 space-y-4 animate-in fade-in-50 duration-150"
+        >
+          <div className="flex items-center justify-between pb-2 border-b border-primary/20">
+            <h4 className="text-sm font-bold text-primary flex items-center gap-1.5">
+              <Plus className="h-4 w-4" />
+              <span>إدراج بند جديد في الزيارة</span>
+            </h4>
+            <button
+              type="button"
+              onClick={() => setIsAddOpen(false)}
+              className="text-muted-foreground hover:text-foreground text-xs"
+            >
+              إلغاء
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1">
+                نوع البند *
+              </label>
+              <select
+                value={itemType}
+                onChange={(e) =>
+                  setItemType(e.target.value as FieldVisitItemType)
+                }
+                className="w-full h-9 px-2 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+              >
+                <option value="service">خدمة بيطرية</option>
+                <option value="examination">فحص سريري</option>
+                <option value="test">فحص مخبري / عينات</option>
+                <option value="consumable">مستهلكات ومستلزمات</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-foreground mb-1">
+                اختر من الدليل أو اكتب اسماً مخصصاً *
+              </label>
+              <div className="flex gap-2">
+                <select
+                  value={selectedCatalogId}
+                  onChange={(e) => handleSelectCatalog(e.target.value)}
+                  className="w-1/2 h-9 px-2 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                >
+                  <option value="">-- اختر من دليل الخدمات --</option>
+                  {MOCK_CATALOG_ITEMS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      [{getItemTypeLabel(c.type)}] {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  required
+                  placeholder="اسم الخدمة أو المستهلك..."
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  className="w-1/2 h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1">
+                عدد الرؤوس للبند
+              </label>
+              <input
+                type="number"
+                min="0"
+                placeholder="اتركه فارغاً لغير المحدد"
+                value={itemHeadCount}
+                onChange={(e) => setItemHeadCount(e.target.value)}
+                className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+              />
+              <span className="text-[10px] text-muted-foreground">
+                مستقل عن إجمالي الزيارة
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1">
+                الكمية *
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={quantity}
+                onChange={(e) =>
+                  setQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))
+                }
+                className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1">
+                سعر الوحدة (ر.س) *
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={unitPriceSAR}
+                onChange={(e) => setUnitPriceSAR(e.target.value)}
+                className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-end gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                className="w-full h-9 bg-primary text-primary-foreground font-semibold"
+              >
+                إضافة البند
+              </Button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Responsive Table / Cards */}
+      {items.length === 0 ? (
+        <div className="p-8 text-center rounded-lg border border-dashed border-border/80 text-muted-foreground">
+          <Layers className="h-8 w-8 mx-auto mb-2 text-muted-foreground/60" />
+          <p className="text-sm font-semibold">لم يتم إدراج أي بنود في هذه الزيارة بعد</p>
+          <p className="text-xs mt-1">انقر على &ldquo;إضافة خدمة أو مستهلك&rdquo; لتسجيل الفحوصات أو التطعيمات أو المواد المصروفة.</p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-lg border border-border/70">
+          <table className="w-full text-start text-xs border-collapse">
+            <thead>
+              <tr className="bg-muted/50 border-b border-border/80 text-muted-foreground">
+                <th className="py-2.5 px-3 text-start font-semibold">النوع</th>
+                <th className="py-2.5 px-3 text-start font-semibold">اسم البند / الخدمة</th>
+                <th className="py-2.5 px-3 text-center font-semibold">الرؤوس المشمولة</th>
+                <th className="py-2.5 px-3 text-center font-semibold">الكمية</th>
+                <th className="py-2.5 px-3 text-end font-semibold">سعر الوحدة</th>
+                <th className="py-2.5 px-3 text-end font-semibold">الإجمالي</th>
+                <th className="py-2.5 px-3 text-center font-semibold">حالة التنفيذ</th>
+                <th className="py-2.5 px-3 text-center font-semibold">حالة المخزون</th>
+                {!readOnly && (
+                  <th className="py-2.5 px-3 text-center font-semibold">إجراءات</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {items.map((item) => {
+                const statusBadge = getItemStatusBadge(item.status);
+                const isCancelled = item.status === "cancelled";
+
+                return (
+                  <tr
+                    key={item.id}
+                    className={cn(
+                      "hover:bg-muted/30 transition-colors",
+                      isCancelled && "opacity-60 bg-muted/20"
+                    )}
+                  >
+                    {/* Item Type */}
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        {getItemIcon(item.itemType)}
+                        <span className="font-medium">
+                          {getItemTypeLabel(item.itemType)}
+                        </span>
+                      </div>
+                    </td>
+
+                    {/* Item Name & Provenance */}
+                    <td className="py-3 px-3">
+                      <div className="font-semibold text-foreground">
+                        {item.name}
+                      </div>
+                      {item.executionProvenance && (
+                        <div className="text-[11px] text-muted-foreground font-mono mt-0.5">
+                          {item.executionProvenance}
+                        </div>
+                      )}
+                    </td>
+
+                    {/* Head Count Covered per line item */}
+                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                      {item.headCountCovered !== null &&
+                      item.headCountCovered !== undefined ? (
+                        <span className="font-mono font-bold text-foreground">
+                          {item.headCountCovered} رأس
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground text-[11px]">
+                          غير مخصص
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Quantity */}
+                    <td className="py-3 px-3 text-center font-mono font-medium whitespace-nowrap">
+                      {item.quantity}
+                    </td>
+
+                    {/* Unit Price */}
+                    <td className="py-3 px-3 text-end font-mono whitespace-nowrap text-muted-foreground">
+                      {formatSAR(item.unitPriceCents)}
+                    </td>
+
+                    {/* Total Price */}
+                    <td className="py-3 px-3 text-end font-mono font-bold text-foreground whitespace-nowrap">
+                      {formatSAR(item.totalPriceCents)}
+                    </td>
+
+                    {/* Execution Status */}
+                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                      <Badge variant={statusBadge.variant} className="text-[11px]">
+                        {statusBadge.label}
+                      </Badge>
+                    </td>
+
+                    {/* Inventory Status (for consumables) */}
+                    <td className="py-3 px-3 text-center whitespace-nowrap">
+                      {item.itemType === "consumable" ? (
+                        item.inventoryDeducted ? (
+                          <Badge
+                            variant="success"
+                            className="text-[10px] gap-1 bg-emerald-100 text-emerald-800"
+                          >
+                            <Archive className="h-3 w-3" />
+                            <span>مخصوم من المستودع</span>
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant="warning"
+                            className="text-[10px] gap-1 bg-amber-100 text-amber-800"
+                          >
+                            <Clock className="h-3 w-3" />
+                            <span>بانتظار الفوترة/الخصم</span>
+                          </Badge>
+                        )
+                      ) : (
+                        <span className="text-muted-foreground text-[11px]">—</span>
+                      )}
+                    </td>
+
+                    {/* Actions */}
+                    {!readOnly && (
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1">
+                          {item.status === "planned" && (
+                            <button
+                              type="button"
+                              title="تأكيد التنفيذ الميداني"
+                              onClick={() =>
+                                onUpdateItemStatus(item.id, "executed")
+                              }
+                              className="p-1 rounded text-emerald-600 hover:bg-emerald-50"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </button>
+                          )}
+
+                          {item.status !== "cancelled" && (
+                            <button
+                              type="button"
+                              title="إلغاء البند"
+                              onClick={() =>
+                                onUpdateItemStatus(item.id, "cancelled")
+                              }
+                              className="p-1 rounded text-amber-600 hover:bg-amber-50"
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            title="حذف البند"
+                            onClick={() => onRemoveItem(item.id)}
+                            className="p-1 rounded text-red-500 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Summary Row */}
+      {items.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/80">
+          <div className="text-xs text-muted-foreground">
+            إجمالي البنود: {items.length} (منفذ:{" "}
+            {items.filter((i) => i.status === "executed").length}، ملغي:{" "}
+            {items.filter((i) => i.status === "cancelled").length})
+          </div>
+
+          <div className="flex items-center gap-3 self-end sm:self-auto">
+            <span className="text-xs font-semibold text-muted-foreground">
+              المجموع الإجمالي للزيارة:
+            </span>
+            <span className="text-base font-bold font-mono text-primary">
+              {formatSAR(totalCents)}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

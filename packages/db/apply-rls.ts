@@ -1,5 +1,4 @@
-import { config } from "dotenv";
-config({ path: "../../.env" });
+import "./env";
 
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";

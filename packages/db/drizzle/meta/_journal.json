@@ -827,6 +827,55 @@
       "when": 1794600380709,
       "tag": "0117_offline_field_visits",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1795187456033,
+      "tag": "0118_silly_surge",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1795196400406,
+      "tag": "0119_saudi_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1795198163117,
+      "tag": "0120_inventory_batches_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1795203179413,
+      "tag": "0121_field_visits",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1795205897526,
+      "tag": "0122_saudi_lab_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1795210000000,
+      "tag": "0123_saudi_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1795224046391,
+      "tag": "0124_pos_shifts",
+      "breakpoints": true
     }
   ]
 }

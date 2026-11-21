@@ -1,3 +1,4 @@
+import "./env";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -225,7 +226,8 @@ try {
   await owner.end();
   owner = undefined;
 
-  execFileSync("pnpm", ["--filter", "@openpims/db", "db:rls"], {
+  const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  execFileSync(pnpmCmd, ["--filter", "@openpims/db", "db:rls"], {
     cwd: repoRoot,
     env: {
       ...process.env,
@@ -233,6 +235,7 @@ try {
       OPENPIMS_APP_DB_PASSWORD: appPassword,
     },
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
 
   targetAdmin = postgres(targetAdminUrl.toString(), { max: 1 });

@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/common/empty-state";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import {
   CLIENT_ADDRESS_MAX_LENGTH,
   CLIENT_CITY_MAX_LENGTH,
@@ -92,6 +94,7 @@ function NewClientPageContent() {
 function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
   const router = useRouter();
   const utils = trpc.useUtils();
+  const { t, isRtl } = useTranslation();
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -192,15 +195,15 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
         onClick={() => router.push("/clients")}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Clients
+        <ArrowLeft className={cn("h-4 w-4", isRtl ? "ms-2 rotate-180" : "me-2")} />
+        {t.clients.title}
       </Button>
 
-      <h2 className="font-heading text-xl font-semibold">New Client</h2>
+      <h2 className="font-heading text-xl font-semibold">{t.clients.newClient}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {firstClinicDay
           ? "First clinic day, step 1 of 3: add one real owner. Their pet is next."
-          : "Add a new client to your practice"}
+          : t.clients.manageClientsSubtitle}
       </p>
 
       {error && (
@@ -213,13 +216,13 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="firstName">
-              First Name *
+              {t.clients.firstName} *
             </label>
             <Input
               id="firstName"
               value={form.firstName}
               onChange={(e) => updateField("firstName", e.target.value)}
-              placeholder="First name"
+              placeholder={t.clients.firstName}
               className="mt-1"
               maxLength={CLIENT_NAME_MAX_LENGTH}
               required
@@ -227,13 +230,13 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="lastName">
-              Last Name *
+              {t.clients.lastName} *
             </label>
             <Input
               id="lastName"
               value={form.lastName}
               onChange={(e) => updateField("lastName", e.target.value)}
-              placeholder="Last name"
+              placeholder={t.clients.lastName}
               className="mt-1"
               maxLength={CLIENT_NAME_MAX_LENGTH}
               required
@@ -244,7 +247,7 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="email">
-              Email
+              {t.clients.email}
             </label>
             <Input
               id="email"
@@ -258,7 +261,7 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="phone">
-              Phone
+              {t.clients.phone}
             </label>
             <Input
               id="phone"
@@ -339,13 +342,13 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
 
         <div>
           <label className="text-sm font-medium" htmlFor="address">
-            Address
+            {t.clients.address}
           </label>
           <Input
             id="address"
             value={form.address}
             onChange={(e) => updateField("address", e.target.value)}
-            placeholder="Street address"
+            placeholder={t.clients.address}
             className="mt-1"
             maxLength={CLIENT_ADDRESS_MAX_LENGTH}
           />
@@ -354,13 +357,13 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="text-sm font-medium" htmlFor="city">
-              City
+              {t.clients.city}
             </label>
             <Input
               id="city"
               value={form.city}
               onChange={(e) => updateField("city", e.target.value)}
-              placeholder="City"
+              placeholder={t.clients.city}
               className="mt-1"
               maxLength={CLIENT_CITY_MAX_LENGTH}
             />
@@ -395,14 +398,14 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
 
         <div className="flex gap-3 pt-4">
           <Button type="submit" disabled={!canSubmit || createClient.isPending}>
-            {createClient.isPending ? "Creating..." : "Create Client"}
+            {createClient.isPending ? t.common.loading : t.clients.newClient}
           </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => router.push("/clients")}
           >
-            Cancel
+            {t.actions.cancel}
           </Button>
         </div>
       </form>

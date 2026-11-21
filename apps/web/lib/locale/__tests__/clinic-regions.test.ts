@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  CLINIC_REGION_CODES,
+  CLINIC_REGION_OPTIONS,
+  CLINIC_TIMEZONES,
   explicitJurisdictionState,
   hasExplicitPracticeJurisdiction,
   isClinicRegionCode,
@@ -38,7 +41,24 @@ describe("clinic jurisdiction evidence", () => {
       ),
     ).toBe(false);
     expect(isClinicRegionCode("AU")).toBe(true);
+    expect(isClinicRegionCode("SA")).toBe(true);
     expect(isClinicRegionCode("ZZ")).toBe(false);
+  });
+
+  it("includes Saudi Arabia in supported clinic regions and timezones", () => {
+    expect(CLINIC_REGION_CODES).toContain("SA");
+    expect(CLINIC_REGION_OPTIONS).toContainEqual({
+      code: "SA",
+      label: "Saudi Arabia",
+    });
+    expect(CLINIC_TIMEZONES).toContain("Asia/Riyadh");
+
+    const saudiState = explicitJurisdictionState(
+      "SA",
+      "onboarding",
+      "2026-11-20T00:00:00.000Z",
+    );
+    expect(hasExplicitPracticeJurisdiction({ onboardingState: saudiState }, "SA")).toBe(true);
   });
 
   it("keeps registration low-friction while blocking silent jurisdiction defaults", () => {

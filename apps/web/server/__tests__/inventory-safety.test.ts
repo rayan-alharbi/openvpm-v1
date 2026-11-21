@@ -228,7 +228,7 @@ describe("inventory mutation safety", () => {
   );
 
   it("uses the practice timezone for inventory expiration alert cutoffs", () => {
-    const source = readFileSync("server/routers/inventory.ts", "utf8");
+    const source = readFileSync("server/routers/inventory.ts", "utf8").replace(/\r\n/g, "\n");
 
     expect(source).toContain("async function practiceTimeZone");
     expect(source).toContain("function activePracticePredicate");
@@ -242,6 +242,34 @@ describe("inventory mutation safety", () => {
     expect(source).toContain("const soonYmd = addDaysYmd(todayYmd, 90)");
     expect(source).toContain("inventoryAlert(p, todayYmd)");
     expect(source).not.toContain("const todayYmd = ymdFromDate(today)");
+  });
+
+  it("evaluates expiration alerts against Asia/Riyadh practice timezone across UTC date boundary", async () => {
+    vi.useFakeTimers();
+    // 22:30 UTC on June 7 is 01:30 on June 8 in Asia/Riyadh (UTC+3)
+    vi.setSystemTime(new Date("2026-06-07T22:30:00Z"));
+
+    const productJune7 = {
+      id: PRODUCT_ID,
+      name: "Medication Expiring June 7",
+      inventoryTracked: true,
+      stockQuantity: 20,
+      reorderPoint: 5,
+      expirationDate: "2026-06-07",
+    };
+
+    const { db } = createDb({
+      selectResults: [
+        [{ timezone: "Asia/Riyadh" }],
+        [productJune7],
+        [{ count: 1 }],
+      ],
+    });
+
+    const result = await callerWithDb(db).list({ limit: 10, offset: 0 });
+    expect(result.items[0]?.expirationStatus).toBe("expired");
+
+    vi.useRealTimers();
   });
 
   it("persists explicit product taxability inside the tenant-scoped catalog", async () => {

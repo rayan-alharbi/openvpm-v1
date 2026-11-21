@@ -104,6 +104,44 @@ import {
   webhooks,
   wellnessEnrollments,
   wellnessPlans,
+  catalogItems,
+  catalogPackageComponents,
+  catalogPriceHistory,
+  holdings,
+  breederProfiles,
+  herds,
+  herdIdentifiers,
+  herdHeadCountLedger,
+  herdPatientLinks,
+  inventoryLocations,
+  inventoryBatches,
+  inventoryMovements,
+  inventoryCycleCounts,
+  inventoryCycleCountItems,
+  inventoryTransfers,
+  inventoryTransferItems,
+  fieldVisits,
+  fieldVisitItems,
+  fieldVisitCorrections,
+  fieldVisitAttachments,
+  labOrders,
+  labOrderSpecimens,
+  labOrderItems,
+  labOrderResults,
+  labOrderResultCorrections,
+  labOrderAttachments,
+  posRegisters,
+  posShifts,
+  posShiftSummaries,
+  posCashDrawerLogs,
+  posOfflineSyncQueue,
+  saudiCreditNotes,
+  saudiCreditNoteLines,
+  saudiPaymentLedger,
+  zatcaEgsUnits,
+  zatcaEgsCounters,
+  zatcaInvoices,
+  zatcaOutbox,
 } from "@openpims/db";
 
 /**
@@ -175,7 +213,52 @@ export const PRACTICE_EXPORT_SECRET_REPLACEMENTS = {
   webhookSecret: "rotate-after-restore",
 } as const;
 
+export const SAUDI_PRACTICE_EXPORT_SECTIONS = [
+  "catalogItems",
+  "catalogPackageComponents",
+  "catalogPriceHistory",
+  "holdings",
+  "breederProfiles",
+  "herds",
+  "herdIdentifiers",
+  "herdHeadCountLedger",
+  "herdPatientLinks",
+  "inventoryLocations",
+  "inventoryBatches",
+  "inventoryMovements",
+  "inventoryCycleCounts",
+  "inventoryCycleCountItems",
+  "inventoryTransfers",
+  "inventoryTransferItems",
+  "fieldVisits",
+  "fieldVisitItems",
+  "fieldVisitCorrections",
+  "fieldVisitAttachments",
+  "labOrders",
+  "labOrderSpecimens",
+  "labOrderItems",
+  "labOrderResults",
+  "labOrderResultCorrections",
+  "labOrderAttachments",
+  "posRegisters",
+  "posShifts",
+  "posShiftSummaries",
+  "posCashDrawerLogs",
+  "posOfflineSyncQueue",
+  "saudiCreditNotes",
+  "saudiCreditNoteLines",
+  "saudiPaymentLedger",
+  "zatcaEgsUnits",
+  "zatcaEgsCounters",
+  "zatcaInvoices",
+  "zatcaOutbox",
+] as const;
+
+export type SaudiPracticeExportSection =
+  (typeof SAUDI_PRACTICE_EXPORT_SECTIONS)[number];
+
 export const PRACTICE_EXPORT_SECTIONS = [
+  ...SAUDI_PRACTICE_EXPORT_SECTIONS,
   "locations",
   "locationMessaging",
   "smsSuppressions",
@@ -263,7 +346,8 @@ export const PRACTICE_EXPORT_SECTIONS = [
 
 export type PracticeExportSection = (typeof PRACTICE_EXPORT_SECTIONS)[number];
 
-const PRACTICE_EXPORT_OPTIONAL_RESTORE_SECTIONS = [
+export const PRACTICE_EXPORT_OPTIONAL_RESTORE_SECTIONS = [
+  ...SAUDI_PRACTICE_EXPORT_SECTIONS,
   // Additive imported-history sections introduced in v7. Older backups do not
   // contain them, but every new backup owns and round-trips the full archive.
   "clientContacts",
@@ -329,7 +413,7 @@ export type PracticeExport = {
   counts: Record<PracticeExportSection, number>;
 } & Record<PracticeExportSection, unknown[]>;
 
-export const PRACTICE_EXPORT_FORMAT_VERSION = 9;
+export const PRACTICE_EXPORT_FORMAT_VERSION = 10;
 export const PRACTICE_RECOVERY_HOLD_REASON =
   "Practice data restore pending owner reconciliation";
 export const LEGACY_SIGNED_CONSENT_RECOVERY_MESSAGE =
@@ -400,6 +484,25 @@ export function sanitizePracticeExportRows(
           ...row,
           secret: PRACTICE_EXPORT_SECRET_REPLACEMENTS.webhookSecret,
           active: false,
+        };
+      case "payments":
+        return {
+          ...row,
+          externalId: null,
+        };
+      case "saudiPaymentLedger":
+        return {
+          ...row,
+          transactionRef: null,
+        };
+      case "zatcaEgsUnits":
+        return {
+          ...row,
+          privateKeyEncrypted: "[REDACTED]",
+          complianceSecret: null,
+          productionSecret: null,
+          complianceCsid: null,
+          productionCsid: null,
         };
       case "locationMessaging":
         return {
@@ -699,6 +802,108 @@ const RESTORE_REFERENCE_RULES: RestoreReferenceRule[] = [
   optionalRef("communications", "clientId", "clients"),
   optionalRef("communications", "assignedTo", "users"),
   optionalRef("auditLog", "userId", "users"),
+  optionalRef("posRegisters", "locationId", "locations"),
+  optionalRef("posShifts", "locationId", "locations"),
+  requiredRef("posShifts", "registerId", "posRegisters"),
+  requiredRef("posShifts", "openedByUserId", "users"),
+  optionalRef("posShifts", "closedByUserId", "users"),
+  requiredRef("posShiftSummaries", "shiftId", "posShifts"),
+  requiredRef("posShiftSummaries", "generatedBy", "users"),
+  requiredRef("posCashDrawerLogs", "shiftId", "posShifts"),
+  requiredRef("posCashDrawerLogs", "registerId", "posRegisters"),
+  requiredRef("posCashDrawerLogs", "performedBy", "users"),
+  requiredRef("posOfflineSyncQueue", "registerId", "posRegisters"),
+  optionalRef("posOfflineSyncQueue", "shiftId", "posShifts"),
+  requiredRef("posOfflineSyncQueue", "createdBy", "users"),
+  requiredRef("holdings", "clientId", "clients"),
+  requiredRef("breederProfiles", "clientId", "clients"),
+  requiredRef("herds", "clientId", "clients"),
+  optionalRef("herds", "holdingId", "holdings"),
+  optionalRef("herds", "breederProfileId", "breederProfiles"),
+  requiredRef("herdIdentifiers", "herdId", "herds"),
+  requiredRef("herdHeadCountLedger", "herdId", "herds"),
+  optionalRef("herdHeadCountLedger", "recordedBy", "users"),
+  requiredRef("herdPatientLinks", "herdId", "herds"),
+  requiredRef("herdPatientLinks", "patientId", "patients"),
+  optionalRef("catalogItems", "productId", "products"),
+  optionalRef("catalogItems", "serviceId", "services"),
+  requiredRef("catalogPackageComponents", "packageId", "catalogItems"),
+  requiredRef("catalogPackageComponents", "componentItemId", "catalogItems"),
+  requiredRef("catalogPriceHistory", "catalogItemId", "catalogItems"),
+  optionalRef("catalogPriceHistory", "changedBy", "users"),
+  requiredRef("inventoryLocations", "locationId", "locations"),
+  requiredRef("inventoryBatches", "productId", "products"),
+  optionalRef("inventoryBatches", "supplierId", "suppliers"),
+  requiredRef("inventoryMovements", "productId", "products"),
+  optionalRef("inventoryMovements", "batchId", "inventoryBatches"),
+  optionalRef("inventoryMovements", "locationId", "inventoryLocations"),
+  optionalRef("inventoryMovements", "performedBy", "users"),
+  optionalRef("inventoryMovements", "invoiceId", "invoices"),
+  requiredRef("inventoryCycleCounts", "locationId", "inventoryLocations"),
+  requiredRef("inventoryCycleCounts", "initiatedBy", "users"),
+  optionalRef("inventoryCycleCounts", "approvedBy", "users"),
+  requiredRef("inventoryCycleCountItems", "cycleCountId", "inventoryCycleCounts"),
+  requiredRef("inventoryCycleCountItems", "productId", "products"),
+  optionalRef("inventoryCycleCountItems", "batchId", "inventoryBatches"),
+  requiredRef("inventoryTransfers", "sourceLocationId", "inventoryLocations"),
+  requiredRef("inventoryTransfers", "destinationLocationId", "inventoryLocations"),
+  requiredRef("inventoryTransfers", "requestedBy", "users"),
+  optionalRef("inventoryTransfers", "approvedBy", "users"),
+  requiredRef("inventoryTransferItems", "transferId", "inventoryTransfers"),
+  requiredRef("inventoryTransferItems", "productId", "products"),
+  optionalRef("inventoryTransferItems", "batchId", "inventoryBatches"),
+  requiredRef("saudiCreditNotes", "invoiceId", "invoices"),
+  requiredRef("saudiCreditNotes", "createdBy", "users"),
+  requiredRef("saudiCreditNoteLines", "creditNoteId", "saudiCreditNotes"),
+  requiredRef("saudiCreditNoteLines", "invoiceItemId", "invoiceItems"),
+  requiredRef("saudiPaymentLedger", "invoiceId", "invoices"),
+  optionalRef("saudiPaymentLedger", "paymentId", "payments"),
+  optionalRef("saudiPaymentLedger", "recordedBy", "users"),
+  requiredRef("zatcaEgsUnits", "locationId", "locations"),
+  requiredRef("zatcaEgsUnits", "registeredBy", "users"),
+  requiredRef("zatcaEgsCounters", "egsUnitId", "zatcaEgsUnits"),
+  optionalRef("zatcaEgsCounters", "lastInvoiceId", "invoices"),
+  requiredRef("zatcaInvoices", "invoiceId", "invoices"),
+  requiredRef("zatcaInvoices", "egsUnitId", "zatcaEgsUnits"),
+  optionalRef("zatcaInvoices", "creditNoteId", "saudiCreditNotes"),
+  optionalRef("zatcaInvoices", "reportedBy", "users"),
+  requiredRef("zatcaOutbox", "zatcaInvoiceId", "zatcaInvoices"),
+  optionalRef("fieldVisits", "appointmentId", "appointments"),
+  optionalRef("fieldVisits", "clientId", "clients"),
+  optionalRef("fieldVisits", "holdingId", "holdings"),
+  optionalRef("fieldVisits", "herdId", "herds"),
+  optionalRef("fieldVisits", "offlineBatchId", "offlineFieldBatches"),
+  optionalRef("fieldVisits", "veterinarianId", "users"),
+  requiredRef("fieldVisitItems", "fieldVisitId", "fieldVisits"),
+  optionalRef("fieldVisitItems", "catalogItemId", "catalogItems"),
+  optionalRef("fieldVisitItems", "serviceId", "services"),
+  optionalRef("fieldVisitItems", "productId", "products"),
+  optionalRef("fieldVisitItems", "batchId", "inventoryBatches"),
+  requiredRef("fieldVisitCorrections", "fieldVisitId", "fieldVisits"),
+  requiredRef("fieldVisitCorrections", "requestedBy", "users"),
+  optionalRef("fieldVisitCorrections", "reviewedBy", "users"),
+  requiredRef("fieldVisitAttachments", "fieldVisitId", "fieldVisits"),
+  requiredRef("fieldVisitAttachments", "fileId", "files"),
+  requiredRef("fieldVisitAttachments", "uploadedBy", "users"),
+  optionalRef("labOrders", "patientId", "patients"),
+  optionalRef("labOrders", "clientId", "clients"),
+  optionalRef("labOrders", "fieldVisitId", "fieldVisits"),
+  optionalRef("labOrders", "herdId", "herds"),
+  optionalRef("labOrders", "appointmentId", "appointments"),
+  requiredRef("labOrders", "orderedBy", "users"),
+  requiredRef("labOrderSpecimens", "labOrderId", "labOrders"),
+  optionalRef("labOrderSpecimens", "collectedBy", "users"),
+  requiredRef("labOrderItems", "labOrderId", "labOrders"),
+  optionalRef("labOrderItems", "serviceId", "services"),
+  optionalRef("labOrderItems", "catalogItemId", "catalogItems"),
+  requiredRef("labOrderResults", "labOrderId", "labOrders"),
+  requiredRef("labOrderResults", "labOrderItemId", "labOrderItems"),
+  optionalRef("labOrderResults", "verifiedBy", "users"),
+  requiredRef("labOrderResultCorrections", "labResultId", "labOrderResults"),
+  requiredRef("labOrderResultCorrections", "correctedBy", "users"),
+  requiredRef("labOrderAttachments", "labOrderId", "labOrders"),
+  requiredRef("labOrderAttachments", "fileId", "files"),
+  requiredRef("labOrderAttachments", "uploadedBy", "users"),
 ];
 
 function withPracticeId(rows: Row[], practiceId: string): Row[] {
@@ -745,7 +950,9 @@ export function summarizePracticeExport(data: unknown): {
 }
 
 function rowLabel(row: Row, index: number): string {
-  return typeof row.id === "string" ? row.id : `#${index + 1}`;
+  if (typeof row.id === "string") return row.id;
+  if (typeof row.egsUnitId === "string") return row.egsUnitId;
+  return `#${index + 1}`;
 }
 
 function restoredFilePatientId(row: Row): unknown {
@@ -998,13 +1205,16 @@ function validateRestoreRows(
         return;
       }
 
-      if (row.id == null || row.id === "") {
-        pushError(`${section}[${label}].id is required.`);
+      const idKey = section === "zatcaEgsCounters" ? "egsUnitId" : "id";
+      const idVal = row[idKey];
+
+      if (idVal == null || idVal === "") {
+        pushError(`${section}[${label}].${idKey} is required.`);
         return;
       }
 
-      if (typeof row.id !== "string" || row.id.trim().length === 0) {
-        pushError(`${section}[${label}].id must be a non-empty string.`);
+      if (typeof idVal !== "string" || idVal.trim().length === 0) {
+        pushError(`${section}[${label}].${idKey} must be a non-empty string.`);
       }
     });
   }
@@ -1022,7 +1232,7 @@ export function validatePracticeExportRestore(data: unknown): {
     if (!ids) {
       ids = new Set(
         rowsFor(data, section)
-          .map((row) => row.id)
+          .map((row) => (section === "zatcaEgsCounters" ? (row.id ?? row.egsUnitId) : row.id))
           .filter(
             (id): id is string => typeof id === "string" && id.length > 0,
           ),
@@ -1083,7 +1293,9 @@ export function validatePracticeExportRestore(data: unknown): {
       const countKeys = Object.keys(exportRecord.counts);
       const missingCountKeys = PRACTICE_EXPORT_SECTIONS.filter(
         (section) =>
-          !Object.prototype.hasOwnProperty.call(exportRecord.counts, section) && !(section === "offlineFieldBatches" && predatesOfflineField),
+          !Object.prototype.hasOwnProperty.call(exportRecord.counts, section) &&
+          !(section === "offlineFieldBatches" && predatesOfflineField) &&
+          !(typeof exportRecord.formatVersion === "number" && exportRecord.formatVersion < 10 && (SAUDI_PRACTICE_EXPORT_SECTIONS as readonly string[]).includes(section)),
       );
       const unknownCountKeys = countKeys.filter(
         (key) => !PRACTICE_EXPORT_SECTIONS.includes(key as never),
@@ -1100,6 +1312,7 @@ export function validatePracticeExportRestore(data: unknown): {
       }
       for (const section of PRACTICE_EXPORT_SECTIONS) {
         if (section === "offlineFieldBatches" && predatesOfflineField) continue;
+        if (!Object.prototype.hasOwnProperty.call(exportRecord.counts, section)) continue;
         const count = exportRecord.counts[section];
         if (!Number.isSafeInteger(count) || (count as number) < 0) {
           pushError(
@@ -2928,20 +3141,43 @@ async function tenantParentChildRows(
  * per-table so a real backup file is directly restorable.
  */
 export function coerceRowDates(table: any, rows: Row[]): Row[] {
-  const dateColumns = Object.entries(getTableColumns(table))
+  const columns = Object.entries(getTableColumns(table));
+  const timestampColumns = columns
     .filter(
-      ([, column]) => (column as { dataType?: string }).dataType === "date",
+      ([, column]) =>
+        (column as { dataType?: string }).dataType === "date" ||
+        (column as { columnType?: string }).columnType === "PgTimestamp",
     )
     .map(([name]) => name);
-  if (dateColumns.length === 0) return rows;
+
+  const dateOnlyColumns = columns
+    .filter(
+      ([, column]) =>
+        (column as { columnType?: string }).columnType === "PgDate" ||
+        (column as { columnType?: string }).columnType === "PgDateString",
+    )
+    .map(([name]) => name);
+
+  if (timestampColumns.length === 0 && dateOnlyColumns.length === 0) return rows;
 
   return rows.map((row) => {
     const coerced = { ...row };
-    for (const name of dateColumns) {
+    for (const name of timestampColumns) {
       const value = coerced[name];
       if (typeof value === "string") {
         const parsed = new Date(value);
         if (!Number.isNaN(parsed.getTime())) coerced[name] = parsed;
+      }
+    }
+    for (const name of dateOnlyColumns) {
+      const value = coerced[name];
+      if (value instanceof Date) {
+        coerced[name] = value.toISOString().slice(0, 10);
+      } else if (typeof value === "string" && value.includes("T")) {
+        const parsed = new Date(value);
+        if (!Number.isNaN(parsed.getTime())) {
+          coerced[name] = parsed.toISOString().slice(0, 10);
+        }
       }
     }
     return coerced;
@@ -2963,15 +3199,19 @@ async function restoreRows(
   const values = opts.practiceId
     ? withPracticeId(sanitizedRows, opts.practiceId)
     : sanitizedRows;
-  const restored = await db
+  const returnCol = (table as any).id ?? (table as any).egsUnitId;
+  const query = db
     .insert(table)
     .values(values)
-    .onConflictDoNothing()
-    .returning({ id: table.id });
-  if (opts.requireAllRows && restored.length !== rows.length) {
+    .onConflictDoNothing();
+  const restored = returnCol
+    ? await query.returning({ id: returnCol })
+    : await query;
+  const count = Array.isArray(restored) ? restored.length : rows.length;
+  if (opts.requireAllRows && count !== rows.length) {
     throw new Error(`${section} restore did not insert every expected row.`);
   }
-  return restored.length;
+  return count;
 }
 
 async function restoreSignedConsentEvidence(
@@ -3134,6 +3374,43 @@ export async function exportPracticeData(
     allCommunicationRows,
     allConsentFormRows,
     signedConsentEvidenceRows,
+    catalogItemRows,
+    catalogPackageComponentRows,
+    catalogPriceHistoryRows,
+    holdingRows,
+    breederProfileRows,
+    herdRows,
+    herdIdentifierRows,
+    herdHeadCountLedgerRows,
+    herdPatientLinkRows,
+    inventoryLocationRows,
+    inventoryBatchRows,
+    inventoryMovementRows,
+    inventoryCycleCountRows,
+    inventoryCycleCountItemRows,
+    inventoryTransfersRows,
+    inventoryTransferItemRows,
+    fieldVisitRows,
+    fieldVisitItemRows,
+    fieldVisitCorrectionRows,
+    fieldVisitAttachmentRows,
+    labOrderRows,
+    labOrderSpecimenRows,
+    labOrderItemRows,
+    labOrderResultRows,
+    labOrderResultCorrectionRows,
+    labOrderAttachmentRows,
+    posRegisterRows,
+    posShiftRows,
+    posShiftSummaryRows,
+    posCashDrawerLogRows,
+    posOfflineSyncQueueRows,
+    saudiCreditNoteRows,
+    saudiCreditNoteLineRows,
+    saudiPaymentLedgerRows,
+    zatcaEgsUnitRows,
+    zatcaInvoiceRows,
+    zatcaOutboxRows,
   ] = await Promise.all([
     allPracticeRows(db, locations, practiceId),
     activeRows(db, locationMessaging, practiceId),
@@ -3208,6 +3485,43 @@ export async function exportPracticeData(
     allPracticeRows(db, communications, practiceId),
     allPracticeRows(db, consentForms, practiceId),
     sealedSignedConsentEvidenceRows(db, practiceId),
+    allPracticeRows(db, catalogItems, practiceId),
+    allPracticeRows(db, catalogPackageComponents, practiceId),
+    allPracticeRows(db, catalogPriceHistory, practiceId),
+    allPracticeRows(db, holdings, practiceId),
+    allPracticeRows(db, breederProfiles, practiceId),
+    allPracticeRows(db, herds, practiceId),
+    allPracticeRows(db, herdIdentifiers, practiceId),
+    allPracticeRows(db, herdHeadCountLedger, practiceId),
+    allPracticeRows(db, herdPatientLinks, practiceId),
+    allPracticeRows(db, inventoryLocations, practiceId),
+    allPracticeRows(db, inventoryBatches, practiceId),
+    allPracticeRows(db, inventoryMovements, practiceId),
+    allPracticeRows(db, inventoryCycleCounts, practiceId),
+    allPracticeRows(db, inventoryCycleCountItems, practiceId),
+    allPracticeRows(db, inventoryTransfers, practiceId),
+    allPracticeRows(db, inventoryTransferItems, practiceId),
+    allPracticeRows(db, fieldVisits, practiceId),
+    allPracticeRows(db, fieldVisitItems, practiceId),
+    allPracticeRows(db, fieldVisitCorrections, practiceId),
+    allPracticeRows(db, fieldVisitAttachments, practiceId),
+    allPracticeRows(db, labOrders, practiceId),
+    allPracticeRows(db, labOrderSpecimens, practiceId),
+    allPracticeRows(db, labOrderItems, practiceId),
+    allPracticeRows(db, labOrderResults, practiceId),
+    allPracticeRows(db, labOrderResultCorrections, practiceId),
+    allPracticeRows(db, labOrderAttachments, practiceId),
+    allPracticeRows(db, posRegisters, practiceId),
+    allPracticeRows(db, posShifts, practiceId),
+    allPracticeRows(db, posShiftSummaries, practiceId),
+    allPracticeRows(db, posCashDrawerLogs, practiceId),
+    allPracticeRows(db, posOfflineSyncQueue, practiceId),
+    allPracticeRows(db, saudiCreditNotes, practiceId),
+    allPracticeRows(db, saudiCreditNoteLines, practiceId),
+    allPracticeRows(db, saudiPaymentLedger, practiceId),
+    allPracticeRows(db, zatcaEgsUnits, practiceId),
+    allPracticeRows(db, zatcaInvoices, practiceId),
+    allPracticeRows(db, zatcaOutbox, practiceId),
   ]);
 
   const referencedHistoricalFileIds = [
@@ -3320,6 +3634,8 @@ export async function exportPracticeData(
       ...appointmentRows.map((appointment) => appointment.patientId),
       ...visitTreatmentPlanRows.map((plan) => plan.patientId),
       ...signedConsentEvidenceRows.map((consent) => consent.patientId),
+      ...herdPatientLinkRows.map((link) => link.patientId),
+      ...labOrderRows.map((order) => order.patientId),
       ...patientMergeRows.flatMap((event) => [
         event.sourcePatientId,
         event.targetPatientId,
@@ -3335,6 +3651,12 @@ export async function exportPracticeData(
       ...prescriptionEventRows.map((event) => event.productId),
       ...prescriptionRows.map((prescription) => prescription.productId),
       ...visitTreatmentPlanRevisionLineRows.map((line) => line.productId),
+      ...catalogItemRows.map((item) => item.productId),
+      ...inventoryBatchRows.map((batch) => batch.productId),
+      ...inventoryMovementRows.map((mov) => mov.productId),
+      ...inventoryCycleCountItemRows.map((item) => item.productId),
+      ...inventoryTransferItemRows.map((item) => item.productId),
+      ...fieldVisitItemRows.map((item) => item.productId),
     ].filter((id): id is string => typeof id === "string"),
   );
   const productRows = allProductRows.filter(
@@ -3359,15 +3681,23 @@ export async function exportPracticeData(
       ...legacyFinancialDocumentRows.map((document) => document.clientId),
       ...legacyFinancialPaymentRows.map((payment) => payment.clientId),
       ...visitTreatmentPlanRows.map((plan) => plan.clientId),
+      ...holdingRows.map((h) => h.clientId),
+      ...breederProfileRows.map((b) => b.clientId),
+      ...herdRows.map((h) => h.clientId),
+      ...fieldVisitRows.map((v) => v.clientId),
+      ...labOrderRows.map((o) => o.clientId),
     ].filter((id): id is string => typeof id === "string"),
   );
   const clientRows = allClientRows.filter(
     (client) => client.deletedAt == null || referencedClientIds.has(client.id),
   );
   const referencedServiceIds = new Set(
-    visitTreatmentPlanRevisionLineRows
-      .map((line) => line.serviceId)
-      .filter((id): id is string => typeof id === "string"),
+    [
+      ...visitTreatmentPlanRevisionLineRows.map((line) => line.serviceId),
+      ...catalogItemRows.map((c) => c.serviceId),
+      ...fieldVisitItemRows.map((f) => f.serviceId),
+      ...labOrderItemRows.map((l) => l.serviceId),
+    ].filter((id): id is string => typeof id === "string"),
   );
   const serviceRows = allServiceRows.filter(
     (service) =>
@@ -3385,6 +3715,10 @@ export async function exportPracticeData(
           ? room.locationId
           : null,
       ),
+      ...posRegisterRows.map((r) => r.locationId),
+      ...posShiftRows.map((s) => s.locationId),
+      ...inventoryLocationRows.map((l) => l.locationId),
+      ...zatcaEgsUnitRows.map((u) => u.locationId),
     ].filter((id): id is string => typeof id === "string"),
   );
   const locationRows = allLocationRows.filter(
@@ -3527,6 +3861,17 @@ export async function exportPracticeData(
     (form) => form.deletedAt == null || referencedConsentFormIds.has(form.id),
   );
 
+  const egsUnitIds = zatcaEgsUnitRows
+    .map((row) => row.id)
+    .filter((id): id is string => typeof id === "string");
+  const zatcaEgsCounterRows =
+    egsUnitIds.length > 0
+      ? await db
+          .select()
+          .from(zatcaEgsCounters)
+          .where(inArray(zatcaEgsCounters.egsUnitId, egsUnitIds))
+      : [];
+
   const sections: Record<PracticeExportSection, unknown[]> = {
     locations: locationRows,
     locationMessaging: sanitizePracticeExportRows(
@@ -3623,6 +3968,44 @@ export async function exportPracticeData(
     historicalDocuments: historicalDocumentRows,
     controlledSubstanceLog: controlledSubstanceRows,
     communications: communicationRows,
+    catalogItems: catalogItemRows,
+    catalogPackageComponents: catalogPackageComponentRows,
+    catalogPriceHistory: catalogPriceHistoryRows,
+    holdings: holdingRows,
+    breederProfiles: breederProfileRows,
+    herds: herdRows,
+    herdIdentifiers: herdIdentifierRows,
+    herdHeadCountLedger: herdHeadCountLedgerRows,
+    herdPatientLinks: herdPatientLinkRows,
+    inventoryLocations: inventoryLocationRows,
+    inventoryBatches: inventoryBatchRows,
+    inventoryMovements: inventoryMovementRows,
+    inventoryCycleCounts: inventoryCycleCountRows,
+    inventoryCycleCountItems: inventoryCycleCountItemRows,
+    inventoryTransfers: inventoryTransfersRows,
+    inventoryTransferItems: inventoryTransferItemRows,
+    fieldVisits: fieldVisitRows,
+    fieldVisitItems: fieldVisitItemRows,
+    fieldVisitCorrections: fieldVisitCorrectionRows,
+    fieldVisitAttachments: fieldVisitAttachmentRows,
+    labOrders: labOrderRows,
+    labOrderSpecimens: labOrderSpecimenRows,
+    labOrderItems: labOrderItemRows,
+    labOrderResults: labOrderResultRows,
+    labOrderResultCorrections: labOrderResultCorrectionRows,
+    labOrderAttachments: labOrderAttachmentRows,
+    posRegisters: posRegisterRows,
+    posShifts: posShiftRows,
+    posShiftSummaries: posShiftSummaryRows,
+    posCashDrawerLogs: posCashDrawerLogRows,
+    posOfflineSyncQueue: posOfflineSyncQueueRows,
+    saudiCreditNotes: saudiCreditNoteRows,
+    saudiCreditNoteLines: saudiCreditNoteLineRows,
+    saudiPaymentLedger: saudiPaymentLedgerRows,
+    zatcaEgsUnits: zatcaEgsUnitRows,
+    zatcaEgsCounters: zatcaEgsCounterRows,
+    zatcaInvoices: zatcaInvoiceRows,
+    zatcaOutbox: zatcaOutboxRows,
   };
 
   const exported = {
@@ -3907,6 +4290,12 @@ async function restorePracticeDataRows(
   await restorePracticeRows("wellnessEnrollments", wellnessEnrollments);
   await restoreChildRows("patientWeights", patientWeights);
   await restoreChildRows("patientAllergies", patientAllergies);
+  await restorePracticeRows("holdings", holdings);
+  await restorePracticeRows("breederProfiles", breederProfiles);
+  await restorePracticeRows("herds", herds);
+  await restorePracticeRows("herdIdentifiers", herdIdentifiers);
+  await restorePracticeRows("herdHeadCountLedger", herdHeadCountLedger);
+  await restorePracticeRows("herdPatientLinks", herdPatientLinks);
   restored.appointments = await restoreRows(
     db,
     appointments,
@@ -3917,8 +4306,16 @@ async function restorePracticeDataRows(
   await restorePracticeRows("historicalAppointments", historicalAppointments);
   await restorePracticeRows("appointmentWaitlist", appointmentWaitlist);
   await restorePracticeRows("staffSchedules", staffSchedules);
+  await restorePracticeRows("posRegisters", posRegisters);
+  await restorePracticeRows("posShifts", posShifts);
+  await restorePracticeRows("posShiftSummaries", posShiftSummaries);
+  await restorePracticeRows("posCashDrawerLogs", posCashDrawerLogs);
+  await restorePracticeRows("posOfflineSyncQueue", posOfflineSyncQueue);
   await restorePracticeRows("services", services);
   await restorePracticeRows("products", products);
+  await restorePracticeRows("catalogItems", catalogItems);
+  await restorePracticeRows("catalogPackageComponents", catalogPackageComponents);
+  await restorePracticeRows("catalogPriceHistory", catalogPriceHistory);
   await restorePracticeRows("treatmentTemplates", treatmentTemplates);
   await restoreChildRows("treatmentTemplateItems", treatmentTemplateItems);
   await restorePracticeRows("suppliers", suppliers);
@@ -3960,6 +4357,20 @@ async function restorePracticeDataRows(
     rowsFor(data, "invoiceAdjustments"),
     { requireAllRows: true },
   );
+  await restorePracticeRows("inventoryLocations", inventoryLocations);
+  await restorePracticeRows("inventoryBatches", inventoryBatches);
+  await restorePracticeRows("inventoryMovements", inventoryMovements);
+  await restorePracticeRows("inventoryCycleCounts", inventoryCycleCounts);
+  await restorePracticeRows("inventoryCycleCountItems", inventoryCycleCountItems);
+  await restorePracticeRows("inventoryTransfers", inventoryTransfers);
+  await restorePracticeRows("inventoryTransferItems", inventoryTransferItems);
+  await restorePracticeRows("saudiCreditNotes", saudiCreditNotes);
+  await restorePracticeRows("saudiCreditNoteLines", saudiCreditNoteLines);
+  await restorePracticeRows("saudiPaymentLedger", saudiPaymentLedger);
+  await restorePracticeRows("zatcaEgsUnits", zatcaEgsUnits);
+  await restoreChildRows("zatcaEgsCounters", zatcaEgsCounters);
+  await restorePracticeRows("zatcaInvoices", zatcaInvoices);
+  await restorePracticeRows("zatcaOutbox", zatcaOutbox);
   await restorePracticeRows("insuranceClaims", insuranceClaims);
   await restorePracticeRows("problemList", problemList);
   restored.soapNotes = await restoreRows(
@@ -4245,6 +4656,16 @@ async function restorePracticeDataRows(
     })),
     { practiceId },
   );
+  await restorePracticeRows("fieldVisits", fieldVisits);
+  await restorePracticeRows("fieldVisitItems", fieldVisitItems);
+  await restorePracticeRows("fieldVisitCorrections", fieldVisitCorrections);
+  await restorePracticeRows("fieldVisitAttachments", fieldVisitAttachments);
+  await restorePracticeRows("labOrders", labOrders);
+  await restorePracticeRows("labOrderSpecimens", labOrderSpecimens);
+  await restorePracticeRows("labOrderItems", labOrderItems);
+  await restorePracticeRows("labOrderResults", labOrderResults);
+  await restorePracticeRows("labOrderResultCorrections", labOrderResultCorrections);
+  await restorePracticeRows("labOrderAttachments", labOrderAttachments);
   const signedEvidenceRows = rowsFor(data, "signedConsentEvidence");
   if (signedEvidenceRows.length > 0 && !options.allowOwnerLegalEvidenceRestore) {
     throw new Error(

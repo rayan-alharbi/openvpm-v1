@@ -9,8 +9,7 @@
  *
  * Exits non-zero on drift so it can gate a deploy or run from cron.
  */
-import { config } from "dotenv";
-config({ path: "../../.env" });
+import "./env";
 
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";

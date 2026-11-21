@@ -70,7 +70,17 @@ DECLARE
     'recent_clinical_items','recurring_series','rooms','services','sms_consent_events','sms_send_attempt_events','sms_send_attempts','sms_suppressions','soap_note_addenda','soap_note_replacements','soap_notes','staff_schedules','suppliers',
     'treatment_plans','treatment_templates','usage_records','users','vaccination_records',
     'visit_treatment_plan_presentations','visit_treatment_plan_response_lines','visit_treatment_plan_responses','visit_treatment_plan_revision_lines','visit_treatment_plan_revisions','visit_treatment_plans',
-    'visit_closeouts','visit_work_items','vital_signs','webhooks','wellness_enrollments','wellness_plans'
+    'visit_closeouts','visit_work_items','vital_signs','webhooks','wellness_enrollments','wellness_plans',
+    'holdings','breeder_profiles','herds','herd_identifiers','herd_head_count_ledger','herd_patient_links',
+    'field_visits','field_visit_items','field_visit_corrections','field_visit_attachments',
+    'catalog_items','catalog_package_components','catalog_price_history',
+    'inventory_locations','inventory_batches','inventory_movements',
+    'inventory_cycle_counts','inventory_cycle_count_items',
+    'inventory_transfers','inventory_transfer_items',
+    'lab_orders','lab_order_items','lab_order_specimens','lab_order_results','lab_order_attachments','lab_order_result_corrections',
+    'saudi_credit_notes','saudi_credit_note_lines','saudi_payment_ledger',
+    'zatca_egs_units','zatca_invoices','zatca_outbox',
+    'pos_registers','pos_shifts','pos_shift_summaries','pos_cash_drawer_logs','pos_offline_sync_queue'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
@@ -696,3 +706,122 @@ REVOKE UPDATE, DELETE ON lab_report_receipts, lab_report_decisions FROM openpims
 -- Retain replay identity and original receipt for the lifetime of the record.
 REVOKE DELETE ON TABLE offline_field_batches FROM openpims_app;
 REVOKE ALL ON FUNCTION guard_offline_field_batch() FROM openpims_app;
+
+-- 8) Strict cross-entity composite foreign keys ensuring practiceId and locationId
+-- boundary integrity across multi-location practices and related entities.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'users_location_tenant_fk'
+  ) THEN
+    ALTER TABLE users
+      ADD CONSTRAINT users_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'products_location_tenant_fk'
+  ) THEN
+    ALTER TABLE products
+      ADD CONSTRAINT products_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'location_messaging_location_tenant_fk'
+  ) THEN
+    ALTER TABLE location_messaging
+      ADD CONSTRAINT location_messaging_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'sms_suppressions_location_tenant_fk'
+  ) THEN
+    ALTER TABLE sms_suppressions
+      ADD CONSTRAINT sms_suppressions_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'patients_client_tenant_fk'
+  ) THEN
+    ALTER TABLE patients
+      ADD CONSTRAINT patients_client_tenant_fk
+      FOREIGN KEY (practice_id, client_id)
+      REFERENCES clients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_client_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_client_tenant_fk
+      FOREIGN KEY (practice_id, client_id)
+      REFERENCES clients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_patient_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_patient_tenant_fk
+      FOREIGN KEY (practice_id, patient_id)
+      REFERENCES patients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_appointment_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_appointment_tenant_fk
+      FOREIGN KEY (practice_id, appointment_id)
+      REFERENCES appointments (practice_id, id);
+  END IF;
+END $$;
+
+-- 9) Auth tokens and auth session infrastructure defense-in-depth:
+-- Auth tokens are single-use email verification and password reset hashes.
+-- System context (pre-login flows, cleanup cron) accesses all tokens via bypass;
+-- tenant context may only read, update, or remove tokens belonging to users within
+-- its own practice.
+ALTER TABLE auth_tokens ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON auth_tokens;
+CREATE POLICY tenant_isolation ON auth_tokens
+  USING (
+    app_rls_bypass()
+    OR EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = auth_tokens.user_id
+        AND u.practice_id = app_current_practice_id()
+    )
+  )
+  WITH CHECK (
+    app_rls_bypass()
+    OR EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = auth_tokens.user_id
+        AND u.practice_id = app_current_practice_id()
+    )
+  );
+
+-- NextAuth session and verification tables are unused under the JWT strategy;
+-- restrict access strictly to system context and revoke from the application role.
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS system_only ON sessions;
+CREATE POLICY system_only ON sessions
+  USING (app_rls_bypass())
+  WITH CHECK (app_rls_bypass());
+
+ALTER TABLE verification_tokens ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS system_only ON verification_tokens;
+CREATE POLICY system_only ON verification_tokens
+  USING (app_rls_bypass())
+  WITH CHECK (app_rls_bypass());
+
+REVOKE ALL ON sessions, verification_tokens FROM openpims_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, verification_tokens TO openpims_app;

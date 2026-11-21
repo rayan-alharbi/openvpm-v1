@@ -35,6 +35,7 @@ import {
 } from "@/lib/inventory/policy";
 import { clinicalDateInput } from "@/lib/records/clinical-inputs";
 import { listOffsetInput } from "./pagination";
+import { inventoryLedgerProcedures } from "./inventory-ledger";
 import {
   POSTGRES_INTEGER_MAX,
   nonnegativeIntegerColumnInput,
@@ -200,6 +201,7 @@ async function practiceTimeZone(
 }
 
 export const inventoryRouter = createRouter({
+  ...inventoryLedgerProcedures,
   // --- Products ---
 
   getById: protectedProcedure

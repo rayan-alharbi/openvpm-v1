@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { eq, and, gte, lte, lt, isNull, sql, ne } from "drizzle-orm";
+import { eq, and, gte, lte, lt, isNull, sql, ne, desc } from "drizzle-orm";
 import {
   createRouter,
   protectedProcedure,
@@ -15,6 +15,8 @@ import {
   appointments,
   users,
   practices,
+  locations,
+  auditLog,
 } from "@openpims/db";
 import type { Database } from "@openpims/db/client";
 import {
@@ -25,6 +27,19 @@ import {
 } from "@/lib/reports/date-range";
 import { addDaysYmd } from "@/lib/inventory/alerts";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
+import { getComprehensiveInventoryReport } from "@/lib/reports/inventory-reports";
+import {
+  generateFinancialReport,
+  financialReportInputSchema,
+} from "@/lib/billing/saudi-financial-reports";
+import {
+  generatePosShiftReportFromDb,
+  posShiftReportFilterSchema,
+} from "@/lib/reports/shift-pos-reports";
+import {
+  generateFieldVisitsReport,
+  fieldVisitsReportInputSchema,
+} from "@/lib/reports/field-visits-reports";
 
 // Advanced reporting is a Cloud feature on hosted; unrestricted on self-host.
 const reportProcedure = protectedProcedure
@@ -92,6 +107,204 @@ async function getReportDateRange(
 
 function sqlStringLiteral(value: string) {
   return sql.raw(`'${value.replace(/'/g, "''")}'`);
+}
+
+export const refundAuditTrailInputSchema = z
+  .object({
+    startDate: z.string().optional(),
+    endDate: z.string().optional(),
+    invoiceId: z.string().optional(),
+    userId: z.string().optional(),
+    limit: z.number().min(1).max(1000).default(100).optional(),
+    offset: z.number().min(0).default(0).optional(),
+  })
+  .optional();
+
+async function handleRefundAuditTrailQuery(
+  ctx: ReportsContext,
+  input?: z.infer<typeof refundAuditTrailInputSchema>
+) {
+  const limit = input?.limit ?? 100;
+  const offset = input?.offset ?? 0;
+
+  const formatRiyadhString = (date: Date | string | null | undefined): string => {
+    if (!date) return "";
+    const d = typeof date === "string" ? new Date(date) : date;
+    if (Number.isNaN(d.getTime())) return "";
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Riyadh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(d);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
+  };
+
+  const conds = [
+    eq(auditLog.practiceId, ctx.practiceId),
+    activePracticePredicate(ctx.practiceId),
+    isNull(auditLog.deletedAt),
+    sql`(${auditLog.action} ilike '%refund%' or ${auditLog.action} in ('payment_refunded', 'refund', 'refundPayment'))`,
+  ];
+
+  if (input?.startDate) {
+    conds.push(gte(auditLog.createdAt, new Date(input.startDate)));
+  }
+  if (input?.endDate) {
+    conds.push(
+      lte(
+        auditLog.createdAt,
+        new Date(
+          input.endDate.includes("T")
+            ? input.endDate
+            : `${input.endDate}T23:59:59.999Z`
+        )
+      )
+    );
+  }
+  if (input?.invoiceId) {
+    conds.push(eq(auditLog.entityId, input.invoiceId));
+  }
+  if (input?.userId) {
+    conds.push(eq(auditLog.userId, input.userId));
+  }
+
+  const rows = await ctx.db
+    .select({
+      id: auditLog.id,
+      action: auditLog.action,
+      entityType: auditLog.entityType,
+      entityId: auditLog.entityId,
+      changes: auditLog.changes,
+      ipAddress: auditLog.ipAddress,
+      createdAt: auditLog.createdAt,
+      userId: auditLog.userId,
+      userName: users.name,
+      userEmail: users.email,
+      userRole: users.role,
+    })
+    .from(auditLog)
+    .leftJoin(
+      users,
+      and(
+        eq(auditLog.userId, users.id),
+        eq(users.practiceId, ctx.practiceId),
+        activePracticePredicate(ctx.practiceId)
+      )
+    )
+    .where(and(...conds))
+    .orderBy(desc(auditLog.createdAt))
+    .limit(limit)
+    .offset(offset);
+
+  const items = rows.map((row) => {
+    const changes =
+      row.changes && typeof row.changes === "object"
+        ? (row.changes as Record<string, unknown>)
+        : {};
+    const actorObj =
+      changes.actor && typeof changes.actor === "object"
+        ? (changes.actor as Record<string, unknown>)
+        : {};
+
+    const actorId = String(actorObj.userId ?? row.userId ?? "");
+    const actorName = String(actorObj.name ?? row.userName ?? "System");
+    const actorEmail =
+      (actorObj.email as string | null) ?? row.userEmail ?? null;
+    const actorRole =
+      (actorObj.role as string | null) ?? row.userRole ?? null;
+    const actorIp =
+      (actorObj.ip as string | null) ?? row.ipAddress ?? null;
+
+    const reason = String(
+      changes.reason ??
+        changes.refundReason ??
+        changes.voidReason ??
+        "No reason specified"
+    );
+
+    const originalInvoiceId = String(
+      row.entityId ??
+        changes.invoiceId ??
+        changes.originalInvoiceId ??
+        ""
+    );
+
+    const rawAmount = changes.amount ?? changes.refundAmount ?? 0;
+    const refundAmountNum =
+      typeof rawAmount === "number"
+        ? rawAmount
+        : parseFloat(String(rawAmount)) || 0;
+
+    const previousStatus =
+      (changes.priorStatus as string | null) ??
+      (changes.previousStatus as string | null) ??
+      ((changes.previousState as Record<string, unknown> | undefined)
+        ?.status as string | null) ??
+      null;
+
+    const nextStatus =
+      (changes.nextStatus as string | null) ??
+      ((changes.newState as Record<string, unknown> | undefined)
+        ?.status as string | null) ??
+      null;
+
+    const d = row.createdAt ? new Date(row.createdAt) : new Date();
+    const timestampRiyadh = formatRiyadhString(d);
+
+    return {
+      id: row.id,
+      actor: {
+        id: actorId,
+        userId: actorId,
+        name: actorName,
+        email: actorEmail,
+        role: actorRole,
+        ip: actorIp,
+      },
+      actorId,
+      actorName,
+      actorEmail,
+      actorRole,
+      actorIp,
+      reason,
+      originalInvoiceId,
+      invoiceId: originalInvoiceId,
+      refundAmount: refundAmountNum,
+      amount: refundAmountNum,
+      currency: "SAR",
+      refundAmountSar: `${refundAmountNum.toFixed(2)} SAR`,
+      previousStatus,
+      priorStatus: previousStatus,
+      nextStatus,
+      timestamp: timestampRiyadh,
+      timestampRiyadh,
+      createdAt: d.toISOString(),
+      timeZone: "Asia/Riyadh",
+      timezone: "Asia/Riyadh",
+      rawChanges: changes,
+    };
+  });
+
+  const totalRefundAmount = items.reduce(
+    (sum, item) => sum + item.refundAmount,
+    0
+  );
+
+  return {
+    timezone: "Asia/Riyadh",
+    timeZone: "Asia/Riyadh",
+    totalCount: items.length,
+    totalRefundAmount,
+    currency: "SAR",
+    items,
+    refunds: items,
+  };
 }
 
 export const reportsRouter = createRouter({
@@ -379,4 +592,143 @@ export const reportsRouter = createRouter({
 
     return { lowStock, expired, expiringSoon };
   }),
+
+  inventoryReport: reportProcedure
+    .input(
+      z
+        .object({
+          startDate: z.string().optional(),
+          endDate: z.string().optional(),
+          locationId: z.string().uuid().optional().nullable(),
+          category: z.string().optional().nullable(),
+        })
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      const timezone = await practiceTimeZone(ctx);
+      return getComprehensiveInventoryReport(ctx.db, {
+        practiceId: ctx.practiceId,
+        locationId: input?.locationId,
+        category: input?.category,
+        startDate: input?.startDate,
+        endDate: input?.endDate,
+        timeZone: timezone,
+      });
+    }),
+
+  inventoryValuation: reportProcedure
+    .input(
+      z
+        .object({
+          startDate: z.string().optional(),
+          endDate: z.string().optional(),
+          locationId: z.string().uuid().optional().nullable(),
+          category: z.string().optional().nullable(),
+        })
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      const timezone = await practiceTimeZone(ctx);
+      return getComprehensiveInventoryReport(ctx.db, {
+        practiceId: ctx.practiceId,
+        locationId: input?.locationId,
+        category: input?.category,
+        startDate: input?.startDate,
+        endDate: input?.endDate,
+        timeZone: timezone,
+      });
+    }),
+
+  financial: reportProcedure
+    .input(financialReportInputSchema)
+    .query(async ({ ctx, input }) => {
+      return generateFinancialReport(ctx.db, {
+        practiceId: ctx.practiceId,
+        ...input,
+        rejectMixedCurrency: input?.rejectMixedCurrency ?? false,
+      });
+    }),
+
+  financialReconciliation: reportProcedure
+    .input(financialReportInputSchema)
+    .query(async ({ ctx, input }) => {
+      return generateFinancialReport(ctx.db, {
+        practiceId: ctx.practiceId,
+        ...input,
+        rejectMixedCurrency: input?.rejectMixedCurrency ?? false,
+      });
+    }),
+
+  branches: reportProcedure.query(async ({ ctx }) => {
+    return ctx.db
+      .select({
+        id: locations.id,
+        name: locations.name,
+        isPrimary: locations.isPrimary,
+      })
+      .from(locations)
+      .where(
+        and(
+          eq(locations.practiceId, ctx.practiceId),
+          activePracticePredicate(ctx.practiceId),
+          isNull(locations.deletedAt)
+        )
+      )
+      .orderBy(sql`${locations.isPrimary} desc`, locations.name);
+  }),
+
+  locations: reportProcedure.query(async ({ ctx }) => {
+    return ctx.db
+      .select({
+        id: locations.id,
+        name: locations.name,
+        isPrimary: locations.isPrimary,
+      })
+      .from(locations)
+      .where(
+        and(
+          eq(locations.practiceId, ctx.practiceId),
+          activePracticePredicate(ctx.practiceId),
+          isNull(locations.deletedAt)
+        )
+      )
+      .orderBy(sql`${locations.isPrimary} desc`, locations.name);
+  }),
+
+  posShifts: reportProcedure
+    .input(posShiftReportFilterSchema.omit({ practiceId: true }).optional())
+    .query(async ({ ctx, input }) => {
+      const timezone = (await practiceTimeZone(ctx)) ?? "Asia/Riyadh";
+      return generatePosShiftReportFromDb(ctx.db, {
+        practiceId: ctx.practiceId,
+        timeZone: timezone,
+        status: input?.status ?? "all",
+        reviewStatus: input?.reviewStatus ?? "all",
+        ...input,
+      });
+    }),
+
+  fieldVisits: reportProcedure
+    .input(fieldVisitsReportInputSchema)
+    .query(async ({ ctx, input }) => {
+      const timezone = (await practiceTimeZone(ctx)) ?? "Asia/Riyadh";
+      return generateFieldVisitsReport(ctx.db, {
+        practiceId: ctx.practiceId,
+        timeZone: timezone,
+        ...input,
+      });
+    }),
+
+  /**
+   * Refund Audit Trail Report (تقرير تدقيق المرتجع)
+   * Captures actor identity, reason, original invoice ID, refund amount in SAR,
+   * previous status, and timestamps localized to Asia/Riyadh timezone.
+   */
+  getRefundAuditTrail: reportProcedure
+    .input(refundAuditTrailInputSchema)
+    .query(async ({ ctx, input }) => handleRefundAuditTrailQuery(ctx, input)),
+
+  refundAuditTrail: reportProcedure
+    .input(refundAuditTrailInputSchema)
+    .query(async ({ ctx, input }) => handleRefundAuditTrailQuery(ctx, input)),
 });

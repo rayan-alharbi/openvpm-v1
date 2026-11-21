@@ -15,26 +15,28 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TrialBadge } from "@/components/layout/trial-badge";
+import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
-const routeLabels: Record<string, string> = {
-  "/": "Dashboard",
-  "/patients": "Patients",
-  "/clients": "Clients",
-  "/schedule": "Schedule",
-  "/records": "Records",
-  "/lab-results": "Lab Inbox",
-  "/lab-reports": "Lab Inbox",
-  "/billing": "Billing",
-  "/inventory": "Inventory",
-  "/inbox": "Inbox",
-  "/recalls": "Vaccination Recalls",
-  "/care-reminders": "Care Reminders",
-  "/migration-archive": "Imported History",
-  "/whiteboard": "Whiteboard",
-  "/agent": "Agent",
-  "/controlled-substances": "Controlled Substances",
-  "/reports": "Reports",
-  "/settings": "Settings",
+const routeKeys: Record<string, string> = {
+  "/": "dashboard",
+  "/patients": "patients",
+  "/clients": "clients",
+  "/schedule": "schedule",
+  "/records": "records",
+  "/lab-results": "labInbox",
+  "/lab-reports": "labInbox",
+  "/billing": "billing",
+  "/inventory": "inventory",
+  "/inbox": "inbox",
+  "/recalls": "recalls",
+  "/care-reminders": "careReminders",
+  "/migration-archive": "importedHistory",
+  "/whiteboard": "whiteboard",
+  "/agent": "agent",
+  "/controlled-substances": "controlledSubstances",
+  "/reports": "reports",
+  "/settings": "settings",
 };
 
 type UserRole =
@@ -87,7 +89,9 @@ export function TopBar({
 }) {
   const pathname = usePathname();
   const basePath = "/" + (pathname.split("/")[1] ?? "");
-  const label = routeLabels[basePath] ?? "OpenVPM";
+  const { t } = useTranslation();
+  const routeKey = routeKeys[basePath] as keyof typeof t.nav | undefined;
+  const label = routeKey && routeKey in t.nav ? t.nav[routeKey] : "OpenVPM";
   const { data: session } = useSession();
   const role = session?.user?.role as UserRole | undefined;
   const availableNewActions = role
@@ -118,6 +122,21 @@ export function TopBar({
     };
   }, [newMenuOpen]);
 
+  const getActionLabel = (href: string) => {
+    switch (href) {
+      case "/clients/new":
+        return t.nav.newClient;
+      case "/patients/new":
+        return t.nav.newPatient;
+      case "/schedule":
+        return t.nav.newAppointment;
+      case "/billing/new":
+        return t.nav.newInvoice;
+      default:
+        return t.nav.newAction;
+    }
+  };
+
   return (
     <header className="flex h-14 items-center justify-between gap-2 border-b border-border bg-background px-3 sm:px-6">
       <div className="flex min-w-0 items-center gap-2">
@@ -133,6 +152,8 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        <LanguageSwitcher variant="minimal" />
+
         {/* Below sm the pill would crush the page title into one character. */}
         <div className="hidden sm:block">
           <TrialBadge />
@@ -140,12 +161,12 @@ export function TopBar({
         <button
           type="button"
           onClick={onSearchOpen}
-          aria-label="Open search"
+          aria-label={t.search.placeholder}
           className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground transition-colors hover:bg-accent sm:w-64 sm:px-3 md:w-80"
         >
           <Search className="h-4 w-4 shrink-0" />
-          <span className="hidden sm:inline">Search...</span>
-          <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium md:inline">
+          <span className="hidden sm:inline">{t.search.placeholder}</span>
+          <kbd className="ms-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium md:inline">
             ⌘K
           </kbd>
         </button>
@@ -160,15 +181,15 @@ export function TopBar({
               aria-expanded={newMenuOpen}
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">New</span>
+              <span className="hidden sm:inline">{t.nav.newAction}</span>
             </Button>
             {newMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-full z-50 mt-1 w-52 overflow-hidden rounded-md border border-border bg-popover shadow-md"
+                className="absolute right-0 rtl:right-auto rtl:left-0 top-full z-50 mt-1 w-52 overflow-hidden rounded-md border border-border bg-popover shadow-md"
               >
                 {availableNewActions.map(
-                  ({ label: actionLabel, href, Icon }) => (
+                  ({ href, Icon }) => (
                     <Link
                       key={href}
                       href={href}
@@ -177,7 +198,7 @@ export function TopBar({
                       className="flex items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                     >
                       <Icon className="h-4 w-4 text-muted-foreground" />
-                      {actionLabel}
+                      {getActionLabel(href)}
                     </Link>
                   ),
                 )}

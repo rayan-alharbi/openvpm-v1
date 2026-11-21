@@ -78,12 +78,73 @@ describe("hasScope", () => {
 });
 
 describe("API_SCOPES", () => {
+  it("includes all integrator scopes", () => {
+    const expectedScopes = [
+      "clients:read",
+      "clients:write",
+      "patients:read",
+      "patients:write",
+      "appointments:read",
+      "appointments:write",
+      "field-visits:read",
+      "field-visits:write",
+      "catalog:read",
+      "catalog:write",
+      "inventory:read",
+      "inventory:write",
+      "billing:read",
+      "billing:write",
+      "reports:read",
+      "records:read",
+      "records:write",
+      "holdings:read",
+      "holdings:write",
+      "herds:read",
+      "herds:write",
+      "lab-orders:read",
+      "lab-orders:write",
+      "labs:read",
+      "labs:write",
+      "agent:run",
+      "agent:write",
+      "*",
+    ];
+
+    for (const scope of expectedScopes) {
+      expect(API_SCOPES).toContain(scope);
+    }
+    expect(API_SCOPES.length).toBe(expectedScopes.length);
+  });
+
   it("classifies every API surface that can write or invoke an agent", () => {
     expect(apiScopeCanMutate("appointments:write")).toBe(true);
     expect(apiScopeCanMutate("records:write")).toBe(true);
+    expect(apiScopeCanMutate("clients:write")).toBe(true);
+    expect(apiScopeCanMutate("patients:write")).toBe(true);
+    expect(apiScopeCanMutate("field-visits:write")).toBe(true);
+    expect(apiScopeCanMutate("catalog:write")).toBe(true);
+    expect(apiScopeCanMutate("inventory:write")).toBe(true);
+    expect(apiScopeCanMutate("billing:write")).toBe(true);
+    expect(apiScopeCanMutate("holdings:write")).toBe(true);
+    expect(apiScopeCanMutate("herds:write")).toBe(true);
+    expect(apiScopeCanMutate("lab-orders:write")).toBe(true);
+    expect(apiScopeCanMutate("labs:write")).toBe(true);
     expect(apiScopeCanMutate("agent:run")).toBe(true);
+    expect(apiScopeCanMutate("agent:write")).toBe(true);
+
     expect(apiScopeCanMutate("appointments:read")).toBe(false);
     expect(apiScopeCanMutate("clients:read")).toBe(false);
+    expect(apiScopeCanMutate("patients:read")).toBe(false);
+    expect(apiScopeCanMutate("field-visits:read")).toBe(false);
+    expect(apiScopeCanMutate("catalog:read")).toBe(false);
+    expect(apiScopeCanMutate("inventory:read")).toBe(false);
+    expect(apiScopeCanMutate("billing:read")).toBe(false);
+    expect(apiScopeCanMutate("reports:read")).toBe(false);
+    expect(apiScopeCanMutate("records:read")).toBe(false);
+    expect(apiScopeCanMutate("holdings:read")).toBe(false);
+    expect(apiScopeCanMutate("herds:read")).toBe(false);
+    expect(apiScopeCanMutate("lab-orders:read")).toBe(false);
+    expect(apiScopeCanMutate("labs:read")).toBe(false);
   });
 
   it("includes separate agent run/write scopes and the wildcard", () => {
