@@ -248,7 +248,8 @@ export function BreedersList({
 
           {/* Desktop Table (hidden sm:block) */}
           <div className="hidden sm:block overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/40">
                   <th className="px-4 py-3.5 text-start font-semibold text-muted-foreground">
@@ -359,6 +360,7 @@ export function BreedersList({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       )}

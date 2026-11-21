@@ -829,13 +829,15 @@ export function generateZatcaPhase2QrCode(params: ZatcaPhase2QrInput): string {
   }
 
   // Tag 6: Invoice Hash (raw 32-byte SHA-256 buffer)
-  const hashBuf = toBuffer(params.invoiceHash, "invoiceHash");
+  let hashBuf = toBuffer(params.invoiceHash, "invoiceHash");
   if (hashBuf.length !== 32) {
     // If string was passed as plain text or unexpected length, ensure proper 32-byte digest
     if (typeof params.invoiceHash === "string" && params.invoiceHash.length === 64) {
       // Hex
       const hexBuf = Buffer.from(params.invoiceHash, "hex");
-      if (hexBuf.length === 32) hashBuf.copy(hexBuf);
+      if (hexBuf.length === 32) {
+        hashBuf = hexBuf;
+      }
     }
   }
 

@@ -482,7 +482,7 @@ export default function PosPage() {
   const cartTotals = calculateCartTotals(cartItems);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden bg-background" dir="rtl">
+    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden bg-background">
       {/* ================= TOP OPERATIONAL BAR ================= */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border bg-card/80 shrink-0">
         {/* Left / Start: Title & Shift Status */}
@@ -683,7 +683,7 @@ export default function PosPage() {
 
       {/* ================= PARKED CARTS MODAL ================= */}
       <Dialog open={showParkedModal} onOpenChange={setShowParkedModal}>
-        <DialogContent className="sm:max-w-md" dir="rtl">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
               <PauseCircle className="h-4 w-4 text-amber-500" />
@@ -735,7 +735,7 @@ export default function PosPage() {
 
       {/* ================= KEYBOARD SHORTCUTS GUIDE MODAL ================= */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-        <DialogContent className="sm:max-w-md" dir="rtl">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Keyboard className="h-5 w-5 text-emerald-600" />

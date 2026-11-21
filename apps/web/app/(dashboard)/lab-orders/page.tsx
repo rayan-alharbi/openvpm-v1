@@ -1363,7 +1363,8 @@ export default function LabOrdersPage() {
                 </div>
 
                 <div className="rounded-lg border overflow-hidden">
-                  <table className="w-full text-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
                     <thead className="bg-muted/40 border-b text-muted-foreground text-[11px]">
                       <tr>
                         <th className="px-3 py-2 text-start font-semibold">Specimen #</th>
@@ -1391,6 +1392,7 @@ export default function LabOrdersPage() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
 
@@ -1415,7 +1417,8 @@ export default function LabOrdersPage() {
                   </div>
                 ) : (
                   <div className="rounded-lg border overflow-hidden">
-                    <table className="w-full text-xs">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
                       <thead className="bg-muted/40 border-b text-muted-foreground text-[11px]">
                         <tr>
                           <th className="px-3 py-2 text-start font-semibold">Test Name</th>
@@ -1533,6 +1536,7 @@ export default function LabOrdersPage() {
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 )}
               </div>

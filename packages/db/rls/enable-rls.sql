@@ -80,18 +80,34 @@ DECLARE
     'lab_orders','lab_order_items','lab_order_specimens','lab_order_results','lab_order_attachments','lab_order_result_corrections',
     'saudi_credit_notes','saudi_credit_note_lines','saudi_payment_ledger',
     'zatca_egs_units','zatca_invoices','zatca_outbox',
+    'webhook_outbox',
     'pos_registers','pos_shifts','pos_shift_summaries','pos_cash_drawer_logs','pos_offline_sync_queue'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %I '
-      'USING (app_rls_bypass() OR practice_id = app_current_practice_id()) '
-      'WITH CHECK (app_rls_bypass() OR practice_id = app_current_practice_id())',
-      t
-    );
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation ON %I '
+        'USING (app_rls_bypass() OR practice_id = app_current_practice_id()) '
+        'WITH CHECK (app_rls_bypass() OR practice_id = app_current_practice_id())',
+        t
+      );
+    END IF;
+  END LOOP;
+END$$;
+
+-- Align Saudi billing tables with OpenVPM RLS architecture (owner bypass without FORCE)
+DO $$
+DECLARE
+  t text;
+  no_force_tbls text[] := array['saudi_credit_notes', 'saudi_credit_note_lines', 'saudi_payment_ledger'];
+BEGIN
+  FOREACH t IN ARRAY no_force_tbls LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I NO FORCE ROW LEVEL SECURITY', t);
+    END IF;
   END LOOP;
 END$$;
 
@@ -437,18 +453,22 @@ DECLARE
     ['treatment_template_items','template_id','treatment_templates'],
     ['invoice_items','invoice_id','invoices'],
     ['invoice_adjustments','invoice_id','invoices'],
-    ['payments','invoice_id','invoices']
+    ['payments','invoice_id','invoices'],
+    ['zatca_egs_counters','egs_unit_id','zatca_egs_units'],
+    ['webhook_deliveries','webhook_id','webhooks']
   ];
 BEGIN
   FOR i IN 1 .. array_length(child_tbls, 1) LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', child_tbls[i][1]);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', child_tbls[i][1]);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %1$I '
-      'USING (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id())) '
-      'WITH CHECK (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id()))',
-      child_tbls[i][1], child_tbls[i][2], child_tbls[i][3]
-    );
+    IF to_regclass(format('public.%I', child_tbls[i][1])) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', child_tbls[i][1]);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', child_tbls[i][1]);
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation ON %1$I '
+        'USING (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id())) '
+        'WITH CHECK (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id()))',
+        child_tbls[i][1], child_tbls[i][2], child_tbls[i][3]
+      );
+    END IF;
   END LOOP;
 END$$;
 

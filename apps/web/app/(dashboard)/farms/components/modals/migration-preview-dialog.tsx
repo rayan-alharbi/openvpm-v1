@@ -140,7 +140,7 @@ export function MigrationPreviewDialog({
         </div>
 
         {/* Dry-run Table Preview */}
-        <div className="flex-1 overflow-auto rounded-lg border border-border mt-1">
+        <div className="flex-1 overflow-auto overflow-x-auto rounded-lg border border-border mt-1">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/60 sticky top-0 z-10">

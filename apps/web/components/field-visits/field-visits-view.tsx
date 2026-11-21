@@ -369,7 +369,7 @@ export function FieldVisitsView() {
   };
 
   return (
-    <div className="space-y-6" dir="rtl">
+    <div className="space-y-6">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 start-5 z-50 p-4 rounded-xl bg-card border border-primary/40 shadow-xl text-foreground text-sm font-semibold flex items-center gap-3 animate-in slide-in-from-bottom-3 duration-200">

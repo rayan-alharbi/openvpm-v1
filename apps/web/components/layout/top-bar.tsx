@@ -18,6 +18,27 @@ import { TrialBadge } from "@/components/layout/trial-badge";
 import { useTranslation } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
+const routeLabels: Record<string, string> = {
+  "/": "Dashboard",
+  "/patients": "Patients",
+  "/clients": "Clients",
+  "/schedule": "Schedule",
+  "/records": "Records",
+  "/lab-results": "Lab Inbox",
+  "/lab-reports": "Lab Inbox",
+  "/billing": "Billing",
+  "/inventory": "Inventory",
+  "/inbox": "Inbox",
+  "/recalls": "Vaccination Recalls",
+  "/care-reminders": "Care Reminders",
+  "/migration-archive": "Imported History",
+  "/whiteboard": "Whiteboard",
+  "/agent": "Agent",
+  "/controlled-substances": "Controlled Substances",
+  "/reports": "Reports",
+  "/settings": "Settings",
+};
+
 const routeKeys: Record<string, string> = {
   "/": "dashboard",
   "/patients": "patients",
@@ -161,12 +182,12 @@ export function TopBar({
         <button
           type="button"
           onClick={onSearchOpen}
-          aria-label={t.search.placeholder}
+          aria-label="Open search"
           className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground transition-colors hover:bg-accent sm:w-64 sm:px-3 md:w-80"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">{t.search.placeholder}</span>
-          <kbd className="ms-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium md:inline">
+          <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium md:inline">
             ⌘K
           </kbd>
         </button>

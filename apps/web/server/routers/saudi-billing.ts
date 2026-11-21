@@ -73,6 +73,24 @@ const CREDIT_NOTE_REASON_ENUM = z.enum([
 ]);
 
 /**
+ * Helper to normalize line-level discount input into SaudiDiscountInput
+ */
+function parseLineDiscountInput(
+  discount: any,
+  discountType?: string,
+): SaudiDiscountInput | undefined {
+  if (discount === undefined || discount === null || discount === "") {
+    return undefined;
+  }
+  const num = Number(discount);
+  if (isNaN(num) || num <= 0) return undefined;
+  if (discountType === "percentage") {
+    return { type: "percentage", percent: num };
+  }
+  return { type: "fixed", amountSar: String(discount) };
+}
+
+/**
  * Generate sequential invoice number: INV-YYYY-XXXXX
  */
 export async function generateSequentialInvoiceNumber(
@@ -83,6 +101,14 @@ export async function generateSequentialInvoiceNumber(
   const year = date.getFullYear();
   const prefix = `INV-${year}-`;
 
+  try {
+    await db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext('inv-seq-' || ${practiceId} || '-' || ${year}))`
+    );
+  } catch {
+    // Advisory lock fallback if outside transaction or unsupported
+  }
+
   const [highest] = await db
     .select({ invoiceNumber: invoices.invoiceNumber })
     .from(invoices)
@@ -92,7 +118,10 @@ export async function generateSequentialInvoiceNumber(
         ilike(invoices.invoiceNumber, `${prefix}%`),
       ),
     )
-    .orderBy(desc(invoices.invoiceNumber))
+    .orderBy(
+      desc(sql<number>`length(${invoices.invoiceNumber})`),
+      desc(invoices.invoiceNumber),
+    )
     .limit(1);
 
   let nextSeq = 1;
@@ -118,6 +147,14 @@ export async function generateSequentialCreditNoteNumber(
   const year = date.getFullYear();
   const prefix = `CN-${year}-`;
 
+  try {
+    await db.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtext('cn-seq-' || ${practiceId} || '-' || ${year}))`
+    );
+  } catch {
+    // Advisory lock fallback if outside transaction or unsupported
+  }
+
   const [highest] = await db
     .select({ creditNoteNumber: saudiCreditNotes.creditNoteNumber })
     .from(saudiCreditNotes)
@@ -127,7 +164,10 @@ export async function generateSequentialCreditNoteNumber(
         ilike(saudiCreditNotes.creditNoteNumber, `${prefix}%`),
       ),
     )
-    .orderBy(desc(saudiCreditNotes.creditNoteNumber))
+    .orderBy(
+      desc(sql<number>`length(${saudiCreditNotes.creditNoteNumber})`),
+      desc(saudiCreditNotes.creditNoteNumber),
+    )
     .limit(1);
 
   let nextSeq = 1;
@@ -261,7 +301,7 @@ export async function loadFullSaudiInvoice(
         quantity: Number(l.quantity),
         unitPriceSar: l.unitPrice,
         taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-        discountSar: l.discount || "0.00",
+        discount: parseLineDiscountInput(l.discount, l.discountType),
         isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
       }));
       taxTotals = calculateSaudiInvoiceTotals(lineInputs, {
@@ -545,8 +585,7 @@ export const saudiBillingRouter = createRouter({
         quantity: line.quantity,
         unitPriceSar: String(line.unitPrice),
         taxCategory: line.taxCategory,
-        discountSar: line.discount ? String(line.discount) : "0.00",
-        discountType: line.discountType,
+        discount: parseLineDiscountInput(line.discount, line.discountType),
         isTaxInclusive: line.isTaxInclusive ?? input.isTaxInclusive,
         exemptionReasonCode: line.exemptionReasonCode ?? undefined,
         exemptionReasonText: line.exemptionReasonText ?? undefined,
@@ -723,7 +762,7 @@ export const saudiBillingRouter = createRouter({
         quantity: Number(l.quantity),
         unitPriceSar: l.unitPrice,
         taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-        discountSar: l.discount || "0.00",
+        discount: parseLineDiscountInput(l.discount, l.discountType),
         isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
       }));
 
@@ -1123,7 +1162,7 @@ export const saudiBillingRouter = createRouter({
           quantity: Number(l.quantity),
           unitPriceSar: l.unitPrice,
           taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-          discountSar: l.discount || "0.00",
+          discount: parseLineDiscountInput(l.discount, l.discountType),
           isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
         }),
       );
@@ -1176,11 +1215,27 @@ export const saudiBillingRouter = createRouter({
         sarToHalalas(invoice.paidAmount),
       );
 
-      // 4. Validate credit totals do not exceed invoice
-      if (creditTotals.creditedTotalHalalas > sarToHalalas(invoice.total)) {
+      // 4. Validate cumulative credit totals do not exceed invoice
+      const priorCreditNotes = await ctx.db
+        .select({ total: saudiCreditNotes.total })
+        .from(saudiCreditNotes)
+        .where(
+          and(
+            eq(saudiCreditNotes.practiceId, practiceId),
+            eq(saudiCreditNotes.originalInvoiceId, invoice.id),
+          ),
+        );
+      const priorCreditedHalalas = priorCreditNotes.reduce(
+        (sum: number, cn: { total: string }) => sum + sarToHalalas(cn.total),
+        0,
+      );
+      if (
+        priorCreditedHalalas + creditTotals.creditedTotalHalalas >
+        sarToHalalas(invoice.total)
+      ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Credit note amount exceeds the original invoice total.",
+          message: "Cumulative credit note amount exceeds the original invoice total.",
         });
       }
 
@@ -1234,11 +1289,17 @@ export const saudiBillingRouter = createRouter({
         const taxCat = cl.taxCategory ?? origLine?.taxCategory ?? "standard_15";
         const rateBp = taxCat === "standard_15" ? 1500 : 0;
         const creditHal = sarToHalalas(lineCreditSar);
-        const baseHal =
-          invoice.isTaxInclusive && rateBp > 0
-            ? Number(divideRoundHalfUp(BigInt(creditHal) * 10000n, 11500n))
-            : creditHal;
-        const taxHal = creditHal - baseHal;
+        let baseHal = creditHal;
+        let taxHal = 0;
+        if (rateBp > 0) {
+          if (invoice.isTaxInclusive) {
+            baseHal = Number(divideRoundHalfUp(BigInt(creditHal) * 10000n, 11500n));
+            taxHal = creditHal - baseHal;
+          } else {
+            baseHal = creditHal;
+            taxHal = Number(divideRoundHalfUp(BigInt(baseHal) * BigInt(rateBp), 10000n));
+          }
+        }
 
         await ctx.db.insert(saudiCreditNoteLines).values({
           id: randomUUID(),

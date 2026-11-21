@@ -5,7 +5,7 @@ import { FieldVisitsView } from "@/components/field-visits/field-visits-view";
 
 function FieldVisitsLoading() {
   return (
-    <div className="space-y-6 animate-pulse p-4" dir="rtl">
+    <div className="space-y-6 animate-pulse p-4">
       <div className="h-14 bg-muted/60 rounded-xl" />
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-4 h-96 bg-muted/40 rounded-xl" />

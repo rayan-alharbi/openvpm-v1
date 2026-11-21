@@ -483,6 +483,7 @@ export function sanitizePracticeExportRows(
         return {
           ...row,
           secret: PRACTICE_EXPORT_SECRET_REPLACEMENTS.webhookSecret,
+          previousSecret: null,
           active: false,
         };
       case "payments":

@@ -356,6 +356,11 @@ export async function executePosCheckout(
   // Integrated Mada terminals must authorize with the bank host BEFORE opening
   // any database transaction to avoid holding DB connections or locks for 5-60s.
   const resolvedPayments: PaymentTenderInput[] = [];
+  const newlyAuthorizedMadaPayments: {
+    transactionRef: string;
+    idempotencyKey: string;
+    terminalId?: string;
+  }[] = [];
 
   for (let i = 0; i < input.payments.length; i++) {
     const payment = input.payments[i];
@@ -378,8 +383,9 @@ export async function executePosCheckout(
         });
       } else {
         // Call provider to authorize on terminal
+        const authKey = `${input.idempotencyKey}-mada-${i}`;
         const authRes = await madaProvider.authorize({
-          idempotencyKey: `${input.idempotencyKey}-mada-${i}`,
+          idempotencyKey: authKey,
           practiceId: input.practiceId,
           registerId: input.registerId,
           shiftId: input.shiftId,
@@ -392,6 +398,12 @@ export async function executePosCheckout(
             `Mada payment authorization failed with status "${authRes.status}". Cannot confirm checkout without approval.`
           );
         }
+
+        newlyAuthorizedMadaPayments.push({
+          transactionRef: authRes.proof.rrn,
+          idempotencyKey: authKey,
+          terminalId: authRes.proof.terminalId,
+        });
 
         resolvedPayments.push({
           ...payment,
@@ -414,19 +426,39 @@ export async function executePosCheckout(
 
   const idempMgr = new IdempotencyManager(options.idempotencyStore);
 
-  const idempResult = await idempMgr.execute<CheckoutResult>(
-    input.idempotencyKey,
-    executeParams,
-    async () => {
-      return runAtomicCheckout(executeParams, options, now);
-    },
-    { practiceId: input.practiceId }
-  );
+  try {
+    const idempResult = await idempMgr.execute<CheckoutResult>(
+      input.idempotencyKey,
+      executeParams,
+      async () => {
+        return runAtomicCheckout(executeParams, options, now);
+      },
+      { practiceId: input.practiceId }
+    );
 
-  return {
-    ...idempResult.data,
-    isReplay: idempResult.isReplay,
-  };
+    return {
+      ...idempResult.data,
+      isReplay: idempResult.isReplay,
+    };
+  } catch (error) {
+    // Compensatory rollback: reverse newly authorized physical terminal payments on subsequent checkout failure
+    for (const madaTx of newlyAuthorizedMadaPayments) {
+      try {
+        await madaProvider.cancel({
+          transactionRef: madaTx.transactionRef,
+          idempotencyKey: `${madaTx.idempotencyKey}-cancel`,
+          terminalId: madaTx.terminalId,
+        });
+      } catch (cancelErr) {
+        console.error(
+          "Compensatory Mada cancellation failed for transaction",
+          madaTx.transactionRef,
+          cancelErr
+        );
+      }
+    }
+    throw error;
+  }
 }
 
 /**
