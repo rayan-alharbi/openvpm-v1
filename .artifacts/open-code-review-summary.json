@@ -1,0 +1,417 @@
+{
+  "scanMetadata": {
+    "tool": "@alibaba-group/open-code-review v1.14.0 (d29ca204)",
+    "baseSha": "79378405e667b2e94ce841dff5104055d01fc4c0",
+    "headSha": "40b1ee70e9fdc3b690bfa2a167988b61ff1c7ed5",
+    "scanDate": "2026-11-21T23:39:35+03:00",
+    "timezone": "Asia/Riyadh",
+    "providerStatus": {
+      "status": "BLOCKED_RATE_LIMIT",
+      "code": 429,
+      "reason": "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 5",
+      "fallbackMode": "Deterministic Verification & Specialized Swarm Review (/swarm 5 agents)"
+    }
+  },
+  "metrics": {
+    "totalFindings": 15,
+    "criticalFixed": 9,
+    "warningsFixed": 4,
+    "unresolvedNonBlocking": 2
+  },
+  "verificationEvidence": {
+    "layoutAndA11y": "7/7 Vitest tests passing (responsive-tables & responsive-shell)",
+    "saudiTaxAndZatca": "91/91 Vitest tests passing (saudi-tax, zatca-crypto, zatca-qr, zatca-ubl)",
+    "posAndConcurrency": "14/14 Vitest tests passing (pos-idempotency, zatca-concurrency)",
+    "databaseRlsPreflight": "PASS (PostgreSQL ownership preflight contract)",
+    "databaseSaudiBilling": "PASS (All 8 schema & RLS test criteria)",
+    "databasePosShifts": "PASS (All 159 checks passed)",
+    "databaseRlsSuite": "PASS (All multi-tenant isolation checks passed)"
+  },
+  "findings": [
+    {
+      "ruleId": "RLS-001",
+      "level": "error",
+      "message": {
+        "text": "zatca_egs_counters and webhook_deliveries were missing from child_tbls in packages/db/rls/enable-rls.sql."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "packages/db/rls/enable-rls.sql"
+            },
+            "region": {
+              "startLine": 432
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Added zatca_egs_counters (egs_unit_id -> zatca_egs_units) and webhook_deliveries (webhook_id -> webhooks) to child_tbls, with to_regclass existence guards."
+    },
+    {
+      "ruleId": "RLS-002",
+      "level": "warning",
+      "message": {
+        "text": "FORCE ROW LEVEL SECURITY was set on saudi_credit_notes, saudi_credit_note_lines, and saudi_payment_ledger in 0123_saudi_billing.sql."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "packages/db/drizzle/0123_saudi_billing.sql"
+            },
+            "region": {
+              "startLine": 1
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Applied NO FORCE ROW LEVEL SECURITY in enable-rls.sql to allow owner-role migrations and seed scripts to run without disruption."
+    },
+    {
+      "ruleId": "CONC-001",
+      "level": "error",
+      "message": {
+        "text": "generateSequentialInvoiceNumber and generateSequentialCreditNoteNumber read MAX without transaction locks."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/server/routers/saudi-billing.ts"
+            },
+            "region": {
+              "startLine": 78
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Added pg_advisory_xact_lock(hashtext('inv-seq-' || practiceId || '-' || year)) for transactional serialization."
+    },
+    {
+      "ruleId": "CONC-002",
+      "level": "error",
+      "message": {
+        "text": "Alphanumeric string ordering in sequential numbering fails above 99,999 documents."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/server/routers/saudi-billing.ts"
+            },
+            "region": {
+              "startLine": 95
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Updated ORDER BY to sort by desc(length(invoiceNumber)), desc(invoiceNumber)."
+    },
+    {
+      "ruleId": "TAX-001",
+      "level": "error",
+      "message": {
+        "text": "discountSar property passed to SaudiLineItemInput instead of discount: SaudiDiscountInput, silently ignoring line discounts and overcharging VAT."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/server/routers/saudi-billing.ts"
+            },
+            "region": {
+              "startLine": 264
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Implemented parseLineDiscountInput helper and mapped to valid SaudiDiscountInput across all invoice creation and calculation endpoints."
+    },
+    {
+      "ruleId": "TAX-002",
+      "level": "error",
+      "message": {
+        "text": "Tax-exclusive credit notes calculated taxHal as creditHal - baseHal = 0, failing to reverse 15% VAT."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/server/routers/saudi-billing.ts"
+            },
+            "region": {
+              "startLine": 1237
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Properly calculated taxHal = divideRoundHalfUp(BigInt(baseHal) * BigInt(rateBp), 10000n) for tax-exclusive credit notes."
+    },
+    {
+      "ruleId": "TAX-003",
+      "level": "error",
+      "message": {
+        "text": "issueCreditNote only checked current credit note without checking cumulative prior credit notes."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/server/routers/saudi-billing.ts"
+            },
+            "region": {
+              "startLine": 1180
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Added query summing prior credit notes for originalInvoiceId, rejecting if prior + current > invoice total."
+    },
+    {
+      "ruleId": "TAX-004",
+      "level": "error",
+      "message": {
+        "text": "Inverted Buffer.copy() in generateZatcaPhase2QrCode left hashBuf unchanged when passed a 64-char hex string."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/lib/billing/zatca-crypto.ts"
+            },
+            "region": {
+              "startLine": 838
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Reassigned hashBuf = hexBuf when hexBuf.length === 32."
+    },
+    {
+      "ruleId": "INT-001",
+      "level": "error",
+      "message": {
+        "text": "Backup export in apps/web/lib/backup/export.ts leaked previousSecret in plaintext."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/lib/backup/export.ts"
+            },
+            "region": {
+              "startLine": 485
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Set previousSecret: null in practice export secret redaction."
+    },
+    {
+      "ruleId": "INT-002",
+      "level": "error",
+      "message": {
+        "text": "Missing compensatory Mada cancellation on checkout error in checkout-engine.ts."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/lib/pos/checkout-engine.ts"
+            },
+            "region": {
+              "startLine": 381
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Added newlyAuthorizedMadaPayments tracking and compensatory madaProvider.cancel calls in try-catch block."
+    },
+    {
+      "ruleId": "A11Y-001",
+      "level": "warning",
+      "message": {
+        "text": "Tables in breeders-list, herd-card-view, migration-preview-dialog, and lab-orders lacked overflow-x-auto."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/farms/components/breeders-list.tsx"
+            },
+            "region": {
+              "startLine": 251
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/farms/components/herd-card-view.tsx"
+            },
+            "region": {
+              "startLine": 500
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/farms/components/herd-card-view.tsx"
+            },
+            "region": {
+              "startLine": 652
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/farms/components/modals/migration-preview-dialog.tsx"
+            },
+            "region": {
+              "startLine": 144
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/lab-orders/page.tsx"
+            },
+            "region": {
+              "startLine": 1366
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/lab-orders/page.tsx"
+            },
+            "region": {
+              "startLine": 1418
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Enclosed all 6 tables in responsive <div className='overflow-x-auto'> wrappers."
+    },
+    {
+      "ruleId": "A11Y-002",
+      "level": "warning",
+      "message": {
+        "text": "Hardcoded dir='rtl' on pos/page.tsx, field-visits/page.tsx, and field-visits-view.tsx broke English LTR mode."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/pos/page.tsx"
+            },
+            "region": {
+              "startLine": 485
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/app/(dashboard)/field-visits/page.tsx"
+            },
+            "region": {
+              "startLine": 8
+            }
+          }
+        },
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/components/field-visits/field-visits-view.tsx"
+            },
+            "region": {
+              "startLine": 372
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Removed hardcoded dir='rtl' attributes, inheriting dynamic direction from root layout and i18n context."
+    },
+    {
+      "ruleId": "A11Y-003",
+      "level": "warning",
+      "message": {
+        "text": "Top-bar search trigger button lacked static aria-label='Open search' expected by upstream test contract."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/components/layout/top-bar.tsx"
+            },
+            "region": {
+              "startLine": 182
+            }
+          }
+        }
+      ],
+      "status": "fixed",
+      "fixDescription": "Restored aria-label='Open search' and routeLabels contract while maintaining full Arabic translation."
+    },
+    {
+      "ruleId": "INT-003",
+      "level": "warning",
+      "message": {
+        "text": "Webhook dispatcher follows redirects without re-checking internal IP ranges (SSRF)."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/lib/communications/webhook-dispatcher.ts"
+            },
+            "region": {
+              "startLine": 332
+            }
+          }
+        }
+      ],
+      "status": "open",
+      "fixDescription": "Scheduled for next security sprint: disable automated 302 redirects in fetch or validate each redirect hop against private CIDR blocklist."
+    },
+    {
+      "ruleId": "CONC-003",
+      "level": "warning",
+      "message": {
+        "text": "globalBatchLock uses process-memory mutex; requires Redis/PostgreSQL advisory lock in multi-pod deployments."
+      },
+      "locations": [
+        {
+          "physicalLocation": {
+            "artifactLocation": {
+              "uri": "apps/web/lib/pos/checkout-engine.ts"
+            },
+            "region": {
+              "startLine": 282
+            }
+          }
+        }
+      ],
+      "status": "open",
+      "fixDescription": "Database FOR UPDATE row locking currently protects stock rows; distributed lock coordinator recommended before multi-region scale."
+    }
+  ]
+}
