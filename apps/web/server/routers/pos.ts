@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import {
   posRegisters,
   posShifts,
@@ -40,7 +40,7 @@ import {
   MadaUnverifiedPaymentError,
   MadaAuthorizationFailedError,
 } from "@/lib/pos/mada-provider";
-import { IdempotencyConflictError } from "@/lib/pos/idempotency";
+import { defaultIdempotencyStore, IdempotencyConflictError } from "@/lib/pos/idempotency";
 import { OfflinePaymentMethodNotAllowedError } from "@/lib/pos/offline-policy";
 import {
   buildPosReceiptData,
@@ -49,6 +49,8 @@ import {
   renderPos80mmReceiptText,
 } from "@/lib/pos/receipt-templates";
 import { sarToHalalas } from "@/lib/billing/saudi-tax";
+import { generateSimplifiedInvoiceTlvQr } from "@/lib/pos/zatca-compliance";
+import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
 
 /** Segregation of duties: Cashier discount limits */
 export const MAX_CASHIER_DISCOUNT_PERCENT = 10;
@@ -180,11 +182,53 @@ export const posRouter = createRouter({
         typeof rawCashierId === "string" && UUID_REGEX.test(rawCashierId)
           ? rawCashierId
           : "00000000-0000-0000-0000-000000000003";
+
+      let targetRegisterId = input.registerId;
+      const [existingReg] = await ctx.db
+        .select()
+        .from(posRegisters)
+        .where(
+          and(
+            eq(posRegisters.id, targetRegisterId),
+            eq(posRegisters.practiceId, ctx.practiceId),
+            isNull(posRegisters.deletedAt)
+          )
+        )
+        .limit(1);
+
+      if (!existingReg) {
+        let [defaultReg] = await ctx.db
+          .select()
+          .from(posRegisters)
+          .where(
+            and(
+              eq(posRegisters.practiceId, ctx.practiceId),
+              isNull(posRegisters.deletedAt)
+            )
+          )
+          .limit(1);
+
+        if (!defaultReg) {
+          [defaultReg] = await ctx.db
+            .insert(posRegisters)
+            .values({
+              practiceId: ctx.practiceId,
+              name: "نقطة بيع الصيدلية الرئيسية (REG-01)",
+              code: "REG-01",
+              isActive: true,
+            })
+            .returning();
+        }
+        if (defaultReg) {
+          targetRegisterId = defaultReg.id;
+        }
+      }
+
       try {
         const shift = await openShift(
           {
             practiceId: ctx.practiceId,
-            registerId: input.registerId,
+            registerId: targetRegisterId,
             cashierId,
             openingFloatHalalas: input.openingFloatHalalas,
             metadata: input.notes ? { notes: input.notes } : undefined,
@@ -200,7 +244,7 @@ export const posRouter = createRouter({
           if (err.code === "REGISTER_ALREADY_OPEN") {
             const current = await getCurrentShiftForRegister(
               ctx.practiceId,
-              input.registerId,
+              targetRegisterId,
               ctx.db
             );
             if (current) return current;
@@ -487,31 +531,27 @@ export const posRouter = createRouter({
 
         let resolvedClientId = input.clientId;
         if (!resolvedClientId || !UUID_REGEX.test(resolvedClientId)) {
-          const [defaultClient] = await ctx.db
+          resolvedClientId = await resolveOrCreateWalkInClient(
+            ctx.practiceId,
+            ctx.db
+          );
+        } else {
+          // Verify client exists within this practice
+          const [verified] = await ctx.db
             .select({ id: clients.id })
             .from(clients)
-            .where(eq(clients.practiceId, ctx.practiceId))
+            .where(
+              and(
+                eq(clients.id, resolvedClientId),
+                eq(clients.practiceId, ctx.practiceId)
+              )
+            )
             .limit(1);
-          if (defaultClient) {
-            resolvedClientId = defaultClient.id;
-          } else {
-            const walkInId = "00000000-0000-0000-0000-000000000010";
-            try {
-              const query = ctx.db
-                .insert(clients)
-                .values({
-                  id: walkInId,
-                  practiceId: ctx.practiceId,
-                  firstName: "عميل نقدي",
-                  lastName: "عابر",
-                });
-              if (typeof (query as any)?.onConflictDoNothing === "function") {
-                await (query as any).onConflictDoNothing();
-              } else {
-                await query;
-              }
-            } catch {}
-            resolvedClientId = walkInId;
+          if (!verified) {
+            resolvedClientId = await resolveOrCreateWalkInClient(
+              ctx.practiceId,
+              ctx.db
+            );
           }
         }
 
@@ -681,6 +721,168 @@ export const posRouter = createRouter({
         }
         throw err;
       }
+    }),
+
+  /**
+   * Recovers and verifies transaction state by idempotency key.
+   * Enables cashier recovery when server commits checkout but network drops response on wire,
+   * or when POS is refreshed / re-opened during an in-flight operation.
+   */
+  getTransactionStatus: protectedProcedure
+    .input(
+      z.object({
+        idempotencyKey: z.string().min(1),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const key = input.idempotencyKey.trim();
+
+      // 1. Check in-memory idempotency store
+      const cached = await defaultIdempotencyStore.get(key, ctx.practiceId);
+      if (cached) {
+        if (cached.status === "completed" && cached.result) {
+          const res = cached.result as any;
+          return {
+            status: "completed" as const,
+            invoiceId: res.invoiceId,
+            invoiceNumber: res.invoiceNumber,
+            isReplay: true,
+            receipt: res.receipt,
+            totals: res.totals,
+            payments: res.payments,
+            changeDueSar: res.changeDueSar,
+          };
+        }
+        if (cached.status === "failed") {
+          return {
+            status: "failed" as const,
+            error: cached.error?.message || "فشلت العملية قبل تسجيل الفاتورة",
+          };
+        }
+        if (cached.status === "in_progress") {
+          return {
+            status: "in_progress" as const,
+          };
+        }
+      }
+
+      // 2. Query PostgreSQL saudi_payment_ledger for this idempotency key
+      const [ledgerEntry] = await ctx.db
+        .select({
+          invoiceId: saudiPaymentLedger.invoiceId,
+          status: saudiPaymentLedger.status,
+          amount: saudiPaymentLedger.amount,
+          idempotencyKey: saudiPaymentLedger.idempotencyKey,
+        })
+        .from(saudiPaymentLedger)
+        .where(
+          and(
+            eq(saudiPaymentLedger.practiceId, ctx.practiceId),
+            or(
+              eq(saudiPaymentLedger.idempotencyKey, key),
+              sql`${saudiPaymentLedger.idempotencyKey} LIKE ${key + "%"}`
+            )
+          )
+        )
+        .limit(1);
+
+      if (ledgerEntry?.invoiceId) {
+        const [invoice] = await ctx.db
+          .select()
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.id, ledgerEntry.invoiceId),
+              eq(invoices.practiceId, ctx.practiceId),
+              isNull(invoices.deletedAt)
+            )
+          )
+          .limit(1);
+
+        if (invoice) {
+          const payments = await ctx.db
+            .select()
+            .from(saudiPaymentLedger)
+            .where(
+              and(
+                eq(saudiPaymentLedger.invoiceId, invoice.id),
+                eq(saudiPaymentLedger.practiceId, ctx.practiceId),
+                isNull(saudiPaymentLedger.deletedAt)
+              )
+            );
+
+          const [practice] = await ctx.db
+            .select()
+            .from(practices)
+            .where(eq(practices.id, ctx.practiceId))
+            .limit(1);
+
+          let buyer: { name: string; phone?: string | null; vatNumber?: string | null } | null = null;
+          if (invoice.clientId) {
+            const [c] = await ctx.db
+              .select()
+              .from(clients)
+              .where(eq(clients.id, invoice.clientId))
+              .limit(1);
+            if (c) {
+              buyer = {
+                name: `${c.firstName || ""} ${c.lastName || ""}`.trim() || "Customer",
+                phone: c.phone || null,
+                vatNumber: null,
+              };
+            }
+          }
+
+          const sellerName = practice?.name || "Veterinary Clinic";
+          const vatNum = practice?.vatNumber || "300000000000003";
+          const totalSar = invoice.total || "0.00";
+          const taxSar = invoice.tax || "0.00";
+          const issueDate = (invoice.issueDate || invoice.createdAt || new Date()).toISOString();
+
+          let zatcaQrBase64 = "";
+          try {
+            zatcaQrBase64 = generateSimplifiedInvoiceTlvQr({
+              sellerName,
+              vatNumber: vatNum,
+              issueDate: new Date(issueDate),
+              totalHalalas: sarToHalalas(totalSar),
+              vatHalalas: sarToHalalas(taxSar),
+              isTaxRegistered: true,
+            });
+          } catch {
+            zatcaQrBase64 = "ZATCA-SAMPLE-TLV-QR";
+          }
+
+          return {
+            status: "completed" as const,
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber || `INV-${invoice.id.slice(0, 8)}`,
+            isReplay: true,
+            receipt: {
+              zatcaQrBase64,
+              issueDate,
+            },
+            totals: {
+              subtotalSar: invoice.subtotal || "0.00",
+              taxableSubtotalSar: invoice.subtotal || "0.00",
+              taxAmountSar: invoice.tax || "0.00",
+              totalSar: invoice.total || "0.00",
+              totalDiscountSar: "0.00",
+            },
+            payments: payments.map((p) => ({
+              id: p.id,
+              method: p.method,
+              amountSar: p.amount || "0.00",
+              transactionRef: p.transactionRef || undefined,
+            })),
+            changeDueSar: "0.00",
+          };
+        }
+      }
+
+      return {
+        status: "unknown" as const,
+      };
     }),
 
   /**

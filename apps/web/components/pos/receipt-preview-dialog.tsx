@@ -335,6 +335,8 @@ export function ReceiptPreviewDialog({
               <div className="py-3 flex flex-col items-center justify-center space-y-1">
                 <div className="bg-white p-1 border border-black rounded">
                   <QRCodeSVG
+                    data-testid="zatca-qr-svg"
+                    data-zatca-tlv={zatcaQrBase64}
                     value={zatcaQrBase64}
                     size={110}
                     level="M"
@@ -439,7 +441,13 @@ export function ReceiptPreviewDialog({
               {/* Bottom Totals & QR */}
               <div className="flex justify-between items-center pt-2">
                 <div className="p-1 bg-white border border-gray-300 rounded">
-                  <QRCodeSVG value={zatcaQrBase64} size={90} level="M" />
+                  <QRCodeSVG
+                    data-testid="zatca-qr-svg-a4"
+                    data-zatca-tlv={zatcaQrBase64}
+                    value={zatcaQrBase64}
+                    size={90}
+                    level="M"
+                  />
                 </div>
                 <div className="w-48 space-y-1 text-xs">
                   <div className="flex justify-between text-gray-600">

@@ -20,6 +20,8 @@ import {
   ArrowRight,
   Maximize2,
   RefreshCw,
+  Ban,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -197,6 +199,55 @@ export default function PosPage() {
   );
   const [lastPendingError, setLastPendingError] = useState<string | null>(null);
   const [pendingTxKey, setPendingTxKey] = useState<string | null>(null);
+  const [isResolvingPending, setIsResolvingPending] = useState(false);
+  const [pendingResolutionStatus, setPendingResolutionStatus] = useState<
+    "unknown" | "completed" | "failed" | null
+  >(null);
+
+  const utils = trpc.useUtils();
+
+  // Restore cart and session keys from sessionStorage across page refreshes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const savedKey = sessionStorage.getItem("openvpm_pos_session_key");
+      const savedPendingKey = sessionStorage.getItem("openvpm_pos_pending_key");
+      const savedPendingError = sessionStorage.getItem("openvpm_pos_pending_error");
+      const savedCart = sessionStorage.getItem("openvpm_pos_cart");
+
+      if (savedKey) setCheckoutSessionKey(savedKey);
+      if (savedPendingKey) {
+        setPendingTxKey(savedPendingKey);
+        setPendingResolutionStatus("unknown");
+      }
+      if (savedPendingError) setLastPendingError(savedPendingError);
+      if (savedCart) {
+        const parsed = JSON.parse(savedCart);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setCartItems(parsed);
+        }
+      }
+    } catch {}
+  }, []);
+
+  // Persist cart and session keys to sessionStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      sessionStorage.setItem("openvpm_pos_session_key", checkoutSessionKey);
+      if (pendingTxKey) {
+        sessionStorage.setItem("openvpm_pos_pending_key", pendingTxKey);
+      } else {
+        sessionStorage.removeItem("openvpm_pos_pending_key");
+      }
+      if (lastPendingError) {
+        sessionStorage.setItem("openvpm_pos_pending_error", lastPendingError);
+      } else {
+        sessionStorage.removeItem("openvpm_pos_pending_error");
+      }
+      sessionStorage.setItem("openvpm_pos_cart", JSON.stringify(cartItems));
+    } catch {}
+  }, [checkoutSessionKey, pendingTxKey, lastPendingError, cartItems]);
 
   // tRPC Mutations for Shift & Checkout
   const openShiftMutation = trpc.pos.openShift.useMutation();
@@ -246,6 +297,15 @@ export default function PosPage() {
         itemGridRef.current?.focusSearch();
       } else if (e.key === "F4") {
         e.preventDefault();
+        if (pendingTxKey && pendingResolutionStatus === "unknown") {
+          toast.error("لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم.");
+          return;
+        }
+        if (!currentShift || currentShift.status !== "open") {
+          toast.error("لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً");
+          setShiftOpen(true);
+          return;
+        }
         if (cartItems.length > 0 && !paymentOpen) {
           setPaymentOpen(true);
         } else if (cartItems.length === 0) {
@@ -412,6 +472,122 @@ export default function PosPage() {
     toast.success("تمت استعادة الفاتورة المعلقة إلى السلة.");
   };
 
+  // Resolve transaction status with PostgreSQL / Idempotency Store
+  const resolvePendingTransaction = useCallback(
+    async (keyToResolve?: string) => {
+      const targetKey = keyToResolve || pendingTxKey || checkoutSessionKey;
+      if (!targetKey) return;
+      setIsResolvingPending(true);
+      try {
+        const res = await utils.pos.getTransactionStatus.fetch({
+          idempotencyKey: targetKey,
+        });
+
+        if (res.status === "completed" && res.invoiceId) {
+          setPendingResolutionStatus("completed");
+          const receiptData: ReceiptData = {
+            invoiceId: res.invoiceId,
+            invoiceNumber: res.invoiceNumber || "INV-001",
+            issuedAt: res.receipt?.issueDate || new Date().toISOString(),
+            seller: {
+              name: branding?.name || "Veterinary Medical Clinic",
+              arabicName:
+                (branding as any)?.nameAr ||
+                branding?.name ||
+                "عيادة الرعاية البيطرية المتطورة",
+              vatNumber: (branding as any)?.vatNumber || "300012345600003",
+              crNumber: (branding as any)?.crNumber || "1010889922",
+              address: "المملكة العربية السعودية - الرياض",
+              phone: "920000000",
+            },
+            buyer: {
+              name: selectedCustomer.name,
+              phone: selectedCustomer.phone,
+              vatNumber: selectedCustomer.vatNumber,
+              isWalkIn: selectedCustomer.isWalkIn,
+            },
+            cashierName,
+            registerCode: selectedRegister?.code || "REG-01",
+            items: cartItems.map((item) => ({
+              id: item.id,
+              name: item.name,
+              nameAr: item.nameAr,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              discountPercent: item.discountPercent,
+              lineTotal: item.unitPrice * item.quantity,
+              vatAmount: item.unitPrice * item.quantity * 0.15,
+              sku: item.sku,
+              barcode: item.barcode,
+            })),
+            subtotal: Number(res.totals?.subtotalSar || 0),
+            discountTotal: Number(res.totals?.totalDiscountSar || 0),
+            taxableSubtotal: Number(res.totals?.taxableSubtotalSar || 0),
+            vatTotal: Number(res.totals?.taxAmountSar || 0),
+            grandTotal: Number(res.totals?.totalSar || 0),
+            payments: res.payments
+              ? (res.payments as any[]).map((p: any) => ({
+                  method: p.method,
+                  amount: Number(p.amountSar),
+                  reference: p.transactionRef,
+                }))
+              : [],
+            changeDue: Number(res.changeDueSar || 0),
+            cashReceived: undefined,
+          };
+
+          setCurrentReceipt(receiptData);
+          setPaymentOpen(false);
+          setCartItems([]);
+          setLastPendingError(null);
+          setPendingTxKey(null);
+          setPendingResolutionStatus(null);
+          const nextKey = `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          setCheckoutSessionKey(nextKey);
+          if (typeof window !== "undefined") {
+            sessionStorage.removeItem("openvpm_pos_pending_key");
+            sessionStorage.removeItem("openvpm_pos_pending_error");
+            sessionStorage.removeItem("openvpm_pos_cart");
+            sessionStorage.setItem("openvpm_pos_session_key", nextKey);
+          }
+          await Promise.all([refetchShiftDetails(), refetchRegisters()]);
+          setReceiptOpen(true);
+          toast.success(
+            `تم استرجاع المعاملة وتأكيد إصدار الفاتورة: ${res.invoiceNumber}`
+          );
+        } else if (res.status === "failed") {
+          setPendingResolutionStatus("failed");
+          setLastPendingError(res.error || "فشلت العملية قبل تسجيل الفاتورة في النظام");
+          toast.info(
+            "أكد الخادم فشل المعاملة قبل تسجيلها. يمكنك المتابعة أو تغيير طريقة الدفع بأمان."
+          );
+        } else {
+          setPendingResolutionStatus("unknown");
+          toast.warning(
+            "حالة العملية لا تزال غير محسومة في الخادم. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم لتفادي تكرار الخصم."
+          );
+        }
+      } catch (err: any) {
+        setPendingResolutionStatus("unknown");
+        toast.error(err.message || "تعذر التحقق من حالة المعاملة لدى الخادم");
+      } finally {
+        setIsResolvingPending(false);
+      }
+    },
+    [
+      pendingTxKey,
+      checkoutSessionKey,
+      branding,
+      selectedCustomer,
+      cashierName,
+      selectedRegister,
+      cartItems,
+      utils,
+      refetchShiftDetails,
+      refetchRegisters,
+    ]
+  );
+
   // Payment Confirmation & Checkout via Server
   const handleConfirmPayment = async (payload: CheckoutPaymentPayload) => {
     if (!currentShift || currentShift.status !== "open") {
@@ -421,6 +597,11 @@ export default function PosPage() {
 
     setIsCheckingOut(true);
     const activeKey = payload.idempotencyKey || checkoutSessionKey;
+    setPendingTxKey(activeKey);
+    setPendingResolutionStatus("unknown");
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("openvpm_pos_pending_key", activeKey);
+    }
 
     try {
       const result = await checkoutMutation.mutateAsync({
@@ -515,7 +696,15 @@ export default function PosPage() {
       // Reset error / pending tracking and create fresh key for next transaction
       setLastPendingError(null);
       setPendingTxKey(null);
-      setCheckoutSessionKey(`pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
+      setPendingResolutionStatus(null);
+      const nextKey = `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      setCheckoutSessionKey(nextKey);
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("openvpm_pos_pending_key");
+        sessionStorage.removeItem("openvpm_pos_pending_error");
+        sessionStorage.removeItem("openvpm_pos_cart");
+        sessionStorage.setItem("openvpm_pos_session_key", nextKey);
+      }
 
       // Refetch live shift totals from PostgreSQL
       await Promise.all([refetchShiftDetails(), refetchRegisters()]);
@@ -523,12 +712,18 @@ export default function PosPage() {
       setReceiptOpen(true);
       toast.success(`تم تأكيد الدفع وإصدار الفاتورة بنجاح: ${result.invoiceNumber}`);
     } catch (err: any) {
-      // Preserve key on error/timeout!
+      // Preserve key on error/timeout and close payment dialog to show pending transaction recovery banner
+      setPaymentOpen(false);
       setLastPendingError(err.message || "حدث خطأ أثناء الاتصال بالخادم");
       setPendingTxKey(activeKey);
+      setPendingResolutionStatus("unknown");
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("openvpm_pos_pending_key", activeKey);
+        sessionStorage.setItem("openvpm_pos_pending_error", err.message || "حدث خطأ أثناء الاتصال بالخادم");
+      }
       toast.error(
         err.message ||
-          "حدث خطأ أثناء الاتصال بالخادم. مفتاح العملية محفوظ ويمكنك إعادة المحاولة بأمان دون تكرار الخصم."
+          "حدث خطأ أثناء الاتصال بالخادم. مفتاح العملية محفوظ ويمكنك استعلام حالته أو إعادة المحاولة بأمان دون تكرار الخصم."
       );
     } finally {
       setIsCheckingOut(false);
@@ -709,38 +904,132 @@ export default function PosPage() {
         </div>
       </div>
 
-      {/* ================= PENDING / RETRY ALERT BANNER ================= */}
-      {lastPendingError && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-            <span>
-              <strong>تنبيه معاملة معلقة:</strong> {lastPendingError} (مفتاح العملية محفوظ: <code className="font-mono text-[11px] bg-amber-500/20 px-1 rounded">{checkoutSessionKey}</code>)
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setPaymentOpen(true)}
-              className="h-7 text-xs border-amber-500/50 hover:bg-amber-500/20"
-            >
-              إعادة المحاولة بنفس المفتاح
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setLastPendingError(null);
-                setPendingTxKey(null);
-                setCheckoutSessionKey(`pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
-              }}
-              className="h-7 text-xs text-muted-foreground hover:text-foreground"
-            >
-              إلغاء وبدء بيع جديد
-            </Button>
+      {/* ================= PENDING / RETRY ALERT PANEL (IMPECCABLE REFINED) ================= */}
+      {(lastPendingError || pendingTxKey) && (
+        <div
+          dir="rtl"
+          role="alert"
+          aria-live="assertive"
+          className={`border-b px-4 py-3 text-xs transition-colors duration-200 ${
+            pendingResolutionStatus === "failed"
+              ? "bg-rose-500/10 border-rose-500/30 text-rose-950 dark:text-rose-100"
+              : "bg-amber-500/15 border-amber-500/30 text-amber-950 dark:text-amber-100"
+          }`}
+        >
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              {pendingResolutionStatus === "failed" ? (
+                <XCircle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-sm">
+                    {pendingResolutionStatus === "failed"
+                      ? "فشل مؤكد قبل التسجيل"
+                      : "تنبيه معاملة معلقة - حماية من تكرار الخصم"}
+                  </span>
+                  <Badge
+                    variant={pendingResolutionStatus === "failed" ? "destructive" : "outline"}
+                    className="font-mono text-[11px] px-2 py-0.5"
+                  >
+                    مفتاح: {pendingTxKey || checkoutSessionKey}
+                  </Badge>
+                </div>
+                <p className="text-muted-foreground dark:text-amber-200/80 leading-relaxed">
+                  {pendingResolutionStatus === "failed"
+                    ? "أكد الخادم أن العملية لم تُسجل ولم يُخصم أي مبلغ. يمكنك المتابعة بأمان واختيار طريقة دفع بديلة."
+                    : lastPendingError ||
+                      "انقطع الرد من الخادم أو لم تتأكد النتيجة. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم حالة العملية لتفادي تكرار الخصم على العميل."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap w-full md:w-auto justify-end">
+              {/* Button 1: Query server status */}
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={isResolvingPending}
+                onClick={() => resolvePendingTransaction()}
+                className="min-h-[44px] px-4 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5 shadow-sm"
+              >
+                <RefreshCw className={`h-4 w-4 ${isResolvingPending ? "animate-spin" : ""}`} />
+                <span>{isResolvingPending ? "جاري الاستعلام..." : "استعلام حالة المعاملة"}</span>
+              </Button>
+
+              {/* Button 2: Safe retry with same idempotency key */}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isResolvingPending}
+                onClick={() => setPaymentOpen(true)}
+                className="min-h-[44px] px-4 text-xs font-semibold border-amber-600/40 hover:bg-amber-500/20"
+              >
+                إعادة المحاولة بنفس المفتاح
+              </Button>
+
+              {/* Button 3: Proceed with cart if failure confirmed */}
+              {pendingResolutionStatus === "failed" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setLastPendingError(null);
+                    setPendingTxKey(null);
+                    setPendingResolutionStatus(null);
+                    const freshKey = `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+                    setCheckoutSessionKey(freshKey);
+                    setPaymentOpen(true);
+                  }}
+                  className="min-h-[44px] px-4 text-xs font-semibold"
+                >
+                  المتابعة واختيار طريقة دفع أخرى
+                </Button>
+              ) : (
+                /* Disabled button explaining alternate sale protection */
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={true}
+                  title="محظور: لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم العملية لدى الخادم لتجنب تكرار الخصم"
+                  className="min-h-[44px] px-3 text-xs text-muted-foreground opacity-60 cursor-not-allowed flex items-center gap-1"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  <span>بدء بيع بديل (محظور حتى تُحسم)</span>
+                </Button>
+              )}
+
+              {/* Button 4: Clear cart & cancel completely */}
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setCartItems([]);
+                  setLastPendingError(null);
+                  setPendingTxKey(null);
+                  setPendingResolutionStatus(null);
+                  const freshKey = `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+                  setCheckoutSessionKey(freshKey);
+                  if (typeof window !== "undefined") {
+                    sessionStorage.removeItem("openvpm_pos_pending_key");
+                    sessionStorage.removeItem("openvpm_pos_pending_error");
+                    sessionStorage.removeItem("openvpm_pos_cart");
+                    sessionStorage.setItem("openvpm_pos_session_key", freshKey);
+                  }
+                  toast.info("تم تفريغ السلة وإلغاء المعاملة بالكامل.");
+                }}
+                className="min-h-[44px] px-3 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+              >
+                تفريغ السلة وإلغاء المعاملة
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -802,6 +1091,12 @@ export default function PosPage() {
             onUpdateDiscount={handleUpdateDiscount}
             onClearCart={handleClearCart}
             onCheckout={() => {
+              if (pendingTxKey && pendingResolutionStatus === "unknown") {
+                toast.error(
+                  "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
+                );
+                return;
+              }
               if (!currentShift || currentShift.status !== "open") {
                 toast.error("لا يمكن إتمام البيع: يجب فتح الوردية أولاً");
                 setShiftOpen(true);

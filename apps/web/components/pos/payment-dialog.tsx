@@ -314,35 +314,26 @@ export function PaymentDialog({
 
             {/* Quick cash denomination buttons */}
             <div className="grid grid-cols-4 gap-1.5">
-              {[10, 20, 50, 100, 200, 500].map((denom) => (
+              {[5, 10, 20, 50, 100, 200, 500].map((denom) => (
                 <Button
                   key={denom}
                   type="button"
                   variant="secondary"
                   size="sm"
                   onClick={() => handleQuickCash(denom)}
-                  className="h-9 text-xs font-bold font-mono"
+                  className="min-h-[40px] text-xs font-bold font-mono"
                 >
                   +{denom} ر.س
                 </Button>
               ))}
               <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 size="sm"
-                onClick={() => setCashTendered("100")}
-                className="h-9 text-xs font-mono"
+                onClick={() => setCashTendered(totalAmount.toFixed(2))}
+                className="min-h-[40px] text-xs font-bold"
               >
-                100 ر.س
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setCashTendered("500")}
-                className="h-9 text-xs font-mono"
-              >
-                500 ر.س
+                المبلغ بالضبط
               </Button>
             </div>
 

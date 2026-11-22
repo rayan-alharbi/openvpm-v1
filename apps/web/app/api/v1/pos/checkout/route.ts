@@ -28,6 +28,7 @@ import {
   MadaAuthorizationFailedError,
 } from "@/lib/pos/mada-provider";
 import { OfflinePaymentMethodNotAllowedError } from "@/lib/pos/offline-policy";
+import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
 
 export const dynamic = "force-dynamic";
 
@@ -128,9 +129,15 @@ export async function POST(req: Request) {
         .limit(1);
 
       try {
+        const resolvedClientId =
+          input.clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.clientId)
+            ? input.clientId
+            : await resolveOrCreateWalkInClient(practiceId, tx);
+
         const result = await executePosCheckout(
           {
             ...input,
+            clientId: resolvedClientId,
             idempotencyKey,
             practiceId,
             cashierId: userId || "00000000-0000-0000-0000-000000000000",

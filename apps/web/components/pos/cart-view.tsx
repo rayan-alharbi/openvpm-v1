@@ -193,7 +193,7 @@ export function CartView({
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           {onParkCart && items.length > 0 && (
             <Button
               type="button"
@@ -201,9 +201,9 @@ export function CartView({
               size="sm"
               onClick={onParkCart}
               title="تعليق الفاتورة مؤقتاً للعودة إليها لاحقاً"
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
-              <PauseCircle className="h-3.5 w-3.5 me-1 text-amber-500" />
+              <PauseCircle className="h-4 w-4 me-1 text-amber-500" />
               تعليق
             </Button>
           )}
@@ -215,9 +215,9 @@ export function CartView({
               size="sm"
               onClick={onRestoreParked}
               title="استرجاع الفواتير المعلقة"
-              className="h-7 px-2 text-xs border-amber-300 text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300"
+              className="h-8 px-2.5 text-xs border-amber-300 text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 font-semibold"
             >
-              <PlayCircle className="h-3.5 w-3.5 me-1" />
+              <PlayCircle className="h-4 w-4 me-1" />
               المعلقة
             </Button>
           )}
@@ -228,10 +228,10 @@ export function CartView({
               variant="ghost"
               size="sm"
               onClick={onClearCart}
-              className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10"
+              className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10"
               title="مسح كامل السلة"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </Button>
           )}
         </div>
@@ -300,7 +300,8 @@ export function CartView({
                         type="button"
                         onClick={() => onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))}
                         disabled={item.quantity <= 1}
-                        className="h-8 w-8 flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-40"
+                        aria-label="تقليل الكمية"
+                        className="h-9 w-9 flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors"
                       >
                         <Minus className="h-4 w-4" />
                       </button>
@@ -312,12 +313,13 @@ export function CartView({
                           const val = parseInt(e.target.value) || 1;
                           onUpdateQuantity(item.id, Math.max(1, val));
                         }}
-                        className="w-10 h-8 text-center text-xs font-bold bg-transparent border-0 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="w-10 h-9 text-center text-xs font-bold bg-transparent border-0 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                       <button
                         type="button"
                         onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
-                        className="h-8 w-8 flex items-center justify-center text-muted-foreground hover:text-foreground"
+                        aria-label="زيادة الكمية"
+                        className="h-9 w-9 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                       >
                         <Plus className="h-4 w-4" />
                       </button>
@@ -329,7 +331,7 @@ export function CartView({
                       variant="ghost"
                       size="sm"
                       onClick={() => openDiscountDialog(item)}
-                      className={`h-6 px-1.5 text-[11px] ${
+                      className={`h-7 px-2 text-xs ${
                         item.discountPercent > 0
                           ? "text-red-600 font-bold bg-red-50 dark:bg-red-950/40"
                           : "text-muted-foreground hover:text-foreground"
@@ -345,9 +347,10 @@ export function CartView({
                     variant="ghost"
                     size="icon"
                     onClick={() => onRemoveItem(item.id)}
-                    className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                    aria-label="حذف العنصر من السلة"
+                    className="h-9 w-9 text-muted-foreground hover:text-destructive transition-colors"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
               </div>
