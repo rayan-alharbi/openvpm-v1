@@ -509,14 +509,14 @@ function AppointmentBlock({
     <button
       type="button"
       onClick={onClick}
-      className="absolute rounded-md px-2 py-1 text-left text-xs overflow-hidden cursor-pointer transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
+      className="absolute rounded-md px-2 py-1 text-start text-xs overflow-hidden cursor-pointer transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
       style={{
         top,
         height,
-        left: `calc(${leftPct}% + 3px)`,
+        insetInlineStart: `calc(${leftPct}% + 3px)`,
         width: `calc(${widthPct}% - 6px)`,
         backgroundColor: `${bgColor}20`,
-        borderLeft: `3px solid ${bgColor}`,
+        borderInlineStart: `3px solid ${bgColor}`,
       }}
     >
       <div className="flex items-center gap-1.5 font-medium text-foreground truncate">
@@ -3075,7 +3075,7 @@ function SchedulePageContent() {
         id,
         startTime: newStartTime,
         endTime: newEndTime,
-        locationId: original.locationId ?? "",
+        ...(original.locationId ? { locationId: original.locationId } : {}),
         doctorId: original.doctorId ?? null,
         roomId: original.roomId ?? null,
         ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),

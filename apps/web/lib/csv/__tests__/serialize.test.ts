@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { csvToClientRecords } from "../import";
 import { parseCsv } from "../parse";
@@ -196,8 +196,14 @@ describe("rowsToCsv / recordsToCsv", () => {
 });
 
 describe("CSV export call sites", () => {
-  const settings = readFileSync("app/(dashboard)/settings/page.tsx", "utf8");
-  const reports = readFileSync("app/(dashboard)/reports/page.tsx", "utf8");
+  const settingsPath = existsSync("app/(dashboard)/settings/page.tsx")
+    ? "app/(dashboard)/settings/page.tsx"
+    : "apps/web/app/(dashboard)/settings/page.tsx";
+  const reportsPath = existsSync("app/(dashboard)/reports/page.tsx")
+    ? "app/(dashboard)/reports/page.tsx"
+    : "apps/web/app/(dashboard)/reports/page.tsx";
+  const settings = readFileSync(settingsPath, "utf8");
+  const reports = readFileSync(reportsPath, "utf8");
 
   it("Settings data export uses the shared serializer", () => {
     expect(settings).toContain(
@@ -213,8 +219,9 @@ describe("CSV export call sites", () => {
 
   it("report exports use the shared serializer", () => {
     expect(reports).toContain(
-      'import { downloadCsv, rowsToCsv } from "@/lib/csv/serialize";',
+      'import { downloadCsv } from "@/lib/csv/serialize";',
     );
+    expect(reports).toContain("serializeReportCsv");
     expect(reports).not.toMatch(/function csvCell/);
     for (const tab of ["revenue", "appointments", "services", "inventory"]) {
       expect(reports).toContain(`downloadReportCsv(reportFilename("${tab}"`);

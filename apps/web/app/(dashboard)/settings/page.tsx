@@ -4665,7 +4665,7 @@ function DataTab() {
                     importMode === mode && "bg-primary text-primary-foreground font-semibold shadow-xs"
                   )}
                 >
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  <Upload className="me-1.5 h-3.5 w-3.5" />
                   {label}
                 </Button>
               ))}
@@ -4703,7 +4703,7 @@ function DataTab() {
                     importMode === mode && "bg-primary text-primary-foreground font-semibold shadow-xs"
                   )}
                 >
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  <Upload className="me-1.5 h-3.5 w-3.5" />
                   {displayLabel}
                 </Button>
               );
@@ -4786,7 +4786,7 @@ function DataTab() {
                   onClick={() => runImportPreview(csvText)}
                 >
                   {isImportPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   ) : null}
                   Check again
                 </Button>
@@ -4823,7 +4823,7 @@ function DataTab() {
                       }}
                       className="text-xs h-7"
                     >
-                      <X className="mr-1 h-3.5 w-3.5" />
+                      <X className="me-1 h-3.5 w-3.5" />
                       Clear Preview
                     </Button>
                   </div>
@@ -4918,9 +4918,9 @@ function DataTab() {
                     onClick={handleImportConfirm}
                   >
                     {isImportPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <Check className="mr-2 h-4 w-4" />
+                      <Check className="me-2 h-4 w-4" />
                     )}
                     Confirm Import (
                     {importPreview.willInsert +

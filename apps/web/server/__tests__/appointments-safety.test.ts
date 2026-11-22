@@ -1772,6 +1772,53 @@ describe("appointments target safety", () => {
     expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
   });
 
+  it("rejects reschedule when target slot conflicts with another appointment and suppresses webhooks", async () => {
+    const { db, updateSet } = createDb({
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: new Date("2026-07-01T10:00:00.000Z"),
+            endTime: new Date("2026-07-01T10:30:00.000Z"),
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+            locationId: LOCATION_ID,
+          },
+        ],
+        [{ id: DOCTOR_ID }],
+        [
+          {
+            id: "00000000-0000-0000-0000-000000000999",
+            doctorId: DOCTOR_ID,
+            roomId: null,
+            locationId: LOCATION_ID,
+            startTime: new Date(startTime),
+            endTime: new Date(endTime),
+            status: "confirmed",
+          },
+        ],
+      ],
+    });
+
+    await expect(
+      callerWithDb(db).reschedule({
+        id: APPOINTMENT_ID,
+        doctorId: DOCTOR_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "This time conflicts with another appointment for this doctor.",
+    });
+
+    expect(updateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
   it("requires selected availability resources to belong before calculating slots", async () => {
     const doctorDb = createDb({
       selectResults: [[{ timezone: "America/Los_Angeles" }], []],

@@ -181,6 +181,57 @@ export function buildErrorsCsv(csvText: string, errors: readonly string[]): stri
   return rowsToCsv([headers, ...dataRows], { bom: true });
 }
 
+/**
+ * Group issues by field and reason, tracking total affected rows and first 20 row numbers
+ */
+export function groupImportIssues(errors: readonly string[]): {
+  fileIssues: string[];
+  groups: DetailedIssueGroup[];
+  totalAffectedRows: number;
+} {
+  const fileList: string[] = [];
+  const groupMap = new Map<string, { field: string; reason: string; rows: Set<number> }>();
+  const allRows = new Set<number>();
+
+  for (const error of errors) {
+    const match = /^Row ([1-9]\d*):\s*(.+)$/s.exec(error);
+    const row = match ? Number(match[1]) : NaN;
+    if (!match || !Number.isSafeInteger(row)) {
+      fileList.push(error);
+      continue;
+    }
+
+    allRows.add(row);
+    const { field, reason } = parseIssueMessage(match[2]!);
+    const key = `${field}:::${reason}`;
+
+    const existing = groupMap.get(key) ?? {
+      field,
+      reason,
+      rows: new Set<number>(),
+    };
+    existing.rows.add(row);
+    groupMap.set(key, existing);
+  }
+
+  const detailedGroups: DetailedIssueGroup[] = [...groupMap.values()].map((g) => {
+    const sortedRows = [...g.rows].sort((a, b) => a - b);
+    return {
+      field: g.field,
+      reason: g.reason,
+      count: sortedRows.length,
+      rows: sortedRows.slice(0, 20),
+      remaining: Math.max(0, sortedRows.length - 20),
+    };
+  });
+
+  return {
+    fileIssues: fileList,
+    groups: detailedGroups,
+    totalAffectedRows: allRows.size,
+  };
+}
+
 export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
 
@@ -191,49 +242,10 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
   }, [csv]);
 
   // Summarize issues by file-level vs row-level, and group by field & reason
-  const { fileIssues, groups, totalAffectedRows } = useMemo(() => {
-    const fileList: string[] = [];
-    const groupMap = new Map<string, { field: string; reason: string; rows: Set<number> }>();
-    const allRows = new Set<number>();
-
-    for (const error of errors) {
-      const match = /^Row ([1-9]\d*):\s*(.+)$/s.exec(error);
-      const row = match ? Number(match[1]) : NaN;
-      if (!match || !Number.isSafeInteger(row)) {
-        fileList.push(error);
-        continue;
-      }
-
-      allRows.add(row);
-      const { field, reason } = parseIssueMessage(match[2]!);
-      const key = `${field}:::${reason}`;
-
-      const existing = groupMap.get(key) ?? {
-        field,
-        reason,
-        rows: new Set<number>(),
-      };
-      existing.rows.add(row);
-      groupMap.set(key, existing);
-    }
-
-    const detailedGroups: DetailedIssueGroup[] = [...groupMap.values()].map((g) => {
-      const sortedRows = [...g.rows].sort((a, b) => a - b);
-      return {
-        field: g.field,
-        reason: g.reason,
-        count: sortedRows.length,
-        rows: sortedRows.slice(0, 20),
-        remaining: Math.max(0, sortedRows.length - 20),
-      };
-    });
-
-    return {
-      fileIssues: fileList,
-      groups: detailedGroups,
-      totalAffectedRows: allRows.size,
-    };
-  }, [errors]);
+  const { fileIssues, groups, totalAffectedRows } = useMemo(
+    () => groupImportIssues(errors),
+    [errors]
+  );
 
   if (!errors.length) return null;
 

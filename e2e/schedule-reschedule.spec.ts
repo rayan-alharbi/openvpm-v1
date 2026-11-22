@@ -30,7 +30,7 @@ const INITIAL_UPDATED_AT = "2026-07-01T05:00:00.000Z";
 
 const AUTH_SECRET =
   process.env.NEXTAUTH_SECRET?.trim() ||
-  "generate-a-secret-with-openssl-rand-base64-32";
+  "d3VwZWVyLXNlY3JldC1mb3Itb3BlbnZwbS1wb3Mtc2F1ZGktbG9jYWwtMjAyNg==";
 
 interface MockAppointment {
   id: string;
@@ -146,10 +146,7 @@ async function setupSchedulePageMocks(
     {
       name: "next-auth.session-token",
       value: token,
-      domain: "localhost",
-      path: "/",
-      httpOnly: true,
-      sameSite: "Lax",
+      url: "http://localhost:3000",
     },
   ]);
 
@@ -459,17 +456,54 @@ test.describe("Schedule Drag-and-Drop Rescheduling E2E", () => {
     // Duration 60 mins preserved: end at 12:00 PM (09:00 UTC)
     expect(lastRescheduleInput.endTime).toContain("09:00:00");
 
-    // 1B. RTL Mode verification
+    // 1B. Persistence after reload
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
+    const reloadedCard = page.locator("button.absolute", { hasText: "Biscuit" }).first();
+    await expect(reloadedCard).toBeVisible({ timeout: 10000 });
+    await expect(reloadedCard).toContainText("11:00 AM");
+
+    // 1C. RTL Mode verification and drag-and-drop
     await page.evaluate(() => {
       document.documentElement.setAttribute("dir", "rtl");
       document.documentElement.setAttribute("lang", "ar");
     });
 
     // Re-verify appointment card remains visible and positionable in RTL
-    await expect(appointmentCard).toBeVisible();
-    const rtlBoundingBox = await appointmentCard.boundingBox();
+    await expect(reloadedCard).toBeVisible();
+    const rtlBoundingBox = await reloadedCard.boundingBox();
     expect(rtlBoundingBox).not.toBeNull();
     expect(rtlBoundingBox!.width).toBeGreaterThan(50);
+
+    // Perform drag-and-drop in RTL mode (11:00 AM -> 12:00 PM)
+    lastRescheduleInput = null;
+    const rtlDragHandle = reloadedCard.locator(".drag-handle, [aria-label*='Drag']").first();
+    await expect(rtlDragHandle).toBeVisible();
+    const rtlHandleBox = await rtlDragHandle.boundingBox();
+    expect(rtlHandleBox).not.toBeNull();
+
+    const rtlStartX = rtlHandleBox!.x + rtlHandleBox!.width / 2;
+    const rtlStartY = rtlHandleBox!.y + rtlHandleBox!.height / 2;
+    const rtlTargetY = rtlStartY + 60; // 1 hour down at 60px/hr
+
+    await page.mouse.move(rtlStartX, rtlStartY);
+    await page.mouse.down();
+    await page.mouse.move(rtlStartX, rtlTargetY, { steps: 5 });
+    await page.mouse.up();
+
+    // Verify reschedule mutation payload in RTL
+    await expect.poll(() => lastRescheduleInput, { timeout: 5000 }).not.toBeNull();
+    expect(lastRescheduleInput.id).toBe("appt-draggable-1");
+    // 12:00 PM in Asia/Riyadh is 09:00 UTC
+    expect(lastRescheduleInput.startTime).toContain("09:00:00");
+    expect(lastRescheduleInput.endTime).toContain("10:00:00");
+
+    // Verify persistence after reload in RTL
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
+    const persistedRtlCard = page.locator("button.absolute", { hasText: "Biscuit" }).first();
+    await expect(persistedRtlCard).toBeVisible({ timeout: 10000 });
+    await expect(persistedRtlCard).toContainText("12:00 PM");
   });
 
   // ── 2) Snapping to 15-minute slot and preserving appointment duration and doctor ──
@@ -615,9 +649,9 @@ test.describe("Schedule Drag-and-Drop Rescheduling E2E", () => {
     const card = page.locator("button.absolute", { hasText: "Biscuit" }).first();
     await expect(card).toBeVisible({ timeout: 10000 });
 
-    // Focus card and press Enter / click to open appointment detail dialog
+    // Focus card and press Enter via keyboard to open appointment detail dialog
     await card.focus();
-    await card.click();
+    await card.press("Enter");
 
     // Detail Popover / dialog should open as accessible alternative
     const dialog = page.getByRole("dialog");
@@ -627,12 +661,11 @@ test.describe("Schedule Drag-and-Drop Rescheduling E2E", () => {
 
     // Verify reschedule form / time inputs are accessible via Edit appointment button
     const editBtn = dialog.getByRole("button", { name: /Edit appointment|Reschedule/i });
-    if (await editBtn.isVisible().catch(() => false)) {
-      await editBtn.click();
-      await expect(dialog.getByLabel("Time")).toBeVisible();
-      await expect(dialog.getByLabel("Date")).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Save changes" })).toBeVisible();
-    }
+    await expect(editBtn).toBeVisible({ timeout: 5000 });
+    await editBtn.click();
+    await expect(dialog.getByLabel("Time")).toBeVisible();
+    await expect(dialog.getByLabel("Date")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Save changes" })).toBeVisible();
   });
 
   // ── 6) Touch gesture simulation & preserved container scroll ──
@@ -741,35 +774,17 @@ test.describe("Schedule Drag-and-Drop Rescheduling E2E", () => {
     await pageB.close();
   });
 
-  // ── 8) Clinic timezone verification (Asia/Riyadh midnight 00:00) ──
-  test("8) Clinic timezone verification: appointment at 00:00 Asia/Riyadh correctly positioned and rescheduled", async ({
-    page,
+  // ── 8) Clinic timezone verification with browser in a different timezone (America/New_York) ──
+  test("8) Clinic timezone verification: browser in America/New_York correctly renders and reschedules in clinic timezone Asia/Riyadh", async ({
+    browser,
   }) => {
-    // 00:00 Asia/Riyadh (+03:00) on 2026-07-01 is 2026-06-30T21:00:00.000Z in UTC
-    const midnightAppointments: MockAppointment[] = [
-      {
-        id: "appt-midnight-1",
-        patientName: "MidnightPet",
-        clientFirstName: "Sami",
-        clientLastName: "Al-Harbi",
-        doctorId: DOCTOR_1_ID,
-        doctorName: "Dr. Sarah Chen",
-        typeName: "Emergency Triage",
-        typeColor: "#8b5cf6",
-        startTime: "2026-06-30T21:00:00.000Z", // 00:00 Asia/Riyadh
-        endTime: "2026-06-30T21:30:00.000Z",   // 00:30 Asia/Riyadh
-        status: "scheduled",
-        locationId: LOCATION_ID,
-        locationName: "Main Clinic",
-        roomId: ROOM_ID,
-        roomName: "Exam Room 1",
-        updatedAt: INITIAL_UPDATED_AT,
-      },
-    ];
+    const context = await browser.newContext({
+      timezoneId: "America/New_York",
+    });
+    const page = await context.newPage();
 
     let reschedulePayload: any = null;
     await setupSchedulePageMocks(page, {
-      appointments: midnightAppointments,
       timeZone: "Asia/Riyadh",
       onReschedule: (input) => {
         reschedulePayload = input;
@@ -778,12 +793,44 @@ test.describe("Schedule Drag-and-Drop Rescheduling E2E", () => {
     });
 
     await page.goto(`/schedule?date=${TEST_DATE}&view=day`);
-    const midnightCard = page.locator("button.absolute", { hasText: "MidnightPet" }).first();
+    await page.waitForLoadState("domcontentloaded");
 
-    // Verify card is rendered and positioned according to Asia/Riyadh timezone
-    if (await midnightCard.isVisible().catch(() => false)) {
-      await expect(midnightCard).toContainText(/12:00 AM|00:00|MidnightPet/i);
-    }
+    // The appointment 'Biscuit' is stored at 2026-07-01T06:00:00.000Z.
+    // In clinic timezone Asia/Riyadh (+03:00), this is 9:00 AM.
+    // In local browser timezone America/New_York (EDT, -04:00), this would be 2:00 AM.
+    // The clinic day calendar MUST calculate and display 9:00 AM based on clinic timezone!
+    const card = page.locator("button.absolute", { hasText: "Biscuit" }).first();
+    await expect(card).toBeVisible({ timeout: 10000 });
+    await expect(card).toContainText("9:00 AM");
+
+    // Drag the card 60px down (1 hour, 9:00 AM -> 10:00 AM Asia/Riyadh)
+    const dragHandle = card.locator(".drag-handle, [aria-label*='Drag']").first();
+    await expect(dragHandle).toBeVisible();
+    const handleBox = await dragHandle.boundingBox();
+    expect(handleBox).not.toBeNull();
+
+    const startX = handleBox!.x + handleBox!.width / 2;
+    const startY = handleBox!.y + handleBox!.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX, startY + 60, { steps: 5 });
+    await page.mouse.up();
+
+    // Verify reschedule payload is computed using clinic timezone Asia/Riyadh (10:00 AM Riyadh = 07:00:00Z UTC),
+    // NOT using the browser's local New York timezone!
+    await expect.poll(() => reschedulePayload, { timeout: 5000 }).not.toBeNull();
+    expect(reschedulePayload.id).toBe("appt-draggable-1");
+    expect(reschedulePayload.startTime).toContain("07:00:00");
+    expect(reschedulePayload.endTime).toContain("08:00:00");
+
+    // Verify persistence after reload in America/New_York browser session
+    await page.reload();
+    await page.waitForLoadState("domcontentloaded");
+    const reloadedCard = page.locator("button.absolute", { hasText: "Biscuit" }).first();
+    await expect(reloadedCard).toBeVisible({ timeout: 10000 });
+    await expect(reloadedCard).toContainText("10:00 AM");
+
+    await context.close();
   });
 
   // ── 9) Popover dialog equivalence ──
