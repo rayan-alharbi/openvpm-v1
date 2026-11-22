@@ -34,6 +34,9 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
+    "@types/pngjs": "^6.0.5",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
     "turbo": "^2.9.14"
   },
   "pnpm": {

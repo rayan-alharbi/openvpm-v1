@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Ban,
   XCircle,
+  Printer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -95,8 +96,9 @@ export default function PosPage() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
 
-  // Active Receipt for preview
+  // Active Receipt for preview & decoupled reprinting
   const [currentReceipt, setCurrentReceipt] = useState<ReceiptData | null>(null);
+  const [lastConfirmedReceipt, setLastConfirmedReceipt] = useState<ReceiptData | null>(null);
 
   // Register & Shift queries via tRPC
   const {
@@ -214,6 +216,7 @@ export default function PosPage() {
       const savedPendingKey = sessionStorage.getItem("openvpm_pos_pending_key");
       const savedPendingError = sessionStorage.getItem("openvpm_pos_pending_error");
       const savedCart = sessionStorage.getItem("openvpm_pos_cart");
+      const savedLastReceipt = sessionStorage.getItem("openvpm_pos_last_receipt");
 
       if (savedKey) setCheckoutSessionKey(savedKey);
       if (savedPendingKey) {
@@ -225,6 +228,12 @@ export default function PosPage() {
         const parsed = JSON.parse(savedCart);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setCartItems(parsed);
+        }
+      }
+      if (savedLastReceipt) {
+        const parsedReceipt = JSON.parse(savedLastReceipt);
+        if (parsedReceipt && parsedReceipt.invoiceId) {
+          setLastConfirmedReceipt(parsedReceipt);
         }
       }
     } catch {}
@@ -489,6 +498,8 @@ export default function PosPage() {
             invoiceId: res.invoiceId,
             invoiceNumber: res.invoiceNumber || "INV-001",
             issuedAt: res.receipt?.issueDate || new Date().toISOString(),
+            isReprint: true,
+            reprintCount: 1,
             seller: {
               name: branding?.name || "Veterinary Medical Clinic",
               arabicName:
@@ -537,6 +548,7 @@ export default function PosPage() {
           };
 
           setCurrentReceipt(receiptData);
+          setLastConfirmedReceipt(receiptData);
           setPaymentOpen(false);
           setCartItems([]);
           setLastPendingError(null);
@@ -549,6 +561,7 @@ export default function PosPage() {
             sessionStorage.removeItem("openvpm_pos_pending_error");
             sessionStorage.removeItem("openvpm_pos_cart");
             sessionStorage.setItem("openvpm_pos_session_key", nextKey);
+            sessionStorage.setItem("openvpm_pos_last_receipt", JSON.stringify(receiptData));
           }
           await Promise.all([refetchShiftDetails(), refetchRegisters()]);
           setReceiptOpen(true);
@@ -683,6 +696,7 @@ export default function PosPage() {
       };
 
       setCurrentReceipt(receiptData);
+      setLastConfirmedReceipt(receiptData);
       setPaymentOpen(false);
       setCartItems([]);
       setSelectedCustomer({
@@ -704,6 +718,7 @@ export default function PosPage() {
         sessionStorage.removeItem("openvpm_pos_pending_error");
         sessionStorage.removeItem("openvpm_pos_cart");
         sessionStorage.setItem("openvpm_pos_session_key", nextKey);
+        sessionStorage.setItem("openvpm_pos_last_receipt", JSON.stringify(receiptData));
       }
 
       // Refetch live shift totals from PostgreSQL
@@ -861,6 +876,29 @@ export default function PosPage() {
               <Wifi className="h-3.5 w-3.5 text-emerald-600" />
               <span>متصل بالنظام والسحابة</span>
             </div>
+          )}
+
+          {/* Quick Reprint Last Receipt Button (Decoupled from checkout) */}
+          {lastConfirmedReceipt && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCurrentReceipt({
+                  ...lastConfirmedReceipt,
+                  isReprint: true,
+                  reprintCount: (lastConfirmedReceipt.reprintCount || 0) + 1,
+                });
+                setReceiptOpen(true);
+              }}
+              className="h-8 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30 hover:bg-emerald-100 font-semibold flex items-center gap-1.5"
+              title="إعادة طباعة آخر إيصال تم إصداره دون تعديل المبيعات أو المخزون [Ctrl+R]"
+            >
+              <Printer className="h-3.5 w-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">إعادة طباعة آخر إيصال ({lastConfirmedReceipt.invoiceNumber})</span>
+              <span className="sm:hidden">إعادة طباعة</span>
+            </Button>
           )}
 
           {/* Parked Carts indicator */}

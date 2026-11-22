@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Printer,
@@ -12,6 +12,9 @@ import {
   AlertCircle,
   Copy,
   ExternalLink,
+  Loader2,
+  RefreshCw,
+  Check,
 } from "lucide-react";
 import {
   Dialog,
@@ -22,8 +25,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { generateZatcaTlv } from "@/lib/pdf";
+import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
 
 export interface ReceiptItem {
   id?: string;
@@ -83,6 +87,15 @@ export interface ReceiptPreviewDialogProps {
   onPrintCompleted?: () => void;
 }
 
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  cash: "نقداً / Cash",
+  mada: "مدى / Mada",
+  credit_card: "بطاقة ائتمانية / Credit Card",
+  debit_card: "بطاقة خصم / Debit Card",
+  bank_transfer: "تحويل بنكي / Bank Transfer",
+  external_terminal: "جهاز نقاط بيع خارجي / POS Terminal",
+};
+
 export function ReceiptPreviewDialog({
   open,
   onOpenChange,
@@ -91,6 +104,30 @@ export function ReceiptPreviewDialog({
 }: ReceiptPreviewDialogProps) {
   const [format, setFormat] = useState<"80mm" | "a4">("80mm");
   const [copied, setCopied] = useState(false);
+
+  // Direct Print & Status State Machine
+  const isPrintingRef = useRef(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [printStatus, setPrintStatus] = useState<
+    "idle" | "sending" | "sent_to_spooler" | "printed" | "unconfirmed" | "failed"
+  >("idle");
+  const [printStatusMessage, setPrintStatusMessage] = useState<string | null>(null);
+  const [driverConfirmation, setDriverConfirmation] = useState<{
+    confirmed: boolean;
+    spoolerJobId?: string | number;
+    driverMessage?: string;
+  } | null>(null);
+
+  // Workstation Printer Query
+  const { data: stationPrinterData } = trpc.pos.getStationPrinter.useQuery(
+    { registerCode: receipt?.registerCode || "REG-01" },
+    { enabled: open && Boolean(receipt) }
+  );
+
+  const directPrintMutation = trpc.pos.printReceiptDirect.useMutation();
+
+  const assignedPrinterName =
+    stationPrinterData?.assignedPrinter?.printerName || "Microsoft Print to PDF";
 
   // ZATCA TLV Base64 QR code generation
   const zatcaQrBase64 = useMemo(() => {
@@ -107,9 +144,80 @@ export function ReceiptPreviewDialog({
     }
   }, [receipt]);
 
-  const handlePrint = () => {
-    window.print();
-    if (onPrintCompleted) onPrintCompleted();
+  // Direct Print Handler: Dispatches to station-assigned thermal printer
+  const handleDirectPrint = async (forceReprint?: boolean) => {
+    if (isPrintingRef.current || !receipt) return;
+    isPrintingRef.current = true;
+    setIsPrinting(true);
+    setPrintStatus("sending");
+    setPrintStatusMessage("جارِ الإرسال إلى طابعة المحطة الحرارية...");
+
+    try {
+      const isReprintAction =
+        forceReprint !== undefined ? forceReprint : Boolean(receipt.isReprint);
+
+      const result = await directPrintMutation.mutateAsync({
+        invoiceId: receipt.invoiceId,
+        registerCode: receipt.registerCode || "REG-01",
+        isReprint: isReprintAction,
+        reprintReason: isReprintAction
+          ? "إعادة طباعة إيصال من شاشة نقطة البيع"
+          : undefined,
+      });
+
+      if (result.status === "PRINTED") {
+        setPrintStatus("printed");
+        setPrintStatusMessage(
+          "تم تأكيد الطباعة بنجاح: استلم برنامج التشغيل الأمر وتم تفريغ طابور الطباعة."
+        );
+        setDriverConfirmation(result.driverConfirmation);
+        toast.success(`تمت الطباعة بنجاح على طابعة المحطة: ${result.printerName}`);
+        if (onPrintCompleted) onPrintCompleted();
+      } else if (result.status === "SENT_TO_SPOOLER") {
+        setPrintStatus("sent_to_spooler");
+        setPrintStatusMessage("أُرسل لطابور الطباعة بنجاح، بانتظار استجابة برنامج التشغيل.");
+        setDriverConfirmation(result.driverConfirmation);
+      } else if (result.status === "UNCONFIRMED") {
+        setPrintStatus("unconfirmed");
+        setPrintStatusMessage(
+          "أُرسل للطابعة لكن النتيجة غير مؤكدة (انقطع الرد من برنامج التشغيل). يرجى التحقق من خروج الورق."
+        );
+        setDriverConfirmation(result.driverConfirmation);
+        toast.warning("حالة الطباعة غير مؤكدة: انقطع الرد بعد الإرسال للطابعة.");
+      } else {
+        setPrintStatus("failed");
+        setPrintStatusMessage(result.error || "فشل إرسال الإيصال إلى طابعة المحطة.");
+        toast.error(result.error || "فشل إرسال أمر الطباعة.");
+      }
+    } catch (err: any) {
+      setPrintStatus("failed");
+      setPrintStatusMessage(err.message || "حدث خطأ أثناء الاتصال بطابعة المحطة.");
+      toast.error(err.message || "حدث خطأ غير متوقع أثناء الطباعة المباشرة.");
+    } finally {
+      setTimeout(() => {
+        isPrintingRef.current = false;
+        setIsPrinting(false);
+      }, 1500);
+    }
+  };
+
+  // Browser Fallback Print Handler
+  const handleBrowserPrint = () => {
+    if (isPrintingRef.current) return;
+    isPrintingRef.current = true;
+    setIsPrinting(true);
+    setPrintStatus("sending");
+    try {
+      window.print();
+      setPrintStatus("sent_to_spooler");
+      setPrintStatusMessage("تم استدعاء أمر طباعة المتصفح.");
+      if (onPrintCompleted) onPrintCompleted();
+    } finally {
+      setTimeout(() => {
+        isPrintingRef.current = false;
+        setIsPrinting(false);
+      }, 1500);
+    }
   };
 
   const handleCopyInvoiceNumber = () => {
@@ -142,6 +250,36 @@ export function ReceiptPreviewDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir="rtl">
+        {/* Global Print Isolation Styles */}
+        <style jsx global>{`
+          @media print {
+            body * {
+              visibility: hidden !important;
+            }
+            #pos-thermal-receipt,
+            #pos-thermal-receipt * {
+              visibility: visible !important;
+            }
+            #pos-thermal-receipt {
+              position: fixed !important;
+              left: 0 !important;
+              top: 0 !important;
+              width: 80mm !important;
+              max-width: 80mm !important;
+              margin: 0 !important;
+              padding: 2mm !important;
+              box-shadow: none !important;
+              border: none !important;
+              background: #ffffff !important;
+              color: #000000 !important;
+            }
+            @page {
+              size: 80mm auto;
+              margin: 0;
+            }
+          }
+        `}</style>
+
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -170,115 +308,215 @@ export function ReceiptPreviewDialog({
               </Button>
             </div>
           </DialogTitle>
+
+          {/* Workstation Assigned Printer Pill */}
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border mt-1">
+            <div className="flex items-center gap-1.5 font-medium">
+              <Printer className="h-3.5 w-3.5 text-primary" />
+              <span>طابعة المحطة المعتمدة:</span>
+              <span className="font-bold text-foreground font-mono">{assignedPrinterName}</span>
+              <Badge variant="outline" className="text-[10px] h-4 px-1.5 border-primary/40 font-mono">
+                80mm
+              </Badge>
+            </div>
+
+            {/* Print Status Badge */}
+            {printStatus === "printed" && (
+              <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white text-[10px] flex items-center gap-1">
+                <Check className="h-3 w-3" />
+                <span>طُبع (تأكيد السبولر #{driverConfirmation?.spoolerJobId || "OK"})</span>
+              </Badge>
+            )}
+            {printStatus === "sent_to_spooler" && (
+              <Badge className="bg-blue-600 hover:bg-blue-600 text-white text-[10px]">
+                أُرسل للطابعة
+              </Badge>
+            )}
+            {printStatus === "unconfirmed" && (
+              <Badge className="bg-amber-600 hover:bg-amber-600 text-white text-[10px]">
+                نتيجة غير مؤكدة
+              </Badge>
+            )}
+            {printStatus === "failed" && (
+              <Badge variant="destructive" className="text-[10px]">
+                فشل الإرسال
+              </Badge>
+            )}
+          </div>
         </DialogHeader>
 
         {/* Reprint Warning Banner */}
         {receipt.isReprint && (
-          <div className="p-2.5 rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-center font-bold text-xs flex items-center justify-center gap-2">
+          <div className="p-2.5 rounded-lg border-2 border-dashed border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-center font-bold text-xs flex items-center justify-center gap-2">
             <AlertCircle className="h-4 w-4 text-amber-600" />
-            <span>*** نسخة معاد طباعتها - REPRINT COPY ***</span>
+            <span>*** نسخة معاد طباعتها - REPRINT COPY #{receipt.reprintCount || 1} ***</span>
+          </div>
+        )}
+
+        {/* Unconfirmed / Driver Timeout Warning Banner with Explicit Action */}
+        {printStatus === "unconfirmed" && (
+          <div className="p-2.5 rounded-lg border border-amber-400 bg-amber-50/90 text-amber-950 text-xs flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-amber-600 flex-shrink-0" />
+              <span>
+                <strong>تنبيه انقطاع الرد:</strong> أُرسل الأمر لكن برنامج التشغيل لم يُؤكد الخروج.
+                تحقق من الورق أولاً لتفادي تكرار الطباعة.
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => handleDirectPrint(true)}
+              disabled={isPrinting}
+              className="h-7 text-xs border-amber-600 text-amber-900 font-bold hover:bg-amber-100 flex-shrink-0"
+            >
+              <RefreshCw className="h-3 w-3 me-1" />
+              <span>إعادة الطباعة الصريحة</span>
+            </Button>
           </div>
         )}
 
         {/* Printable Receipt Paper Container */}
         <div className="bg-muted/40 p-4 rounded-xl border border-border flex justify-center">
           {format === "80mm" ? (
-            /* ================= 80MM THERMAL RECEIPT ================= */
+            /* ================= 80MM HIGH-CONTRAST MONOCHROME THERMAL RECEIPT ================= */
             <div
               id="pos-thermal-receipt"
-              className="w-[300px] bg-white text-black p-4 font-sans text-xs shadow-md border border-gray-200 select-text leading-tight"
-              style={{ fontFamily: "'Cairo', 'Tajawal', sans-serif" }}
+              className="w-[300px] bg-white text-black p-4 text-xs shadow-md border-2 border-black select-text leading-tight"
+              style={{
+                fontFamily:
+                  "'Cairo', 'Tajawal', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                color: "#000000",
+                backgroundColor: "#ffffff",
+              }}
             >
               {/* Header */}
-              <div className="text-center pb-2 border-b border-black/80 space-y-1">
-                <div className="font-extrabold text-sm">{receipt.seller.arabicName}</div>
-                <div className="text-[11px] text-gray-700">{receipt.seller.name}</div>
-                <div className="text-[11px] font-bold mt-1">فاتورة ضريبية مبسطة</div>
-                <div className="text-[10px] text-gray-600">SIMPLIFIED TAX INVOICE</div>
-                <div className="text-[10px] font-mono mt-1">
-                  الرقم الضريبي: {receipt.seller.vatNumber}
+              <div className="text-center pb-2 border-b-2 border-black space-y-1">
+                <div className="font-extrabold text-sm text-black">{receipt.seller.arabicName}</div>
+                {receipt.seller.arabicName !== receipt.seller.name && (
+                  <div className="text-[11px] font-semibold text-black">{receipt.seller.name}</div>
+                )}
+                <div className="text-[11px] font-extrabold mt-1 text-black">فاتورة ضريبية مبسطة</div>
+                <div className="text-[10px] font-bold text-black uppercase tracking-wider">
+                  SIMPLIFIED TAX INVOICE
+                </div>
+                <div className="text-[10px] font-mono font-bold mt-1 text-black">
+                  الرقم الضريبي / VAT: {receipt.seller.vatNumber}
                 </div>
                 {receipt.seller.crNumber && (
-                  <div className="text-[10px] font-mono text-gray-600">
-                    س.ت: {receipt.seller.crNumber}
+                  <div className="text-[10px] font-mono text-black">
+                    س.ت / CR: {receipt.seller.crNumber}
                   </div>
                 )}
                 {receipt.seller.phone && (
-                  <div className="text-[10px] text-gray-600">هاتف: {receipt.seller.phone}</div>
+                  <div className="text-[10px] text-black" dir="ltr">
+                    هاتف / Tel: {receipt.seller.phone}
+                  </div>
                 )}
               </div>
 
               {/* Invoice Meta */}
-              <div className="py-2 border-b border-dashed border-black/60 text-[10px] space-y-0.5">
+              <div className="py-2 border-b border-dashed border-black text-[10px] space-y-0.5">
                 <div className="flex justify-between">
-                  <span>رقم الفاتورة:</span>
-                  <span className="font-mono font-bold">{receipt.invoiceNumber}</span>
+                  <span className="font-semibold text-black">رقم الفاتورة:</span>
+                  <span className="font-mono font-extrabold text-black">{receipt.invoiceNumber}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>تاريخ ووقت الإصدار:</span>
-                  <span className="font-mono">{issueDateFormatted}</span>
+                  <span className="text-black">تاريخ الإصدار:</span>
+                  <span className="font-mono text-black" dir="ltr">
+                    {issueDateFormatted}
+                  </span>
                 </div>
                 {receipt.isReprint && (
-                  <div className="flex justify-between text-red-700 font-bold">
+                  <div className="flex justify-between font-extrabold text-black">
                     <span>تاريخ إعادة الطباعة:</span>
-                    <span className="font-mono">{printDateFormatted}</span>
+                    <span className="font-mono" dir="ltr">
+                      {printDateFormatted}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>الكاشير:</span>
-                  <span>{receipt.cashierName || "كاشير 1"}</span>
+                  <span className="text-black">الكاشير:</span>
+                  <span className="text-black font-semibold">{receipt.cashierName || "كاشير 1"}</span>
                 </div>
                 {receipt.registerCode && (
                   <div className="flex justify-between">
-                    <span>نقطة البيع:</span>
-                    <span className="font-mono">{receipt.registerCode}</span>
+                    <span className="text-black">نقطة البيع:</span>
+                    <span className="font-mono font-bold text-black">{receipt.registerCode}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>العميل:</span>
-                  <span className="font-bold">
+                  <span className="text-black">العميل:</span>
+                  <span className="font-extrabold text-black">
                     {receipt.buyer?.name || "عميل نقدي عابر"}
                   </span>
                 </div>
                 {receipt.buyer?.phone && (
                   <div className="flex justify-between">
-                    <span>جوال العميل:</span>
-                    <span className="font-mono">{receipt.buyer.phone}</span>
+                    <span className="text-black">جوال العميل:</span>
+                    <span className="font-mono text-black" dir="ltr">
+                      {receipt.buyer.phone}
+                    </span>
                   </div>
                 )}
                 {receipt.buyer?.vatNumber && (
-                  <div className="flex justify-between font-mono">
+                  <div className="flex justify-between font-mono font-bold text-black">
                     <span>الرقم الضريبي للعميل:</span>
                     <span>{receipt.buyer.vatNumber}</span>
                   </div>
                 )}
               </div>
 
-              {/* Items Table */}
-              <div className="py-2 border-b border-black/80">
-                <table className="w-full text-[10px] border-collapse">
+              {/* Items Table (Fixed Widths, Pure Monochrome, SKU Display) */}
+              <div className="py-2 border-b-2 border-black">
+                <table className="w-full text-[10px] border-collapse table-fixed">
                   <thead>
-                    <tr className="border-b border-black text-start">
-                      <th className="text-start py-1">الصنف</th>
-                      <th className="text-center py-1">الكمية</th>
-                      <th className="text-end py-1">السعر</th>
-                      <th className="text-end py-1">المجموع</th>
+                    <tr className="border-b-2 border-black text-black">
+                      <th className="text-start py-1 w-[46%] font-extrabold">الصنف / Item</th>
+                      <th className="text-center py-1 w-[14%] font-extrabold">الكمية</th>
+                      <th className="text-end py-1 w-[20%] font-extrabold">السعر</th>
+                      <th className="text-end py-1 w-[20%] font-extrabold">المجموع</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-dashed divide-gray-300">
+                  <tbody className="divide-y divide-dashed divide-black">
                     {receipt.items.map((item, idx) => (
                       <tr key={idx} className="align-top">
-                        <td className="py-1 pe-1">
-                          <div className="font-bold">{item.nameAr || item.name}</div>
+                        <td className="py-1 pe-1 w-[46%]">
+                          <div className="font-extrabold text-black break-words leading-tight">
+                            {item.nameAr || item.name}
+                          </div>
+                          {item.nameAr && item.name !== item.nameAr && (
+                            <div className="text-[8.5px] font-semibold text-black break-words">
+                              {item.name}
+                            </div>
+                          )}
+                          {item.sku && (
+                            <div
+                              className="text-[9px] font-mono font-bold text-black tracking-wide"
+                              dir="ltr"
+                            >
+                              SKU: {item.sku}
+                            </div>
+                          )}
+                          {item.barcode && (
+                            <div className="text-[8px] font-mono text-black" dir="ltr">
+                              Barcode: {item.barcode}
+                            </div>
+                          )}
                           {item.discountPercent ? (
-                            <div className="text-[9px] text-red-600 font-mono">
+                            <div className="text-[8.5px] font-bold text-black font-mono">
                               (خصم {item.discountPercent}%)
                             </div>
                           ) : null}
                         </td>
-                        <td className="text-center py-1 font-mono">{item.quantity}</td>
-                        <td className="text-end py-1 font-mono">{item.unitPrice.toFixed(2)}</td>
-                        <td className="text-end py-1 font-mono font-bold">
+                        <td className="text-center py-1 font-mono font-extrabold w-[14%]">
+                          {item.quantity}
+                        </td>
+                        <td className="text-end py-1 font-mono font-bold w-[20%]">
+                          {item.unitPrice.toFixed(2)}
+                        </td>
+                        <td className="text-end py-1 font-mono font-extrabold w-[20%]">
                           {item.lineTotal.toFixed(2)}
                         </td>
                       </tr>
@@ -288,68 +526,79 @@ export function ReceiptPreviewDialog({
               </div>
 
               {/* Totals Breakdown */}
-              <div className="py-2 border-b border-black/80 text-[10px] space-y-1">
+              <div className="py-2 border-b-2 border-black text-[10px] space-y-1">
                 <div className="flex justify-between">
-                  <span>المجموع الخاضع للضريبة:</span>
-                  <span className="font-mono">{receipt.taxableSubtotal.toFixed(2)} ر.س</span>
+                  <span className="font-semibold text-black">المجموع الخاضع للضريبة:</span>
+                  <span className="font-mono font-bold text-black">
+                    {receipt.taxableSubtotal.toFixed(2)} ر.س
+                  </span>
                 </div>
                 {receipt.discountTotal > 0 && (
-                  <div className="flex justify-between text-red-700">
+                  <div className="flex justify-between font-bold text-black">
                     <span>إجمالي الخصم:</span>
                     <span className="font-mono">-{receipt.discountTotal.toFixed(2)} ر.س</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>ضريبة القيمة المضافة (15%):</span>
-                  <span className="font-mono">{receipt.vatTotal.toFixed(2)} ر.س</span>
+                  <span className="font-semibold text-black">ضريبة القيمة المضافة (15%):</span>
+                  <span className="font-mono font-bold text-black">
+                    {receipt.vatTotal.toFixed(2)} ر.س
+                  </span>
                 </div>
-                <div className="flex justify-between text-xs font-bold pt-1 border-t border-dashed border-black">
-                  <span>الإجمالي النهائي:</span>
+                <div className="flex justify-between text-xs font-black pt-1.5 border-t-2 border-black">
+                  <span>الإجمالي النهائي المستحق:</span>
                   <span className="font-mono">{receipt.grandTotal.toFixed(2)} ر.س</span>
                 </div>
               </div>
 
-              {/* Payment Info */}
-              <div className="py-2 border-b border-dashed border-black/60 text-[10px] space-y-0.5">
-                {receipt.payments.map((p, i) => (
-                  <div key={i} className="flex justify-between">
-                    <span>طريقة الدفع ({p.method}):</span>
-                    <span className="font-mono">{p.amount.toFixed(2)} ر.س</span>
-                  </div>
-                ))}
+              {/* Payment Info & Breakdown */}
+              <div className="py-2 border-b border-dashed border-black text-[10px] space-y-1">
+                {receipt.payments.map((p, i) => {
+                  const label = PAYMENT_METHOD_LABELS[p.method] || p.method;
+                  return (
+                    <div key={i} className="flex justify-between">
+                      <span className="text-black font-semibold">طريقة الدفع ({label}):</span>
+                      <span className="font-mono font-extrabold text-black">
+                        {p.amount.toFixed(2)} ر.س
+                      </span>
+                    </div>
+                  );
+                })}
                 {receipt.cashReceived !== undefined && receipt.cashReceived > 0 && (
-                  <div className="flex justify-between">
-                    <span>المبلغ المستلم:</span>
-                    <span className="font-mono">{receipt.cashReceived.toFixed(2)} ر.س</span>
+                  <div className="flex justify-between text-black">
+                    <span>المبلغ المستلم نقداً:</span>
+                    <span className="font-mono font-bold text-black">
+                      {receipt.cashReceived.toFixed(2)} ر.س
+                    </span>
                   </div>
                 )}
                 {receipt.changeDue !== undefined && receipt.changeDue > 0 && (
-                  <div className="flex justify-between font-bold">
+                  <div className="flex justify-between font-extrabold text-black border-t border-dotted border-black pt-0.5">
                     <span>الباقي للعميل:</span>
                     <span className="font-mono">{receipt.changeDue.toFixed(2)} ر.س</span>
                   </div>
                 )}
               </div>
 
-              {/* ZATCA Phase 1 QR Code */}
-              <div className="py-3 flex flex-col items-center justify-center space-y-1">
-                <div className="bg-white p-1 border border-black rounded">
+              {/* ZATCA Phase 1 QR Code (High Contrast, 120px with quiet zone margin) */}
+              <div className="py-2.5 flex flex-col items-center justify-center space-y-1">
+                <div className="bg-white p-2 border-2 border-black rounded inline-block">
                   <QRCodeSVG
                     data-testid="zatca-qr-svg"
                     data-zatca-tlv={zatcaQrBase64}
                     value={zatcaQrBase64}
-                    size={110}
+                    size={120}
                     level="M"
-                    includeMargin={false}
+                    includeMargin={true}
                   />
                 </div>
-                <div className="text-[9px] text-gray-600 text-center">
+                <div className="text-[8.5px] font-bold text-black text-center">
                   رمز الاستجابة السريعة لهيئة الزكاة والضريبة والجمارك (ZATCA)
                 </div>
               </div>
 
               {/* Footer */}
-              <div className="text-center pt-1 text-[9px] text-gray-500 border-t border-black/60 space-y-0.5">
+              <div className="text-center pt-1.5 text-[9px] font-bold text-black border-t-2 border-black space-y-0.5">
                 <div>شكراً لتعاملكم معنا! • نتمنى لحيواناتكم دوام الصحة</div>
                 <div>الأسعار شاملة ضريبة القيمة المضافة 15%</div>
               </div>
@@ -470,7 +719,7 @@ export function ReceiptPreviewDialog({
           )}
         </div>
 
-        <DialogFooter className="mt-3 flex items-center justify-between sm:justify-between">
+        <DialogFooter className="mt-3 flex flex-wrap items-center justify-between sm:justify-between gap-2">
           <Button
             type="button"
             variant="outline"
@@ -492,14 +741,39 @@ export function ReceiptPreviewDialog({
             >
               إغلاق
             </Button>
+
+            {/* Browser Print Fallback */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleBrowserPrint}
+              disabled={isPrinting}
+              className="text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Printer className="h-4 w-4" />
+              <span>طباعة المتصفح [Ctrl+P]</span>
+            </Button>
+
+            {/* Direct Print to Station Assigned Thermal Printer */}
             <Button
               type="button"
               size="sm"
-              onClick={handlePrint}
-              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5"
+              onClick={() => handleDirectPrint()}
+              disabled={isPrinting}
+              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow-sm"
             >
-              <Printer className="h-4 w-4" />
-              <span>طباعة الإيصال [Ctrl+P]</span>
+              {isPrinting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>جارِ الإرسال للطابعة...</span>
+                </>
+              ) : (
+                <>
+                  <Printer className="h-4 w-4" />
+                  <span>طباعة مباشرة [طابعة المحطة]</span>
+                </>
+              )}
             </Button>
           </div>
         </DialogFooter>

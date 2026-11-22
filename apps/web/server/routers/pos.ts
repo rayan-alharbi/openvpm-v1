@@ -12,7 +12,15 @@ import {
   clients,
   saudiPaymentLedger,
   products,
+  auditLog,
 } from "@openpims/db";
+import {
+  executeDirectPrintJob,
+  PRE_REGISTERED_PRINTERS,
+  isAllowedPrinterName,
+  getPrinterDetails,
+  type WorkstationPrinterConfig,
+} from "@/lib/pos/thermal-printer";
 import { createRouter, protectedProcedure } from "../trpc";
 import {
   executePosCheckout,
@@ -1017,5 +1025,260 @@ export const posRouter = createRouter({
         renderedHtml,
         renderedText,
       };
+    }),
+
+  /**
+   * Retrieves the workstation's assigned 80mm thermal printer configuration
+   * along with the pre-registered allowed printers catalog.
+   */
+  getStationPrinter: protectedProcedure
+    .input(
+      z
+        .object({
+          registerId: z.string().uuid().optional(),
+          registerCode: z.string().optional(),
+        })
+        .optional()
+    )
+    .query(async ({ ctx, input }) => {
+      const conditions = [
+        eq(posRegisters.practiceId, ctx.practiceId),
+        isNull(posRegisters.deletedAt),
+      ];
+      if (input?.registerId) conditions.push(eq(posRegisters.id, input.registerId));
+      if (input?.registerCode) conditions.push(eq(posRegisters.code, input.registerCode));
+
+      let [register] = await ctx.db
+        .select()
+        .from(posRegisters)
+        .where(and(...conditions))
+        .limit(1);
+
+      if (!register) {
+        // Fallback to first active register or create REG-01
+        const [firstReg] = await ctx.db
+          .select()
+          .from(posRegisters)
+          .where(
+            and(
+              eq(posRegisters.practiceId, ctx.practiceId),
+              isNull(posRegisters.deletedAt)
+            )
+          )
+          .limit(1);
+
+        if (firstReg) {
+          register = firstReg;
+        } else {
+          const [defaultReg] = await ctx.db
+            .insert(posRegisters)
+            .values({
+              practiceId: ctx.practiceId,
+              name: "نقطة بيع الصيدلية الرئيسية (REG-01)",
+              code: "REG-01",
+              isActive: true,
+            })
+            .returning();
+          register = defaultReg;
+        }
+      }
+
+      const metadata = (register.metadata as any) || {};
+      const savedPrinter = metadata.printer || {};
+      const printerDetails = getPrinterDetails(savedPrinter.printerName);
+
+      const assignedPrinter: WorkstationPrinterConfig = {
+        registerId: register.id,
+        registerCode: register.code,
+        printerName: printerDetails.name,
+        connectionType: savedPrinter.connectionType || printerDetails.connectionType,
+        paperWidthMm: 80,
+        autoCut: savedPrinter.autoCut ?? true,
+        openCashDrawer: savedPrinter.openCashDrawer ?? false,
+      };
+
+      return {
+        assignedPrinter,
+        availablePrinters: PRE_REGISTERED_PRINTERS,
+      };
+    }),
+
+  /**
+   * Updates workstation printer assignment in posRegisters.metadata.
+   * Strictly enforces pre-registered printer names to prevent arbitrary network input (Anti-SSRF).
+   */
+  saveStationPrinter: protectedProcedure
+    .input(
+      z.object({
+        registerId: z.string().uuid(),
+        printerName: z.string(),
+        connectionType: z
+          .enum(["windows_spooler", "local_bridge", "browser", "simulated"])
+          .default("windows_spooler"),
+        autoCut: z.boolean().default(true),
+        openCashDrawer: z.boolean().default(false),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (!isAllowedPrinterName(input.printerName)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `الطابعة "${input.printerName}" غير مسجلة مسبقاً في النظام. يُسمح فقط بالطابعات المعتمدة.`,
+        });
+      }
+
+      const [register] = await ctx.db
+        .select()
+        .from(posRegisters)
+        .where(
+          and(
+            eq(posRegisters.id, input.registerId),
+            eq(posRegisters.practiceId, ctx.practiceId),
+            isNull(posRegisters.deletedAt)
+          )
+        )
+        .limit(1);
+
+      if (!register) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Workstation register not found",
+        });
+      }
+
+      const existingMeta = (register.metadata as any) || {};
+      const updatedPrinter = {
+        printerName: input.printerName,
+        connectionType: input.connectionType,
+        paperWidthMm: 80,
+        autoCut: input.autoCut,
+        openCashDrawer: input.openCashDrawer,
+      };
+
+      await ctx.db
+        .update(posRegisters)
+        .set({
+          metadata: {
+            ...existingMeta,
+            printer: updatedPrinter,
+          },
+        })
+        .where(eq(posRegisters.id, register.id));
+
+      return {
+        success: true,
+        assignedPrinter: {
+          registerId: register.id,
+          registerCode: register.code,
+          ...updatedPrinter,
+        },
+      };
+    }),
+
+  /**
+   * Direct Thermal Receipt Printing for POS Station.
+   * Dispatches to the station's assigned 80mm printer without browser print dialog.
+   * Strictly decoupled from checkout/sales: executes ZERO mutations on invoices,
+   * payments, or inventory.
+   */
+  printReceiptDirect: protectedProcedure
+    .input(
+      z.object({
+        invoiceId: z.string().uuid(),
+        registerId: z.string().uuid().optional(),
+        registerCode: z.string().optional(),
+        isReprint: z.boolean().default(false),
+        reprintReason: z.string().optional(),
+        simulateOutcome: z
+          .enum(["success", "timeout", "unconfirmed", "offline"])
+          .default("success"),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      // 1. Fetch invoice and verify practice isolation
+      const [invoice] = await ctx.db
+        .select()
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.id, input.invoiceId),
+            eq(invoices.practiceId, ctx.practiceId),
+            isNull(invoices.deletedAt)
+          )
+        )
+        .limit(1);
+
+      if (!invoice) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
+      }
+
+      // 2. Resolve register and printer configuration
+      const conditions = [
+        eq(posRegisters.practiceId, ctx.practiceId),
+        isNull(posRegisters.deletedAt),
+      ];
+      if (input.registerId) conditions.push(eq(posRegisters.id, input.registerId));
+      if (input.registerCode) conditions.push(eq(posRegisters.code, input.registerCode));
+
+      let [register] = await ctx.db
+        .select()
+        .from(posRegisters)
+        .where(and(...conditions))
+        .limit(1);
+
+      if (!register) {
+        const [defaultReg] = await ctx.db
+          .select()
+          .from(posRegisters)
+          .where(
+            and(
+              eq(posRegisters.practiceId, ctx.practiceId),
+              isNull(posRegisters.deletedAt)
+            )
+          )
+          .limit(1);
+        register = defaultReg;
+      }
+
+      const metadata = (register?.metadata as any) || {};
+      const printerConfig = metadata.printer || {};
+      const printerName = printerConfig.printerName || "Microsoft Print to PDF";
+
+      // 3. Execute decoupled direct print
+      const result = await executeDirectPrintJob({
+        practiceId: ctx.practiceId,
+        registerId: register?.id || "00000000-0000-0000-0000-000000000001",
+        registerCode: register?.code || "REG-01",
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber || `INV-${invoice.id.slice(0, 8)}`,
+        printerName,
+        isReprint: input.isReprint,
+        reprintReason: input.reprintReason,
+        simulateOutcome: input.simulateOutcome,
+      });
+
+      // 4. Audit Log on Reprint (Fraud prevention & compliance)
+      if (input.isReprint && result.success) {
+        try {
+          await ctx.db.insert(auditLog).values({
+            practiceId: ctx.practiceId,
+            userId: ctx.user.id,
+            action: "pos.receipt.reprint",
+            entityType: "invoice",
+            entityId: invoice.id,
+            changes: {
+              invoiceNumber: invoice.invoiceNumber,
+              jobId: result.jobId,
+              printerName: result.printerName,
+              reprintReason: input.reprintReason || "Cashier requested duplicate receipt",
+              timestamp: new Date().toISOString(),
+            },
+          });
+        } catch (auditErr) {
+          console.warn("Failed to insert reprint audit log:", auditErr);
+        }
+      }
+
+      return result;
     }),
 });

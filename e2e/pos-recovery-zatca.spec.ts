@@ -2,6 +2,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { encode } from "next-auth/jwt";
 import postgres from "postgres";
 import { decodeZatcaTlv } from "../apps/web/lib/billing/zatca-qr";
+import { PNG } from "pngjs";
+import jsQR from "jsqr";
 
 /**
  * OpenVPM POS Network Drop Recovery & ZATCA TLV Verification Spec
@@ -201,6 +203,15 @@ test.describe("POS Sale Recovery & ZATCA QR Verification", () => {
     await expect(pendingPanel).toBeVisible({ timeout: 10000 });
     console.log("  ✓ Pending Transaction Panel successfully rendered on network drop.");
 
+    // REGRESSION CHECK: Cashier reloads the page (F5 / Refresh) to test sessionStorage persistence
+    console.log("  [Step 3.0 REGRESSION] Cashier reloads the page (F5) to test persistence...");
+    await page.reload({ waitUntil: "networkidle" });
+
+    // The pending alert panel must still be visible after page refresh!
+    const pendingPanelAfterReload = page.locator('[role="alert"]').filter({ hasText: /تنبيه معاملة معلقة|حماية من تكرار الخصم/i });
+    await expect(pendingPanelAfterReload).toBeVisible({ timeout: 10000 });
+    console.log("  ✓ Pending Transaction Panel restored from sessionStorage after page refresh.");
+
     // Verify "بدء بيع بديل" is disabled (Requirement 2: منع بدء بيع بديل لهذه السلة حتى تُحسم)
     const alternateSaleBtn = page.getByRole("button", { name: /بدء بيع بديل/i });
     await expect(alternateSaleBtn).toBeDisabled();
@@ -218,20 +229,26 @@ test.describe("POS Sale Recovery & ZATCA QR Verification", () => {
     console.log("  ✓ Original receipt dialog appeared with recovered sale data.");
 
     console.log("\n=======================================================");
-    console.log("=== STEP 4: ZATCA TLV QR CODE EXTRACTION & DECODE ===");
+    console.log("=== STEP 4: VISUAL QR CODE DECODING FROM RENDERED SCREENSHOT PIXELS ===");
+    console.log("=== (STRICTLY NO data-zatca-tlv DOM ATTRIBUTE DEPENDENCY) ===");
     console.log("=======================================================");
 
     // Extract QR code SVG from receipt
     const qrSvg = receiptDialog.locator('[data-testid="zatca-qr-svg"]').first();
     await expect(qrSvg).toBeVisible();
 
-    const tlvBase64 = await qrSvg.getAttribute("data-zatca-tlv");
-    expect(tlvBase64).toBeTruthy();
-    console.log("  Extracted ZATCA Base64 TLV from DOM:", tlvBase64?.slice(0, 40) + "...");
+    // Take visual PNG screenshot of the rendered QR code pixels in the browser
+    const qrScreenshot = await qrSvg.screenshot();
+    const png = PNG.sync.read(qrScreenshot);
+    const opticalQr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
 
-    // Decode TLV tags
-    const decoded = decodeZatcaTlv(tlvBase64!);
-    console.log("  Decoded ZATCA TLV Tags from Rendered Receipt:");
+    expect(opticalQr).not.toBeNull();
+    expect(opticalQr!.data).toBeTruthy();
+    console.log("  ✓ Optically decoded ZATCA payload from rendered pixels (without data-zatca-tlv):", opticalQr!.data.slice(0, 40) + "...");
+
+    // Decode TLV tags from optically scanned payload
+    const decoded = decodeZatcaTlv(opticalQr!.data);
+    console.log("  Decoded ZATCA TLV Tags from Optically Decoded Pixels:");
     console.log(`    Tag 1 (Seller): ${decoded.sellerName}`);
     console.log(`    Tag 2 (VAT Number): ${decoded.vatNumber}`);
     console.log(`    Tag 3 (Timestamp): ${decoded.timestamp}`);
@@ -245,7 +262,38 @@ test.describe("POS Sale Recovery & ZATCA QR Verification", () => {
     const expectedVatRatio = 0.15 / 1.15;
     const actualRatio = Number(decoded.vatTotal) / Number(decoded.total);
     expect(Math.abs(actualRatio - expectedVatRatio)).toBeLessThan(0.01);
-    console.log("  ✓ Verified: Decoded ZATCA QR total and VAT strictly match invoice amounts and 15% rate.");
+    console.log("  ✓ Verified: Optically decoded ZATCA QR strictly matches invoice amounts and 15% rate.");
+
+    console.log("\n=======================================================");
+    console.log("=== STEP 4.5: DIRECT THERMAL PRINTING & TOP-BAR REPRINT CYCLE ===");
+    console.log("=======================================================");
+
+    // Direct Print button
+    const directPrintBtn = receiptDialog.getByRole("button", { name: /طباعة مباشرة/i });
+    await expect(directPrintBtn).toBeVisible();
+    await directPrintBtn.click();
+
+    // Wait for driver/spooler confirmation badge
+    await expect(receiptDialog.locator("text=/طُبع|أُرسل للطابعة/i").first()).toBeVisible({ timeout: 10000 });
+    console.log("  ✓ Verified: Direct print dispatched and driver status confirmed.");
+
+    // Close preview dialog
+    const closeDialogBtn = receiptDialog.getByRole("button", { name: /إغلاق/i });
+    await closeDialogBtn.click();
+    await expect(receiptDialog).not.toBeVisible();
+
+    // Cashier uses Top-bar "إعادة طباعة آخر إيصال" (Decoupled from checkout)
+    const reprintTopBtn = page.getByRole("button", { name: /إعادة طباعة آخر إيصال/i });
+    await expect(reprintTopBtn).toBeVisible();
+    await reprintTopBtn.click();
+
+    // Verify receipt modal reopens with REPRINT banner
+    await expect(receiptDialog).toBeVisible();
+    await expect(receiptDialog.locator("text=/نسخة معاد طباعتها|REPRINT COPY/i").first()).toBeVisible();
+    console.log("  ✓ Verified: Quick reprint opened from original invoice without sales/stock mutations.");
+
+    // Close dialog again
+    await closeDialogBtn.click();
 
     console.log("\n=======================================================");
     console.log("=== STEP 5: REAL POSTGRESQL DATABASE RECORD COUNTS ===");

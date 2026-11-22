@@ -71,6 +71,9 @@ export interface ThermalReceiptData {
   payments?: ThermalReceiptPayment[];
   zatcaQrPayload?: string | null;
   productBarcode?: string | null;
+  isReprint?: boolean;
+  reprintCount?: number;
+  reprintReason?: string | null;
 }
 
 /**
@@ -269,16 +272,20 @@ export async function renderThermalReceiptHtml(
       const unit = Number(item.unitPriceSar).toFixed(2);
       const total = Number(item.lineTotalSar).toFixed(2);
       const barcodeHtml = item.productBarcode
-        ? `<div style="font-size: 8px; color: #444; font-family: monospace;">باركود: ${item.productBarcode}</div>`
+        ? `<div style="font-size: 8px; color: #000; font-family: monospace;" dir="ltr">باركود: ${item.productBarcode}</div>`
+        : "";
+      const skuHtml = item.code
+        ? `<div style="font-size: 8px; font-family: monospace; font-weight: bold;" dir="ltr">SKU: ${item.code}</div>`
         : "";
 
       return `
         <tr>
           <td style="text-align: right; padding: 2px 0;">
-            <div>${desc}</div>
+            <div style="font-weight: bold; word-break: break-word;">${desc}</div>
+            ${skuHtml}
             ${barcodeHtml}
           </td>
-          <td style="text-align: center; padding: 2px 0;">${item.quantity}</td>
+          <td style="text-align: center; padding: 2px 0; font-weight: bold;">${item.quantity}</td>
           <td style="text-align: left; padding: 2px 0;">${unit}</td>
           <td style="text-align: left; padding: 2px 0; font-weight: bold;">${total}</td>
         </tr>
@@ -302,7 +309,7 @@ export async function renderThermalReceiptHtml(
       padding: 0;
     }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Courier New", monospace;
+      font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
       width: 80mm;
       max-width: 80mm;
       margin: 0 auto;
@@ -374,6 +381,12 @@ export async function renderThermalReceiptHtml(
   </style>
 </head>
 <body>
+  ${receipt.isReprint ? `
+    <div style="border: 2px dashed #000; padding: 4px; margin-bottom: 6px; text-align: center; font-weight: bold;">
+      <div style="font-size: 11px; font-weight: 900;">*** نسخة معاد طباعتها - REPRINT COPY ***</div>
+      <div style="font-size: 9px; margin-top: 2px;">إعادة طباعة #${receipt.reprintCount || 1} • ${printDateStr}</div>
+    </div>
+  ` : ""}
   <!-- Header: Clinic Branding -->
   <div class="text-center border-b-dashed py-2">
     <div class="font-bold" style="font-size: 14px;">${receipt.seller.arabicName || receipt.seller.name}</div>
@@ -478,6 +491,16 @@ export async function renderThermalReceiptHtml(
       <div class="row font-bold">
         <span>المتبقي:</span>
         <span>${Number(receipt.summary.balanceDueSar || 0).toFixed(2)} ر.س</span>
+      </div>
+    ` : ""}
+    ${receipt.payments && receipt.payments.length > 0 ? `
+      <div style="margin-top: 4px; padding-top: 4px; border-top: 1px dashed #000;">
+        ${receipt.payments.map((p) => `
+          <div class="row" style="font-size: 9.5px;">
+            <span>طريقة الدفع (${p.method}):</span>
+            <span class="font-bold">${Number(p.amount).toFixed(2)} ر.س</span>
+          </div>
+        `).join("")}
       </div>
     ` : ""}
   </div>
