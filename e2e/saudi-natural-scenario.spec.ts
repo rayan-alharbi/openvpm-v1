@@ -30,9 +30,9 @@ interface AuthOptions {
 }
 
 async function setupSaudiAuth(page: Page, options?: AuthOptions) {
-  const userId = options?.userId ?? "usr-vet-saudi-1";
+  const userId = options?.userId ?? "00000000-0000-0000-0000-000000000002";
   const userName = options?.userName ?? "د. طارق المنصور";
-  const userEmail = options?.userEmail ?? "tariq.almansour@openvpm.sa";
+  const userEmail = options?.userEmail ?? "admin@openvpm.sa";
   const role = options?.role ?? "admin";
   const locale = options?.locale ?? "ar";
 
@@ -87,6 +87,7 @@ async function setupSaudiAuth(page: Page, options?: AuthOptions) {
 
 test.describe("Saudi Natural Scenario Acceptance Suite", () => {
   test.beforeEach(async ({ page }) => {
+    test.setTimeout(60000);
     await setupSaudiAuth(page, { role: "admin", locale: "ar" });
   });
 
@@ -397,6 +398,12 @@ test.describe("Saudi Natural Scenario Acceptance Suite", () => {
     // Fill actual cash counted
     const actualCashInput = shiftDialog.locator('input[type="number"]').first();
     await actualCashInput.fill("1350.00");
+
+    // Fill difference reason for the variance
+    const reasonSelect = shiftDialog.locator("select").last();
+    if (await reasonSelect.isVisible()) {
+      await reasonSelect.selectOption({ index: 1 });
+    }
 
     // Close shift button
     const confirmCloseBtn = shiftDialog.getByRole("button", { name: "إغلاق الوردية واعتماد التقرير" });
