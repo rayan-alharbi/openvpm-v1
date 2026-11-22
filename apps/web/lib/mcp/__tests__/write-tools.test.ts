@@ -143,7 +143,7 @@ describe("MCP Write Tools: Controlled Reschedule & Safety Policy", () => {
 
       // Verify the appointment in the database was NOT changed
       const original = getMockAppointment(APPOINTMENT_ID);
-      expect(original?.startTime.toISOString()).toBe(
+      expect(new Date(original?.startTime!).toISOString()).toBe(
         new Date("2026-11-25T07:00:00Z").toISOString(),
       );
     });
@@ -321,7 +321,7 @@ describe("MCP Write Tools: Controlled Reschedule & Safety Policy", () => {
 
       // Verify the appointment in the database was mutated
       const updated = getMockAppointment(APPOINTMENT_ID);
-      expect(formatRiyadhDateTime(updated!.startTime)).toBe("2026-11-26T10:00:00+03:00");
+      expect(formatRiyadhDateTime(new Date(updated!.startTime))).toBe("2026-11-26T10:00:00+03:00");
     });
 
     it("enforces idempotency on Phase 2 confirmed execution", async () => {

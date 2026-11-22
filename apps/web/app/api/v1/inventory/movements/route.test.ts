@@ -214,4 +214,160 @@ describe("POST /api/v1/inventory/movements", () => {
     expect(body.data.replayed).toBe(true);
     expect(body.data.allocations[0].batchId).toBe(mocks.BATCH_ID);
   });
+
+  it("consumes stock under FEFO across multiple batches ordered by expiration date", async () => {
+    const BATCH_EARLY = "00000000-0000-4000-8000-000000000010";
+    const BATCH_LATE = "00000000-0000-4000-8000-000000000020";
+
+    // 1st select: check idempotent replay -> none
+    mocks.selectResults.push([]);
+    // 2nd select: product check (total stock: 25)
+    mocks.selectResults.push([
+      {
+        id: mocks.PRODUCT_ID,
+        practiceId: mocks.PRACTICE_ID,
+        stockQuantity: 25,
+        inventoryTracked: true,
+      },
+    ]);
+    // 3rd select: candidate batches sorted by expirationDate asc (FEFO order)
+    mocks.selectResults.push([
+      {
+        id: BATCH_EARLY,
+        productId: mocks.PRODUCT_ID,
+        batchNumber: "LOT-EARLY-2026",
+        expirationDate: "2026-12-15",
+        costPrice: "30.00",
+        status: "active",
+        stockQuantity: 5,
+        createdAt: new Date("2026-01-01"),
+      },
+      {
+        id: BATCH_LATE,
+        productId: mocks.PRODUCT_ID,
+        batchNumber: "LOT-LATE-2027",
+        expirationDate: "2027-06-30",
+        costPrice: "35.00",
+        status: "active",
+        stockQuantity: 20,
+        createdAt: new Date("2026-02-01"),
+      },
+    ]);
+
+    // Request dispense of 8 units (5 from BATCH_EARLY, 3 from BATCH_LATE)
+    const req = new Request("https://openvpm.test/api/v1/inventory/movements", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        productId: mocks.PRODUCT_ID,
+        quantity: 8,
+        idempotencyKey: "fefo-dispense-key-40heads",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.success).toBe(true);
+    expect(body.data.allocatedQuantity).toBe(8);
+    expect(body.data.allocations).toHaveLength(2);
+
+    // FEFO order: First batch must be BATCH_EARLY
+    expect(body.data.allocations[0].batchId).toBe(BATCH_EARLY);
+    expect(body.data.allocations[0].quantity).toBe(5);
+    expect(body.data.allocations[0].remainingBatchStock).toBe(0);
+
+    // Second batch must be BATCH_LATE
+    expect(body.data.allocations[1].batchId).toBe(BATCH_LATE);
+    expect(body.data.allocations[1].quantity).toBe(3);
+    expect(body.data.allocations[1].remainingBatchStock).toBe(17);
+
+    // Total cost: (5 * 30.00) + (3 * 35.00) = 150 + 105 = 255
+    expect(body.data.totalCost).toBe(255);
+  });
+
+  it("guards against concurrency and rejects when requested quantity exceeds available batch stock", async () => {
+    // 1st select: check idempotent replay -> none
+    mocks.selectResults.push([]);
+    // 2nd select: product check
+    mocks.selectResults.push([
+      {
+        id: mocks.PRODUCT_ID,
+        practiceId: mocks.PRACTICE_ID,
+        stockQuantity: 10,
+        inventoryTracked: true,
+      },
+    ]);
+    // 3rd select: candidate batches have only 10 available
+    mocks.selectResults.push([
+      {
+        id: mocks.BATCH_ID,
+        productId: mocks.PRODUCT_ID,
+        batchNumber: "LOT-A",
+        expirationDate: "2027-01-01",
+        costPrice: "25.00",
+        status: "active",
+        stockQuantity: 10,
+        createdAt: new Date(),
+      },
+    ]);
+
+    // Request 50 units (exceeds 10)
+    const req = new Request("https://openvpm.test/api/v1/inventory/movements", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        productId: mocks.PRODUCT_ID,
+        quantity: 50,
+        idempotencyKey: "overflow-concurrency-guard-key",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.message).toContain("Insufficient stock");
+  });
+
+  it("guards against expired batches and rejects dispensing expired medicine", async () => {
+    // 1st select: check idempotent replay -> none
+    mocks.selectResults.push([]);
+    // 2nd select: product check
+    mocks.selectResults.push([
+      {
+        id: mocks.PRODUCT_ID,
+        practiceId: mocks.PRACTICE_ID,
+        stockQuantity: 10,
+        inventoryTracked: true,
+      },
+    ]);
+    // 3rd select: candidate batches - expired
+    mocks.selectResults.push([
+      {
+        id: mocks.BATCH_ID,
+        productId: mocks.PRODUCT_ID,
+        batchNumber: "LOT-EXPIRED",
+        expirationDate: "2020-01-01",
+        costPrice: "25.00",
+        status: "expired",
+        stockQuantity: 10,
+        createdAt: new Date("2019-01-01"),
+      },
+    ]);
+
+    const req = new Request("https://openvpm.test/api/v1/inventory/movements", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        productId: mocks.PRODUCT_ID,
+        quantity: 5,
+        idempotencyKey: "expired-batch-key",
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.message).toMatch(/Insufficient stock|Expired batch/i);
+  });
 });

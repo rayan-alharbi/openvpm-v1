@@ -494,7 +494,7 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
         registerId: REGISTER_ID,
       });
       expect(result).toBeDefined();
-      expect(result.register.id).toBe(REGISTER_ID);
+      expect(result.register?.id).toBe(REGISTER_ID);
       expect(result.isOpen).toBe(true);
     });
 

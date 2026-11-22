@@ -2195,7 +2195,13 @@ function StaffTab() {
       | "veterinarian"
       | "technician"
       | "front_desk"
-      | "viewer",
+      | "viewer"
+      | "manager"
+      | "lab_tech"
+      | "inventory_clerk"
+      | "cashier"
+      | "accountant"
+      | "api_service",
   });
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
 
@@ -2209,7 +2215,13 @@ function StaffTab() {
       | "veterinarian"
       | "technician"
       | "front_desk"
-      | "viewer",
+      | "viewer"
+      | "manager"
+      | "lab_tech"
+      | "inventory_clerk"
+      | "cashier"
+      | "accountant"
+      | "api_service",
     isVeterinarian: false,
     phone: "",
     licenseNumber: "",
@@ -2222,7 +2234,13 @@ function StaffTab() {
       | "veterinarian"
       | "technician"
       | "front_desk"
-      | "viewer",
+      | "viewer"
+      | "manager"
+      | "lab_tech"
+      | "inventory_clerk"
+      | "cashier"
+      | "accountant"
+      | "api_service",
     isVeterinarian: false,
     phone: "",
     licenseNumber: "",
@@ -2369,7 +2387,7 @@ function StaffTab() {
                 inviteMutation.mutate({
                   email: inviteForm.email,
                   name: inviteForm.name || undefined,
-                  role: inviteForm.role,
+                  role: inviteForm.role as any,
                 })
               }
             >
@@ -2506,6 +2524,7 @@ function StaffTab() {
               onClick={() =>
                 createMutation.mutate({
                   ...addForm,
+                  role: addForm.role as any,
                   phone: addForm.phone || undefined,
                   licenseNumber: addForm.licenseNumber || undefined,
                 })
@@ -2576,9 +2595,14 @@ function StaffTab() {
                           })
                         }
                       >
-                        <option value="front_desk">Front Desk</option>
+                        <option value="front_desk">Front Desk / Receptionist</option>
                         <option value="viewer">Viewer (read-only)</option>
                         <option value="technician">Technician</option>
+                        <option value="lab_tech">Lab Technician</option>
+                        <option value="cashier">Cashier</option>
+                        <option value="inventory_clerk">Inventory Clerk</option>
+                        <option value="accountant">Accountant</option>
+                        <option value="manager">Manager</option>
                         <option value="veterinarian">Veterinarian</option>
                         <option value="admin">Admin</option>
                       </select>
@@ -2636,7 +2660,7 @@ function StaffTab() {
                             updateMutation.mutate({
                               id: user.id,
                               name: editForm.name,
-                              role: editForm.role,
+                              role: editForm.role as any,
                               isVeterinarian: editForm.isVeterinarian,
                               phone: editForm.phone || undefined,
                               licenseNumber:

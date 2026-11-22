@@ -170,10 +170,11 @@ describe("OpenVPM MCP Server Smoke & JSON-RPC Handshake", () => {
     });
 
     expect(result).toBeDefined();
-    expect(result.content).toBeDefined();
-    expect(result.content.length).toBeGreaterThan(0);
+    const res = result as any;
+    expect(res.content).toBeDefined();
+    expect(res.content.length).toBeGreaterThan(0);
 
-    const textContent = result.content[0];
+    const textContent = res.content[0];
     expect(textContent.type).toBe("text");
     const parsed = JSON.parse((textContent as any).text);
     expect(parsed.data).toBeDefined();
@@ -190,7 +191,7 @@ describe("OpenVPM MCP Server Smoke & JSON-RPC Handshake", () => {
     });
 
     expect(result).toBeDefined();
-    const textContent = result.content[0];
+    const textContent = (result as any).content[0];
     const parsed = JSON.parse((textContent as any).text);
     expect(parsed.currency).toBe("SAR");
     expect(parsed.lowStockAlerts.length).toBeGreaterThan(0);
@@ -221,7 +222,7 @@ describe("OpenVPM MCP Server Smoke & JSON-RPC Handshake", () => {
     });
 
     expect(result).toBeDefined();
-    const textContent = result.content[0] as any;
+    const textContent = (result as any).content[0] as any;
     expect(textContent.text).toContain("APPOINTMENT RESCHEDULE PROPOSAL");
     expect(textContent.text).toContain("Proposal ID: prop_");
     expect(textContent.text).toContain("SAFETY NOTICE: This is a staged proposal");
@@ -235,7 +236,7 @@ describe("OpenVPM MCP Server Smoke & JSON-RPC Handshake", () => {
 
     expect(result).toBeDefined();
     expect(result.isError).toBe(true);
-    const textContent = result.content[0] as any;
+    const textContent = (result as any).content[0] as any;
     expect(textContent.text).toBe("Operation forbidden via MCP toolset");
   });
 });

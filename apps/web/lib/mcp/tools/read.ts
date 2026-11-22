@@ -736,8 +736,7 @@ export async function handleListTodayAppointments(
         clientId: appointments.clientId,
         notes: appointments.notes,
         typeName: appointmentTypes.name,
-        doctorFirstName: users.firstName,
-        doctorLastName: users.lastName,
+        doctorName: users.name,
         patientName: patients.name,
         patientSpecies: patients.species,
         clientFirstName: clients.firstName,
@@ -773,8 +772,8 @@ export async function handleListTodayAppointments(
         ? `${r.clientFirstName} ${r.clientLastName || ""}`.trim()
         : null;
 
-      const doctorFullName = r.doctorFirstName
-        ? `Dr. ${r.doctorFirstName} ${r.doctorLastName || ""}`.trim()
+      const doctorFullName = (r as any).doctorName
+        ? `Dr. ${(r as any).doctorName}`.trim()
         : null;
 
       return {

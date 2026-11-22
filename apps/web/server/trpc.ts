@@ -47,7 +47,7 @@ import {
 
 export type { UserRole };
 
-interface AppSession extends Session {
+export interface AppSession extends Session {
   user: {
     id: string;
     email: string;
@@ -176,8 +176,8 @@ export async function activeSessionOrNull(
   // - sessionVersion was bumped / does not match token version
   if (
     !activeUser ||
-    activeUser.deletedAt !== null ||
-    activeUser.isSuspended === true ||
+    Boolean(activeUser.deletedAt) ||
+    Boolean(activeUser.isSuspended) ||
     Boolean(activeUser.suspendedAt) ||
     !sessionVersionIsCurrent(
       session.user.sessionVersion,

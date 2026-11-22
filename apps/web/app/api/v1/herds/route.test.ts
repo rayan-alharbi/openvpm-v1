@@ -321,4 +321,125 @@ describe("POST /api/v1/herds", () => {
     expect(identInsert.identifierValue).toBe("MEWA-OVINE-9921");
     expect(identInsert.herdId).toBe(HERD_ID);
   });
+
+  it("rejects negative initial_count with 400 validation error", async () => {
+    const res = await POST(
+      request("/api/v1/herds", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: CLIENT_ID,
+          name: "Invalid Negative Herd",
+          species: "camelid",
+          initial_count: -10,
+        }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.message).toBe("Validation failed");
+    expect(body.error.fields.initial_count).toBeDefined();
+  });
+
+  it("supports linking herds to distinct agricultural holdings for a breeder", async () => {
+    const HOLDING_2_ID = "00000000-0000-4000-8000-000000000005";
+    // 1. assertActivePractice
+    mocks.selectResults.push([{ id: PRACTICE_ID }]);
+    // 2. client lookup
+    mocks.selectResults.push([{ id: CLIENT_ID }]);
+    // 3. holding lookup
+    mocks.selectResults.push([{ id: HOLDING_2_ID }]);
+
+    const createdHerd = {
+      id: "00000000-0000-4000-8000-000000000006",
+      practiceId: PRACTICE_ID,
+      clientId: CLIENT_ID,
+      holdingId: HOLDING_2_ID,
+      name: "قطيع مجاهيم حيازة رماح",
+      species: "camelid",
+      purpose: "breeding",
+      ageGroup: "خلفات وبكار",
+      currentCount: 120,
+      status: "active",
+      archivedAt: null,
+      notes: "إبل مجاهيم 120 رأس",
+      createdAt: new Date("2026-11-20T10:00:00Z"),
+      updatedAt: new Date("2026-11-20T10:00:00Z"),
+      deletedAt: null,
+    };
+    mocks.insertReturning.mockResolvedValueOnce([createdHerd]);
+
+    const res = await POST(
+      request("/api/v1/herds", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: CLIENT_ID,
+          holding_id: HOLDING_2_ID,
+          name: "قطيع مجاهيم حيازة رماح",
+          species: "camelid",
+          purpose: "breeding",
+          age_group: "خلفات وبكار",
+          initial_count: 120,
+          identifiers: [
+            {
+              identifier_type: "MEWA_HERD",
+              identifier_value: "MEWA-CAMEL-120-01",
+              source: "MEWA",
+            },
+          ],
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.holding_id).toBe(HOLDING_2_ID);
+    expect(body.data.current_count).toBe(120);
+    expect(body.data.species).toBe("camelid");
+  });
+
+  it("allows creating herd with 0 initial count without creating opening ledger movement", async () => {
+    // 1. assertActivePractice
+    mocks.selectResults.push([{ id: PRACTICE_ID }]);
+    // 2. client lookup
+    mocks.selectResults.push([{ id: CLIENT_ID }]);
+    // 3. holding lookup
+    mocks.selectResults.push([{ id: HOLDING_ID }]);
+
+    const createdZeroHerd = {
+      id: "00000000-0000-4000-8000-000000000007",
+      practiceId: PRACTICE_ID,
+      clientId: CLIENT_ID,
+      holdingId: HOLDING_ID,
+      name: "حظيرة العزل خالية",
+      species: "caprine",
+      purpose: "dairy",
+      currentCount: 0,
+      status: "active",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      deletedAt: null,
+    };
+    mocks.insertReturning.mockResolvedValueOnce([createdZeroHerd]);
+
+    const res = await POST(
+      request("/api/v1/herds", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: CLIENT_ID,
+          holding_id: HOLDING_ID,
+          name: "حظيرة العزل خالية",
+          species: "caprine",
+          initial_count: 0,
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.current_count).toBe(0);
+    const ledgerInsert = mocks.insertCalls.find(
+      (c) => c.movementType === "opening",
+    );
+    expect(ledgerInsert).toBeUndefined();
+  });
 });

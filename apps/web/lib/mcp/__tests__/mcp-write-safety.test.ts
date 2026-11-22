@@ -101,7 +101,7 @@ describe("MCP Write Safety: Default Rejection of Forbidden Operations", () => {
     ]);
 
     for (const tool of ["create_payment", "issue_invoice", "approve_lab_result", "adjust_inventory_stock"]) {
-      const res = await client.callTool({ name: tool, arguments: {} });
+      const res: any = await client.callTool({ name: tool, arguments: {} });
       expect(res.isError).toBe(true);
       const textContent = res.content[0] as any;
       expect(textContent.text).toBe("Operation forbidden via MCP toolset");
@@ -207,7 +207,7 @@ describe("MCP Staged Reschedule: Two-Phase Confirmation & Idempotency", () => {
       // CRITICAL SAFETY CHECK: Original appointment MUST NOT be mutated!
       const original = getMockAppointment(APPT_ID);
       expect(original).toBeDefined();
-      expect(original?.startTime.toISOString()).toBe(
+      expect(new Date(original?.startTime!).toISOString()).toBe(
         new Date("2026-11-26T10:00:00+03:00").toISOString(),
       );
       expect(original?.status).toBe("scheduled");
@@ -370,7 +370,7 @@ describe("MCP Staged Reschedule: Two-Phase Confirmation & Idempotency", () => {
       // Verify that appointment was actually updated
       const updated = getMockAppointment(APPT_ID);
       expect(updated).toBeDefined();
-      expect(updated?.startTime.toISOString()).toBe(
+      expect(new Date(updated?.startTime!).toISOString()).toBe(
         new Date(proposedStart).toISOString(),
       );
 

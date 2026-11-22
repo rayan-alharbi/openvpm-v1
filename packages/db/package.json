@@ -31,6 +31,7 @@
     "db:saudi-billing:test": "tsx test-saudi-billing-schema.ts",
     "db:pos-shifts:test": "tsx test-pos-shifts-schema.ts",
     "db:pos-shifts:rls:test": "tsx test-pos-live-rls.ts",
+    "db:restore-drill:test": "tsx test-db-restore-drill.ts",
     "db:finance-adoption:test": "tsx test-finance-adoption.ts",
     "db:demo-schema-reconciliation:test": "tsx test-demo-schema-reconciliation.ts",
     "db:treatment-plan-evidence:test": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f test-treatment-plan-evidence.sql",

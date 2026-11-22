@@ -82,12 +82,20 @@ export class LabAttachmentSecurityError extends Error {
  * - admin
  * - veterinarian
  * - technician
- * - front_desk
+ * - front_desk / receptionist
+ * - lab_tech
  *
  * Viewers and unrecognized roles are strictly denied.
  */
 export function canImportLabAttachment(actorRole: string): boolean {
-  const allowed = ["admin", "veterinarian", "technician", "front_desk"];
+  const allowed = [
+    "admin",
+    "veterinarian",
+    "technician",
+    "front_desk",
+    "receptionist",
+    "lab_tech",
+  ];
   return allowed.includes(actorRole.trim().toLowerCase());
 }
 

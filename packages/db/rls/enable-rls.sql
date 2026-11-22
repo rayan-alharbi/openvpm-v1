@@ -26,6 +26,34 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO openpims_app;
 
+-- Grants for openpims_anon role (multi-tenant RLS applies, restricted schema access)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openpims_anon') THEN
+    GRANT USAGE ON SCHEMA public TO openpims_anon;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO openpims_anon;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO openpims_anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT SELECT ON TABLES TO openpims_anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT USAGE, SELECT ON SEQUENCES TO openpims_anon;
+  END IF;
+END$$;
+
+-- Grants for openpims_admin role (administrative operations and migrations)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openpims_admin') THEN
+    GRANT ALL PRIVILEGES ON SCHEMA public TO openpims_admin;
+    GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO openpims_admin;
+    GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO openpims_admin;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT ALL PRIVILEGES ON TABLES TO openpims_admin;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT ALL PRIVILEGES ON SEQUENCES TO openpims_admin;
+  END IF;
+END$$;
+
 -- 2) Context helpers (NULL/false when the GUC is unset → deny by default).
 CREATE OR REPLACE FUNCTION app_current_practice_id() RETURNS uuid
   LANGUAGE sql STABLE
@@ -98,11 +126,22 @@ BEGIN
   END LOOP;
 END$$;
 
--- Align Saudi billing tables with OpenVPM RLS architecture (owner bypass without FORCE)
+-- Align Saudi billing, ZATCA, POS, herds, field visits, batches, and webhooks with OpenVPM RLS architecture (owner bypass without FORCE)
 DO $$
 DECLARE
   t text;
-  no_force_tbls text[] := array['saudi_credit_notes', 'saudi_credit_note_lines', 'saudi_payment_ledger'];
+  no_force_tbls text[] := array[
+    'saudi_credit_notes', 'saudi_credit_note_lines', 'saudi_payment_ledger',
+    'zatca_egs_units', 'zatca_egs_counters', 'zatca_invoices', 'zatca_outbox',
+    'pos_registers', 'pos_shifts', 'pos_shift_summaries', 'pos_cash_drawer_logs', 'pos_offline_sync_queue',
+    'field_visits', 'field_visit_items', 'field_visit_corrections', 'field_visit_attachments', 'offline_field_batches',
+    'holdings', 'breeder_profiles', 'herds', 'herd_identifiers', 'herd_head_count_ledger', 'herd_patient_links',
+    'catalog_items', 'catalog_package_components', 'catalog_price_history',
+    'inventory_locations', 'inventory_batches', 'inventory_movements',
+    'inventory_cycle_counts', 'inventory_cycle_count_items',
+    'inventory_transfers', 'inventory_transfer_items',
+    'webhooks', 'webhook_outbox', 'webhook_deliveries'
+  ];
 BEGIN
   FOREACH t IN ARRAY no_force_tbls LOOP
     IF to_regclass(format('public.%I', t)) IS NOT NULL THEN

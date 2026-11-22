@@ -11,6 +11,6 @@ export default defineConfig({
     // Unit tests only — pure logic (mappers, auth helpers). The Playwright
     // e2e suite lives under /e2e and is run separately via `pnpm test:e2e`.
     include: ["**/*.test.ts"],
-    exclude: ["node_modules", ".next", "../../e2e/**"],
+    exclude: ["**/node_modules/**", "**/.next/**", "node_modules", ".next", "../../e2e/**"],
   },
 });

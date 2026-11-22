@@ -13,10 +13,13 @@ describe("attachment-security: Role Separation & Access Control", () => {
   it("allows technicians, front desk, vets, and admins to import/attach lab files", () => {
     expect(canImportLabAttachment("technician")).toBe(true);
     expect(canImportLabAttachment("front_desk")).toBe(true);
+    expect(canImportLabAttachment("receptionist")).toBe(true);
+    expect(canImportLabAttachment("lab_tech")).toBe(true);
     expect(canImportLabAttachment("veterinarian")).toBe(true);
     expect(canImportLabAttachment("admin")).toBe(true);
 
     expect(() => assertCanImportLabAttachment("technician")).not.toThrow();
+    expect(() => assertCanImportLabAttachment("lab_tech")).not.toThrow();
   });
 
   it("denies viewers and unauthorized roles from importing lab files", () => {

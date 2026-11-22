@@ -60,6 +60,7 @@ import {
   ApiHoldingSchema,
   HoldingCreateSchema,
   ApiHerdSchema,
+  type HerdCreate,
   HerdCreateSchema,
   HerdUpdateSchema,
   ApiHerdCountMovementSchema,
@@ -142,7 +143,7 @@ export const CLINIC_1 = {
     city: "الرياض",
     state: "الرياض",
     zip: "12211",
-    preferredContactMethod: "sms",
+    preferredContactMethod: "sms" as const,
     notes: "مربي إبل معتمد لدى وزارة البيئة والمياه والزراعة",
     createdAt: new Date("2026-01-15T08:00:00.000Z"),
     updatedAt: new Date("2026-01-15T08:00:00.000Z"),
@@ -248,7 +249,7 @@ export const CLINIC_2 = {
     city: "بريدة",
     state: "القصيم",
     zip: "51431",
-    preferredContactMethod: "phone",
+    preferredContactMethod: "phone" as const,
     notes: "مربي أغنام نعيمي وحري معتمد",
     createdAt: new Date("2026-02-01T10:00:00.000Z"),
     updatedAt: new Date("2026-02-01T10:00:00.000Z"),
@@ -335,7 +336,7 @@ class MultiTenantDbSandbox {
 
   private clients = [CLINIC_1.client, CLINIC_2.client];
   private holdings = [CLINIC_1.holding, CLINIC_2.holding];
-  private herds = [CLINIC_1.herd, CLINIC_2.herd];
+  private herds: any[] = [CLINIC_1.herd, CLINIC_2.herd];
   private appointments = [...CLINIC_1.appointments];
 
   public authenticate(rawKey: string | null, requiredScope: string) {

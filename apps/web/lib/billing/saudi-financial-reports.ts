@@ -1095,7 +1095,7 @@ export const financialReportInputSchema = z
   })
   .optional();
 
-export type FinancialReportQueryInput = z.infer<typeof financialReportInputSchema> & {
+export type FinancialReportQueryInput = z.input<NonNullable<typeof financialReportInputSchema>> & {
   practiceId: string;
 };
 

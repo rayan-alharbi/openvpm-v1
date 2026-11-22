@@ -11,11 +11,11 @@ const mocks = vi.hoisted(() => ({
 const SETTINGS_SOURCE = readFileSync(
   new URL("../routers/settings.ts", import.meta.url),
   "utf8",
-);
+).replace(/\r\n/g, "\n");
 const DEMO_DATA_LIFECYCLE_SOURCE = readFileSync(
   new URL("../../lib/onboarding/demo-data-lifecycle.ts", import.meta.url),
   "utf8",
-);
+).replace(/\r\n/g, "\n");
 
 vi.mock("@/lib/auth-tokens", () => ({
   createAuthToken: mocks.createAuthToken,

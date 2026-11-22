@@ -1,16 +1,20 @@
 import { readFileSync, existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("POS UI Frontend Interface", () => {
-  const posPagePath = "app/(dashboard)/pos/page.tsx";
-  const wedgePath = "components/pos/barcode-scanner-wedge.tsx";
-  const itemGridPath = "components/pos/item-grid.tsx";
-  const cartViewPath = "components/pos/cart-view.tsx";
-  const customerSelectorPath = "components/pos/customer-selector.tsx";
-  const paymentDialogPath = "components/pos/payment-dialog.tsx";
-  const shiftDialogPath = "components/pos/shift-dialog.tsx";
-  const receiptPreviewPath = "components/pos/receipt-preview-dialog.tsx";
-  const navigationPath = "lib/navigation.ts";
+  const basePath = existsSync(path.resolve(process.cwd(), "apps/web"))
+    ? path.resolve(process.cwd(), "apps/web")
+    : process.cwd();
+  const posPagePath = path.resolve(basePath, "app/(dashboard)/pos/page.tsx");
+  const wedgePath = path.resolve(basePath, "components/pos/barcode-scanner-wedge.tsx");
+  const itemGridPath = path.resolve(basePath, "components/pos/item-grid.tsx");
+  const cartViewPath = path.resolve(basePath, "components/pos/cart-view.tsx");
+  const customerSelectorPath = path.resolve(basePath, "components/pos/customer-selector.tsx");
+  const paymentDialogPath = path.resolve(basePath, "components/pos/payment-dialog.tsx");
+  const shiftDialogPath = path.resolve(basePath, "components/pos/shift-dialog.tsx");
+  const receiptPreviewPath = path.resolve(basePath, "components/pos/receipt-preview-dialog.tsx");
+  const navigationPath = path.resolve(basePath, "lib/navigation.ts");
 
   it("all required POS files exist", () => {
     expect(existsSync(posPagePath)).toBe(true);

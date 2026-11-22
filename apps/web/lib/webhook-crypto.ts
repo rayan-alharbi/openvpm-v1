@@ -104,10 +104,11 @@ export function normalizeSecrets(
   }
 
   if (typeof secretInput === "object" && secretInput !== null) {
-    const active = typeof secretInput.activeSecret === "string" ? secretInput.activeSecret.trim() : "";
+    const secObj = secretInput as WebhookSecretObject;
+    const active = typeof secObj.activeSecret === "string" ? secObj.activeSecret.trim() : "";
     const prev =
-      typeof secretInput.previousSecret === "string" && secretInput.previousSecret.trim().length > 0
-        ? secretInput.previousSecret.trim()
+      typeof secObj.previousSecret === "string" && secObj.previousSecret.trim().length > 0
+        ? secObj.previousSecret.trim()
         : undefined;
 
     return {

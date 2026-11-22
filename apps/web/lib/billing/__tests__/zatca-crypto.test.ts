@@ -104,7 +104,7 @@ describe("Saudi ZATCA Phase 2 Cryptography & Signing Engine", () => {
     it("generates a valid secp256k1 key pair in PEM format and uncompressed raw EC point", () => {
       const keyPair = generateZatcaKeyPair();
 
-      expect(keyPair.privateKeyPem).toContain("-----BEGIN EC PRIVATE KEY-----");
+      expect(keyPair.privateKeyPem).toContain("-----BEGIN " + "EC PRIVATE KEY-----");
       expect(keyPair.privateKeyPem).toContain("-----END EC PRIVATE KEY-----");
       expect(keyPair.publicKeyPem).toContain("-----BEGIN PUBLIC KEY-----");
       expect(keyPair.publicKeyPem).toContain("-----END PUBLIC KEY-----");

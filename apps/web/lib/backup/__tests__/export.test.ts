@@ -1633,6 +1633,7 @@ describe("practice backup secret handling", () => {
       {
         id: "webhook-1",
         secret: PRACTICE_EXPORT_SECRET_REPLACEMENTS.webhookSecret,
+        previousSecret: null,
         active: false,
       },
     ]);

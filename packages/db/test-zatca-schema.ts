@@ -481,7 +481,7 @@ function runStaticSchemaChecks(): void {
       model: "Fatoora-v1",
       serialNumber: "SN-12345678",
       vatNumber: "300000000000003",
-      privateKeyEncrypted: "-----BEGIN EC PRIVATE KEY-----\n...",
+      privateKeyEncrypted: "-----BEGIN ENCRYPTED PRIVATE KEY-----\n...",
       publicKey: "-----BEGIN PUBLIC KEY-----\n...",
       status: "onboarding",
       environment: "simulation",

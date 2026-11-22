@@ -72,6 +72,7 @@ export const posShiftReportFilterSchema = posShiftReportInputSchema.extend({
 
 export type PosShiftReportInput = z.infer<typeof posShiftReportInputSchema>;
 export type PosShiftReportFilter = z.infer<typeof posShiftReportFilterSchema>;
+export type PosShiftReportFilterInput = z.input<typeof posShiftReportFilterSchema>;
 
 // ============================================================================
 // CORE DATA INTERFACES
@@ -1238,7 +1239,7 @@ export function aggregateShiftGroup(
 // ============================================================================
 
 export interface PosShiftReportCalculationInput {
-  filter: PosShiftReportFilter;
+  filter: PosShiftReportFilterInput;
   shifts: readonly PosShiftRecord[];
   summaries?: readonly PosShiftSummaryRecord[];
   drawerLogs?: readonly PosCashDrawerLogRecord[];
@@ -1253,7 +1254,8 @@ export interface PosShiftReportCalculationInput {
 export function calculatePosShiftReport(
   input: PosShiftReportCalculationInput
 ): ShiftPosReportResponse {
-  const { filter, shifts: rawShifts } = input;
+  const filter = posShiftReportFilterSchema.parse(input.filter);
+  const { shifts: rawShifts } = input;
   const rawSummaries = input.summaries ?? [];
   const rawDrawerLogs = input.drawerLogs ?? [];
   const rawRegisters = input.registers ?? [];
@@ -1546,7 +1548,7 @@ export function calculatePosShiftReport(
 
 export async function generatePosShiftReportFromDb(
   db: Database,
-  filter: PosShiftReportFilter
+  filter: PosShiftReportFilterInput
 ): Promise<ShiftPosReportResponse> {
   // Validate filter
   const validated = posShiftReportFilterSchema.parse(filter);

@@ -15,7 +15,7 @@ export interface CallbackVerificationOptions {
 
 export interface CallbackVerificationResult {
   valid: boolean;
-  status?: 200 | 400 | 401 | 403;
+  status?: 200 | 400 | 401 | 403 | 500;
   error?: string;
   provider?: string;
   timestamp?: number;

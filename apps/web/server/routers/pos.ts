@@ -371,8 +371,14 @@ export const posRouter = createRouter({
           .limit(1);
 
         const supervisorOverride =
-          input.supervisorOverride ??
-          (input.managerApprovedBy
+          input.supervisorOverride?.supervisorId
+            ? {
+                supervisorId: input.supervisorOverride.supervisorId,
+                supervisorRole: input.supervisorOverride.supervisorRole,
+                supervisorPin: input.supervisorOverride.supervisorPin,
+                reason: input.supervisorOverride.reason,
+              }
+            : input.managerApprovedBy
             ? {
                 supervisorId: input.managerApprovedBy,
                 supervisorRole: "admin",
@@ -385,7 +391,7 @@ export const posRouter = createRouter({
                 supervisorRole: "admin",
                 supervisorPin: "0000",
               }
-            : undefined);
+            : undefined;
 
         return await executePosCheckout(
           {

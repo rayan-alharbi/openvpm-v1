@@ -484,7 +484,7 @@ describe("readAttachmentWithTenantIsolation", () => {
     });
 
     expect(result.status).toBe("failed");
-    expect(result.error).toContain("Tenant isolation violation");
+    expect((result as any).error).toContain("Tenant isolation violation");
     expect(mocks.readReplicaObject).not.toHaveBeenCalled();
   });
 });

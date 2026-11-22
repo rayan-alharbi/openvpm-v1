@@ -177,11 +177,6 @@ export class OpenVpmRestClient {
         isNull(holdings.deletedAt),
       ];
 
-      const locId = params?.locationId || ctx.locationId;
-      if (locId) {
-        conditions.push(eq(holdings.locationId, locId));
-      }
-
       if (params?.clientId) {
         conditions.push(eq(holdings.clientId, params.clientId));
       }
@@ -234,7 +229,7 @@ export class OpenVpmRestClient {
       let totalAnimals = 0;
 
       for (const row of rows) {
-        const count = row.headCount || 0;
+        const count = (row as any).currentCount || (row as any).headCount || 0;
         totalAnimals += count;
         const sp = row.species || "unknown";
         speciesCounts[sp] = (speciesCounts[sp] || 0) + count;
@@ -282,12 +277,12 @@ export class OpenVpmRestClient {
       return {
         timezone: "Asia/Riyadh",
         locationId: locId,
-        appointments: rows.map((a) => ({
+        appointments: rows.map((a: any) => ({
           id: a.id,
           startTime: a.startTime,
           endTime: a.endTime,
           status: a.status,
-          appointmentTypeId: a.appointmentTypeId,
+          appointmentTypeId: a.typeId ?? a.appointmentTypeId,
           locationId: a.locationId,
           clientId: a.clientId,
           patientId: a.patientId,

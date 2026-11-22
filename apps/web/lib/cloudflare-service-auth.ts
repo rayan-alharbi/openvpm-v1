@@ -1,5 +1,25 @@
-import { timingSafeEqual, createHmac, createVerify } from "node:crypto";
-import path from "node:path";
+function getNodeCrypto(): typeof import("crypto") | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("crypto");
+  } catch {
+    return null;
+  }
+}
+
+function normalizePosixPath(p: string): string {
+  const parts = p.split("/").filter(Boolean);
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (part === ".") continue;
+    if (part === "..") {
+      stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  return "/" + stack.join("/");
+}
 
 export interface CloudflareServiceAuthResult {
   ok: boolean;
@@ -114,12 +134,14 @@ export function isCloudflareServiceAuthConfigured(): boolean {
  * Constant-time string comparison preventing timing attacks.
  */
 export function safeCompareString(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) {
+  if (a.length !== b.length) {
     return false;
   }
-  return timingSafeEqual(bufA, bufB);
+  let result = 0;
+  for (let i = 0; i < a.length; i++) {
+    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return result === 0;
 }
 
 function getHeaderCaseInsensitive(
@@ -217,7 +239,11 @@ export function verifyServiceTokenJwt(
 
   // 5. Signature verification if key or secret configured
   if (config.jwtSecret) {
-    const expectedSig = createHmac("sha256", config.jwtSecret)
+    const cryptoModule = getNodeCrypto();
+    if (!cryptoModule) {
+      return { valid: false, error: "Crypto not available in runtime" };
+    }
+    const expectedSig = cryptoModule.createHmac("sha256", config.jwtSecret)
       .update(`${headerB64}.${payloadB64}`)
       .digest("base64url");
     if (!safeCompareString(signatureB64, expectedSig)) {
@@ -225,7 +251,11 @@ export function verifyServiceTokenJwt(
     }
   } else if (config.publicKey && (header.alg === "RS256" || header.alg === "ES256")) {
     try {
-      const verifier = createVerify(header.alg === "RS256" ? "RSA-SHA256" : "SHA256");
+      const cryptoModule = getNodeCrypto();
+      if (!cryptoModule) {
+        return { valid: false, error: "Crypto not available in runtime" };
+      }
+      const verifier = cryptoModule.createVerify(header.alg === "RS256" ? "RSA-SHA256" : "SHA256");
       verifier.update(`${headerB64}.${payloadB64}`);
       const sigBuf = Buffer.from(signatureB64, "base64url");
       if (!verifier.verify(config.publicKey, sigBuf)) {
@@ -390,7 +420,7 @@ export function isDesignatedCallbackPath(pathname: string): boolean {
   }
 
   // Posix normalization resolves /foo/../bar into /bar
-  const normalized = path.posix.normalize(decoded);
+  const normalized = normalizePosixPath(decoded);
 
   const isWebhook =
     normalized === "/api/webhooks" ||
@@ -421,7 +451,7 @@ export function isRestrictedBypassPath(pathname: string): boolean {
   } catch {
     return false;
   }
-  const normalized = path.posix.normalize(decoded);
+  const normalized = normalizePosixPath(decoded);
 
   if (normalized === "/api/health") {
     return true;

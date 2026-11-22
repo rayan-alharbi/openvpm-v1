@@ -11,6 +11,7 @@ import {
   saudiPaymentLedger,
   smsProviderEvents,
   smsSendAttempts,
+  smsSendAttemptEvents,
   users,
   zatcaEgsCounters,
   zatcaInvoices,
@@ -140,11 +141,11 @@ export async function evaluateMessagingGateInTransaction(
   // 5. Check for unknown-outcome SMS send attempts
   const [unknownAttempts] = await tx
     .select({ count: sql<number>`count(*)::int` })
-    .from(smsSendAttempts)
+    .from(smsSendAttemptEvents)
     .where(
       and(
-        eq(smsSendAttempts.practiceId, params.practiceId),
-        eq(smsSendAttempts.outcome, "outcome_unknown"),
+        eq(smsSendAttemptEvents.practiceId, params.practiceId),
+        eq(smsSendAttemptEvents.outcome, "outcome_unknown"),
       ),
     );
 

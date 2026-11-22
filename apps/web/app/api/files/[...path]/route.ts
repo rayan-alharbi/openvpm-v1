@@ -107,7 +107,7 @@ function objectKeyFromPath(path: string[]): string | null {
   return decoded.join("/");
 }
 
-export const MEDICAL_CLASSIFICATIONS = new Set([
+const MEDICAL_CLASSIFICATIONS = new Set([
   "medical",
   "clinical",
   "exam",
@@ -136,7 +136,7 @@ export const MEDICAL_CLASSIFICATIONS = new Set([
   "clinical_record",
 ]);
 
-export function isMedicalClassification(metadata: {
+function isMedicalClassification(metadata: {
   category?: string | null;
   documentType?: string | null;
   title?: string | null;

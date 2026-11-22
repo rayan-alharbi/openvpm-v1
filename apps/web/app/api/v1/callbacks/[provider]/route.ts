@@ -54,7 +54,7 @@ function getProviderSecret(provider: string): string | null {
 
 export async function POST(
   req: NextRequest,
-  context: { params: Promise<{ provider: string }> | { provider: string } },
+  context: { params: Promise<{ provider: string }> },
 ) {
   const { provider } = await Promise.resolve(context.params);
   const normalizedProvider = provider?.trim().toLowerCase();

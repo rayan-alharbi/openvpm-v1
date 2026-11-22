@@ -236,8 +236,9 @@ export function generateAttachmentIntegrityProof(input: {
         expectedChecksumSha256: item.expectedChecksumSha256,
         expectedFileSizeBytes: item.expectedFileSizeBytes,
         primaryStatus:
-          item.primary.status === "available" ? "corrupt" : item.primary.status,
-        replicaStatus: item.replica?.status,
+          item.primary.status === "available" ? "corrupt" : (item.primary.status as "missing" | "corrupt" | "unreachable"),
+        replicaStatus:
+          item.replica?.status === "available" ? "corrupt" : item.replica?.status,
         reason,
       });
     } else if (item.resolution === "corrupt") {
@@ -249,7 +250,8 @@ export function generateAttachmentIntegrityProof(input: {
         expectedChecksumSha256: item.expectedChecksumSha256,
         expectedFileSizeBytes: item.expectedFileSizeBytes,
         primaryStatus: "corrupt",
-        replicaStatus: item.replica?.status,
+        replicaStatus:
+          item.replica?.status === "available" ? "corrupt" : item.replica?.status,
         reason: "both_corrupt",
       });
     } else {

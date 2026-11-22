@@ -270,8 +270,8 @@ describe("MCP REST Disconnect Resilience", () => {
 
     const result = await restClient.get("/holdings");
     expect(result.ok).toBe(false);
-    expect(result.error).toBe("REST_SERVICE_UNAVAILABLE");
-    expect(result.message).toContain("REST service unavailable");
+    expect((result as any).error).toBe("REST_SERVICE_UNAVAILABLE");
+    expect((result as any).message).toContain("REST service unavailable");
   });
 
   it("read tools surface structured graceful error when REST endpoint is down", async () => {
@@ -316,7 +316,7 @@ describe("MCP REST Disconnect Resilience", () => {
     const result = await restClient.get("/inventory/availability");
     expect(result.ok).toBe(false);
     expect(result.status).toBe(503);
-    expect(result.error).toBe("REST_SERVICE_UNAVAILABLE");
-    expect(result.message).toContain("HTTP 503");
+    expect((result as any).error).toBe("REST_SERVICE_UNAVAILABLE");
+    expect((result as any).message).toContain("HTTP 503");
   });
 });

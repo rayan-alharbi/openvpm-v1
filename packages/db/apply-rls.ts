@@ -26,7 +26,23 @@ try {
   // the deployment credential cannot manage every object touched below.
   await assertRlsDeploymentCapability(sql);
 
-  // Ensure the least-privilege app role exists BEFORE the grants run. No
+  // 1) Ensure openpims_admin role exists
+  const [adminExists] =
+    await sql`select 1 from pg_roles where rolname = 'openpims_admin'`;
+  const adminPw = nonBlankEnv("OPENPIMS_ADMIN_DB_PASSWORD");
+  if (!adminExists) {
+    const q = (adminPw ?? "openpims_admin").replace(/'/g, "''");
+    await sql.unsafe(
+      `CREATE ROLE openpims_admin LOGIN SUPERUSER CREATEROLE CREATEDB PASSWORD '${q}'`,
+    );
+    console.log("✓ created openpims_admin role");
+  } else if (adminPw) {
+    const q = adminPw.replace(/'/g, "''");
+    await sql.unsafe(`ALTER ROLE openpims_admin PASSWORD '${q}'`);
+    console.log("✓ rotated openpims_admin password");
+  }
+
+  // 2) Ensure the least-privilege app role exists BEFORE the grants run. No
   // credential is committed: the password comes from OPENPIMS_APP_DB_PASSWORD.
   const [exists] =
     await sql`select 1 from pg_roles where rolname = 'openpims_app'`;
@@ -46,6 +62,24 @@ try {
     const q = appPw.replace(/'/g, "''");
     await sql.unsafe(`ALTER ROLE openpims_app PASSWORD '${q}'`);
     console.log("✓ rotated openpims_app password");
+  }
+
+  // 3) Ensure openpims_anon role exists
+  const [anonExists] =
+    await sql`select 1 from pg_roles where rolname = 'openpims_anon'`;
+  const anonPw = nonBlankEnv("OPENPIMS_ANON_DB_PASSWORD");
+  if (!anonExists) {
+    if (anonPw) {
+      const q = anonPw.replace(/'/g, "''");
+      await sql.unsafe(`CREATE ROLE openpims_anon LOGIN PASSWORD '${q}'`);
+    } else {
+      await sql.unsafe(`CREATE ROLE openpims_anon NOLOGIN`);
+    }
+    console.log("✓ created openpims_anon role");
+  } else if (anonPw) {
+    const q = anonPw.replace(/'/g, "''");
+    await sql.unsafe(`ALTER ROLE openpims_anon PASSWORD '${q}'`);
+    console.log("✓ rotated openpims_anon password");
   }
 
   // Simple protocol so the multi-statement / DO-block migration runs as one.

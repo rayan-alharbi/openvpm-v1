@@ -166,21 +166,49 @@ export async function GET(req: Request) {
       // 1. Financial Report
       if (!reportType || reportType === "financial") {
         try {
-          const financialResult = await generateFinancialReport(tx, {
+          const financialResult: any = await generateFinancialReport(tx, {
             practiceId: auth.ctx.practiceId,
             startDate,
             endDate,
             branchId: branchId ?? undefined,
+            rejectMixedCurrency: false,
           });
 
-          const summary = financialResult.financialSummary;
           reportInput.financial = {
-            totalRevenue: summary.totalCollectedPaymentsSar ?? 0,
-            totalInvoiced: summary.totalNetInvoicedSar ?? 0,
-            totalCollected: summary.totalCollectedPaymentsSar ?? 0,
-            totalTax: summary.totalTaxSar ?? 0,
-            totalOutstanding: summary.outstandingBalanceSar ?? 0,
-            invoiceCount: summary.invoiceCount ?? 0,
+            totalRevenue:
+              parseFloat(
+                financialResult.financialSummary?.totalCollectedPaymentsSar ??
+                  financialResult.netReceiptsSar ??
+                  "0",
+              ) || 0,
+            totalInvoiced:
+              parseFloat(
+                financialResult.financialSummary?.totalNetInvoicedSar ??
+                  financialResult.salesTotalSar ??
+                  "0",
+              ) || 0,
+            totalCollected:
+              parseFloat(
+                financialResult.financialSummary?.totalCollectedPaymentsSar ??
+                  financialResult.grossReceiptsSar ??
+                  "0",
+              ) || 0,
+            totalTax:
+              parseFloat(
+                financialResult.financialSummary?.totalTaxSar ??
+                  financialResult.salesTaxSar ??
+                  "0",
+              ) || 0,
+            totalOutstanding:
+              parseFloat(
+                financialResult.financialSummary?.outstandingBalanceSar ??
+                  financialResult.outstandingBalanceSar ??
+                  "0",
+              ) || 0,
+            invoiceCount:
+              financialResult.financialSummary?.invoiceCount ??
+              financialResult.emittedSales?.invoiceCount ??
+              0,
           };
         } catch (e) {
           console.error("[api/v1/reports] financial report calculation error:", e);
@@ -198,11 +226,20 @@ export async function GET(req: Request) {
           });
 
           reportInput.inventory = {
-            totalValuation: inventoryResult.totalValuationSar ?? 0,
-            totalItemsCount: inventoryResult.totalItems ?? 0,
-            totalBatchesCount: inventoryResult.totalBatches ?? 0,
-            lowStockItemsCount: inventoryResult.lowStockItems ?? 0,
-            expiredItemsCount: inventoryResult.expiredBatches ?? 0,
+            totalValuation:
+              (inventoryResult as any).totalValuationSar ??
+              inventoryResult.totalValuation ??
+              0,
+            totalItemsCount:
+              (inventoryResult as any).totalItems ??
+              inventoryResult.totalUnits ??
+              0,
+            totalBatchesCount:
+              (inventoryResult as any).totalBatches ??
+              inventoryResult.totalBatchesCount ??
+              0,
+            lowStockItemsCount: (inventoryResult as any).lowStockItems ?? 0,
+            expiredItemsCount: (inventoryResult as any).expiredBatches ?? 0,
           };
         } catch (e) {
           console.error("[api/v1/reports] inventory report calculation error:", e);
@@ -212,21 +249,24 @@ export async function GET(req: Request) {
       // 3. Field Visits Report
       if (!reportType || reportType === "field-visits") {
         try {
-          const visitsResult = await generateFieldVisitsReport(tx, {
+          const visitsResult: any = await generateFieldVisitsReport(tx, {
             practiceId: auth.ctx.practiceId,
             locationId: branchId ?? undefined,
             startDate,
             endDate,
           });
 
-          const summary = visitsResult.summary;
+          const summary = visitsResult.summary ?? {};
+          const headCount = visitsResult.headCount ?? {};
           reportInput.fieldVisits = {
-            totalVisits: summary.totalVisits ?? 0,
+            totalVisits: summary.totalVisits ?? summary.visitCount ?? 0,
             completedVisits: summary.completedVisits ?? 0,
             cancelledVisits: summary.cancelledVisits ?? 0,
             scheduledVisits: summary.scheduledVisits ?? 0,
-            totalHeadsCovered: summary.totalHeadsCovered ?? 0,
-            averageHeadsPerVisit: summary.averageHeadsPerVisit ?? 0,
+            totalHeadsCovered:
+              summary.totalHeadsCovered ?? headCount.totalHeadCountCovered ?? 0,
+            averageHeadsPerVisit:
+              summary.averageHeadsPerVisit ?? headCount.averageHeadsPerVisit ?? 0,
           };
         } catch (e) {
           console.error("[api/v1/reports] field-visits report calculation error:", e);

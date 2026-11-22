@@ -52,7 +52,7 @@ const CERT_BUFFER = Buffer.from(
 const CERT_CHECKSUM = createHash("sha256").update(CERT_BUFFER).digest("hex");
 const ORIGINAL_STAFF_PASSWORD = "MansourPreDisasterPassword2026!";
 
-function createSaudiPracticeBackup(practiceId = RESTORED_PRACTICE_ID) {
+function createSaudiPracticeBackup(practiceId = RESTORED_PRACTICE_ID): any {
   const sections: Record<string, unknown[]> = Object.fromEntries(
     PRACTICE_EXPORT_SECTIONS.map((section) => [section, []]),
   );
@@ -356,19 +356,19 @@ describe("Saudi Disaster Recovery Drill & Acceptance Criteria", () => {
 
       // Source balances
       const sourceSubtotalHalalas = sourceBackup.invoices.reduce(
-        (acc, inv) => acc + sarToHalalas((inv as any).subtotal),
+        (acc: number, inv: any) => acc + sarToHalalas((inv as any).subtotal),
         0,
       );
       const sourceTaxHalalas = sourceBackup.invoices.reduce(
-        (acc, inv) => acc + sarToHalalas((inv as any).tax),
+        (acc: number, inv: any) => acc + sarToHalalas((inv as any).tax),
         0,
       );
       const sourceTotalHalalas = sourceBackup.invoices.reduce(
-        (acc, inv) => acc + sarToHalalas((inv as any).total),
+        (acc: number, inv: any) => acc + sarToHalalas((inv as any).total),
         0,
       );
       const sourcePaidHalalas = sourceBackup.payments.reduce(
-        (acc, pay) => acc + sarToHalalas((pay as any).amount),
+        (acc: number, pay: any) => acc + sarToHalalas((pay as any).amount),
         0,
       );
       const sourceOutstandingHalalas = sourceTotalHalalas - sourcePaidHalalas;

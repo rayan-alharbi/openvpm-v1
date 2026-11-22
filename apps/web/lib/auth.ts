@@ -312,7 +312,7 @@ export async function activeSessionOrNull<T extends { user: any }>(
     return null;
   }
 
-  const [activeUser] = await withTenant(
+  const [activeUser] = await withTenant<any[]>(
     database,
     session.user.practiceId,
     (tx: any) =>
@@ -354,8 +354,8 @@ export async function activeSessionOrNull<T extends { user: any }>(
   // - sessionVersion was bumped / does not match token version
   if (
     !activeUser ||
-    activeUser.deletedAt !== null ||
-    activeUser.isSuspended === true ||
+    Boolean(activeUser.deletedAt) ||
+    Boolean(activeUser.isSuspended) ||
     Boolean(activeUser.suspendedAt) ||
     !sessionVersionIsCurrent(
       session.user.sessionVersion,

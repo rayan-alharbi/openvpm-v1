@@ -469,7 +469,7 @@ describe("Saudi RBAC, Segregation of Duties & PDPL End-to-End Acceptance Suite",
 
       expect(resolveRoleWithFallback("doctor")).toBe("veterinarian");
       expect(resolveRoleWithFallback("receptionist")).toBe("front_desk");
-      expect(resolveRoleWithFallback("unknown_role", "viewer")).toBe("viewer");
+      expect(resolveRoleWithFallback("unknown_role")).toBe("viewer");
     });
 
     it("1.5 enforces multi-location branch scoping: location-bound vs cross-branch roles", () => {
@@ -555,7 +555,6 @@ describe("Saudi RBAC, Segregation of Duties & PDPL End-to-End Acceptance Suite",
       await expect(
         cashierCaller.clinical.createClinicalNote({
           patientId: PATIENT_ID,
-          title: "Followup note",
           content: "Patient recovering well",
         })
       ).rejects.toThrow("Cashier is not authorized to access clinical records");
@@ -987,6 +986,8 @@ describe("Saudi RBAC, Segregation of Duties & PDPL End-to-End Acceptance Suite",
       expect(diff?.refundedHalalas).toEqual({ before: 0, after: 15000 });
 
       const auditChanges = buildAuditChanges({
+        practiceId: PRACTICE_ID,
+        userId: "00000000-0000-0000-0000-000000000001",
         path: "billing.refund",
         rawInput: { status: "refunded", reason: "Customer medication return" },
         previousState,

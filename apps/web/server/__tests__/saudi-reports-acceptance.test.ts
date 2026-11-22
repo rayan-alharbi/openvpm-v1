@@ -221,7 +221,15 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         .where(inArray(schema.saudiPaymentLedger.practiceId, testPracticeIds));
       await db
         .delete(schema.payments)
-        .where(inArray(schema.payments.practiceId, testPracticeIds));
+        .where(
+          inArray(
+            schema.payments.invoiceId,
+            db
+              .select({ id: schema.invoices.id })
+              .from(schema.invoices)
+              .where(inArray(schema.invoices.practiceId, testPracticeIds)),
+          ),
+        );
       await db
         .delete(schema.saudiCreditNoteLines)
         .where(inArray(schema.saudiCreditNoteLines.practiceId, testPracticeIds));
@@ -230,7 +238,15 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         .where(inArray(schema.saudiCreditNotes.practiceId, testPracticeIds));
       await db
         .delete(schema.invoiceItems)
-        .where(inArray(schema.invoiceItems.practiceId, testPracticeIds));
+        .where(
+          inArray(
+            schema.invoiceItems.invoiceId,
+            db
+              .select({ id: schema.invoices.id })
+              .from(schema.invoices)
+              .where(inArray(schema.invoices.practiceId, testPracticeIds)),
+          ),
+        );
       await db
         .delete(schema.invoices)
         .where(inArray(schema.invoices.practiceId, testPracticeIds));
@@ -382,7 +398,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         id: HOLDING_1_ID,
         practiceId: PRACTICE_1_ID,
         clientId: CLIENT_1_ID,
-        code: "HLD-RUH-001",
+        holdingNumber: "HLD-RUH-001",
         name: "مزرعة الخرج للثروة الحيوانية - Al-Kharj Livestock Farm",
         city: "Al-Kharj",
       },
@@ -397,7 +413,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         name: "قطيع إبل المجد - Al-Majd Camels",
         species: "camelid",
         purpose: "dairy",
-        headCount: 150,
+        currentCount: 150,
       },
       {
         id: HERD_1B_ID,
@@ -407,7 +423,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         name: "قطيع ماعز الوادي - Al-Wadi Goats",
         species: "caprine",
         purpose: "meat",
-        headCount: 80,
+        currentCount: 80,
       },
     ]);
 
@@ -1103,8 +1119,12 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         creditNoteId: CREDIT_NOTE_PARTIAL_ID,
         description: "Refund for canceled procedure item",
         quantity: 1,
-        unitPriceHalalas: 40000,
-        taxAmountHalalas: 6000,
+        unitPrice: "400.00",
+        subtotal: "400.00",
+        tax: "60.00",
+        total: "460.00",
+        subtotalHalalas: 40000,
+        taxHalalas: 6000,
         totalHalalas: 46000,
       },
     ]);
@@ -1277,7 +1297,15 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
           .where(inArray(schema.saudiPaymentLedger.practiceId, testPracticeIds));
         await db
           .delete(schema.payments)
-          .where(inArray(schema.payments.practiceId, testPracticeIds));
+          .where(
+            inArray(
+              schema.payments.invoiceId,
+              db
+                .select({ id: schema.invoices.id })
+                .from(schema.invoices)
+                .where(inArray(schema.invoices.practiceId, testPracticeIds)),
+            ),
+          );
         await db
           .delete(schema.saudiCreditNoteLines)
           .where(inArray(schema.saudiCreditNoteLines.practiceId, testPracticeIds));
@@ -1286,7 +1314,15 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
           .where(inArray(schema.saudiCreditNotes.practiceId, testPracticeIds));
         await db
           .delete(schema.invoiceItems)
-          .where(inArray(schema.invoiceItems.practiceId, testPracticeIds));
+          .where(
+            inArray(
+              schema.invoiceItems.invoiceId,
+              db
+                .select({ id: schema.invoices.id })
+                .from(schema.invoices)
+                .where(inArray(schema.invoices.practiceId, testPracticeIds)),
+            ),
+          );
         await db
           .delete(schema.invoices)
           .where(inArray(schema.invoices.practiceId, testPracticeIds));

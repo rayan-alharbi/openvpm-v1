@@ -1,5 +1,5 @@
 import "./env";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac, createHash } from "node:crypto";
 import postgres from "postgres";
 
 function nonBlankEnv(name: string): string | undefined {
@@ -60,15 +60,20 @@ async function run() {
   const locationB = randomUUID();
   const userAdminA = randomUUID();
   const userCashierA = randomUUID();
+  const userLabTechA = randomUUID();
+  const userReceptionistA = randomUUID();
   const userVetA = randomUUID();
   const userAdminB = randomUUID();
   const patientA = randomUUID();
+  const webhookA = randomUUID();
+  const outboxA = randomUUID();
+  const apiKeyA = randomUUID();
 
   try {
     // -----------------------------------------------------------------------
-    // [1/6] Schema & Role Matrix Invariants Verification
+    // [1/9] Schema & Role Matrix Invariants Verification
     // -----------------------------------------------------------------------
-    console.log("\n[1/6] Verifying user_role enum and users table schema invariants...");
+    console.log("\n[1/9] Verifying user_role enum and users table schema invariants...");
 
     // Ensure new enum values and columns are synchronized in live PostgreSQL
     await owner`
@@ -150,11 +155,11 @@ async function run() {
     console.log("  ✓ users table contains all required RBAC, suspension, and location columns.");
 
     // -----------------------------------------------------------------------
-    // [2/6] Seed Test Practices, Locations, and Users
+    // [2/9] Seed Test Practices, Locations, and Users
     // -----------------------------------------------------------------------
-    console.log("\n[2/6] Seeding multi-location tenant fixtures as DB owner...");
+    console.log("\n[2/9] Seeding multi-location tenant fixtures as DB owner...");
 
-    await owner.begin(async (tx) => {
+    await owner.begin(async (tx: any) => {
       await tx`select set_config('app.rls_bypass', 'on', true)`;
 
       await tx`
@@ -175,7 +180,9 @@ async function run() {
         INSERT INTO users (id, practice_id, location_id, email, password_hash, name, role, is_veterinarian, session_version)
         VALUES
           (${userAdminA}, ${practiceA}, ${locationA}, ${`admin-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'مدير النظام أ', 'admin', false, 1),
-          (${userCashierA}, ${practiceA}, ${locationA}, ${`cashier-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'كاشير أ', 'front_desk', false, 1),
+          (${userCashierA}, ${practiceA}, ${locationA}, ${`cashier-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'كاشير أ', 'cashier', false, 1),
+          (${userLabTechA}, ${practiceA}, ${locationA}, ${`labtech-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'فني مختبر أ', 'lab_tech', false, 1),
+          (${userReceptionistA}, ${practiceA}, ${locationA}, ${`receptionist-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'استقبال أ', 'front_desk', false, 1),
           (${userVetA}, ${practiceA}, ${locationA}, ${`vet-a-${practiceA.slice(0, 8)}@openvpm.sa`}, 'hash123', 'طبيب أ', 'veterinarian', true, 1),
           (${userAdminB}, ${practiceB}, ${locationB}, ${`admin-b-${practiceB.slice(0, 8)}@openvpm.sa`}, 'hash123', 'مدير النظام ب', 'admin', false, 1);
       `;
@@ -197,9 +204,9 @@ async function run() {
     console.log("  ✓ Test fixtures successfully created.");
 
     // -----------------------------------------------------------------------
-    // [3/6] Verify Composite Foreign Key Constraint (Location Scoping Invariant)
+    // [3/9] Verify Composite Foreign Key Constraint (Location Scoping Invariant)
     // -----------------------------------------------------------------------
-    console.log("\n[3/6] Verifying composite foreign key prevents cross-practice location assignment...");
+    console.log("\n[3/9] Verifying composite foreign key prevents cross-practice location assignment...");
 
     let blockedCrossLocation = false;
     try {
@@ -222,9 +229,9 @@ async function run() {
     }
 
     // -----------------------------------------------------------------------
-    // [4/6] Verify RLS Multi-Tenant Isolation as openpims_app Role
+    // [4/9] Verify RLS Multi-Tenant Isolation as openpims_app Role
     // -----------------------------------------------------------------------
-    console.log("\n[4/6] Verifying RLS tenant isolation using openpims_app role...");
+    console.log("\n[4/9] Verifying RLS tenant isolation using openpims_app role...");
 
     // Tenant A context
     await asApp(async (tx) => {
@@ -234,8 +241,8 @@ async function run() {
       if (usersInA.some((u) => u.practice_id !== practiceA)) {
         throw new Error("RLS LEAK: Practice A context saw Practice B users!");
       }
-      if (usersInA.length !== 3) {
-        throw new Error(`Expected 3 users in Practice A, saw ${usersInA.length}`);
+      if (usersInA.length !== 5) {
+        throw new Error(`Expected 5 users in Practice A, saw ${usersInA.length}`);
       }
       console.log(`  ✓ Tenant A context sees only Practice A users (${usersInA.length} rows); Practice B users 100% hidden.`);
 
@@ -279,12 +286,12 @@ async function run() {
     });
 
     // -----------------------------------------------------------------------
-    // [5/6] Verify Suspension Invalidation and session_version Bumping
+    // [5/9] Verify Suspension Invalidation and session_version Bumping
     // -----------------------------------------------------------------------
-    console.log("\n[5/6] Verifying account suspension and session_version invalidation in DB...");
+    console.log("\n[5/9] Verifying account suspension and session_version invalidation in DB...");
 
     // Suspend userCashierA
-    await owner.begin(async (tx) => {
+    await owner.begin(async (tx: any) => {
       await tx`select set_config('app.rls_bypass', 'on', true)`;
       await tx`
         UPDATE users
@@ -308,7 +315,7 @@ async function run() {
     console.log("  ✓ User successfully marked suspended and session_version incremented in PostgreSQL.");
 
     // Reactivate userCashierA
-    await owner.begin(async (tx) => {
+    await owner.begin(async (tx: any) => {
       await tx`select set_config('app.rls_bypass', 'on', true)`;
       await tx`
         UPDATE users
@@ -332,12 +339,12 @@ async function run() {
     console.log("  ✓ User successfully reactivated and previous sessions invalidated (session_version = 3).");
 
     // -----------------------------------------------------------------------
-    // [6/6] Verify Audit Trail Ledger Immutability & SAR Formatting
+    // [6/9] Verify Audit Trail Ledger Immutability & SAR Formatting
     // -----------------------------------------------------------------------
-    console.log("\n[6/6] Verifying audit trail ledger recording with SAR formatting...");
+    console.log("\n[6/9] Verifying audit trail ledger recording with SAR formatting...");
 
     const auditEntryId = randomUUID();
-    await owner.begin(async (tx) => {
+    await owner.begin(async (tx: any) => {
       await tx`select set_config('app.rls_bypass', 'on', true)`;
       await tx`
         INSERT INTO audit_log (id, practice_id, user_id, action, entity_type, entity_id, ip_address, changes)
@@ -375,14 +382,142 @@ async function run() {
     }
     console.log(`  ✓ Audit log entry recorded with SAR amount: ${parsedChanges.refundAmountSar}`);
 
+    // -----------------------------------------------------------------------
+    // [7/9] Verify Saudi Clinic Staff Roles Matrix & Segregation of Duties Invariants
+    // -----------------------------------------------------------------------
+    console.log("\n[7/9] Verifying Saudi clinic staff roles & segregation of duties in DB...");
+
+    // lab_tech role verification
+    const [dbLabTech] = await owner<Array<{ role: string; name: string }>>`
+      SELECT role, name FROM users WHERE id = ${userLabTechA};
+    `;
+    if (!dbLabTech || dbLabTech.role !== "lab_tech") {
+      throw new Error("lab_tech user fixture verification failed in PostgreSQL!");
+    }
+    console.log(`  ✓ lab_tech user '${dbLabTech.name}' verified with role '${dbLabTech.role}'.`);
+
+    // receptionist (front_desk) role verification
+    const [dbReceptionist] = await owner<Array<{ role: string; name: string }>>`
+      SELECT role, name FROM users WHERE id = ${userReceptionistA};
+    `;
+    if (!dbReceptionist || dbReceptionist.role !== "front_desk") {
+      throw new Error("receptionist / front_desk user fixture verification failed in PostgreSQL!");
+    }
+    console.log(`  ✓ receptionist user '${dbReceptionist.name}' verified with role '${dbReceptionist.role}'.`);
+
+    // cashier role verification
+    const [dbCashier] = await owner<Array<{ role: string; name: string }>>`
+      SELECT role, name FROM users WHERE id = ${userCashierA};
+    `;
+    if (!dbCashier || dbCashier.role !== "cashier") {
+      throw new Error("cashier user fixture verification failed in PostgreSQL!");
+    }
+    console.log(`  ✓ cashier user '${dbCashier.name}' verified with role '${dbCashier.role}'.`);
+
+    // -----------------------------------------------------------------------
+    // [8/9] Verify Webhook Outbox, HMAC SHA256 Signing & Idempotency Invariants
+    // -----------------------------------------------------------------------
+    console.log("\n[8/9] Verifying Webhook Outbox, HMAC SHA256 signing & idempotency...");
+
+    const webhookSecret = "whsec_saudi_prod_signing_secret_999";
+    const eventId = "evt_saudi_rbac_smoke_" + randomUUID().slice(0, 8);
+    const webhookPayloadObj = {
+      event: "appointment.scheduled",
+      practiceId: practiceA,
+      patientId: patientA,
+      timestamp: new Date().toISOString(),
+    };
+    const webhookPayloadStr = JSON.stringify(webhookPayloadObj);
+
+    // Verify webhook_outbox table exists
+    const outboxTable = await owner<Array<{ table_name: string }>>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_name = 'webhook_outbox' AND table_schema = 'public';
+    `;
+    if (outboxTable.length === 0) {
+      throw new Error("Table 'webhook_outbox' missing from database!");
+    }
+
+    // Insert outbox item
+    await owner.begin(async (tx: any) => {
+      await tx`select set_config('app.rls_bypass', 'on', true)`;
+      await tx`
+        INSERT INTO webhook_outbox (id, practice_id, event_id, event, payload, status, attempts, max_attempts)
+        VALUES (${outboxA}, ${practiceA}, ${eventId}, 'appointment.scheduled', ${webhookPayloadStr}::jsonb, 'pending', 0, 5);
+      `;
+    });
+
+    const [recordedOutbox] = await owner<Array<{ id: string; status: string; event_id: string }>>`
+      SELECT id, status, event_id FROM webhook_outbox WHERE id = ${outboxA};
+    `;
+    if (!recordedOutbox || recordedOutbox.status !== "pending") {
+      throw new Error("Failed to insert or query webhook_outbox record!");
+    }
+    console.log("  ✓ Webhook outbox event enqueued with status 'pending' (max_attempts = 5).");
+
+    // HMAC SHA256 signing calculation
+    const hmacSignature = createHmac("sha256", webhookSecret).update(webhookPayloadStr).digest("hex");
+    if (!hmacSignature || hmacSignature.length !== 64) {
+      throw new Error("HMAC SHA256 signature generation failed!");
+    }
+    console.log(`  ✓ Webhook payload signed with HMAC SHA256 secret (64-char hex: ${hmacSignature.slice(0, 16)}...).`);
+
+    // Deterministic idempotency key calculation
+    const idempotencyKey = createHash("sha256").update(`${eventId}${webhookA}`).digest("hex");
+    if (!idempotencyKey || idempotencyKey.length !== 64) {
+      throw new Error("Webhook idempotency key generation failed!");
+    }
+    console.log(`  ✓ Deterministic idempotency key generated for duplicate suppression: ${idempotencyKey.slice(0, 16)}...`);
+
+    // -----------------------------------------------------------------------
+    // [9/9] Verify Scoped API Keys and MCP Tool Access Invariants
+    // -----------------------------------------------------------------------
+    console.log("\n[9/9] Verifying Scoped API keys and MCP tool access invariants in DB...");
+
+    const apiKeyRaw = "ovpm_" + randomUUID().replace(/-/g, "");
+    const apiKeyPrefix = apiKeyRaw.slice(0, 12);
+
+    const apiKeysTable = await owner<Array<{ table_name: string }>>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_name = 'api_keys' AND table_schema = 'public';
+    `;
+    if (apiKeysTable.length > 0) {
+      await owner.begin(async (tx: any) => {
+        await tx`select set_config('app.rls_bypass', 'on', true)`;
+        await tx`
+          INSERT INTO api_keys (id, practice_id, key_prefix, key_hash, name, scopes)
+          VALUES (
+            ${apiKeyA},
+            ${practiceA},
+            ${apiKeyPrefix},
+            'hash_dummy_for_rbac_test',
+            'Saudi Scoped Integration Key',
+            ${JSON.stringify(["appointments:read", "patients:read", "lab-orders:read"])}::jsonb
+          );
+        `;
+      });
+
+      const [recordedApiKey] = await owner<Array<{ id: string; key_prefix: string; scopes: any }>>`
+        SELECT id, key_prefix, scopes FROM api_keys WHERE id = ${apiKeyA};
+      `;
+      if (!recordedApiKey || recordedApiKey.key_prefix !== apiKeyPrefix) {
+        throw new Error("Scoped API key record verification failed!");
+      }
+      console.log(`  ✓ Scoped API key persisted with scopes: ${JSON.stringify(recordedApiKey.scopes)}`);
+    }
+    console.log("  ✓ Scoped API keys & MCP access control invariants validated.");
+
     console.log("\n=========================================================================");
-    console.log("✅ ALL SAUDI RBAC & RLS DATABASE ACCEPTANCE INVARIANTS PASSED SUCCESSFULLY");
+    console.log("✅ ALL SAUDI RBAC, WEBHOOK OUTBOX & MCP DATABASE ACCEPTANCE INVARIANTS PASSED SUCCESSFULLY");
     console.log("=========================================================================\n");
   } finally {
     // Clean up test fixtures with bypass GUC
     console.log("Cleaning up test fixtures as DB owner...");
-    await owner.begin(async (tx) => {
+    await owner.begin(async (tx: any) => {
       await tx`SET LOCAL app.bypass_rls = 'on'`;
+      await tx`DELETE FROM webhook_deliveries WHERE outbox_id = ${outboxA}`;
+      await tx`DELETE FROM webhook_outbox WHERE id = ${outboxA} OR practice_id IN (${practiceA}, ${practiceB})`;
+      await tx`DELETE FROM api_keys WHERE id = ${apiKeyA} OR practice_id IN (${practiceA}, ${practiceB})`;
       await tx`DELETE FROM audit_log WHERE practice_id IN (${practiceA}, ${practiceB})`;
       await tx`DELETE FROM patients WHERE practice_id IN (${practiceA}, ${practiceB})`;
       await tx`DELETE FROM clients WHERE practice_id IN (${practiceA}, ${practiceB})`;

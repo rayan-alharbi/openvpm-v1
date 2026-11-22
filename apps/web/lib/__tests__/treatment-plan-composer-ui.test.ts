@@ -1,15 +1,20 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+const basePath = existsSync(path.resolve(process.cwd(), "apps/web"))
+  ? path.resolve(process.cwd(), "apps/web")
+  : process.cwd();
+
 const composer = readFileSync(
-  "components/encounters/treatment-plan-composer.tsx",
+  path.resolve(basePath, "components/encounters/treatment-plan-composer.tsx"),
   "utf8",
 );
 const encounter = readFileSync(
-  "app/(dashboard)/encounters/[appointmentId]/page.tsx",
+  path.resolve(basePath, "app/(dashboard)/encounters/[appointmentId]/page.tsx"),
   "utf8",
 );
-const providers = readFileSync("lib/providers.tsx", "utf8");
+const providers = readFileSync(path.resolve(basePath, "lib/providers.tsx"), "utf8");
 
 describe("treatment-plan composer UI", () => {
   it("stays inside the existing encounter and clinical-role boundary", () => {
