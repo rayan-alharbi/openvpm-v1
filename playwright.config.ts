@@ -20,7 +20,7 @@ export default defineConfig({
   },
   webServer: {
     command: webServerCommand,
-    url: baseURL,
+    url: `${baseURL}/api/health`,
     // The ambulatory acceptance spec mutates a disposable clinical record and
     // must never attach to a pre-existing server with an unknown DATABASE_URL.
     reuseExistingServer:

@@ -88,8 +88,16 @@ export function ShiftDialog({
 
   // Open Shift Form State
   const [selectedRegisterId, setSelectedRegisterId] = useState<string>(
-    registers[0]?.id || "reg-main-1"
+    registers[0]?.id || "a971434d-b80a-42f5-aee3-e4fe4cba74e9"
   );
+
+  useEffect(() => {
+    if (registers && registers.length > 0) {
+      if (!selectedRegisterId || selectedRegisterId.startsWith("reg-")) {
+        setSelectedRegisterId(registers[0].id);
+      }
+    }
+  }, [registers, selectedRegisterId]);
   const [openingFloatSar, setOpeningFloatSar] = useState<string>("500.00");
   const [openNotes, setOpenNotes] = useState<string>("");
 

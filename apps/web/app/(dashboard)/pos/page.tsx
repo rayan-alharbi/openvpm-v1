@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import {
@@ -96,21 +96,112 @@ export default function PosPage() {
   // Active Receipt for preview
   const [currentReceipt, setCurrentReceipt] = useState<ReceiptData | null>(null);
 
-  // POS Shift State
-  const [currentShift, setCurrentShift] = useState<PosShiftData | null>({
-    id: "shift-demo-1",
-    registerId: "reg-main-1",
-    registerName: "نقطة بيع الصيدلية الرئيسية (REG-01)",
-    cashierName,
-    status: "open",
-    openedAt: new Date(Date.now() - 3600 * 1000 * 3), // opened 3 hours ago
-    openingFloatHalalas: 50000, // 500.00 SAR
-    totalCashSalesHalalas: 85000, // 850.00 SAR
-    totalCardSalesHalalas: 120000, // 1200.00 SAR
-    totalTransferSalesHalalas: 35000, // 350.00 SAR
-    totalRefundsHalalas: 0,
-    transactionCount: 8,
+  // Register & Shift queries via tRPC
+  const {
+    data: registerData,
+    isLoading: isLoadingRegisters,
+    refetch: refetchRegisters,
+  } = trpc.pos.getRegisterStatus.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: 1,
   });
+
+  const availableRegisters: Array<{ register: any; isOpen: boolean; currentShift: any }> = useMemo(() => {
+    const defaultFallback = [
+      {
+        register: { id: "a971434d-b80a-42f5-aee3-e4fe4cba74e9", name: "نقطة البيع الرئيسية", code: "REG-01" },
+        isOpen: false,
+        currentShift: null,
+      },
+    ];
+    if (!registerData) return defaultFallback;
+    if ("registers" in registerData && Array.isArray(registerData.registers) && registerData.registers.length > 0) {
+      return registerData.registers as any[];
+    }
+    if ("register" in registerData && registerData.register) {
+      return [
+        {
+          register: registerData.register,
+          isOpen: registerData.isOpen,
+          currentShift: registerData.currentShift,
+        },
+      ];
+    }
+    return defaultFallback;
+  }, [registerData]);
+
+  useEffect(() => {
+    console.log("[POS Page] registerData:", registerData, "isLoadingRegisters:", isLoadingRegisters);
+  }, [registerData, isLoadingRegisters]);
+
+  // Selected register: prefer one with an open shift, or first available
+  const [activeRegisterId, setActiveRegisterId] = useState<string | null>(null);
+
+  const activeRegisterEntry = useMemo(() => {
+    if (availableRegisters.length === 0) return null;
+    if (activeRegisterId) {
+      const found = availableRegisters.find((r: any) => r.register.id === activeRegisterId);
+      if (found) return found;
+    }
+    return availableRegisters.find((r: any) => r.isOpen) || availableRegisters[0];
+  }, [availableRegisters, activeRegisterId]);
+
+  const selectedRegister = activeRegisterEntry?.register || null;
+
+  // Active shift details query (for live reconciliation and totals)
+  const { data: shiftDetails, refetch: refetchShiftDetails } =
+    trpc.pos.getCurrentShift.useQuery(
+      { registerId: selectedRegister?.id || "" },
+      {
+        enabled: !!selectedRegister?.id,
+        staleTime: 10_000,
+        retry: false,
+      }
+    );
+
+  const [optimisticShift, setOptimisticShift] = useState<any>(null);
+
+  const currentShift: PosShiftData | null = useMemo(() => {
+    const rawShift = shiftDetails?.shift || optimisticShift || activeRegisterEntry?.currentShift;
+    if (!rawShift || rawShift.status !== "open") return null;
+    const rec = shiftDetails?.reconciliation;
+    const cashSummary = rec?.paymentSummaries?.find((p) => p.paymentMethod === "cash");
+    const cardSummary = rec?.paymentSummaries?.find((p) => p.paymentMethod === "card_manual");
+    const transferSummary = rec?.paymentSummaries?.find((p) => p.paymentMethod === "bank_transfer");
+
+    return {
+      id: rawShift.id,
+      registerId: rawShift.registerId,
+      registerName: selectedRegister?.name || "نقطة بيع الصيدلية الرئيسية (REG-01)",
+      cashierName,
+      status: rawShift.status,
+      openedAt: rawShift.openedAt,
+      closedAt: rawShift.closedAt,
+      openingFloatHalalas: rawShift.openingFloatHalalas,
+      expectedCashHalalas: rec ? rec.expectedCashHalalas : rawShift.expectedCashHalalas,
+      actualCashHalalas: rawShift.actualCashHalalas ?? undefined,
+      cashDifferenceHalalas: rawShift.cashDifferenceHalalas ?? undefined,
+      differenceReason: rawShift.differenceReason,
+      supervisorNotes: rawShift.supervisorNotes,
+      totalCashSalesHalalas: cashSummary ? cashSummary.grossSalesHalalas : rawShift.totalSalesHalalas,
+      totalCardSalesHalalas: cardSummary ? cardSummary.grossSalesHalalas : 0,
+      totalTransferSalesHalalas: transferSummary ? transferSummary.grossSalesHalalas : 0,
+      totalRefundsHalalas: rawShift.totalReturnsHalalas,
+      transactionCount: rec?.paymentSummaries?.reduce((acc, p) => acc + p.transactionCount, 0) ?? 0,
+    };
+  }, [shiftDetails, activeRegisterEntry, selectedRegister, cashierName]);
+
+  // Stable session idempotency key across retries
+  const [checkoutSessionKey, setCheckoutSessionKey] = useState<string>(
+    () => `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`
+  );
+  const [lastPendingError, setLastPendingError] = useState<string | null>(null);
+  const [pendingTxKey, setPendingTxKey] = useState<string | null>(null);
+
+  // tRPC Mutations for Shift & Checkout
+  const openShiftMutation = trpc.pos.openShift.useMutation();
+  const closeShiftMutation = trpc.pos.closeShift.useMutation();
+  const checkoutMutation = trpc.pos.checkout.useMutation();
 
   // Practice branding query for receipt header
   const { data: branding } = trpc.settings.getBranding.useQuery(undefined, {
@@ -221,6 +312,7 @@ export default function PosPage() {
         taxable: item.taxable !== false,
         taxRate: 0.15,
         isTaxInclusive: item.isTaxInclusive !== false,
+        inventoryTracked: item.inventoryTracked !== false && item.itemType === "product",
       };
 
       return [...prev, newLine];
@@ -320,46 +412,53 @@ export default function PosPage() {
     toast.success("تمت استعادة الفاتورة المعلقة إلى السلة.");
   };
 
-  // Payment Confirmation & Checkout
+  // Payment Confirmation & Checkout via Server
   const handleConfirmPayment = async (payload: CheckoutPaymentPayload) => {
+    if (!currentShift || currentShift.status !== "open") {
+      toast.error("لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً");
+      return;
+    }
+
     setIsCheckingOut(true);
+    const activeKey = payload.idempotencyKey || checkoutSessionKey;
 
     try {
-      // Simulate/trigger checkout process
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      const result = await checkoutMutation.mutateAsync({
+        idempotencyKey: activeKey,
+        registerId: currentShift.registerId,
+        shiftId: currentShift.id,
+        clientId: selectedCustomer.isWalkIn ? undefined : (selectedCustomer.id || undefined),
+        items: cartItems.map((item) => ({
+          productId: item.catalogItemId || item.id,
+          productName: item.nameAr || item.name,
+          quantity: item.quantity,
+          unitPriceHalalas: Math.round(item.unitPrice * 100),
+          taxCategory: "standard_15",
+          isTaxInclusive: Boolean(item.isTaxInclusive),
+          lineDiscountHalalas: item.discountPercent
+            ? Math.round((item.unitPrice * 100 * item.quantity * item.discountPercent) / 100)
+            : 0,
+          inventoryTracked: item.itemType === "product" && item.inventoryTracked !== false,
+          sku: item.sku || undefined,
+          barcode: item.barcode || undefined,
+        })),
+        payments: payload.payments.map((p) => ({
+          method: p.method as any,
+          amountHalalas: p.amountHalalas,
+          tenderedHalalas:
+            p.method === "cash" && payload.cashReceivedSar
+              ? Math.round(payload.cashReceivedSar * 100)
+              : undefined,
+          transactionRef: p.reference,
+        })),
+        isOnline,
+      });
 
-      const totals = calculateCartTotals(cartItems);
-      const invoiceNumber = `INV-${new Date().getFullYear()}-${Math.floor(
-        100000 + Math.random() * 900000
-      )}`;
-
-      // Update current shift totals
-      if (currentShift) {
-        let addedCash = 0;
-        let addedCard = 0;
-        let addedTransfer = 0;
-
-        for (const p of payload.payments) {
-          if (p.method === "cash") addedCash += p.amountHalalas;
-          else if (p.method === "bank_transfer") addedTransfer += p.amountHalalas;
-          else addedCard += p.amountHalalas;
-        }
-
-        setCurrentShift({
-          ...currentShift,
-          totalCashSalesHalalas: (currentShift.totalCashSalesHalalas || 0) + addedCash,
-          totalCardSalesHalalas: (currentShift.totalCardSalesHalalas || 0) + addedCard,
-          totalTransferSalesHalalas:
-            (currentShift.totalTransferSalesHalalas || 0) + addedTransfer,
-          transactionCount: (currentShift.transactionCount || 0) + 1,
-        });
-      }
-
-      // Build printable receipt data
+      // Build printable receipt data from confirmed server response
       const receiptData: ReceiptData = {
-        invoiceId: payload.idempotencyKey,
-        invoiceNumber,
-        issuedAt: new Date(),
+        invoiceId: result.invoiceId,
+        invoiceNumber: result.invoiceNumber,
+        issuedAt: result.receipt.issueDate || new Date().toISOString(),
         seller: {
           name: branding?.name || "Veterinary Medical Clinic",
           arabicName: (branding as any)?.nameAr || branding?.name || "عيادة الرعاية البيطرية المتطورة",
@@ -375,7 +474,7 @@ export default function PosPage() {
           isWalkIn: selectedCustomer.isWalkIn,
         },
         cashierName,
-        registerCode: currentShift?.registerId || "REG-01",
+        registerCode: selectedRegister?.code || "REG-01",
         items: cartItems.map((item) => ({
           id: item.id,
           name: item.name,
@@ -383,24 +482,22 @@ export default function PosPage() {
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           discountPercent: item.discountPercent,
-          lineTotal:
-            item.unitPrice * item.quantity -
-            (item.unitPrice * item.quantity * (item.discountPercent || 0)) / 100,
-          vatAmount: (item.unitPrice * item.quantity * 0.15) / 1.15,
+          lineTotal: item.unitPrice * item.quantity,
+          vatAmount: item.unitPrice * item.quantity * 0.15,
           sku: item.sku,
           barcode: item.barcode,
         })),
-        subtotal: totals.subtotal,
-        discountTotal: totals.discountTotal,
-        taxableSubtotal: totals.taxableSubtotal,
-        vatTotal: totals.vatTotal,
-        grandTotal: totals.grandTotal,
-        payments: payload.payments.map((p) => ({
+        subtotal: Number(result.totals.subtotalSar),
+        discountTotal: Number(result.totals.totalDiscountSar || 0),
+        taxableSubtotal: Number(result.totals.taxableSubtotalSar),
+        vatTotal: Number(result.totals.taxAmountSar),
+        grandTotal: Number(result.totals.totalSar),
+        payments: result.payments.map((p) => ({
           method: p.method,
-          amount: p.amount,
-          reference: p.reference,
+          amount: Number(p.amountSar),
+          reference: p.transactionRef,
         })),
-        changeDue: payload.changeDueSar,
+        changeDue: Number(result.changeDueSar),
         cashReceived: payload.cashReceivedSar,
       };
 
@@ -415,40 +512,69 @@ export default function PosPage() {
         type: "individual",
       });
 
+      // Reset error / pending tracking and create fresh key for next transaction
+      setLastPendingError(null);
+      setPendingTxKey(null);
+      setCheckoutSessionKey(`pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
+
+      // Refetch live shift totals from PostgreSQL
+      await Promise.all([refetchShiftDetails(), refetchRegisters()]);
+
       setReceiptOpen(true);
-      toast.success("تم إصدار الفاتورة وتأكيد الدفع بنجاح!");
+      toast.success(`تم تأكيد الدفع وإصدار الفاتورة بنجاح: ${result.invoiceNumber}`);
     } catch (err: any) {
-      toast.error(err.message || "حدث خطأ أثناء إتمام الدفع");
+      // Preserve key on error/timeout!
+      setLastPendingError(err.message || "حدث خطأ أثناء الاتصال بالخادم");
+      setPendingTxKey(activeKey);
+      toast.error(
+        err.message ||
+          "حدث خطأ أثناء الاتصال بالخادم. مفتاح العملية محفوظ ويمكنك إعادة المحاولة بأمان دون تكرار الخصم."
+      );
     } finally {
       setIsCheckingOut(false);
     }
   };
 
-  // Open / Close Shift
+  // Open / Close Shift via Server
   const handleOpenShift = async (params: {
     registerId: string;
     openingFloatHalalas: number;
     notes?: string;
   }) => {
-    setCurrentShift({
-      id: `shift-${Date.now()}`,
-      registerId: params.registerId,
-      registerName:
-        params.registerId === "reg-main-1"
-          ? "نقطة بيع الصيدلية الرئيسية (REG-01)"
-          : "كاشير الاستقبال (REG-02)",
-      cashierName,
-      status: "open",
-      openedAt: new Date(),
-      openingFloatHalalas: params.openingFloatHalalas,
-      totalCashSalesHalalas: 0,
-      totalCardSalesHalalas: 0,
-      totalTransferSalesHalalas: 0,
-      totalRefundsHalalas: 0,
-      transactionCount: 0,
-    });
-    setShiftOpen(false);
-    toast.success("تم فتح الوردية وتثبيت العهدة النقدية بنجاح");
+    try {
+      const regId =
+        (params.registerId && !params.registerId.startsWith("reg-")
+          ? params.registerId
+          : selectedRegister?.id) || availableRegisters[0]?.register?.id;
+      if (!regId) {
+        throw new Error("لا توجد نقطة بيع مسجلة لفتح الوردية");
+      }
+      console.log("[handleOpenShift] params:", params, "resolved regId:", regId);
+      const opened = await openShiftMutation.mutateAsync({
+        registerId: regId,
+        openingFloatHalalas: params.openingFloatHalalas,
+        notes: params.notes,
+      });
+      setOptimisticShift(opened);
+      setShiftOpen(false);
+      refetchRegisters();
+      refetchShiftDetails();
+      toast.success("تم فتح الوردية وتثبيت العهدة النقدية بنجاح على الخادم");
+    } catch (err: any) {
+      if (
+        err.message?.includes("already") ||
+        err.message?.includes("REGISTER_ALREADY_OPEN") ||
+        err.message?.includes("مفتوحة")
+      ) {
+        setShiftOpen(false);
+        refetchRegisters();
+        refetchShiftDetails();
+        toast.info("الوردية مفتوحة بالفعل على هذه النقطة");
+        return;
+      }
+      console.error("[handleOpenShift] ERROR:", err);
+      toast.error(err.message || "فشل فتح الوردية على الخادم");
+    }
   };
 
   const handleCloseShift = async (params: {
@@ -457,26 +583,21 @@ export default function PosPage() {
     differenceReason?: string;
     supervisorNotes?: string;
   }) => {
-    if (!currentShift) return;
-    const expected =
-      currentShift.openingFloatHalalas +
-      (currentShift.totalCashSalesHalalas || 0) -
-      (currentShift.totalRefundsHalalas || 0);
-    const diff = params.actualCashHalalas - expected;
-
-    setCurrentShift({
-      ...currentShift,
-      status: "closed",
-      closedAt: new Date(),
-      actualCashHalalas: params.actualCashHalalas,
-      expectedCashHalalas: expected,
-      cashDifferenceHalalas: diff,
-      differenceReason: params.differenceReason,
-      supervisorNotes: params.supervisorNotes,
-    });
-
-    setShiftOpen(false);
-    toast.success("تم إغلاق الوردية وحفظ تقرير مطابقة الصندوق (Z-Report)");
+    try {
+      await closeShiftMutation.mutateAsync({
+        shiftId: params.shiftId,
+        actualCashHalalas: params.actualCashHalalas,
+        differenceReason: params.differenceReason,
+        supervisorNotes: params.supervisorNotes,
+      });
+      setOptimisticShift(null);
+      setShiftOpen(false);
+      refetchRegisters();
+      refetchShiftDetails();
+      toast.success("تم إغلاق الوردية وحفظ تقرير مطابقة الصندوق (Z-Report) على الخادم");
+    } catch (err: any) {
+      toast.error(err.message || "فشل إغلاق الوردية على الخادم");
+    }
   };
 
   const cartTotals = calculateCartTotals(cartItems);
@@ -588,6 +709,42 @@ export default function PosPage() {
         </div>
       </div>
 
+      {/* ================= PENDING / RETRY ALERT BANNER ================= */}
+      {lastPendingError && (
+        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              <strong>تنبيه معاملة معلقة:</strong> {lastPendingError} (مفتاح العملية محفوظ: <code className="font-mono text-[11px] bg-amber-500/20 px-1 rounded">{checkoutSessionKey}</code>)
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPaymentOpen(true)}
+              className="h-7 text-xs border-amber-500/50 hover:bg-amber-500/20"
+            >
+              إعادة المحاولة بنفس المفتاح
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setLastPendingError(null);
+                setPendingTxKey(null);
+                setCheckoutSessionKey(`pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
+              }}
+              className="h-7 text-xs text-muted-foreground hover:text-foreground"
+            >
+              إلغاء وبدء بيع جديد
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* ================= OFFLINE POLICY ALERT BANNER ================= */}
       {showOfflineAlert && (
         <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200">
@@ -644,7 +801,14 @@ export default function PosPage() {
             onRemoveItem={handleRemoveItem}
             onUpdateDiscount={handleUpdateDiscount}
             onClearCart={handleClearCart}
-            onCheckout={() => setPaymentOpen(true)}
+            onCheckout={() => {
+              if (!currentShift || currentShift.status !== "open") {
+                toast.error("لا يمكن إتمام البيع: يجب فتح الوردية أولاً");
+                setShiftOpen(true);
+                return;
+              }
+              setPaymentOpen(true);
+            }}
             onParkCart={handleParkCart}
             onRestoreParked={() => setShowParkedModal(true)}
             hasParkedCarts={parkedCarts.length > 0}
@@ -662,6 +826,7 @@ export default function PosPage() {
         onConfirmPayment={handleConfirmPayment}
         customerName={selectedCustomer.name}
         isSubmitting={isCheckingOut}
+        sessionIdempotencyKey={checkoutSessionKey}
       />
 
       {/* ================= SHIFT DIALOG ================= */}
@@ -672,6 +837,11 @@ export default function PosPage() {
         onOpenShift={handleOpenShift}
         onCloseShift={handleCloseShift}
         cashierName={cashierName}
+        registers={availableRegisters.map((r: any) => ({
+          id: r.register.id,
+          name: r.register.name,
+          code: r.register.code,
+        }))}
       />
 
       {/* ================= RECEIPT PREVIEW DIALOG ================= */}

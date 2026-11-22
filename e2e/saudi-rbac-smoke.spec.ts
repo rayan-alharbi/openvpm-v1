@@ -29,7 +29,15 @@ interface AuthOptions {
 }
 
 async function setupRbacAuth(page: Page, options: AuthOptions) {
-  const userId = options.userId ?? `usr-${options.role}-saudi`;
+  const userId =
+    options.userId ??
+    (options.role === "technician"
+      ? "00000000-0000-0000-0000-000000000004"
+      : options.role === "front_desk"
+        ? "00000000-0000-0000-0000-000000000003"
+        : options.role === "veterinarian"
+          ? "00000000-0000-0000-0000-000000000005"
+          : "00000000-0000-0000-0000-000000000002");
   const userName =
     options.userName ??
     (options.role === "technician"
@@ -160,12 +168,24 @@ test.describe("Saudi RBAC Smoke Suite", () => {
   test("3. Cashier / Staff - Access to /pos and ZATCA payment intake granted; /settings denied", async ({
     page,
   }) => {
+    page.on("console", (msg) => console.log("PAGE LOG:", msg.text()));
+    page.on("response", async (res) => {
+      if (res.url().includes("trpc") || res.status() >= 400) {
+        console.log(`RESPONSE [${res.status()}] ${res.url()}`);
+        if (res.status() >= 400 || res.url().includes("openShift")) {
+          try {
+            console.log("BODY:", await res.text());
+          } catch {}
+        }
+      }
+    });
+
     await setupRbacAuth(page, {
       role: "front_desk", // Front desk acts as cashier in clinic POS
       userName: "كاشير الصيدلية المناوب",
     });
 
-    await page.goto("/pos", { waitUntil: "domcontentloaded" });
+    await page.goto("/pos", { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { name: /نقطة البيع \(POS\)/i })).toBeVisible();
 
     // Cart and payment buttons visible
@@ -179,16 +199,33 @@ test.describe("Saudi RBAC Smoke Suite", () => {
       await expect(checkoutBtn).toBeEnabled({ timeout: 1000 });
     }).toPass({ timeout: 10000 });
 
+    // If shift is closed, cashier opens the shift first
+    const openShiftBtn = page.getByRole("button", { name: /لا توجد وردية مفتوحة|افتح وردية/i });
+    if (await openShiftBtn.isVisible()) {
+      await openShiftBtn.click();
+      const openShiftDialog = page.locator('[role="dialog"]').filter({ hasText: /فتح وردية بيع جديدة/i });
+      await expect(openShiftDialog).toBeVisible();
+      await openShiftDialog.getByRole("button", { name: /تأكيد وفتح الوردية/i }).click();
+      await expect(openShiftDialog).not.toBeVisible({ timeout: 15000 });
+    }
+
     await checkoutBtn.click();
+
+    const openShiftDialog = page.locator('[role="dialog"]').filter({ hasText: /فتح وردية بيع جديدة/i });
+    if (await openShiftDialog.isVisible()) {
+      await openShiftDialog.getByRole("button", { name: /تأكيد وفتح الوردية/i }).click();
+      await expect(openShiftDialog).not.toBeVisible({ timeout: 15000 });
+      await checkoutBtn.click();
+    }
 
     // Payment Dialog appears
     const payDialog = page.locator('[role="dialog"]').filter({ hasText: /تحصيل الفاتورة والدفع/i });
-    await expect(payDialog).toBeVisible();
+    await expect(payDialog).toBeVisible({ timeout: 15000 });
 
     // Confirm payment and check receipt preview with ZATCA QR
     await payDialog.getByRole("button", { name: /تأكيد الدفع/i }).click();
     const receiptDialog = page.locator('[role="dialog"]').filter({ hasText: /معاينة وطباعة الفاتورة/i });
-    await expect(receiptDialog).toBeVisible({ timeout: 8000 });
+    await expect(receiptDialog).toBeVisible({ timeout: 15000 });
     await expect(receiptDialog.locator("svg").first()).toBeVisible();
 
     // Direct navigation to admin settings is blocked

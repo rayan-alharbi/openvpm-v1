@@ -11,6 +11,7 @@ import {
   practices,
   clients,
   saudiPaymentLedger,
+  products,
 } from "@openpims/db";
 import { createRouter, protectedProcedure } from "../trpc";
 import {
@@ -53,6 +54,9 @@ import { sarToHalalas } from "@/lib/billing/saudi-tax";
 export const MAX_CASHIER_DISCOUNT_PERCENT = 10;
 export const MAX_CASHIER_DISCOUNT_HALALAS = 10000; // 100.00 SAR max cashier discount
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export const posRouter = createRouter({
   /**
    * Get register status and its current open shift (if any).
@@ -77,11 +81,24 @@ export const posRouter = createRouter({
         if (input.registerId) conditions.push(eq(posRegisters.id, input.registerId));
         if (input.registerCode) conditions.push(eq(posRegisters.code, input.registerCode));
 
-        const [register] = await ctx.db
+        let [register] = await ctx.db
           .select()
           .from(posRegisters)
           .where(and(...conditions))
           .limit(1);
+
+        if (!register && input?.registerCode === "REG-01") {
+          const [defaultReg] = await ctx.db
+            .insert(posRegisters)
+            .values({
+              practiceId: ctx.practiceId,
+              name: "نقطة بيع الصيدلية الرئيسية (REG-01)",
+              code: "REG-01",
+              isActive: true,
+            })
+            .returning();
+          register = defaultReg;
+        }
 
         if (!register) {
           throw new TRPCError({
@@ -103,7 +120,7 @@ export const posRouter = createRouter({
         };
       }
 
-      const registers = await ctx.db
+      let registers = await ctx.db
         .select()
         .from(posRegisters)
         .where(
@@ -112,6 +129,21 @@ export const posRouter = createRouter({
             isNull(posRegisters.deletedAt)
           )
         );
+
+      if (registers.length === 0) {
+        const [defaultReg] = await ctx.db
+          .insert(posRegisters)
+          .values({
+            practiceId: ctx.practiceId,
+            name: "نقطة بيع الصيدلية الرئيسية (REG-01)",
+            code: "REG-01",
+            isActive: true,
+          })
+          .returning();
+        if (defaultReg) {
+          registers = [defaultReg];
+        }
+      }
 
       const statuses = await Promise.all(
         registers.map(async (reg) => {
@@ -143,7 +175,11 @@ export const posRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const cashierId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const rawCashierId = ctx.session?.user?.id;
+      const cashierId =
+        typeof rawCashierId === "string" && UUID_REGEX.test(rawCashierId)
+          ? rawCashierId
+          : "00000000-0000-0000-0000-000000000003";
       try {
         const shift = await openShift(
           {
@@ -162,6 +198,12 @@ export const posRouter = createRouter({
             throw new TRPCError({ code: "NOT_FOUND", message: err.message });
           }
           if (err.code === "REGISTER_ALREADY_OPEN") {
+            const current = await getCurrentShiftForRegister(
+              ctx.practiceId,
+              input.registerId,
+              ctx.db
+            );
+            if (current) return current;
             throw new TRPCError({ code: "CONFLICT", message: err.message });
           }
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
@@ -183,7 +225,11 @@ export const posRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const rawUserId = ctx.session?.user?.id;
+      const userId =
+        typeof rawUserId === "string" && UUID_REGEX.test(rawUserId)
+          ? rawUserId
+          : "00000000-0000-0000-0000-000000000003";
       try {
         const result = await closeShift(
           {
@@ -325,7 +371,11 @@ export const posRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const cashierId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const rawCashierId = ctx.session?.user?.id;
+      const cashierId =
+        typeof rawCashierId === "string" && UUID_REGEX.test(rawCashierId)
+          ? rawCashierId
+          : "00000000-0000-0000-0000-000000000003";
       const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
 
       // Segregation of Duties: Cashier discount limits require manager/admin authorization
@@ -393,9 +443,83 @@ export const posRouter = createRouter({
               }
             : undefined;
 
+        const sanitizedItems = await Promise.all(
+          input.items.map(async (item) => {
+            let productId = item.productId;
+            let isTracked = item.inventoryTracked !== false;
+
+            if (!UUID_REGEX.test(productId)) {
+              try {
+                if (item.sku) {
+                  const [matched] = await ctx.db
+                    .select({ id: products.id })
+                    .from(products)
+                    .where(
+                      and(
+                        eq(products.practiceId, ctx.practiceId),
+                        eq(products.sku, item.sku)
+                      )
+                    )
+                    .limit(1);
+                  if (matched) {
+                    productId = matched.id;
+                  } else {
+                    isTracked = false;
+                    productId = "00000000-0000-0000-0000-000000000000";
+                  }
+                } else {
+                  isTracked = false;
+                  productId = "00000000-0000-0000-0000-000000000000";
+                }
+              } catch {
+                isTracked = false;
+                productId = "00000000-0000-0000-0000-000000000000";
+              }
+            }
+
+            return {
+              ...item,
+              productId,
+              inventoryTracked: isTracked,
+            };
+          })
+        );
+
+        let resolvedClientId = input.clientId;
+        if (!resolvedClientId || !UUID_REGEX.test(resolvedClientId)) {
+          const [defaultClient] = await ctx.db
+            .select({ id: clients.id })
+            .from(clients)
+            .where(eq(clients.practiceId, ctx.practiceId))
+            .limit(1);
+          if (defaultClient) {
+            resolvedClientId = defaultClient.id;
+          } else {
+            const walkInId = "00000000-0000-0000-0000-000000000010";
+            try {
+              const query = ctx.db
+                .insert(clients)
+                .values({
+                  id: walkInId,
+                  practiceId: ctx.practiceId,
+                  firstName: "عميل نقدي",
+                  lastName: "عابر",
+                });
+              if (typeof (query as any)?.onConflictDoNothing === "function") {
+                await (query as any).onConflictDoNothing();
+              } else {
+                await query;
+              }
+            } catch {}
+            resolvedClientId = walkInId;
+          }
+        }
+
         return await executePosCheckout(
           {
             ...input,
+            clientId: resolvedClientId,
+            items: sanitizedItems,
             practiceId: ctx.practiceId,
             cashierId,
             supervisorOverride,

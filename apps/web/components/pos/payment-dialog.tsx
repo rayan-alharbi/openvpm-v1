@@ -62,6 +62,7 @@ export interface PaymentDialogProps {
   onConfirmPayment: (payload: CheckoutPaymentPayload) => Promise<void>;
   customerName?: string;
   isSubmitting?: boolean;
+  sessionIdempotencyKey?: string;
 }
 
 const SAUDI_BANKS = [
@@ -82,6 +83,7 @@ export function PaymentDialog({
   onConfirmPayment,
   customerName = "عميل نقدي عابر",
   isSubmitting = false,
+  sessionIdempotencyKey,
 }: PaymentDialogProps) {
   const [activeTab, setActiveTab] = useState<PaymentMethodType>("cash");
 
@@ -144,7 +146,9 @@ export function PaymentDialog({
   };
 
   const handleConfirm = async () => {
-    const idempotencyKey = `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const idempotencyKey =
+      sessionIdempotencyKey ||
+      `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     const totalAmountHalalas = Math.round(totalAmount * 100);
 
     let payments: PaymentRecord[] = [];
