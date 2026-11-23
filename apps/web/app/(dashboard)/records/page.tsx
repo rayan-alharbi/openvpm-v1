@@ -23,6 +23,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { useOnlineStatus } from "@/lib/use-online-status";
 import { useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard";
@@ -587,6 +588,7 @@ function RecordsPageContent() {
   const utils = trpc.useUtils();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
+  const { t } = useTranslation();
   const isOnline = useOnlineStatus();
   const linkedPatientId = searchParams.get("patientId") ?? "";
   const linkedAppointmentId = searchParams.get("appointmentId") ?? "";
@@ -1236,10 +1238,10 @@ function RecordsPageContent() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-heading text-xl font-semibold">
-            Medical Records
+            {t.records.title}
           </h2>
           <p className="text-sm text-muted-foreground">
-            Clinical documentation and patient history
+            {t.records.subtitle}
           </p>
         </div>
       </div>
@@ -1249,7 +1251,7 @@ function RecordsPageContent() {
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search patients by patient or owner name..."
+            placeholder={t.records.searchPatientPlaceholder}
             value={searchQuery}
             maxLength={PATIENT_SEARCH_MAX_LENGTH}
             onChange={(e) => {
@@ -1440,7 +1442,7 @@ function RecordsPageContent() {
                     )}
                   >
                     <Icon className="h-4 w-4" />
-                    {tab.label}
+                    {t.records.tabs[tab.id] || tab.label}
                     {currentTab === tab.id && (
                       <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary" />
                     )}
@@ -3684,7 +3686,7 @@ function RecordsPageContent() {
         <EmptyState
           className="mt-6"
           icon={Search}
-          title="Search for a patient above to view their medical records"
+          title={t.records.selectPatientPrompt}
         />
       )}
     </div>

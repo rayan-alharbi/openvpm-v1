@@ -193,7 +193,7 @@ export default function PosPage() {
       totalRefundsHalalas: rawShift.totalReturnsHalalas,
       transactionCount: rec?.paymentSummaries?.reduce((acc, p) => acc + p.transactionCount, 0) ?? 0,
     };
-  }, [shiftDetails, activeRegisterEntry, selectedRegister, cashierName]);
+  }, [shiftDetails, activeRegisterEntry, selectedRegister, cashierName, optimisticShift]);
 
   // Stable session idempotency key across retries
   const [checkoutSessionKey, setCheckoutSessionKey] = useState<string>(
@@ -787,6 +787,45 @@ export default function PosPage() {
     }
   };
 
+  const handleQuickOpenShift = useCallback(async () => {
+    const regId =
+      selectedRegister?.id ||
+      availableRegisters[0]?.register?.id ||
+      "a971434d-b80a-42f5-aee3-e4fe4cba74e9";
+    try {
+      const opened = await openShiftMutation.mutateAsync({
+        registerId: regId,
+        openingFloatHalalas: 50000,
+        notes: "فتح سريع بعهدة 500 ر.س",
+      });
+      setOptimisticShift(opened);
+      setShiftOpen(false);
+      refetchRegisters();
+      refetchShiftDetails();
+      toast.success("تم فتح الوردية وتثبيت العهدة النقدية (500 ر.س) بنجاح");
+      return opened;
+    } catch (err: any) {
+      if (
+        err.message?.includes("already") ||
+        err.message?.includes("REGISTER_ALREADY_OPEN") ||
+        err.message?.includes("مفتوحة")
+      ) {
+        setShiftOpen(false);
+        refetchRegisters();
+        refetchShiftDetails();
+        return null;
+      }
+      toast.error(err.message || "تعذر فتح الوردية تلقائياً");
+      throw err;
+    }
+  }, [
+    selectedRegister,
+    availableRegisters,
+    openShiftMutation,
+    refetchRegisters,
+    refetchShiftDetails,
+  ]);
+
   const handleCloseShift = async (params: {
     shiftId: string;
     actualCashHalalas: number;
@@ -847,16 +886,28 @@ export default function PosPage() {
               </span>
             </button>
           ) : (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => setShiftOpen(true)}
-              className="h-7 text-xs font-bold animate-pulse"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 me-1" />
-              لا توجد وردية مفتوحة - افتح وردية [F9]
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => setShiftOpen(true)}
+                className="h-7 text-xs font-bold animate-pulse"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 me-1" />
+                لا توجد وردية مفتوحة - افتح وردية [F9]
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => handleQuickOpenShift()}
+                disabled={openShiftMutation.isPending}
+                className="h-7 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                title="فتح الوردية فوراً بعهدة 500 ر.س"
+              >
+                ⚡ فتح سريع (500 ر.س)
+              </Button>
+            </div>
           )}
         </div>
 
@@ -1136,8 +1187,15 @@ export default function PosPage() {
                 return;
               }
               if (!currentShift || currentShift.status !== "open") {
-                toast.error("لا يمكن إتمام البيع: يجب فتح الوردية أولاً");
-                setShiftOpen(true);
+                toast.info("جارٍ فتح الوردية بعهدة 500 ر.س تلقائياً للمتابعة...");
+                handleQuickOpenShift()
+                  .then(() => {
+                    setPaymentOpen(true);
+                  })
+                  .catch(() => {
+                    toast.error("لا يمكن إتمام البيع: يجب فتح الوردية أولاً");
+                    setShiftOpen(true);
+                  });
                 return;
               }
               setPaymentOpen(true);

@@ -687,7 +687,7 @@ function DispenseChargeQueuePanel({
           <div className="flex items-center gap-2">
             <Pill className="h-4 w-4 text-primary" />
             <h3 className="font-heading font-semibold">
-              Unbilled medication dispenses
+              صرف الأدوية غير المفوتر / Unbilled Dispenses
             </h3>
             {pending.data ? (
               <Badge
@@ -698,9 +698,7 @@ function DispenseChargeQueuePanel({
             ) : null}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Every clinic-stock fill stays here until billing creates a draft
-            invoice or an admin records why it is no-charge. Inventory has
-            already been deducted and will not move again.
+            تبقى جميع الأدوية المصروفة من المخزون هنا حتى يتم تضمينها في فاتورة مسودة أو توثيق سبب الإعفاء. تم خصم الكميات من المخزون مسبقاً.
           </p>
         </div>
       </div>
@@ -1343,19 +1341,19 @@ function InvoiceRow({
                         <thead>
                           <tr className="border-b border-border">
                             <th className="py-2 text-left font-medium text-muted-foreground">
-                              Description
+                              {t.billing.description}
                             </th>
                             <th className="py-2 text-left font-medium text-muted-foreground">
-                              Type
+                              {t.billing.item}
                             </th>
                             <th className="py-2 text-right font-medium text-muted-foreground">
-                              Qty
+                              {t.billing.qty}
                             </th>
                             <th className="py-2 text-right font-medium text-muted-foreground">
-                              Unit Price
+                              {t.billing.unitPrice}
                             </th>
                             <th className="py-2 text-right font-medium text-muted-foreground">
-                              Total
+                              {t.billing.lineTotal}
                             </th>
                           </tr>
                         </thead>
@@ -1367,7 +1365,7 @@ function InvoiceRow({
                             >
                               <td className="py-2">{item.description}</td>
                               <td className="py-2 capitalize text-muted-foreground">
-                                {item.itemType} · {item.taxable ? "taxable" : "not taxable"}
+                                {item.itemType} · {item.taxable ? (t.common.yes + " (خاضع)") : (t.common.no + " (غير خاضع)")}
                               </td>
                               <td className="py-2 text-right tabular-nums">
                                 {item.quantity}
@@ -1384,7 +1382,7 @@ function InvoiceRow({
                         <tfoot>
                           <tr className="border-t border-border">
                             <td colSpan={4} className="py-2 text-right font-medium">
-                              Subtotal
+                              {t.billing.subtotal}
                             </td>
                             <td className="py-2 text-right tabular-nums">
                               {formatCurrency(detail.data.subtotal)}
@@ -1392,7 +1390,7 @@ function InvoiceRow({
                           </tr>
                           <tr>
                             <td colSpan={4} className="py-1 text-right text-muted-foreground">
-                              Tax
+                              {t.billing.tax}
                             </td>
                             <td className="py-1 text-right tabular-nums text-muted-foreground">
                               {formatCurrency(detail.data.tax)}
@@ -1400,7 +1398,7 @@ function InvoiceRow({
                           </tr>
                           <tr className="font-semibold">
                             <td colSpan={4} className="py-2 text-right">
-                              Total
+                              {t.billing.total}
                             </td>
                             <td className="py-2 text-right tabular-nums">
                               {formatCurrency(detail.data.total)}

@@ -6,7 +6,7 @@ import {
   type CsvImportMode,
 } from "@/components/settings/csv-template-picker";
 
-import { useState, useCallback, useEffect, useRef, Suspense } from "react";
+import { useState, useCallback, useEffect, useRef, Suspense, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -63,6 +63,7 @@ import {
 } from "@/components/templates/catalog-picker";
 import { useWelcome } from "@/components/welcome/welcome-provider";
 import { cn, isValidEmail } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import { toast } from "sonner";
 import { regionDefaults } from "@/lib/locale/format";
 import {
@@ -379,17 +380,34 @@ export default function SettingsPage() {
 function SettingsPageInner() {
   const { data: session, status } = useSession();
   const { openWelcome } = useWelcome();
+  const { t } = useTranslation();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get("tab") as Tab) || "practice";
   const [activeTab, setActiveTab] = useState<Tab>(
     tabs.some((t) => t.id === initialTab) ? initialTab : "practice",
   );
 
+  const tabLabels: Record<Tab, string> = useMemo(() => ({
+    practice: t.settings.tabs?.practice || "Practice Info",
+    locations: t.settings.tabs?.locations || "Locations",
+    staff: t.settings.tabs?.staff || "Staff",
+    appointmentTypes: t.settings.tabs?.appointmentTypes || "Appointment Types",
+    rooms: t.settings.tabs?.rooms || "Rooms",
+    services: t.settings.tabs?.services || "Services & Pricing",
+    data: t.settings.tabs?.data || "Data",
+    templates: t.settings.tabs?.templates || "Templates",
+    wellness: t.settings.tabs?.wellness || "Wellness Plans",
+    messaging: t.settings.tabs?.messaging || "Messaging",
+    booking: t.settings.tabs?.booking || "Online Booking",
+    billing: t.settings.tabs?.billing || "Plan & Billing",
+    webhooks: t.settings.tabs?.webhooks || "Webhooks",
+  }), [t.settings]);
+
   if (status === "loading") {
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Checking settings access...
+        {t.common.loading}
       </div>
     );
   }
@@ -400,7 +418,7 @@ function SettingsPageInner() {
         <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" />
         <h2 className="font-heading text-xl font-semibold">Access Denied</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Only administrators can access practice settings.
+          {t.errors.unauthorized}
         </p>
       </div>
     );
@@ -410,9 +428,9 @@ function SettingsPageInner() {
     <div className="min-w-0 w-full max-w-full overflow-hidden">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-heading text-xl font-semibold">Settings</h2>
+          <h2 className="font-heading text-xl font-semibold">{t.settings.title}</h2>
           <p className="text-sm text-muted-foreground">
-            Practice configuration and staff management
+            {t.settings.subtitle || "Practice configuration and staff management"}
           </p>
         </div>
         <Button
@@ -449,7 +467,7 @@ function SettingsPageInner() {
                   )}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
-                  {tab.label}
+                  {tabLabels[tab.id] || tab.label}
                 </button>
               );
             })}

@@ -69,9 +69,9 @@ export interface ShiftDialogProps {
 }
 
 const DEFAULT_REGISTERS = [
-  { id: "reg-main-1", name: "نقطة بيع الصيدلية الرئيسية", code: "REG-01" },
-  { id: "reg-reception-2", name: "كاشير الاستقبال والعيادات", code: "REG-02" },
-  { id: "reg-feed-3", name: "نقطة مستودع الأعلاف والمستلزمات", code: "REG-03" },
+  { id: "a971434d-b80a-42f5-aee3-e4fe4cba74e9", name: "نقطة بيع الصيدلية الرئيسية", code: "REG-01" },
+  { id: "00a00000-0000-0000-0000-000000000001", name: "كاشير الاستقبال والعيادات", code: "REG-MAIN-01" },
+  { id: "00a00000-0000-0000-0000-000000000002", name: "نقطة مستودع الأعلاف والمستلزمات", code: "REG-03" },
 ];
 
 export function ShiftDialog({

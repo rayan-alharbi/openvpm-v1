@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { useState } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Search, Plus, PawPrint, GitMerge } from "lucide-react";
@@ -23,11 +23,6 @@ const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
 type SpeciesFilter = "" | PatientSpecies;
 
-const speciesOptions: Array<{ value: SpeciesFilter; label: string }> = [
-  { value: "", label: "All Species" },
-  ...PATIENT_SPECIES_OPTIONS,
-];
-
 function canManagePatientsRole(role?: string | null): boolean {
   return (
     role === "admin" ||
@@ -35,17 +30,6 @@ function canManagePatientsRole(role?: string | null): boolean {
     role === "technician" ||
     role === "front_desk"
   );
-}
-
-function formatSex(sex: string | null): string {
-  if (!sex) return "\u2014";
-  const labels: Record<string, string> = {
-    male: "M",
-    female: "F",
-    male_neutered: "MN",
-    female_spayed: "FS",
-  };
-  return labels[sex] ?? sex;
 }
 
 export default function PatientsPage() {
@@ -58,6 +42,25 @@ export default function PatientsPage() {
   const hasSearch = trimmedSearch.length > 0;
   const hasFilters = hasSearch || Boolean(species);
   const canManagePatients = canManagePatientsRole(session?.user?.role);
+
+  const speciesOptions = useMemo<Array<{ value: SpeciesFilter; label: string }>>(() => [
+    { value: "", label: t.patients.allSpecies },
+    ...PATIENT_SPECIES_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: t.patients.speciesLabels?.[opt.value] || opt.label,
+    })),
+  ], [t.patients]);
+
+  const formatSex = useCallback((sex: string | null): string => {
+    if (!sex) return "\u2014";
+    const labels: Record<string, string> = {
+      male: t.patients.sexLabels?.male || "ذكر",
+      female: t.patients.sexLabels?.female || "أنثى",
+      male_neutered: t.patients.sexLabels?.maleNeutered || "ذكر مخصي",
+      female_spayed: t.patients.sexLabels?.femaleSpayed || "أنثى معقمة",
+    };
+    return labels[sex] ?? sex;
+  }, [t.patients]);
   const canReviewDuplicates = session?.user?.role === "admin";
 
   const { data, isLoading, error } = trpc.patients.list.useQuery({
@@ -244,13 +247,17 @@ export default function PatientsPage() {
                       <span
                         className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
                           patient.status === "active"
-                            ? "bg-emerald-100 text-emerald-700"
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
                             : patient.status === "deceased"
-                              ? "bg-gray-100 text-gray-600"
-                              : "bg-amber-100 text-amber-700"
+                              ? "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
+                              : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
                         }`}
                       >
-                        {patient.status ?? "active"}
+                        {patient.status === "active"
+                          ? (t.patients.statusLabels?.active || "نشط")
+                          : patient.status === "deceased"
+                            ? (t.patients.statusLabels?.deceased || "متوفى")
+                            : (t.patients.statusLabels?.inactive || "غير نشط")}
                       </span>
                     </td>
                   </tr>

@@ -134,6 +134,32 @@ export interface PatientTranslations {
   emptyTitle: string;
   emptyDesc: string;
   addFirstPatient: string;
+  speciesLabels?: {
+    canine: string;
+    feline: string;
+    avian: string;
+    rabbit: string;
+    reptile: string;
+    equine: string;
+    bovine: string;
+    ovine: string;
+    caprine: string;
+    porcine: string;
+    poultry: string;
+    camelid: string;
+    other: string;
+  };
+  sexLabels?: {
+    male: string;
+    female: string;
+    maleNeutered: string;
+    femaleSpayed: string;
+  };
+  statusLabels?: {
+    active: string;
+    inactive: string;
+    deceased: string;
+  };
   pluralCount: PluralForms;
 }
 
@@ -278,6 +304,7 @@ export interface BillingTranslations {
 
 export interface SettingsTranslations {
   title: string;
+  subtitle?: string;
   general: string;
   clinicProfile: string;
   localization: string;
@@ -285,11 +312,43 @@ export interface SettingsTranslations {
   timezone: string;
   currency: string;
   vatNumber: string;
+  vatRate?: string;
+  country?: string;
   security: string;
   team: string;
   templates: string;
   integrations: string;
   dataExport: string;
+  tabs?: {
+    practice: string;
+    locations: string;
+    staff: string;
+    appointmentTypes: string;
+    rooms: string;
+    services: string;
+    data: string;
+    templates: string;
+    wellness: string;
+    messaging: string;
+    booking: string;
+    billing: string;
+    webhooks: string;
+  };
+  fields?: {
+    practiceName: string;
+    address: string;
+    phone: string;
+    email: string;
+    website: string;
+    timezone: string;
+    country: string;
+    currency: string;
+    vatRate: string;
+    vatNumber: string;
+  };
+  saveChanges?: string;
+  saving?: string;
+  savedSuccessfully?: string;
 }
 
 export interface OnboardingTranslations {
@@ -480,6 +539,194 @@ export interface FarmTranslations {
   pluralHeads: PluralForms;
 }
 
+export interface RecordsTranslations {
+  title: string;
+  subtitle: string;
+  selectPatientPrompt: string;
+  searchPatientPlaceholder: string;
+  tabs: {
+    soap: string;
+    vaccinations: string;
+    prescriptions: string;
+    problems: string;
+    labResults: string;
+    procedures: string;
+  };
+  actions: {
+    newSoap: string;
+    newVaccination: string;
+    newPrescription: string;
+    newProblem: string;
+    newLabResult: string;
+    newProcedure: string;
+  };
+  emptyStates: {
+    noRecords: string;
+    noRecordsDesc: string;
+    noSoap: string;
+    noVaccinations: string;
+    noPrescriptions: string;
+    noProblems: string;
+    noLabResults: string;
+    noProcedures: string;
+  };
+  fields: {
+    date: string;
+    provider: string;
+    subjective: string;
+    objective: string;
+    assessment: string;
+    plan: string;
+    vaccineName: string;
+    lotNumber: string;
+    expirationDate: string;
+    route: string;
+    administeredBy: string;
+    nextDueDate: string;
+    medication: string;
+    dosage: string;
+    frequency: string;
+    quantity: string;
+    refills: string;
+    instructions: string;
+    problemName: string;
+    onset: string;
+    status: string;
+    testName: string;
+    resultValue: string;
+    referenceRange: string;
+    units: string;
+    procedureName: string;
+    anesthesia: string;
+    duration: string;
+    notes: string;
+  };
+  statuses: {
+    active: string;
+    resolved: string;
+    chronic: string;
+    pending: string;
+    dispensed: string;
+    cancelled: string;
+  };
+}
+
+export interface InventoryTranslations {
+  title: string;
+  subtitle: string;
+  searchPlaceholder: string;
+  tabs: {
+    products: string;
+    suppliers: string;
+  };
+  categories: {
+    all: string;
+    medication: string;
+    preventive: string;
+    supplement: string;
+    food: string;
+    supply: string;
+  };
+  alerts: {
+    all: string;
+    attention: string;
+    lowStock: string;
+    expired: string;
+    expiringSoon: string;
+    inStock: string;
+    outOfStock: string;
+    notTracked: string;
+  };
+  headers: {
+    name: string;
+    sku: string;
+    category: string;
+    unitPrice: string;
+    costPrice: string;
+    taxable: string;
+    stock: string;
+    reorderPoint: string;
+    status: string;
+    actions: string;
+    phone: string;
+    email: string;
+    address: string;
+  };
+  actions: {
+    addProduct: string;
+    addSupplier: string;
+    adjustStock: string;
+    addStock: string;
+    removeStock: string;
+    editProduct: string;
+    editSupplier: string;
+    save: string;
+    cancel: string;
+  };
+  emptyStates: {
+    noProducts: string;
+    noProductsDesc: string;
+    noSuppliers: string;
+    noSuppliersDesc: string;
+  };
+}
+
+export interface POSTranslations {
+  title: string;
+  cashierPharmacy: string;
+  onlineStatus: string;
+  offlineStatus: string;
+  shiftStatus: {
+    open: string;
+    closed: string;
+    openingFloat: string;
+    noOpenShift: string;
+    openShiftPrompt: string;
+    quickOpenShift: string;
+    shiftReport: string;
+  };
+  cart: {
+    title: string;
+    empty: string;
+    emptyDesc: string;
+    itemsCount: string;
+    subtotal: string;
+    vat15: string;
+    discount: string;
+    total: string;
+    clearCart: string;
+    holdCart: string;
+    restoreParked: string;
+    checkout: string;
+  };
+  customer: {
+    walkIn: string;
+    selectCustomer: string;
+    searchPlaceholder: string;
+    phone: string;
+    vatNumber: string;
+  };
+  payment: {
+    title: string;
+    cash: string;
+    card: string;
+    split: string;
+    transfer: string;
+    amountReceived: string;
+    changeDue: string;
+    confirmPayment: string;
+    processing: string;
+  };
+  receipt: {
+    title: string;
+    invoiceNumber: string;
+    date: string;
+    print: string;
+    reprint: string;
+    close: string;
+  };
+}
+
 export interface Dictionary {
   common: {
     appName: string;
@@ -499,6 +746,9 @@ export interface Dictionary {
   appointments: AppointmentTranslations;
   billing: BillingTranslations;
   farms: FarmTranslations;
+  records: RecordsTranslations;
+  inventory: InventoryTranslations;
+  pos: POSTranslations;
   settings: SettingsTranslations;
   onboarding: OnboardingTranslations;
   errors: ErrorTranslations;
