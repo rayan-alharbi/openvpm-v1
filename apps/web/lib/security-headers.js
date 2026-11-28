@@ -35,8 +35,11 @@ const securityHeaders = [
     value: "DENY",
   },
   {
+    // The legacy XSS auditor is gone from modern browsers and its blocking
+    // mode could itself be abused; "0" is the current recommendation. The
+    // Content-Security-Policy above is the real protection.
     key: "X-XSS-Protection",
-    value: "1; mode=block",
+    value: "0",
   },
   {
     key: "Referrer-Policy",

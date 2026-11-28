@@ -241,6 +241,19 @@ describe("POS Shift Lifecycle Engine", () => {
     ).rejects.toThrow(
       "Explanation reason is mandatory when cash variance is detected"
     );
+
+    // Another cashier cannot close (and sign off) this drawer.
+    await expect(
+      closeShift(
+        {
+          shiftId: "shift-1",
+          practiceId: "prac-1",
+          cashierId: "cashier-2",
+          actualCashHalalas: 10000,
+        },
+        mockDb
+      )
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED", status: 403 });
   });
 
   it("flags shift for supervisor review when variance != 0 with reason provided", async () => {

@@ -50,7 +50,8 @@ export type RefundErrorCode =
   | "MANDATORY_REFERENCE_MISSING"
   | "SHIFT_CLOSED"
   | "BATCH_NOT_FOUND"
-  | "INSUFFICIENT_DRAWER_FUNDS";
+  | "INSUFFICIENT_DRAWER_FUNDS"
+  | "APPROVAL_REQUIRED";
 
 export class RefundOperationError extends Error {
   constructor(
@@ -91,6 +92,11 @@ export interface ProcessRefundInput {
   lines: RefundLineInput[];
   notes?: string | null;
   idempotencyKey?: string | null;
+  /**
+   * When set, refunds whose computed total exceeds this many halalas are
+   * rejected with APPROVAL_REQUIRED. Pass null once a supervisor approved.
+   */
+  maxUnapprovedRefundHalalas?: number | null;
 }
 
 export interface CalculatedRefundLine {
@@ -405,6 +411,17 @@ export async function processRefund(
     throw new RefundOperationError(
       `Refund total (${halalasToSar(totalCreditTotalHalalas)} SAR) exceeds the remaining refundable balance on original payment (${halalasToSar(remainingPaymentBalanceHalalas)} SAR).`,
       "EXCEEDS_PAYMENT_BALANCE"
+    );
+  }
+
+  if (
+    input.maxUnapprovedRefundHalalas != null &&
+    totalCreditTotalHalalas > input.maxUnapprovedRefundHalalas
+  ) {
+    throw new RefundOperationError(
+      `Refunds over ${halalasToSar(input.maxUnapprovedRefundHalalas)} SAR need supervisor approval.`,
+      "APPROVAL_REQUIRED",
+      403
     );
   }
 

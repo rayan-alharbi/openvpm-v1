@@ -26,14 +26,14 @@ export const dynamic = "force-dynamic";
 
 const openShiftSchema = z.object({
   action: z.literal("open"),
-  registerId: z.string().uuid(),
+  registerId: z.string().guid(),
   openingFloatHalalas: z.number().int().min(0).default(0),
   notes: z.string().optional(),
 });
 
 const closeShiftSchema = z.object({
   action: z.literal("close"),
-  shiftId: z.string().uuid(),
+  shiftId: z.string().guid(),
   actualCashHalalas: z.number().int().min(0),
   differenceReason: z.string().optional(),
   supervisorNotes: z.string().optional(),
@@ -171,6 +171,9 @@ export async function POST(req: Request) {
               shiftId: input.shiftId,
               cashierId: userId || "00000000-0000-0000-0000-000000000000",
               supervisorId: userId,
+              // Keys with pos:write are issued by a practice admin for
+              // register integrations, which reconcile any drawer.
+              canCloseOthersShift: true,
               actualCashHalalas: input.actualCashHalalas,
               differenceReason: input.differenceReason,
               supervisorNotes: input.supervisorNotes,

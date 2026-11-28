@@ -1,6 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "crypto";
 
+// Delivery resolves the receiver's host before sending. Keep tests off the
+// network: every public test host resolves to a documentation address, and
+// "internal.example" resolves to the cloud metadata address.
+const dnsLookup = vi.hoisted(() =>
+  vi.fn(async (hostname: string) =>
+    hostname === "internal.example"
+      ? [{ address: "169.254.169.254", family: 4 }]
+      : [{ address: "93.184.215.14", family: 4 }],
+  ),
+);
+vi.mock("node:dns", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:dns")>();
+  return {
+    ...actual,
+    promises: { ...actual.promises, lookup: dnsLookup },
+  };
+});
+
 type WebhookRow = {
   id?: string;
   url: string;
@@ -177,6 +195,29 @@ describe("webhook dispatcher delivery", () => {
 
     expect(mocks.tx.select).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a receiver whose host resolves to an internal address", async () => {
+    mocks.activeWebhooks.push(webhook({ url: "https://internal.example/hook" }));
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await dispatchWebhookEvent(PRACTICE_ID, EVENT, { id: "appt-ssrf" });
+
+    expect(dnsLookup).toHaveBeenCalledWith("internal.example", { all: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("never follows receiver redirects", async () => {
+    mocks.activeWebhooks.push(webhook());
+    const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await dispatchWebhookEvent(PRACTICE_ID, EVENT, { id: "appt-redirect" });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.redirect).toBe("manual");
   });
 
   it("delivers subscribed events with a timeout signal", async () => {

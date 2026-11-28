@@ -26,17 +26,13 @@ function getProviderSecret(provider: string): string | null {
         null
       );
     case "stripe":
-      return (
-        process.env.STRIPE_WEBHOOK_SECRET ||
-        process.env.STRIPE_SECRET_KEY ||
-        null
-      );
+      // Only a dedicated signing secret may verify callbacks. The API key is
+      // not a webhook secret and must never double as one.
+      return process.env.STRIPE_WEBHOOK_SECRET || null;
     case "telnyx":
-      return (
-        process.env.TELNYX_WEBHOOK_SECRET ||
-        process.env.TELNYX_PUBLIC_KEY ||
-        null
-      );
+      // TELNYX_PUBLIC_KEY is public by definition, so it can never serve as
+      // an HMAC secret: anyone holding it could forge a callback.
+      return process.env.TELNYX_WEBHOOK_SECRET || null;
     case "twilio":
       return (
         process.env.TWILIO_AUTH_TOKEN ||
@@ -70,7 +66,7 @@ export async function POST(
 
   if (!normalizedProvider || !ALLOWED_CALLBACK_PROVIDERS.has(normalizedProvider)) {
     return NextResponse.json(
-      { error: `Unsupported callback provider: ${provider}` },
+      { error: "Unsupported callback provider" },
       { status: 400 },
     );
   }
@@ -89,8 +85,8 @@ export async function POST(
   const secret = getProviderSecret(normalizedProvider);
   if (!secret) {
     return NextResponse.json(
-      { error: `Provider ${normalizedProvider} secret not configured` },
-      { status: 500 },
+      { error: "Callback provider is not configured" },
+      { status: 503 },
     );
   }
 

@@ -73,6 +73,11 @@ export interface CloseShiftInput {
   differenceReason?: string | null; // Mandatory if actualCash != expectedCash
   supervisorNotes?: string | null;
   supervisorId?: string | null;
+  /**
+   * Whether the caller may close a shift opened by another cashier
+   * (supervisors and API integrations). Defaults to false.
+   */
+  canCloseOthersShift?: boolean;
 }
 
 export interface CashMovementInput {
@@ -474,6 +479,20 @@ export async function closeShift(
 
   if (!shift) {
     throw new ShiftOperationError("Shift not found.", "SHIFT_NOT_FOUND", 404);
+  }
+
+  // A cashier counts and closes their own drawer. Closing someone else's
+  // shift (and signing off its variance) is a supervisor action.
+  if (
+    !input.canCloseOthersShift &&
+    shift.cashierId &&
+    shift.cashierId !== input.cashierId
+  ) {
+    throw new ShiftOperationError(
+      "Only the cashier who opened this shift or a supervisor can close it.",
+      "UNAUTHORIZED",
+      403
+    );
   }
 
   // Double-close protection & state machine guard

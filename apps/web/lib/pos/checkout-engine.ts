@@ -328,6 +328,8 @@ export interface CheckoutEngineOptions {
   practiceVatNumber?: string;
   maxCashierDiscountPercent?: number;
   storedSupervisorPins?: Map<string, string> | Record<string, string>;
+  /** Roles allowed to approve over-limit discounts. Guard default if unset. */
+  allowedSupervisorRoles?: string[];
   verifyPinFn?: (
     supervisorId: string,
     providedPin: string
@@ -562,6 +564,7 @@ async function runAtomicCheckout(
       supervisorOverride: input.supervisorOverride,
       maxCashierDiscountPercent: options.maxCashierDiscountPercent,
       storedSupervisorPins: options.storedSupervisorPins,
+      allowedSupervisorRoles: options.allowedSupervisorRoles,
       verifyPinFn: options.verifyPinFn,
     });
 

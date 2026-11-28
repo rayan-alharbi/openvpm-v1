@@ -1,4 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Webhook delivery resolves the receiver host first. Keep these suites off
+// the network: the fictional receiver resolves to a public address.
+vi.mock("node:dns", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:dns")>();
+  return {
+    ...actual,
+    promises: {
+      ...actual.promises,
+      lookup: async () => [{ address: "93.184.215.14", family: 4 }],
+    },
+  };
+});
 import { randomUUID } from "node:crypto";
 import {
   signWebhookPayloadV1,

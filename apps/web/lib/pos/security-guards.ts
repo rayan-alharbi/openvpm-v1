@@ -344,7 +344,8 @@ export async function assertDiscountAuthority(
       override.supervisorPin
     );
   } else if (override.supervisorPin) {
-    // Check against storedSupervisorPins or provided pinHash
+    // Only a server-held hash may verify a PIN. A hash supplied by the caller
+    // is never trusted, or anyone could pair a PIN with its own hash.
     let storedHash: string | undefined;
     if (input.storedSupervisorPins) {
       if (input.storedSupervisorPins instanceof Map) {
@@ -352,8 +353,6 @@ export async function assertDiscountAuthority(
       } else {
         storedHash = input.storedSupervisorPins[override.supervisorId];
       }
-    } else if (override.supervisorPinHash) {
-      storedHash = override.supervisorPinHash;
     }
 
     if (storedHash) {
@@ -362,18 +361,7 @@ export async function assertDiscountAuthority(
         storedHash,
         input.pinSalt || DEFAULT_PIN_SALT
       );
-    } else if (override.supervisorPin.length >= 4) {
-      // If no stored hash table is configured in environment, compare against provided hash or reject
-      pinValid = false;
     }
-  } else if (override.supervisorPinHash && input.storedSupervisorPins) {
-    let storedHash: string | undefined;
-    if (input.storedSupervisorPins instanceof Map) {
-      storedHash = input.storedSupervisorPins.get(override.supervisorId);
-    } else {
-      storedHash = input.storedSupervisorPins[override.supervisorId];
-    }
-    pinValid = storedHash === override.supervisorPinHash;
   }
 
   if (!pinValid) {

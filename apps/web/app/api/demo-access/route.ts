@@ -57,6 +57,20 @@ function funnelEventEndpoint(request: Request): URL {
   return new URL("/api/funnel-event", origin);
 }
 
+function trustedLeadEndpoint(request: Request): URL | null {
+  const configured = process.env.NEXT_PUBLIC_FUNNEL_ENDPOINT?.trim();
+  if (configured) {
+    try {
+      return new URL("/api/growth/leads", configured);
+    } catch {
+      return null;
+    }
+  }
+  return new URL(request.url).hostname === "demo.openvpm.com"
+    ? new URL("/api/growth/leads", "https://app.openvpm.com")
+    : null;
+}
+
 async function recordAcceptedDemoGate(
   request: Request,
   anonymousId: string,
@@ -93,8 +107,12 @@ async function forwardDemoLead(
 ): Promise<void> {
   const secret = leadCaptureSecret();
   if (!secret) return;
+  // The bearer secret only ever goes to a configured or known host. The
+  // request URL follows the Host header, which a client can choose.
+  const endpoint = trustedLeadEndpoint(request);
+  if (!endpoint) return;
   const response = await fetch(
-    new URL("/api/growth/leads", funnelEventEndpoint(request)),
+    endpoint,
     {
       method: "POST",
       headers: {

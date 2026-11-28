@@ -2,6 +2,22 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { TRPCError } from "@trpc/server";
 
 // Mock audit and webhook dispatcher
+// Approval is verified against the database in lib/pos/supervisor-approval
+// (covered by its own tests). Here only the known test PIN is accepted.
+vi.mock("@/lib/pos/supervisor-approval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/pos/supervisor-approval")>();
+  const { TRPCError: Err } = await import("@trpc/server");
+  return {
+    ...actual,
+    verifySupervisorApproval: vi.fn(async (_db: unknown, input: { supervisorId: string; supervisorPin: string }) => {
+      if (input.supervisorPin !== "2468") {
+        throw new Err({ code: "FORBIDDEN", message: "Supervisor approval was rejected." });
+      }
+      return { supervisorId: input.supervisorId, supervisorRole: "manager" };
+    }),
+  };
+});
+
 vi.mock("@/lib/audit", () => ({
   recordAuditLog: vi.fn(async () => undefined),
 }));
@@ -262,13 +278,18 @@ function createMockPosDb() {
   return mockDb;
 }
 
-function createCaller(db: any, practiceId = PRACTICE_ID, userId = USER_ID) {
+function createCaller(
+  db: any,
+  practiceId = PRACTICE_ID,
+  userId = USER_ID,
+  role: "admin" | "manager" | "cashier" | "front_desk" | "viewer" = "front_desk"
+) {
   const session = {
     user: {
       id: userId,
       email: "cashier@example.com",
       name: "Cashier Ahmed",
-      role: "front_desk" as const,
+      role,
       practiceId,
     },
     expires: "2099-01-01T00:00:00.000Z",
@@ -434,5 +455,69 @@ describe("posRouter tRPC procedures", () => {
     expect(res.creditNote).toBeDefined();
     expect(res.creditNote.originalInvoiceId).toBe(INVOICE_ID);
     expect(res.totals.totalHalalas).toBe(10000);
+  });
+
+  it("blocks read-only viewer role from POS mutating procedures", async () => {
+    const viewerCaller = createCaller(activeMockDb, PRACTICE_ID, USER_ID, "viewer");
+
+    await expect(
+      viewerCaller.openShift({ registerId: REGISTER_ID, openingFloatHalalas: 50000 })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      viewerCaller.closeShift({ shiftId: SHIFT_ID, actualCashHalalas: 50000 })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      viewerCaller.checkout({
+        idempotencyKey: "viewer-blocked-checkout",
+        registerId: REGISTER_ID,
+        shiftId: SHIFT_ID,
+        items: [
+          {
+            productId: "prod-service-1",
+            productName: "Dental Scaling",
+            quantity: 1,
+            unitPriceSar: "100.00",
+            inventoryTracked: false,
+          },
+        ],
+        payments: [{ method: "cash", amountHalalas: 11500 }],
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      viewerCaller.saveStationPrinter({
+        registerId: REGISTER_ID,
+        printerName: "Microsoft Print to PDF",
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("rejects arbitrary supervisorOverride PINs instead of bypassing verification", async () => {
+    const cashierCaller = createCaller(activeMockDb, PRACTICE_ID, USER_ID, "cashier");
+
+    await expect(
+      cashierCaller.checkout({
+        idempotencyKey: "invalid-pin-override-test",
+        registerId: REGISTER_ID,
+        shiftId: SHIFT_ID,
+        items: [
+          {
+            productId: "prod-service-1",
+            productName: "Dental Scaling",
+            quantity: 1,
+            unitPriceHalalas: 10000,
+            lineDiscountHalalas: 2500,
+            inventoryTracked: false,
+          },
+        ],
+        supervisorOverride: {
+          supervisorId: "99999999-9999-4000-8000-999999999999",
+          supervisorPin: "9999",
+        },
+        payments: [{ method: "cash", amountHalalas: 8625 }],
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

@@ -124,11 +124,18 @@ import { envFlagEnabled } from "@/lib/env-bool";
  * gated by the PLATFORM_ADMIN_EMAILS allowlist (not the practice "admin" role).
  */
 const platformAdminProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-  if (!isPlatformAdmin(ctx.session?.user?.email)) {
-    throw new TRPCError({
+  const denied = () =>
+    new TRPCError({
       code: "FORBIDDEN",
       message: "Platform admin access only.",
     });
+  const user = ctx.session?.user;
+  // The allowlist names addresses, and anyone can create an account for an
+  // address that has none yet. Only an account that proved it owns the
+  // mailbox may cross tenant boundaries. The context reloads
+  // emailVerifiedAt and suspension from the database on every request.
+  if (!user || !isPlatformAdmin(user.email) || !user.emailVerifiedAt) {
+    throw denied();
   }
   return next();
 });

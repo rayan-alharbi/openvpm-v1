@@ -153,6 +153,29 @@ describe("POS Security Guards & Data Integrity Engine", () => {
       ).rejects.toThrow(UnauthorizedSupervisorRoleError);
     });
 
+    it("never trusts a PIN hash supplied by the caller", async () => {
+      await expect(
+        assertDiscountAuthority({
+          items: [
+            {
+              productName: "Orthopedic Surgery",
+              quantity: 1,
+              unitPriceHalalas: 200000,
+              lineDiscountHalalas: 50000,
+            },
+          ],
+          supervisorOverride: {
+            supervisorId: "sup-001",
+            supervisorPin: "1234",
+            supervisorPinHash: managerHash,
+            supervisorRole: "admin",
+          },
+          pinSalt: salt,
+          maxCashierDiscountPercent: 15,
+        })
+      ).rejects.toThrow(InvalidSupervisorPinError);
+    });
+
     it("authorizes large discounts (> 15%) when valid supervisor PIN and credentials are supplied", async () => {
       const evaluation = await assertDiscountAuthority({
         items: [
@@ -166,10 +189,10 @@ describe("POS Security Guards & Data Integrity Engine", () => {
         supervisorOverride: {
           supervisorId: "sup-001",
           supervisorPin: "1234",
-          supervisorPinHash: managerHash,
           supervisorRole: "admin",
           reason: "VIP Clinic Member & Rescue Partner",
         },
+        storedSupervisorPins: { "sup-001": managerHash },
         pinSalt: salt,
         maxCashierDiscountPercent: 15,
       });
@@ -807,7 +830,6 @@ describe("POS Security Guards & Data Integrity Engine", () => {
           supervisorOverride: {
             supervisorId: "manager-1",
             supervisorPin: "8888",
-            supervisorPinHash: pinHash,
             supervisorRole: "admin",
           },
           payments: [
@@ -817,7 +839,7 @@ describe("POS Security Guards & Data Integrity Engine", () => {
             },
           ],
         },
-        { inMemoryStore: store }
+        { inMemoryStore: store, storedSupervisorPins: { "manager-1": pinHash } }
       );
 
       expect(result.status).toBe("paid");

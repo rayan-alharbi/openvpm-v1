@@ -20,7 +20,11 @@ import {
   saudiCreditNoteLines,
   saudiPaymentLedger,
 } from "@openpims/db";
-import { createRouter, protectedProcedure } from "../trpc";
+import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
+
+/** Cashier credit notes above 500 SAR need a supervisor. */
+const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
 import {
   calculateSaudiInvoiceTotals,
   calculateSaudiCreditNoteTotals,
@@ -72,396 +76,19 @@ const CREDIT_NOTE_REASON_ENUM = z.enum([
   "cancellation",
 ]);
 
-/**
- * Helper to normalize line-level discount input into SaudiDiscountInput
- */
-function parseLineDiscountInput(
-  discount: any,
-  discountType?: string,
-): SaudiDiscountInput | undefined {
-  if (discount === undefined || discount === null || discount === "") {
-    return undefined;
-  }
-  const num = Number(discount);
-  if (isNaN(num) || num <= 0) return undefined;
-  if (discountType === "percentage") {
-    return { type: "percentage", percent: num };
-  }
-  return { type: "fixed", amountSar: String(discount) };
-}
+import {
+  parseLineDiscountInput,
+  generateSequentialInvoiceNumber,
+  generateSequentialCreditNoteNumber,
+  loadFullSaudiInvoice,
+} from "@/lib/billing/saudi-invoice-helpers";
 
-/**
- * Generate sequential invoice number: INV-YYYY-XXXXX
- */
-export async function generateSequentialInvoiceNumber(
-  db: any,
-  practiceId: string,
-  date: Date = new Date(),
-): Promise<string> {
-  const year = date.getFullYear();
-  const prefix = `INV-${year}-`;
-
-  try {
-    await db.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext('inv-seq-' || ${practiceId} || '-' || ${year}))`
-    );
-  } catch {
-    // Advisory lock fallback if outside transaction or unsupported
-  }
-
-  const [highest] = await db
-    .select({ invoiceNumber: invoices.invoiceNumber })
-    .from(invoices)
-    .where(
-      and(
-        eq(invoices.practiceId, practiceId),
-        ilike(invoices.invoiceNumber, `${prefix}%`),
-      ),
-    )
-    .orderBy(
-      desc(sql<number>`length(${invoices.invoiceNumber})`),
-      desc(invoices.invoiceNumber),
-    )
-    .limit(1);
-
-  let nextSeq = 1;
-  if (highest?.invoiceNumber) {
-    const parts = highest.invoiceNumber.split("-");
-    const num = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(num)) {
-      nextSeq = num + 1;
-    }
-  }
-
-  return `${prefix}${String(nextSeq).padStart(5, "0")}`;
-}
-
-/**
- * Generate sequential credit note number: CN-YYYY-XXXXX
- */
-export async function generateSequentialCreditNoteNumber(
-  db: any,
-  practiceId: string,
-  date: Date = new Date(),
-): Promise<string> {
-  const year = date.getFullYear();
-  const prefix = `CN-${year}-`;
-
-  try {
-    await db.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext('cn-seq-' || ${practiceId} || '-' || ${year}))`
-    );
-  } catch {
-    // Advisory lock fallback if outside transaction or unsupported
-  }
-
-  const [highest] = await db
-    .select({ creditNoteNumber: saudiCreditNotes.creditNoteNumber })
-    .from(saudiCreditNotes)
-    .where(
-      and(
-        eq(saudiCreditNotes.practiceId, practiceId),
-        ilike(saudiCreditNotes.creditNoteNumber, `${prefix}%`),
-      ),
-    )
-    .orderBy(
-      desc(sql<number>`length(${saudiCreditNotes.creditNoteNumber})`),
-      desc(saudiCreditNotes.creditNoteNumber),
-    )
-    .limit(1);
-
-  let nextSeq = 1;
-  if (highest?.creditNoteNumber) {
-    const parts = highest.creditNoteNumber.split("-");
-    const num = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(num)) {
-      nextSeq = num + 1;
-    }
-  }
-
-  return `${prefix}${String(nextSeq).padStart(5, "0")}`;
-}
-
-/**
- * Fetch invoice with full details (lines, payments, credit notes, calculated totals, snapshot, ZATCA QR)
- */
-export async function loadFullSaudiInvoice(
-  invoiceId: string,
-  practiceId: string,
-  db: any,
-) {
-  const [invoice] = await db
-    .select()
-    .from(invoices)
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.practiceId, practiceId)))
-    .limit(1);
-
-  if (!invoice) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: "Invoice not found.",
-    });
-  }
-
-  // Fetch practice (seller)
-  let practice: any = null;
-  try {
-    const pRows = await db
-      .select()
-      .from(practices)
-      .where(eq(practices.id, practiceId))
-      .limit(1);
-    practice = pRows[0] || null;
-  } catch {
-    practice = null;
-  }
-
-  // Fetch client (buyer)
-  let client: any = null;
-  if (invoice.clientId) {
-    try {
-      const cRows = await db
-        .select()
-        .from(clients)
-        .where(
-          and(
-            eq(clients.id, invoice.clientId),
-            eq(clients.practiceId, practiceId),
-          ),
-        )
-        .limit(1);
-      client = cRows[0] || null;
-    } catch {
-      client = null;
-    }
-  }
-
-  // Fetch patient (if linked)
-  let patient: any = null;
-  if (invoice.patientId) {
-    try {
-      const patRows = await db
-        .select()
-        .from(patients)
-        .where(
-          and(
-            eq(patients.id, invoice.patientId),
-            eq(patients.practiceId, practiceId),
-          ),
-        )
-        .limit(1);
-      patient = patRows[0] || null;
-    } catch {
-      patient = null;
-    }
-  }
-
-  const lines = await db
-    .select()
-    .from(invoiceItems)
-    .where(
-      and(
-        eq(invoiceItems.invoiceId, invoiceId),
-        isNull(invoiceItems.deletedAt),
-      ),
-    )
-    .orderBy(asc(invoiceItems.createdAt));
-
-  const payments = await db
-    .select()
-    .from(saudiPaymentLedger)
-    .where(
-      and(
-        eq(saudiPaymentLedger.invoiceId, invoiceId),
-        eq(saudiPaymentLedger.practiceId, practiceId),
-        isNull(saudiPaymentLedger.deletedAt),
-      ),
-    )
-    .orderBy(asc(saudiPaymentLedger.receivedAt));
-
-  const creditNotes = await db
-    .select()
-    .from(saudiCreditNotes)
-    .where(
-      and(
-        eq(saudiCreditNotes.originalInvoiceId, invoiceId),
-        eq(saudiCreditNotes.practiceId, practiceId),
-        isNull(saudiCreditNotes.deletedAt),
-      ),
-    )
-    .orderBy(asc(saudiCreditNotes.createdAt));
-
-  // Compute live tax totals
-  let taxTotals = null;
-  if (lines.length > 0) {
-    try {
-      const lineInputs: SaudiLineItemInput[] = lines.map((l: any) => ({
-        id: l.id,
-        description: l.description,
-        quantity: Number(l.quantity),
-        unitPriceSar: l.unitPrice,
-        taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-        discount: parseLineDiscountInput(l.discount, l.discountType),
-        isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
-      }));
-      taxTotals = calculateSaudiInvoiceTotals(lineInputs, {
-        isTaxInclusive: invoice.isTaxInclusive,
-      });
-    } catch (e) {
-      console.warn("Could not calculate live tax totals for invoice:", e);
-    }
-  }
-
-  // Calculate remaining balance in halalas
-  const totalHalalas = sarToHalalas(invoice.total);
-  let paidHalalas = 0;
-  for (const p of payments) {
-    if (p.status === "succeeded") {
-      if (p.isRefund) {
-        paidHalalas -= p.amountHalalas;
-      } else {
-        paidHalalas += p.amountHalalas;
-      }
-    }
-  }
-
-  let creditedHalalas = 0;
-  for (const cn of creditNotes) {
-    if (cn.status === "issued") {
-      creditedHalalas += cn.totalHalalas;
-    }
-  }
-
-  const remainingBalanceHalalas = Math.max(
-    0,
-    totalHalalas - paidHalalas - creditedHalalas,
-  );
-
-  // Generate immutable snapshot and ZATCA QR
-  let snapshot: SaudiInvoiceSnapshot | null = null;
-  let zatcaQrPayload: string | null = null;
-  let tlvData: any = null;
-
-  try {
-    const practiceSettings = practice?.settings || {};
-    const rawVatNumber = practice?.vatNumber || practiceSettings?.vatNumber;
-    const isExplicitlyUnregistered =
-      practiceSettings?.taxRegistrationStatus === "unregistered";
-    const hasValidVat = isValidSaudiVatNumber(rawVatNumber);
-    const isTaxRegistered = !isExplicitlyUnregistered && hasValidVat;
-    const taxRegStatus = isTaxRegistered ? "registered" : "unregistered";
-
-    if (lines.length > 0) {
-      const snapshotLines: SaudiSnapshotLineItemInput[] = lines.map((l: any) => ({
-        id: l.id,
-        itemCode: l.itemId || l.itemCode,
-        description: l.description,
-        arabicDescription: l.arabicDescription || null,
-        itemType: l.itemType || "service",
-        quantity: Number(l.quantity) || 1,
-        unitPriceSar: String(l.unitPrice),
-        isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
-        taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-        discount:
-          l.discount && Number(l.discount) > 0
-            ? { type: "fixed" as const, amountSar: String(l.discount) }
-            : undefined,
-        productBarcode:
-          l.productBarcode ||
-          (l.barcode ? { code: l.barcode, type: "code128" as const } : undefined),
-      }));
-
-      // Document type: standard B2B if buyer has VAT number; simplified B2C otherwise; credit note if negative
-      let docType: "simplified_tax_invoice" | "tax_invoice" | "credit_note" =
-        "simplified_tax_invoice";
-      if (String(invoice.total).startsWith("-") || invoice.status === "credited") {
-        docType = "credit_note";
-      } else if (client?.vatNumber && isValidSaudiVatNumber(client.vatNumber)) {
-        docType = "tax_invoice";
-      }
-
-      snapshot = createSaudiInvoiceSnapshot({
-        snapshotId: invoice.id,
-        documentType: docType,
-        invoiceNumber: invoice.invoiceNumber || "DRAFT",
-        status:
-          invoice.status === "issued" ||
-          invoice.status === "partially_paid" ||
-          invoice.status === "paid" ||
-          invoice.status === "credited"
-            ? invoice.status
-            : "issued",
-        currency: invoice.currency || "SAR",
-        issuedAt: invoice.issueDate || invoice.createdAt || new Date(),
-        dueDate: invoice.dueDate || undefined,
-        seller: {
-          nameEn: practice?.name || "Clinic",
-          nameAr:
-            practiceSettings?.arabicName ||
-            practiceSettings?.nameAr ||
-            practice?.name ||
-            "عيادة بيطرية",
-          vatNumber: isTaxRegistered ? rawVatNumber : undefined,
-          crNumber: practiceSettings?.crNumber || undefined,
-          taxRegistrationStatus: taxRegStatus,
-          eInvoicePhase:
-            practiceSettings?.eInvoicePhase ||
-            (isTaxRegistered ? "phase_1" : "not_registered"),
-          branchName: practiceSettings?.branchName || undefined,
-          address: {
-            formattedAddress: practice?.address || undefined,
-            countryCode: practice?.country || "SA",
-          },
-          phone: practice?.phone || undefined,
-          email: practice?.email || undefined,
-        },
-        buyer: client
-          ? {
-              name: client.name,
-              arabicName: client.arabicName || undefined,
-              vatNumber: client.vatNumber || undefined,
-              crNumber: client.crNumber || undefined,
-              buyerType: client.vatNumber ? "business" : "individual",
-              address: {
-                formattedAddress: client.address || undefined,
-              },
-              phone: client.phone || undefined,
-              email: client.email || undefined,
-            }
-          : undefined,
-        lines: snapshotLines,
-        isTaxInclusive: invoice.isTaxInclusive,
-      });
-
-      // ZATCA QR is strictly for issued/paid/credited invoices, and only if registered
-      if (invoice.status !== "draft" && snapshot.zatcaQrPayload) {
-        zatcaQrPayload = snapshot.zatcaQrPayload;
-        tlvData = decodeZatcaTlv(zatcaQrPayload);
-      }
-    }
-  } catch (e) {
-    console.warn("Could not generate snapshot for invoice:", e);
-  }
-
-  return {
-    ...invoice,
-    practice,
-    client,
-    patient,
-    lines,
-    payments,
-    creditNotes,
-    taxTotals,
-    totalHalalas,
-    paidHalalas,
-    creditedHalalas,
-    remainingBalanceHalalas,
-    remainingBalanceSar: halalasToSar(remainingBalanceHalalas),
-    snapshot,
-    zatcaQrPayload,
-    tlvData,
-  };
-}
+export {
+  parseLineDiscountInput,
+  generateSequentialInvoiceNumber,
+  generateSequentialCreditNoteNumber,
+  loadFullSaudiInvoice,
+};
 
 // ---------------------------------------------------------------------------
 // Router
@@ -476,17 +103,22 @@ export const saudiBillingRouter = createRouter({
   createDraftInvoice: protectedProcedure
     .input(
       z.object({
-        clientId: z.string().uuid(),
-        patientId: z.string().uuid().optional().nullable(),
-        appointmentId: z.string().uuid().optional().nullable(),
+        clientId: z.string().guid(),
+        patientId: z.string().guid().optional().nullable(),
+        appointmentId: z.string().guid().optional().nullable(),
         dueDate: z.string().optional().nullable(),
         currency: z.string().default("SAR"),
         isTaxInclusive: z.boolean().default(false),
         taxCategory: TAX_CATEGORY_ENUM.default("standard_15"),
         discountAmount: z.union([z.string(), z.number()]).optional(),
         discountPercent: z.number().optional(),
-        managerApprovedBy: z.string().uuid().optional(),
-        managerApprovalToken: z.string().optional(),
+        // A supervisor enters their own PIN; verified server-side.
+        supervisorOverride: z
+          .object({
+            supervisorId: z.string().guid(),
+            supervisorPin: z.string().min(4).max(32),
+          })
+          .optional(),
         billingType: z
           .enum(["clinic_customer", "platform_subscription"])
           .default("clinic_customer"),
@@ -494,7 +126,7 @@ export const saudiBillingRouter = createRouter({
           .array(
             z.object({
               description: z.string().min(1).max(500),
-              itemId: z.string().uuid().optional().nullable(),
+              itemId: z.string().guid().optional().nullable(),
               itemType: z.enum(["service", "product"]).default("service"),
               quantity: z.number().positive().default(1),
               unitPrice: z.union([z.string(), z.number()]),
@@ -566,11 +198,18 @@ export const saudiBillingRouter = createRouter({
         const exceedsPercent = discountPercent > 10;
         const exceedsAmount = totalDiscountSar > 100;
 
-        if (
-          (exceedsPercent || exceedsAmount) &&
-          !input.managerApprovedBy &&
-          !input.managerApprovalToken
-        ) {
+        const approved =
+          (exceedsPercent || exceedsAmount) && input.supervisorOverride
+            ? Boolean(
+                await verifySupervisorApproval(ctx.db, {
+                  practiceId: user.practiceId,
+                  actorId: user.id,
+                  supervisorId: input.supervisorOverride.supervisorId,
+                  supervisorPin: input.supervisorOverride.supervisorPin,
+                }),
+              )
+            : false;
+        if ((exceedsPercent || exceedsAmount) && !approved) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message:
@@ -676,7 +315,7 @@ export const saudiBillingRouter = createRouter({
   issueInvoice: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         expectedVersion: z.number().int().optional(),
       }),
     )
@@ -871,7 +510,7 @@ export const saudiBillingRouter = createRouter({
   recordPayment: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         amount: z.union([z.string(), z.number()]).transform((val) =>
           typeof val === "number" ? val.toFixed(2) : String(val).trim(),
         ),
@@ -1059,9 +698,19 @@ export const saudiBillingRouter = createRouter({
    * altering the issued invoice's lines. Calculates remaining balance adjustment or credit balance.
    */
   createCreditNote: protectedProcedure
+    .use(
+      requireRole(
+        "admin",
+        "manager",
+        "front_desk",
+        "accountant",
+        "cashier",
+        "veterinarian",
+      ),
+    )
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         reasonCode: CREDIT_NOTE_REASON_ENUM,
         reasonText: z.string().min(1, "Reason explanation is required."),
         amount: z.union([z.string(), z.number()]).optional(),
@@ -1069,8 +718,8 @@ export const saudiBillingRouter = createRouter({
         creditLines: z
           .array(
             z.object({
-              lineId: z.string().uuid().optional(),
-              originalInvoiceItemId: z.string().uuid().optional(),
+              lineId: z.string().guid().optional(),
+              originalInvoiceItemId: z.string().guid().optional(),
               lineIndex: z.number().int().optional(),
               quantity: z.number().positive().optional(),
               unitPrice: z.union([z.string(), z.number()]).optional(),
@@ -1081,8 +730,13 @@ export const saudiBillingRouter = createRouter({
           )
           .optional(),
         idempotencyKey: z.string().max(160).optional(),
-        managerApprovedBy: z.string().uuid().optional(),
-        managerApprovalToken: z.string().optional(),
+        // A supervisor enters their own PIN; verified server-side.
+        supervisorOverride: z
+          .object({
+            supervisorId: z.string().guid(),
+            supervisorPin: z.string().min(4).max(32),
+          })
+          .optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1093,20 +747,6 @@ export const saudiBillingRouter = createRouter({
       const practiceId = user.practiceId;
       const role = (user as any).role;
 
-      if (role === "cashier") {
-        const creditAmt = Number(input.amount) || 0;
-        if (
-          creditAmt > 500 &&
-          !input.managerApprovedBy &&
-          !input.managerApprovalToken
-        ) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Credit notes exceeding 500 SAR require manager authorization.",
-          });
-        }
-      }
 
       // 1. Fetch original invoice
       const [invoice] = await ctx.db
@@ -1214,6 +854,31 @@ export const saudiBillingRouter = createRouter({
         creditLineInputs,
         sarToHalalas(invoice.paidAmount),
       );
+
+      // Cashier limit is checked on the computed total, so it applies no
+      // matter whether the amount came from `amount` or from credit lines.
+      if (
+        role === "cashier" &&
+        creditTotals.creditedTotalHalalas > MAX_CASHIER_CREDIT_NOTE_HALALAS
+      ) {
+        const approved = input.supervisorOverride
+          ? Boolean(
+              await verifySupervisorApproval(ctx.db, {
+                practiceId,
+                actorId: user.id,
+                supervisorId: input.supervisorOverride.supervisorId,
+                supervisorPin: input.supervisorOverride.supervisorPin,
+              }),
+            )
+          : false;
+        if (!approved) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Credit notes over 500 SAR need supervisor approval.",
+          });
+        }
+      }
 
       // 4. Validate cumulative credit totals do not exceed invoice
       const priorCreditNotes = await ctx.db
@@ -1370,7 +1035,7 @@ export const saudiBillingRouter = createRouter({
   getInvoice: protectedProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().guid(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -1389,7 +1054,7 @@ export const saudiBillingRouter = createRouter({
     .input(
       z.object({
         status: z.string().optional(),
-        clientId: z.string().uuid().optional(),
+        clientId: z.string().guid().optional(),
         limit: z.number().int().min(1).max(100).default(50),
         cursor: z.string().optional(),
       }),
@@ -1438,7 +1103,7 @@ export const saudiBillingRouter = createRouter({
   getPaymentLedger: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid().optional(),
+        invoiceId: z.string().guid().optional(),
         limit: z.number().int().min(1).max(200).default(100),
       }),
     )
@@ -1474,7 +1139,7 @@ export const saudiBillingRouter = createRouter({
   listCreditNotes: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid().optional(),
+        invoiceId: z.string().guid().optional(),
         limit: z.number().int().min(1).max(100).default(50),
       }),
     )
@@ -1511,7 +1176,7 @@ export const saudiBillingRouter = createRouter({
   getInvoiceSnapshot: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         printType: z
           .enum(["a4_standard", "a4_simplified", "thermal_80mm", "pdf_download"])
           .default("a4_simplified")
@@ -1562,7 +1227,7 @@ export const saudiBillingRouter = createRouter({
   getThermalReceiptPayload: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         format: z.enum(["json", "html"]).default("json").optional(),
       }),
     )

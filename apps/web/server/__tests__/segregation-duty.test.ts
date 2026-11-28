@@ -2,6 +2,22 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { TRPCError } from "@trpc/server";
 
 // Mock audit and webhook dispatcher
+// Approval is verified against the database in lib/pos/supervisor-approval
+// (covered by its own tests). Here only the known test PIN is accepted.
+vi.mock("@/lib/pos/supervisor-approval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/pos/supervisor-approval")>();
+  const { TRPCError: Err } = await import("@trpc/server");
+  return {
+    ...actual,
+    verifySupervisorApproval: vi.fn(async (_db: unknown, input: { supervisorId: string; supervisorPin: string }) => {
+      if (input.supervisorPin !== "2468") {
+        throw new Err({ code: "FORBIDDEN", message: "Supervisor approval was rejected." });
+      }
+      return { supervisorId: input.supervisorId, supervisorRole: "manager" };
+    }),
+  };
+});
+
 vi.mock("@/lib/audit", () => ({
   recordAuditLog: vi.fn(async () => undefined),
 }));
@@ -605,8 +621,7 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
             inventoryTracked: false,
           },
         ],
-        managerApprovedBy: MANAGER_ID,
-        managerApprovalToken: "mgr-token-approved-xyz",
+        supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "2468" },
         payments: [
           {
             method: "cash",
@@ -659,6 +674,40 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
       expect(result.newStatus).toBe("partially_paid");
     });
 
+    it("ignores unverified manager-approval fields instead of treating them as approval", async () => {
+      const cashierCaller = createCaller("cashier");
+      await expect(
+        cashierCaller.saudiBilling.createDraftInvoice({
+          clientId: CLIENT_ID,
+          discountPercent: 20,
+          // Legacy fields that used to approve on presence alone.
+          managerApprovedBy: MANAGER_ID,
+          managerApprovalToken: "anything",
+          lines: [
+            {
+              description: "Veterinary Grooming Service",
+              quantity: 1,
+              unitPrice: "200.00",
+            },
+          ],
+        } as never),
+      ).rejects.toThrow("Discounts exceeding cashier limit");
+      await expect(
+        cashierCaller.saudiBilling.createDraftInvoice({
+          clientId: CLIENT_ID,
+          discountPercent: 20,
+          supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "1111" },
+          lines: [
+            {
+              description: "Veterinary Grooming Service",
+              quantity: 1,
+              unitPrice: "200.00",
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
     it("rejects cashier draft invoice creation with excessive discount without manager approval", async () => {
       const cashierCaller = createCaller("cashier");
       await expect(
@@ -681,8 +730,7 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
       const result = await cashierCaller.saudiBilling.createDraftInvoice({
         clientId: CLIENT_ID,
         discountPercent: 20,
-        managerApprovedBy: MANAGER_ID,
-        managerApprovalToken: "mgr-token-123",
+        supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "2468" },
         lines: [
           {
             description: "Veterinary Grooming Service",

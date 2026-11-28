@@ -105,8 +105,15 @@ async function getReportDateRange(
   }
 }
 
+// Inlined (not bound) so GROUP BY can repeat the exact SELECT expression.
+// Only IANA timezone-shaped values are accepted, so nothing else can ever
+// reach the raw SQL.
+const TIMEZONE_LITERAL = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/;
 function sqlStringLiteral(value: string) {
-  return sql.raw(`'${value.replace(/'/g, "''")}'`);
+  if (!TIMEZONE_LITERAL.test(value)) {
+    throw new Error("Invalid timezone for report query");
+  }
+  return sql.raw(`'${value}'`);
 }
 
 export const refundAuditTrailInputSchema = z
@@ -599,7 +606,7 @@ export const reportsRouter = createRouter({
         .object({
           startDate: z.string().optional(),
           endDate: z.string().optional(),
-          locationId: z.string().uuid().optional().nullable(),
+          locationId: z.string().guid().optional().nullable(),
           category: z.string().optional().nullable(),
         })
         .optional()
@@ -622,7 +629,7 @@ export const reportsRouter = createRouter({
         .object({
           startDate: z.string().optional(),
           endDate: z.string().optional(),
-          locationId: z.string().uuid().optional().nullable(),
+          locationId: z.string().guid().optional().nullable(),
           category: z.string().optional().nullable(),
         })
         .optional()

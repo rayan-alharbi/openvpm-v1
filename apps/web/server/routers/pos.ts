@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
@@ -21,7 +22,11 @@ import {
   getPrinterDetails,
   type WorkstationPrinterConfig,
 } from "@/lib/pos/thermal-printer";
-import { createRouter, protectedProcedure } from "../trpc";
+import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import {
+  hashSupervisorPin,
+  PosSecurityError,
+} from "@/lib/pos/security-guards";
 import {
   executePosCheckout,
   ShiftNotOpenError,
@@ -59,13 +64,43 @@ import {
 import { sarToHalalas } from "@/lib/billing/saudi-tax";
 import { generateSimplifiedInvoiceTlvQr } from "@/lib/pos/zatca-compliance";
 import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
+import {
+  POS_APPROVER_ROLES,
+  verifySupervisorApproval,
+} from "@/lib/pos/supervisor-approval";
 
 /** Segregation of duties: Cashier discount limits */
 export const MAX_CASHIER_DISCOUNT_PERCENT = 10;
 export const MAX_CASHIER_DISCOUNT_HALALAS = 10000; // 100.00 SAR max cashier discount
 
 const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const posOperatorProcedure = protectedProcedure.use(
+  requireRole("admin", "manager", "cashier", "front_desk")
+);
+
+const posRefundProcedure = protectedProcedure.use(
+  requireRole("admin", "manager", "cashier", "front_desk", "accountant")
+);
+
+const SUPERVISOR_ROLES = POS_APPROVER_ROLES;
+/** Refunds above 500 SAR need a supervisor. */
+const MAX_UNAPPROVED_REFUND_HALALAS = 50_000;
+
+function requirePosActorId(ctx: {
+  session?: { user?: { id?: string } } | null;
+  user?: { id?: string } | null;
+}): string {
+  const actorId = ctx.session?.user?.id ?? ctx.user?.id;
+  if (typeof actorId === "string" && UUID_REGEX.test(actorId)) {
+    return actorId;
+  }
+  throw new TRPCError({
+    code: "UNAUTHORIZED",
+    message: "Valid authenticated user ID is required for POS operations.",
+  });
+}
 
 export const posRouter = createRouter({
   /**
@@ -77,7 +112,7 @@ export const posRouter = createRouter({
     .input(
       z
         .object({
-          registerId: z.string().uuid().optional(),
+          registerId: z.string().guid().optional(),
           registerCode: z.string().optional(),
         })
         .optional()
@@ -176,20 +211,16 @@ export const posRouter = createRouter({
   /**
    * Opens a new POS shift with an opening cash float.
    */
-  openShift: protectedProcedure
+  openShift: posOperatorProcedure
     .input(
       z.object({
-        registerId: z.string().uuid(),
+        registerId: z.string().guid(),
         openingFloatHalalas: z.number().int().min(0).default(0),
         notes: z.string().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const rawCashierId = ctx.session?.user?.id;
-      const cashierId =
-        typeof rawCashierId === "string" && UUID_REGEX.test(rawCashierId)
-          ? rawCashierId
-          : "00000000-0000-0000-0000-000000000003";
+      const cashierId = requirePosActorId(ctx);
 
       let targetRegisterId = input.registerId;
       const [existingReg] = await ctx.db
@@ -267,21 +298,18 @@ export const posRouter = createRouter({
   /**
    * Closes an active POS shift and reconciles cash drawer totals.
    */
-  closeShift: protectedProcedure
+  closeShift: posOperatorProcedure
     .input(
       z.object({
-        shiftId: z.string().uuid(),
+        shiftId: z.string().guid(),
         actualCashHalalas: z.number().int().min(0),
         differenceReason: z.string().optional(),
         supervisorNotes: z.string().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const rawUserId = ctx.session?.user?.id;
-      const userId =
-        typeof rawUserId === "string" && UUID_REGEX.test(rawUserId)
-          ? rawUserId
-          : "00000000-0000-0000-0000-000000000003";
+      const userId = requirePosActorId(ctx);
+      const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
       try {
         const result = await closeShift(
           {
@@ -289,6 +317,7 @@ export const posRouter = createRouter({
             shiftId: input.shiftId,
             cashierId: userId,
             supervisorId: userId,
+            canCloseOthersShift: SUPERVISOR_ROLES.has(role ?? ""),
             actualCashHalalas: input.actualCashHalalas,
             differenceReason: input.differenceReason,
             supervisorNotes: input.supervisorNotes,
@@ -298,6 +327,9 @@ export const posRouter = createRouter({
         return result;
       } catch (err: any) {
         if (err instanceof ShiftOperationError) {
+          if (err.code === "UNAUTHORIZED") {
+            throw new TRPCError({ code: "FORBIDDEN", message: err.message });
+          }
           if (err.code === "SHIFT_NOT_FOUND") {
             throw new TRPCError({ code: "NOT_FOUND", message: err.message });
           }
@@ -319,7 +351,7 @@ export const posRouter = createRouter({
   getCurrentShift: protectedProcedure
     .input(
       z.object({
-        registerId: z.string().uuid(),
+        registerId: z.string().guid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -347,7 +379,7 @@ export const posRouter = createRouter({
   getShiftLogs: protectedProcedure
     .input(
       z.object({
-        shiftId: z.string().uuid(),
+        shiftId: z.string().guid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -357,14 +389,14 @@ export const posRouter = createRouter({
   /**
    * Unified POS checkout with atomic stock deduction, Mada authorization, and receipt snapshot.
    */
-  checkout: protectedProcedure
+  checkout: posOperatorProcedure
     .input(
       z.object({
         idempotencyKey: z.string().min(1).max(160),
-        registerId: z.string().uuid(),
-        shiftId: z.string().uuid(),
-        clientId: z.string().uuid().optional().nullable(),
-        patientId: z.string().uuid().optional().nullable(),
+        registerId: z.string().guid(),
+        shiftId: z.string().guid(),
+        clientId: z.string().guid().optional().nullable(),
+        patientId: z.string().guid().optional().nullable(),
         items: z
           .array(
             z.object({
@@ -406,15 +438,13 @@ export const posRouter = createRouter({
           )
           .min(1),
         invoiceDiscountHalalas: z.number().int().min(0).optional(),
-        managerApprovedBy: z.string().uuid().optional(),
-        managerApprovalToken: z.string().optional(),
-        managerApprovalReason: z.string().optional(),
+        // Over-limit discounts need a supervisor to enter their own PIN. The
+        // approver's role is read from the database, never from this input.
         supervisorOverride: z
           .object({
-            supervisorId: z.string().uuid().optional(),
-            supervisorPin: z.string().optional(),
-            supervisorRole: z.string().optional(),
-            reason: z.string().optional(),
+            supervisorId: z.string().guid(),
+            supervisorPin: z.string().min(4).max(32),
+            reason: z.string().max(500).optional(),
           })
           .optional()
           .nullable(),
@@ -423,15 +453,20 @@ export const posRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const rawCashierId = ctx.session?.user?.id;
-      const cashierId =
-        typeof rawCashierId === "string" && UUID_REGEX.test(rawCashierId)
-          ? rawCashierId
-          : "00000000-0000-0000-0000-000000000003";
+      const cashierId = requirePosActorId(ctx);
       const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
+      const isSupervisor = SUPERVISOR_ROLES.has(role ?? "");
+      const verifiedApproval = input.supervisorOverride
+        ? await verifySupervisorApproval(ctx.db, {
+            practiceId: ctx.practiceId,
+            actorId: cashierId,
+            supervisorId: input.supervisorOverride.supervisorId,
+            supervisorPin: input.supervisorOverride.supervisorPin,
+          })
+        : null;
 
-      // Segregation of Duties: Cashier discount limits require manager/admin authorization
-      if (role === "cashier") {
+      // Segregation of Duties: Non-supervisor discount limits require manager/admin authorization
+      if (!isSupervisor) {
         let totalGrossHalalas = 0;
         let totalDiscountHalalas = input.invoiceDiscountHalalas ?? 0;
 
@@ -455,8 +490,7 @@ export const posRouter = createRouter({
 
         if (
           (exceedsPercent || exceedsAmount) &&
-          !input.managerApprovedBy &&
-          !input.managerApprovalToken
+          !verifiedApproval
         ) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -467,33 +501,45 @@ export const posRouter = createRouter({
 
       try {
         const [practice] = await ctx.db
-          .select({ name: practices.name, vatNumber: practices.vatNumber })
+          .select({
+            name: practices.name,
+            vatNumber: practices.vatNumber,
+            settings: practices.settings,
+          })
           .from(practices)
           .where(eq(practices.id, ctx.practiceId))
           .limit(1);
 
-        const supervisorOverride =
-          input.supervisorOverride?.supervisorId
-            ? {
-                supervisorId: input.supervisorOverride.supervisorId,
-                supervisorRole: input.supervisorOverride.supervisorRole,
-                supervisorPin: input.supervisorOverride.supervisorPin,
-                reason: input.supervisorOverride.reason,
-              }
-            : input.managerApprovedBy
-            ? {
-                supervisorId: input.managerApprovedBy,
-                supervisorRole: "admin",
-                supervisorPin: "0000",
-              }
-            : role === "manager" || role === "admin"
-            ? {
-                supervisorId:
-                  ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000",
-                supervisorRole: "admin",
-                supervisorPin: "0000",
-              }
-            : undefined;
+        const configuredPins = ((practice?.settings as Record<string, any> | null)
+          ?.supervisorPins ?? {}) as Record<string, string>;
+        let storedSupervisorPins: Record<string, string> = configuredPins;
+        let supervisorOverride:
+          | {
+              supervisorId: string;
+              supervisorRole?: string;
+              supervisorPin?: string;
+              reason?: string;
+            }
+          | undefined;
+
+        if (verifiedApproval || isSupervisor) {
+          // The approval was verified above (PIN + DB role) or the signed-in
+          // user is a supervisor. Hand the engine a one-time nonce so it never
+          // sees or re-checks a client-supplied credential.
+          const supId = verifiedApproval?.supervisorId ?? cashierId;
+          const supRole = verifiedApproval?.supervisorRole ?? role ?? "admin";
+          const ephemeralPin = randomBytes(16).toString("hex");
+          storedSupervisorPins = {
+            ...configuredPins,
+            [supId]: hashSupervisorPin(ephemeralPin),
+          };
+          supervisorOverride = {
+            supervisorId: supId,
+            supervisorRole: supRole,
+            supervisorPin: ephemeralPin,
+            reason: input.supervisorOverride?.reason,
+          };
+        }
 
         const sanitizedItems = await Promise.all(
           input.items.map(async (item) => {
@@ -576,10 +622,17 @@ export const posRouter = createRouter({
             db: ctx.db,
             practiceName: practice?.name,
             practiceVatNumber: practice?.vatNumber || undefined,
-            verifyPinFn: async () => true,
+            storedSupervisorPins,
+            allowedSupervisorRoles: [...POS_APPROVER_ROLES],
           }
         );
       } catch (err: any) {
+        if (err instanceof PosSecurityError) {
+          throw new TRPCError({
+            code: err.statusCode === 400 ? "BAD_REQUEST" : "FORBIDDEN",
+            message: err.message,
+          });
+        }
         if (err instanceof IdempotencyConflictError) {
           throw new TRPCError({ code: "CONFLICT", message: err.message });
         }
@@ -617,7 +670,7 @@ export const posRouter = createRouter({
   /**
    * Reconcile interrupted or pending Mada terminal payments.
    */
-  reconcileMadaPayment: protectedProcedure
+  reconcileMadaPayment: posOperatorProcedure
     .input(
       z.object({
         idempotencyKey: z.string().optional(),
@@ -636,13 +689,13 @@ export const posRouter = createRouter({
   /**
    * Issues full or partial refunds with ZATCA compliant credit note and inventory restock.
    */
-  issueRefund: protectedProcedure
+  issueRefund: posRefundProcedure
     .input(
       z.object({
-        originalInvoiceId: z.string().uuid(),
-        originalPaymentId: z.string().uuid(),
-        shiftId: z.string().uuid().optional().nullable(),
-        registerId: z.string().uuid().optional().nullable(),
+        originalInvoiceId: z.string().guid(),
+        originalPaymentId: z.string().guid(),
+        shiftId: z.string().guid().optional().nullable(),
+        registerId: z.string().guid().optional().nullable(),
         reasonCode: z
           .enum(["return", "discount", "error_correction", "cancellation"])
           .default("return"),
@@ -662,52 +715,56 @@ export const posRouter = createRouter({
         lines: z
           .array(
             z.object({
-              originalInvoiceItemId: z.string().uuid(),
+              originalInvoiceItemId: z.string().guid(),
               quantityCredited: z.number().positive(),
               creditAmountHalalas: z.number().int().positive().optional(),
               creditAmountSar: z.union([z.string(), z.number()]).optional(),
               restock: z.boolean().default(false),
-              batchId: z.string().uuid().optional().nullable(),
-              locationId: z.string().uuid().optional().nullable(),
+              batchId: z.string().guid().optional().nullable(),
+              locationId: z.string().guid().optional().nullable(),
               reasonText: z.string().optional().nullable(),
             })
           )
           .min(1),
         notes: z.string().optional().nullable(),
         idempotencyKey: z.string().optional().nullable(),
-        managerApprovedBy: z.string().uuid().optional(),
-        managerApprovalToken: z.string().optional(),
+        supervisorOverride: z
+          .object({
+            supervisorId: z.string().guid(),
+            supervisorPin: z.string().min(4).max(32),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.session?.user?.id ?? "00000000-0000-0000-0000-000000000000";
+      const userId = requirePosActorId(ctx);
       const role = (ctx.session?.user as any)?.role ?? (ctx as any).user?.role;
 
-      if (role === "cashier") {
-        let totalRefundHalalas = 0;
-        for (const line of input.lines) {
-          totalRefundHalalas +=
-            line.creditAmountHalalas ??
-            (line.creditAmountSar ? sarToHalalas(line.creditAmountSar) : 0);
-        }
-        if (
-          totalRefundHalalas > 50000 &&
-          !input.managerApprovedBy &&
-          !input.managerApprovalToken
-        ) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Refunds exceeding 500 SAR require manager authorization.",
-          });
-        }
-      }
+      const { supervisorOverride, ...refundInput } = input;
+      const approved =
+        SUPERVISOR_ROLES.has(role ?? "") ||
+        (supervisorOverride
+          ? Boolean(
+              await verifySupervisorApproval(ctx.db, {
+                practiceId: ctx.practiceId,
+                actorId: userId,
+                supervisorId: supervisorOverride.supervisorId,
+                supervisorPin: supervisorOverride.supervisorPin,
+              })
+            )
+          : false);
 
       try {
         return await processRefund(
           {
-            ...input,
+            ...refundInput,
             practiceId: ctx.practiceId,
             performedBy: userId,
+            // Checked by the engine against the total it computes itself, so
+            // leaving out per-line amounts cannot slip past the limit.
+            maxUnapprovedRefundHalalas: approved
+              ? null
+              : MAX_UNAPPROVED_REFUND_HALALAS,
           },
           ctx.db
         );
@@ -718,6 +775,9 @@ export const posRouter = createRouter({
             err.code === "PAYMENT_NOT_FOUND"
           ) {
             throw new TRPCError({ code: "NOT_FOUND", message: err.message });
+          }
+          if (err.code === "APPROVAL_REQUIRED") {
+            throw new TRPCError({ code: "FORBIDDEN", message: err.message });
           }
           if (err.code === "SHIFT_CLOSED") {
             throw new TRPCError({
@@ -899,7 +959,7 @@ export const posRouter = createRouter({
   getReceiptData: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
         format: z
           .enum(["raw", "thermal_html", "a4_html", "thermal_text"])
           .default("raw"),
@@ -1035,7 +1095,7 @@ export const posRouter = createRouter({
     .input(
       z
         .object({
-          registerId: z.string().uuid().optional(),
+          registerId: z.string().guid().optional(),
           registerCode: z.string().optional(),
         })
         .optional()
@@ -1107,10 +1167,10 @@ export const posRouter = createRouter({
    * Updates workstation printer assignment in posRegisters.metadata.
    * Strictly enforces pre-registered printer names to prevent arbitrary network input (Anti-SSRF).
    */
-  saveStationPrinter: protectedProcedure
+  saveStationPrinter: posOperatorProcedure
     .input(
       z.object({
-        registerId: z.string().uuid(),
+        registerId: z.string().guid(),
         printerName: z.string(),
         connectionType: z
           .enum(["windows_spooler", "local_bridge", "browser", "simulated"])
@@ -1181,11 +1241,11 @@ export const posRouter = createRouter({
    * Strictly decoupled from checkout/sales: executes ZERO mutations on invoices,
    * payments, or inventory.
    */
-  printReceiptDirect: protectedProcedure
+  printReceiptDirect: posOperatorProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
-        registerId: z.string().uuid().optional(),
+        invoiceId: z.string().guid(),
+        registerId: z.string().guid().optional(),
         registerCode: z.string().optional(),
         isReprint: z.boolean().default(false),
         reprintReason: z.string().optional(),

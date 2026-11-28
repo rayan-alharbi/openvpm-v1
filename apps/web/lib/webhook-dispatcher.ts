@@ -101,6 +101,8 @@ export interface DispatchWebhookOptions {
   timeoutMs?: number;
   /** Flag to allow local test networks (e.g. n8n mock receiver on port 5678) */
   allowTestNetwork?: boolean;
+  /** DNS resolver override (tests). Defaults to the system resolver. */
+  dnsLookup?: (hostname: string) => Promise<string[]>;
   /** Whether to throw an error if any delivery fails. Defaults to false. */
   throwOnFailure?: boolean;
 }
@@ -332,6 +334,18 @@ export async function dispatchWebhookEvent(
           if (!isUrlAllowed(wh.url, options.allowTestNetwork)) {
             throw new Error("Invalid webhook delivery URL");
           }
+          // The URL text can pass while the name resolves to a private or
+          // metadata address. Resolve it at delivery time and refuse those.
+          const resolved = await webhookUrlModule.resolveAndValidateWebhookUrl(
+            wh.url,
+            {
+              allowTestNetwork: options.allowTestNetwork,
+              dnsLookup: options.dnsLookup,
+            },
+          );
+          if (!resolved.safe) {
+            throw new Error("Webhook host resolves to a disallowed address");
+          }
 
           // v1 HMAC signature: sha256(rawBody, secret)
           const signatureV1 = signWebhookPayloadV1(body, wh.secret);
@@ -358,6 +372,9 @@ export async function dispatchWebhookEvent(
               },
               body,
               signal: controller.signal,
+              // Never follow redirects: a 30x to an internal address would
+              // bypass the checks above. Receivers must answer directly.
+              redirect: "manual",
             });
           } finally {
             clearTimeout(timeout);

@@ -1,5 +1,19 @@
+import "@openpims/db/env";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Webhook delivery resolves the receiver host first. Keep these suites off
+// the network: the fictional receiver resolves to a public address.
+vi.mock("node:dns", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:dns")>();
+  return {
+    ...actual,
+    promises: {
+      ...actual.promises,
+      lookup: async () => [{ address: "93.184.215.14", family: 4 }],
+    },
+  };
+});
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { and, eq, inArray } from "drizzle-orm";
@@ -796,6 +810,49 @@ describe("Saudi Inventory Batches & Reconcilable Ledger Acceptance Criteria", ()
       expect(report.reconciliation.discrepancy).toBe(0);
       expect(report.reconciliation.isReconciled).toBe(true);
       expect(report.movements.length).toBe(3);
+    });
+
+    it("lists transfers with undefined input, resolved creatorName, and summary totals", async () => {
+      const adminCaller = createCaller("admin");
+      const result = await adminCaller.listTransfers(undefined);
+      expect(result.items.length).toBeGreaterThan(0);
+      const first = result.items[0]!;
+      expect(first.transferNumber).toMatch(/^TRF-/);
+      expect(first.fromLocationName).toBeTruthy();
+      expect(first.toLocationName).toBeTruthy();
+      expect(first.creatorName).toBeTruthy();
+      expect(first.createdBy).toBeTruthy();
+      expect(first.itemCount).toBeGreaterThan(0);
+      expect(first.totalQuantity).toBeGreaterThan(0);
+      expect(typeof first.totalValueSar).toBe("number");
+      expect(Array.isArray(first.items)).toBe(true);
+    });
+
+    it("lists cycle count sessions with variance and approver fields", async () => {
+      const adminCaller = createCaller("admin");
+      const started = await adminCaller.startCycleCount({
+        locationId: LOCATION_MAIN_ID,
+        notes: "Test cycle count list parity",
+      });
+      if (started.items.length > 0) {
+        const item = started.items[0] as any;
+        await adminCaller.submitCycleCount({
+          cycleCountId: started.session.id,
+          items: [{ id: item.id, countedQuantity: Math.max(0, Number(item.systemQuantity) - 1) }],
+        });
+        await adminCaller.approveCycleCount({ cycleCountId: started.session.id });
+      }
+      const sessions = await adminCaller.getCycleCounts(undefined);
+      const found = sessions.find((s) => s.id === started.session.id);
+      expect(found).toBeDefined();
+      expect(found!.sessionNumber).toMatch(/^CC-/);
+      expect(typeof found!.itemCount).toBe("number");
+      expect(typeof found!.varianceUnits).toBe("number");
+      expect(typeof found!.varianceValueSar).toBe("number");
+      if (started.items.length > 0) {
+        expect(found!.approvedByName).toBeTruthy();
+        expect(found!.varianceUnits).toBe(-1);
+      }
     });
   });
 });

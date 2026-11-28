@@ -1020,6 +1020,26 @@ describe("Real-World POS & Shift Scenarios", () => {
       // Return 1: Partial return of 1 unit of Cefotaxime WITH RESTOCK to batch
       // 1 unit @ 50.00 SAR base + 7.50 SAR VAT = 57.50 SAR (5,750 Halalas)
       // ----------------------------------------------------------------------
+      // The approval limit applies to the total the engine computes, even
+      // when the caller leaves out per-line amounts.
+      await expect(
+        processRefund(
+          {
+            practiceId: PRACTICE_ID,
+            originalInvoiceId: INVOICE_ID,
+            originalPaymentId: PAYMENT_ID,
+            shiftId: SHIFT_ID,
+            registerId: REGISTER_ID,
+            performedBy: CASHIER_ID,
+            reasonCode: "return",
+            refundMethod: "cash",
+            lines: [{ originalInvoiceItemId: ITEM_1_ID, quantityCredited: 1 }],
+            maxUnapprovedRefundHalalas: 5000,
+          },
+          mockDb
+        )
+      ).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" });
+
       const refundResult1 = await processRefund(
         {
           practiceId: PRACTICE_ID,

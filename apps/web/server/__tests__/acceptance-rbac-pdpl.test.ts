@@ -4,6 +4,22 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { TRPCError } from "@trpc/server";
 
+// Approval is verified against the database in lib/pos/supervisor-approval
+// (covered by its own tests). Here only the known test PIN is accepted.
+vi.mock("@/lib/pos/supervisor-approval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/pos/supervisor-approval")>();
+  const { TRPCError: Err } = await import("@trpc/server");
+  return {
+    ...actual,
+    verifySupervisorApproval: vi.fn(async (_db: unknown, input: { supervisorId: string; supervisorPin: string }) => {
+      if (input.supervisorPin !== "2468") {
+        throw new Err({ code: "FORBIDDEN", message: "Supervisor approval was rejected." });
+      }
+      return { supervisorId: input.supervisorId, supervisorRole: "manager" };
+    }),
+  };
+});
+
 // 1. Roles & Permissions Configuration
 import {
   ALL_ROLES,
@@ -683,8 +699,7 @@ describe("Saudi RBAC, Segregation of Duties & PDPL End-to-End Acceptance Suite",
             inventoryTracked: false,
           },
         ],
-        managerApprovedBy: USER_ID,
-        managerApprovalToken: "mgr-token-approved-xyz",
+        supervisorOverride: { supervisorId: USER_ID, supervisorPin: "2468" },
         payments: [
           {
             method: "cash",
