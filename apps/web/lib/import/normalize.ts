@@ -70,6 +70,42 @@ const SPECIES_ALIASES: Record<string, NormalizedSpecies> = {
   mouse: "other",
   hedgehog: "other",
   chinchilla: "other",
+  // Arabic species aliases
+  كلب: "canine",
+  جرو: "canine",
+  قط: "feline",
+  قطة: "feline",
+  قطة_بيضاء: "feline",
+  بسة: "feline",
+  طائر: "avian",
+  طير: "avian",
+  ببغاء: "avian",
+  أرنب: "rabbit",
+  ارنب: "rabbit",
+  خيل: "equine",
+  حصان: "equine",
+  فرس: "equine",
+  مهر: "equine",
+  بقر: "bovine",
+  بقرة: "bovine",
+  عجل: "bovine",
+  ضأن: "ovine",
+  ضان: "ovine",
+  خروف: "ovine",
+  نعيمي: "ovine",
+  نجدي: "ovine",
+  ماعز: "caprine",
+  تيس: "caprine",
+  عوارض: "caprine",
+  إبل: "camelid",
+  ابل: "camelid",
+  جمل: "camelid",
+  ناقة: "camelid",
+  ناقه: "camelid",
+  دواجن: "poultry",
+  دجاج: "poultry",
+  أخرى: "other",
+  اخرى: "other",
 };
 
 /** Map a source species value onto our enum, or null when unrecognized. */
@@ -110,6 +146,16 @@ const SEX_ALIASES: Record<string, NormalizedSex> = {
   spayed: "female_spayed",
   "spayed female": "female_spayed",
   "female spayed": "female_spayed",
+  // Arabic sex aliases
+  ذكر: "male",
+  أنثى: "female",
+  انثى: "female",
+  "ذكر مخصي": "male_neutered",
+  مخصي: "male_neutered",
+  "أنثى معقمة": "female_spayed",
+  "انثى معقمة": "female_spayed",
+  معقمة: "female_spayed",
+  معقمه: "female_spayed",
 };
 
 /** Map a source sex value onto our enum, or undefined when unrecognized. */
@@ -133,6 +179,14 @@ const PATIENT_STATUS_ALIASES: Record<string, NormalizedPatientStatus> = {
   archived: "inactive",
   deceased: "deceased",
   dead: "deceased",
+  // Arabic chart status
+  نشط: "active",
+  حالي: "active",
+  غير_نشط: "inactive",
+  مؤرشف: "inactive",
+  متوفى: "deceased",
+  متوفي: "deceased",
+  نافق: "deceased",
 };
 
 /** Map source chart status without ever turning an unknown status active. */

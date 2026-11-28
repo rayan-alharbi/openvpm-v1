@@ -1,6 +1,8 @@
+import "./env";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import {
   assertRlsDeploymentCapability,
@@ -37,7 +39,7 @@ const runnerUrl = new URL(targetAdminUrl);
 runnerUrl.username = runnerRole;
 runnerUrl.password = runnerPassword;
 
-const repoRoot = resolve(process.cwd(), "../..");
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const admin = postgres(adminUrl, { max: 1 });
 let targetAdmin: ReturnType<typeof postgres> | undefined;
 let runner: ReturnType<typeof postgres> | undefined;
@@ -49,10 +51,12 @@ try {
   await admin.unsafe(`create role "${foreignRole}" nologin`);
   await admin.unsafe(`create database "${databaseName}" owner "${runnerRole}"`);
 
-  execFileSync("pnpm", ["--filter", "@openpims/db", "db:migrate"], {
+  const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  execFileSync(pnpmCmd, ["--filter", "@openpims/db", "db:migrate"], {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: runnerUrl.toString() },
     encoding: "utf8",
+    shell: process.platform === "win32",
   });
 
   targetAdmin = postgres(targetAdminUrl.toString(), { max: 1 });

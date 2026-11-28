@@ -45,13 +45,13 @@ const SERIES_ID = "00000000-0000-0000-0000-000000000008";
 const FUTURE_APPOINTMENT_ID = "00000000-0000-0000-0000-000000000009";
 const LOCATION_ID = "00000000-0000-0000-0000-00000000000a";
 
-function callerWithDb(db: Record<string, unknown>) {
+function callerWithDb(db: Record<string, unknown>, role: string = "front_desk") {
   const session = {
     user: {
       id: USER_ID,
-      email: "frontdesk@example.com",
-      name: "Front Desk",
-      role: "front_desk",
+      email: `${role}@example.com`,
+      name: "Test User",
+      role,
       practiceId: PRACTICE_ID,
     },
   };
@@ -63,6 +63,8 @@ function createDb(opts?: {
   insertedRows?: unknown[];
   updatedRows?: unknown[];
   updateResults?: unknown[][];
+  activeLocations?: unknown[];
+  roomLocation?: { id: string; locationId: string | null } | null;
 }) {
   const selectResults = [...(opts?.selectResults ?? [])];
   const select = vi.fn((fields?: Record<string, unknown>) => {
@@ -71,7 +73,7 @@ function createDb(opts?: {
       .join(",");
     const result =
       fieldNames === "address,id,isPrimary,name,phone"
-        ? [
+        ? (opts?.activeLocations ?? [
             {
               id: LOCATION_ID,
               name: "Main Clinic",
@@ -79,9 +81,13 @@ function createDb(opts?: {
               phone: null,
               isPrimary: true,
             },
-          ]
+          ])
         : fieldNames === "id,locationId"
-          ? [{ id: ROOM_ID, locationId: LOCATION_ID }]
+          ? (opts?.roomLocation !== undefined
+              ? opts.roomLocation
+                ? [opts.roomLocation]
+                : []
+              : [{ id: ROOM_ID, locationId: LOCATION_ID }])
           : fieldNames === "locationId"
             ? [{ locationId: LOCATION_ID }]
             : (selectResults.shift() ?? []);
@@ -1529,6 +1535,290 @@ describe("appointments target safety", () => {
     });
   });
 
+  it("successfully reschedules with matching expectedUpdatedAt concurrency version", async () => {
+    const currentUpdatedAt = new Date("2026-07-01T12:00:00.000Z");
+    const previousStartTime = new Date("2026-07-01T13:00:00.000Z");
+    const previousEndTime = new Date("2026-07-01T13:30:00.000Z");
+    const { db, updateSet } = createDb({
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: previousStartTime,
+            endTime: previousEndTime,
+            updatedAt: currentUpdatedAt,
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+            typeId: TYPE_ID,
+          },
+        ],
+      ],
+      updatedRows: [
+        {
+          id: APPOINTMENT_ID,
+          status: "scheduled",
+          startTime: new Date(startTime),
+          endTime: new Date(endTime),
+          updatedAt: new Date("2026-07-01T12:05:00.000Z"),
+          patientId: PATIENT_ID,
+          clientId: CLIENT_ID,
+          doctorId: null,
+          roomId: null,
+          typeId: TYPE_ID,
+        },
+      ],
+    });
+
+    await expect(
+      callerWithDb(db).reschedule({
+        id: APPOINTMENT_ID,
+        startTime,
+        endTime,
+        expectedUpdatedAt: currentUpdatedAt.toISOString(),
+      }),
+    ).resolves.toMatchObject({
+      id: APPOINTMENT_ID,
+      status: "scheduled",
+      startTime: new Date(startTime),
+      endTime: new Date(endTime),
+    });
+
+    expect(updateSet).toHaveBeenCalledWith({
+      startTime: expect.any(Date),
+      endTime: expect.any(Date),
+      doctorId: null,
+      roomId: null,
+      locationId: LOCATION_ID,
+      status: "scheduled",
+    });
+    expect(mocks.dispatchWebhookEvent).toHaveBeenCalledWith(
+      PRACTICE_ID,
+      "appointment.rescheduled",
+      expect.objectContaining({
+        id: APPOINTMENT_ID,
+        appointmentId: APPOINTMENT_ID,
+      }),
+    );
+  });
+
+  it("throws conflict error when expectedUpdatedAt is stale", async () => {
+    const currentUpdatedAt = new Date("2026-07-01T12:00:00.000Z");
+    const staleUpdatedAt = "2026-07-01T11:00:00.000Z";
+    const { db, updateSet } = createDb({
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: new Date(startTime),
+            endTime: new Date(endTime),
+            updatedAt: currentUpdatedAt,
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+          },
+        ],
+      ],
+    });
+
+    await expect(
+      callerWithDb(db).reschedule({
+        id: APPOINTMENT_ID,
+        startTime,
+        endTime,
+        expectedUpdatedAt: staleUpdatedAt,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Appointment changed while rescheduling. Refresh and try again.",
+    });
+
+    expect(updateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
+  it("properly rejects unauthorized roles attempting reschedule", async () => {
+    const { db, updateSet } = createDb();
+
+    // technician role is not permitted to reschedule (allowed: admin, veterinarian, front_desk)
+    await expect(
+      callerWithDb(db, "technician").reschedule({
+        id: APPOINTMENT_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // client role is not permitted
+    await expect(
+      callerWithDb(db, "client").reschedule({
+        id: APPOINTMENT_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // read_only role is not permitted
+    await expect(
+      callerWithDb(db, "read_only").reschedule({
+        id: APPOINTMENT_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    expect(updateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
+  it("enforces clinic branch and location isolation on reschedule", async () => {
+    const FOREIGN_LOCATION_ID = "00000000-0000-0000-0000-000000000099";
+    const BRANCH_B_LOCATION_ID = "00000000-0000-0000-0000-00000000000b";
+
+    // 1) Target location outside practice's active clinic locations is rejected
+    const { db: foreignLocationDb, updateSet: foreignUpdateSet } = createDb({
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: new Date(startTime),
+            endTime: new Date(endTime),
+            updatedAt: new Date(),
+            locationId: LOCATION_ID,
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+          },
+        ],
+      ],
+    });
+
+    await expect(
+      callerWithDb(foreignLocationDb).reschedule({
+        id: APPOINTMENT_ID,
+        locationId: FOREIGN_LOCATION_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Location not found",
+    });
+    expect(foreignUpdateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+
+    // 2) Cross-branch mismatch: room belongs to Main Clinic, but reschedule targets Branch B
+    const { db: crossBranchDb, updateSet: crossBranchUpdateSet } = createDb({
+      activeLocations: [
+        {
+          id: LOCATION_ID,
+          name: "Main Clinic",
+          address: "1 Main St",
+          phone: null,
+          isPrimary: true,
+        },
+        {
+          id: BRANCH_B_LOCATION_ID,
+          name: "Branch B Clinic",
+          address: "2 Branch St",
+          phone: null,
+          isPrimary: false,
+        },
+      ],
+      roomLocation: { id: ROOM_ID, locationId: LOCATION_ID },
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: new Date(startTime),
+            endTime: new Date(endTime),
+            updatedAt: new Date(),
+            locationId: LOCATION_ID,
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+          },
+        ],
+      ],
+    });
+
+    await expect(
+      callerWithDb(crossBranchDb).reschedule({
+        id: APPOINTMENT_ID,
+        locationId: BRANCH_B_LOCATION_ID,
+        roomId: ROOM_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "Choose a room at the appointment's clinic location.",
+    });
+    expect(crossBranchUpdateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
+  it("rejects reschedule when target slot conflicts with another appointment and suppresses webhooks", async () => {
+    const { db, updateSet } = createDb({
+      selectResults: [
+        [
+          {
+            id: APPOINTMENT_ID,
+            status: "scheduled",
+            startTime: new Date("2026-07-01T10:00:00.000Z"),
+            endTime: new Date("2026-07-01T10:30:00.000Z"),
+            patientId: PATIENT_ID,
+            clientId: CLIENT_ID,
+            doctorId: null,
+            roomId: null,
+            locationId: LOCATION_ID,
+          },
+        ],
+        [{ id: DOCTOR_ID }],
+        [
+          {
+            id: "00000000-0000-0000-0000-000000000999",
+            doctorId: DOCTOR_ID,
+            roomId: null,
+            locationId: LOCATION_ID,
+            startTime: new Date(startTime),
+            endTime: new Date(endTime),
+            status: "confirmed",
+          },
+        ],
+      ],
+    });
+
+    await expect(
+      callerWithDb(db).reschedule({
+        id: APPOINTMENT_ID,
+        doctorId: DOCTOR_ID,
+        startTime,
+        endTime,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "This time conflicts with another appointment for this doctor.",
+    });
+
+    expect(updateSet).not.toHaveBeenCalled();
+    expect(mocks.dispatchWebhookEvent).not.toHaveBeenCalled();
+  });
+
   it("requires selected availability resources to belong before calculating slots", async () => {
     const doctorDb = createDb({
       selectResults: [[{ timezone: "America/Los_Angeles" }], []],
@@ -1792,7 +2082,7 @@ describe("appointments display join scoping", () => {
   const source = readFileSync(
     new URL("../routers/appointments.ts", import.meta.url),
     "utf8",
-  );
+  ).replace(/\r\n/g, "\n");
 
   it("keeps joined patient, client, type, and room rows tenant scoped and active", () => {
     for (const [table, foreignKey] of [

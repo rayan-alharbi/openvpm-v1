@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -311,7 +311,12 @@ describe("middleware security headers", () => {
   });
 
   it("keeps README security header claims aligned with the global policy", () => {
-    const readme = readFileSync("../../README.md", "utf8");
+    const readmePath = existsSync("README.md")
+      ? "README.md"
+      : existsSync("../../README.md")
+        ? "../../README.md"
+        : "README.md";
+    const readme = readFileSync(readmePath, "utf8");
 
     expect(readme).toContain("CSP");
     expect(readme).toContain("HSTS");
@@ -325,8 +330,18 @@ describe("middleware security headers", () => {
   });
 
   it("keeps middleware and deployment headers on the shared policy module", () => {
-    const middlewareSource = readFileSync("middleware.ts", "utf8");
-    const nextConfigSource = readFileSync("next.config.js", "utf8");
+    const middlewarePath = existsSync("middleware.ts")
+      ? "middleware.ts"
+      : existsSync("apps/web/middleware.ts")
+        ? "apps/web/middleware.ts"
+        : "middleware.ts";
+    const nextConfigPath = existsSync("next.config.js")
+      ? "next.config.js"
+      : existsSync("apps/web/next.config.js")
+        ? "apps/web/next.config.js"
+        : "next.config.js";
+    const middlewareSource = readFileSync(middlewarePath, "utf8");
+    const nextConfigSource = readFileSync(nextConfigPath, "utf8");
 
     expect(middlewareSource).toContain('from "./lib/security-headers"');
     expect(middlewareSource).toContain("isVercelObservabilityPath");

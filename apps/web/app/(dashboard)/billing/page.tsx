@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -21,10 +21,14 @@ import {
   CalendarClock,
   Pill,
   Undo2,
+  Receipt,
+  FileCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { useTranslation } from "@/lib/i18n";
+import { Bdi } from "@/lib/i18n/bdi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -40,26 +44,23 @@ import {
   isBillingAmountWithinBalance,
 } from "@/lib/billing/policy";
 import { isSafeCheckoutRedirectUrl } from "@/lib/checkout-redirect";
-
-const STATUS_TABS = [
-  { label: "All", value: undefined, isEstimate: false as const },
-  { label: "Draft", value: "draft", isEstimate: false as const },
-  { label: "Sent", value: "sent", isEstimate: false as const },
-  { label: "Paid", value: "paid", isEstimate: false as const },
-  { label: "Overdue", value: "overdue", isEstimate: false as const },
-  { label: "Void", value: "void", isEstimate: false as const },
-  { label: "Estimates", value: undefined, isEstimate: true as const },
-] as const;
+import { SaudiInvoiceView } from "@/components/billing/saudi-invoice-view";
+import { PaymentDialog } from "@/components/billing/payment-dialog";
+import { CreditNoteDialog } from "@/components/billing/credit-note-dialog";
+import { formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
 
 const STATUS_STYLES: Record<string, string> = {
-  draft: "bg-gray-100 text-gray-700",
-  sent: "bg-blue-100 text-blue-700",
-  paid: "bg-green-100 text-green-700",
-  overdue: "bg-red-100 text-red-700",
-  void: "bg-gray-100 text-gray-500",
-  partial: "bg-amber-100 text-amber-700",
-  settled: "bg-teal-100 text-teal-700",
-  estimate: "bg-purple-100 text-purple-700",
+  draft: "bg-muted text-muted-foreground",
+  sent: "bg-info-subtle text-info",
+  issued: "bg-info-subtle text-info",
+  paid: "bg-success-subtle text-success",
+  overdue: "bg-destructive-subtle text-destructive",
+  void: "bg-muted text-muted-foreground",
+  partial: "bg-warning-subtle text-warning",
+  partially_paid: "bg-warning-subtle text-warning",
+  credited: "bg-primary/10 text-primary",
+  settled: "bg-success-subtle text-success",
+  estimate: "bg-primary/10 text-primary",
 };
 
 const PAYMENT_METHODS = [
@@ -101,6 +102,10 @@ function formatBillingInstantDate(
   value: Date | string,
   timeZone?: string | null
 ) {
+  if (timeZone === "Asia/Riyadh") {
+    return formatRiyadhDateTime(value);
+  }
+
   const options: Intl.DateTimeFormatOptions = {
     dateStyle: "short",
     timeZone: timeZone ?? undefined,
@@ -132,6 +137,14 @@ function getDisplayStatus(invoice: {
   if (
     total > 0 &&
     adjusted > 0 &&
+    adjusted >= total &&
+    invoice.status !== "void"
+  ) {
+    return { label: "credited", style: STATUS_STYLES.credited };
+  }
+  if (
+    total > 0 &&
+    adjusted > 0 &&
     paid + adjusted >= total &&
     invoice.status !== "paid" &&
     invoice.status !== "void"
@@ -139,7 +152,10 @@ function getDisplayStatus(invoice: {
     return { label: "settled", style: STATUS_STYLES.settled };
   }
   if (paid + adjusted > 0 && paid + adjusted < total && invoice.status !== "paid") {
-    return { label: "partial", style: STATUS_STYLES.partial };
+    return { label: "partially_paid", style: STATUS_STYLES.partially_paid };
+  }
+  if (invoice.status === "issued" || invoice.status === "sent") {
+    return { label: "issued", style: STATUS_STYLES.issued };
   }
   return {
     label: invoice.status,
@@ -150,6 +166,8 @@ function getDisplayStatus(invoice: {
 export default function BillingPage() {
   const router = useRouter();
   const { data: session } = useSession();
+  const { t, locale } = useTranslation();
+  const isArabic = locale === "ar";
   const formatCurrency = useCurrencyFormatter();
   const canManageBilling = canManageBillingRole(session?.user?.role);
   const canWaiveDispenseCharges = session?.user?.role === "admin";
@@ -162,6 +180,21 @@ export default function BillingPage() {
   const [invoiceVoidReason, setInvoiceVoidReason] = useState("");
   const limit = 25;
 
+  const statusTabs = useMemo(
+    () => [
+      { label: t.billing.allTab, value: undefined, isEstimate: false as const },
+      { label: t.billing.draftTab, value: "draft" as const, isEstimate: false as const },
+      { label: t.billing.sentTab, value: "sent" as const, isEstimate: false as const },
+      { label: isArabic ? "مدفوع جزئياً" : "Partial", value: "partially_paid" as const, isEstimate: false as const },
+      { label: t.billing.paidTab, value: "paid" as const, isEstimate: false as const },
+      { label: isArabic ? "إشعار دائن" : "Credited", value: "credited" as const, isEstimate: false as const },
+      { label: t.billing.overdueTab, value: "overdue" as const, isEstimate: false as const },
+      { label: t.billing.voidTab, value: "void" as const, isEstimate: false as const },
+      { label: t.billing.estimatesTab, value: undefined, isEstimate: true as const },
+    ],
+    [t, isArabic]
+  );
+
   // Deep link: /billing?expand=<invoiceId> opens that invoice's detail (the
   // welcome tour uses this to walk into a real invoice). After mount so the
   // server render stays stable.
@@ -170,14 +203,14 @@ export default function BillingPage() {
     if (expand) setExpandedId(expand);
   }, []);
 
-  const tab = STATUS_TABS[activeTab];
+  const tab = statusTabs[activeTab] ?? statusTabs[0];
   const statusFilter = tab.isEstimate ? undefined : tab.value;
   const isEstimateFilter = tab.isEstimate ? true : false;
 
   const billingConfig = trpc.billing.getTaxConfig.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
-  const { data, isLoading, error } = trpc.billing.listInvoices.useQuery({
+  const { data, isLoading, error, refetch } = trpc.billing.listInvoices.useQuery({
     status: statusFilter,
     isEstimate: isEstimateFilter,
     limit,
@@ -286,16 +319,16 @@ export default function BillingPage() {
     <div>
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Billing</h2>
+          <h2 className="font-heading text-xl font-semibold">{t.billing.title}</h2>
           <p className="text-sm text-muted-foreground">
-            Invoices and payments
+            {t.billing.manageBillingSubtitle}
           </p>
         </div>
         {canManageBilling && (
           <Button asChild>
             <Link href="/billing/new">
-              <Plus className="mr-1 h-4 w-4" />
-              New Invoice
+              <Plus className="me-1 h-4 w-4" />
+              {t.nav.newInvoice}
             </Link>
           </Button>
         )}
@@ -316,67 +349,88 @@ export default function BillingPage() {
 
       {/* Accounts receivable at a glance */}
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Outstanding</p>
-          <p className="mt-1 font-heading text-2xl font-semibold">
-            {arSummary.isError
-              ? "—"
-              : arSummary.data
-                ? formatCurrency(arSummary.data.outstanding)
-                : "…"}
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
+          <p className="text-sm text-muted-foreground">{t.billing.balanceDue}</p>
+          <p className="mt-1 font-heading text-2xl font-semibold tabular-data">
+            {arSummary.isError ? (
+              "—"
+            ) : arSummary.data ? (
+              <Bdi>{formatCurrency(arSummary.data.outstanding)}</Bdi>
+            ) : (
+              "…"
+            )}
           </p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Overdue</p>
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
+          <p className="text-sm text-muted-foreground">{t.billing.statusOptions.overdue}</p>
           <p
-            className={`mt-1 font-heading text-2xl font-semibold ${
+            className={`mt-1 font-heading text-2xl font-semibold tabular-data ${
               arSummary.data && Number(arSummary.data.overdue) > 0
                 ? "text-destructive"
                 : ""
             }`}
           >
-            {arSummary.isError
-              ? "—"
-              : arSummary.data
-                ? formatCurrency(arSummary.data.overdue)
-                : "…"}
+            {arSummary.isError ? (
+              "—"
+            ) : arSummary.data ? (
+              <Bdi>{formatCurrency(arSummary.data.overdue)}</Bdi>
+            ) : (
+              "…"
+            )}
           </p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-sm text-muted-foreground">Collected this month</p>
-          <p className="mt-1 font-heading text-2xl font-semibold">
-            {arSummary.isError
-              ? "—"
-              : arSummary.data
-                ? formatCurrency(arSummary.data.collectedThisMonth)
-                : "…"}
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
+          <p className="text-sm text-muted-foreground">{t.billing.paid}</p>
+          <p className="mt-1 font-heading text-2xl font-semibold tabular-data">
+            {arSummary.isError ? (
+              "—"
+            ) : arSummary.data ? (
+              <Bdi>{formatCurrency(arSummary.data.collectedThisMonth)}</Bdi>
+            ) : (
+              "…"
+            )}
           </p>
         </div>
       </div>
 
       {/* Status filter tabs */}
-      <div className="mt-6 flex items-center gap-1 border-b border-border">
-        {STATUS_TABS.map((t, idx) => (
+      <div className="mt-6 flex items-center gap-1 overflow-x-auto border-b border-border">
+        {statusTabs.map((sTab, idx) => (
           <button
-            key={t.label}
+            key={sTab.label}
+            type="button"
             onClick={() => {
               setActiveTab(idx);
               setOffset(0);
             }}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
+            className={`shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
               activeTab === idx
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            {t.label}
+            {sTab.label}
           </button>
         ))}
       </div>
 
       {listError || billingListMissing ? (
-        <div className="mt-6 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {listError?.message ?? "Unable to load invoices. Please retry."}
+        <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{listError?.message ?? "Unable to load invoices. Please retry."}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void Promise.all([
+                billingConfig.refetch(),
+                refetch(),
+                arSummary.refetch(),
+              ]);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       ) : isListLoading ? (
         <TableSkeleton rows={8} cols={7} />
@@ -387,29 +441,29 @@ export default function BillingPage() {
               <thead>
                 <tr className="border-b border-border bg-muted/50">
                   <th className="w-8 px-2 py-3" />
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Client
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.appointments.client}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Patient
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.appointments.patient}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Status
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.billing.status}
                   </th>
-                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                    Total
+                  <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+                    {t.billing.total}
                   </th>
-                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                    Paid
+                  <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+                    {t.billing.paid}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Due Date
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.billing.dueDate}
                   </th>
-                  <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                    Created
+                  <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                    {t.clients.createdHeader}
                   </th>
-                  <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                    Actions
+                  <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+                    {t.search.quickActions}
                   </th>
                 </tr>
               </thead>
@@ -454,7 +508,7 @@ export default function BillingPage() {
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - limit))}
               >
-                Previous
+                {t.actions.back}
               </Button>
               <Button
                 variant="outline"
@@ -462,7 +516,7 @@ export default function BillingPage() {
                 disabled={offset + limit >= data.total}
                 onClick={() => setOffset(offset + limit)}
               >
-                Next
+                {t.actions.next}
               </Button>
             </div>
           </div>
@@ -531,6 +585,7 @@ function DispenseChargeQueuePanel({
   onInvoiceCreated: (invoiceId: string) => void;
 }) {
   const router = useRouter();
+  const { locale } = useTranslation();
   const formatCurrency = useCurrencyFormatter();
   const utils = trpc.useUtils();
   const [waiveTargetId, setWaiveTargetId] = useState<string | null>(null);
@@ -637,7 +692,7 @@ function DispenseChargeQueuePanel({
           <div className="flex items-center gap-2">
             <Pill className="h-4 w-4 text-primary" />
             <h3 className="font-heading font-semibold">
-              Unbilled medication dispenses
+              {locale === "ar" ? "صرف الأدوية غير المفوتر" : "Unbilled medication dispenses"}
             </h3>
             {pending.data ? (
               <Badge
@@ -648,9 +703,9 @@ function DispenseChargeQueuePanel({
             ) : null}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Every clinic-stock fill stays here until billing creates a draft
-            invoice or an admin records why it is no-charge. Inventory has
-            already been deducted and will not move again.
+            {locale === "ar"
+              ? "تبقى جميع الأدوية المصروفة من المخزون هنا حتى يتم تضمينها في فاتورة مسودة أو توثيق سبب الإعفاء. تم خصم الكميات من المخزون مسبقاً."
+              : "Every clinic-stock medication dispense stays here until added to a draft invoice or documented with a no-charge reason. Inventory has already been deducted and will not move again."}
           </p>
         </div>
       </div>
@@ -1007,7 +1062,10 @@ function InvoiceRow({
   canManageBilling: boolean;
   isMutating: boolean;
 }) {
+  const { t, locale } = useTranslation();
+  const utils = trpc.useUtils();
   const formatCurrency = useCurrencyFormatter();
+  const [viewMode, setViewMode] = useState<"saudi" | "standard">("saudi");
   const detail = trpc.billing.getInvoice.useQuery(
     { id: invoice.id },
     { enabled: isExpanded }
@@ -1015,6 +1073,20 @@ function InvoiceRow({
 
   const displayStatus = getDisplayStatus(invoice);
   const adjustedAmount = Number(invoice.adjustedAmount ?? 0);
+
+  const getDisplayStatusLabel = (statusKey: string, isEstimate: boolean) => {
+    if (isEstimate) return t.billing.estimatesTab;
+    if (statusKey === "settled") return t.billing.paid;
+    const isAr = locale === "ar";
+    if (statusKey === "partial" || statusKey === "partially_paid") return isAr ? "مدفوع جزئياً" : "Partially paid";
+    if (statusKey === "credited") return isAr ? "إشعار دائن" : "Credited";
+    if (statusKey === "issued" || statusKey === "sent") return isAr ? "صادرة" : "Issued";
+    if (statusKey === "draft") return isAr ? "مسودة" : "Draft";
+    if (statusKey === "paid") return isAr ? "مدفوعة بالكامل" : "Paid";
+    if (statusKey === "overdue") return isAr ? "متأخرة" : "Overdue";
+    if (statusKey === "void") return isAr ? "ملغاة" : "Void";
+    return statusKey;
+  };
 
   return (
     <>
@@ -1039,17 +1111,17 @@ function InvoiceRow({
           <span
             className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${displayStatus.style}`}
           >
-            {displayStatus.label}
+            {getDisplayStatusLabel(displayStatus.label, invoice.isEstimate)}
           </span>
         </td>
-        <td className="px-4 py-3 text-right tabular-nums">
-          {formatCurrency(invoice.total)}
+        <td className="px-4 py-3 text-end tabular-nums">
+          <Bdi>{formatCurrency(invoice.total)}</Bdi>
         </td>
-        <td className="px-4 py-3 text-right tabular-nums">
-          <span>{formatCurrency(invoice.paidAmount)}</span>
+        <td className="px-4 py-3 text-end tabular-nums">
+          <span><Bdi>{formatCurrency(invoice.paidAmount)}</Bdi></span>
           {adjustedAmount > 0 && (
             <span className="block text-xs text-muted-foreground">
-              Adj {formatCurrency(adjustedAmount)}
+              Adj <Bdi>{formatCurrency(adjustedAmount)}</Bdi>
             </span>
           )}
         </td>
@@ -1215,200 +1287,244 @@ function InvoiceRow({
                   </div>
                 )}
 
-                <div className="flex items-center gap-6 text-sm">
-                  <span className="text-muted-foreground">
-                    Client:{" "}
-                    <span className="text-foreground font-medium">
-                      {detail.data.clientFirstName}{" "}
-                      {detail.data.clientLastName}
-                    </span>
-                  </span>
-                  {detail.data.clientEmail && (
-                    <span className="text-muted-foreground">
-                      {detail.data.clientEmail}
-                    </span>
-                  )}
-                </div>
-                {detail.data.items.length > 0 ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border">
-                        <th className="py-2 text-left font-medium text-muted-foreground">
-                          Description
-                        </th>
-                        <th className="py-2 text-left font-medium text-muted-foreground">
-                          Type
-                        </th>
-                        <th className="py-2 text-right font-medium text-muted-foreground">
-                          Qty
-                        </th>
-                        <th className="py-2 text-right font-medium text-muted-foreground">
-                          Unit Price
-                        </th>
-                        <th className="py-2 text-right font-medium text-muted-foreground">
-                          Total
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.data.items.map((item) => (
-                        <tr
-                          key={item.id}
-                          className="border-b border-border/50 last:border-0"
-                        >
-                          <td className="py-2">{item.description}</td>
-                          <td className="py-2 capitalize text-muted-foreground">
-                            {item.itemType} · {item.taxable ? "taxable" : "not taxable"}
-                          </td>
-                          <td className="py-2 text-right tabular-nums">
-                            {item.quantity}
-                          </td>
-                          <td className="py-2 text-right tabular-nums">
-                            {formatCurrency(item.unitPrice)}
-                          </td>
-                          <td className="py-2 text-right tabular-nums">
-                            {formatCurrency(item.total)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-border">
-                        <td colSpan={4} className="py-2 text-right font-medium">
-                          Subtotal
-                        </td>
-                        <td className="py-2 text-right tabular-nums">
-                          {formatCurrency(detail.data.subtotal)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td colSpan={4} className="py-1 text-right text-muted-foreground">
-                          Tax
-                        </td>
-                        <td className="py-1 text-right tabular-nums text-muted-foreground">
-                          {formatCurrency(detail.data.tax)}
-                        </td>
-                      </tr>
-                      <tr className="font-semibold">
-                        <td colSpan={4} className="py-2 text-right">
-                          Total
-                        </td>
-                        <td className="py-2 text-right tabular-nums">
-                          {formatCurrency(detail.data.total)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    No line items on this invoice.
-                  </p>
-                )}
-
-                {/* Balance Summary */}
+                {/* View Mode Switcher for Invoices */}
                 {!invoice.isEstimate && (
-                  <div className="flex items-center justify-between rounded-lg border border-border bg-background p-3 text-sm">
-                    <div className="flex items-center gap-6">
-                      <span>
-                        Total:{" "}
-                        <span className="font-semibold">
-                          {formatCurrency(detail.data.total)}
-                        </span>
-                      </span>
-                      <span>
-                        Paid:{" "}
-                        <span className="font-semibold text-green-600">
-                          {formatCurrency(detail.data.paidAmount)}
-                        </span>
-                      </span>
-                      {Number(detail.data.adjustedAmount ?? 0) > 0 && (
-                        <span>
-                          Adjusted:{" "}
-                          <span className="font-semibold text-teal-600">
-                            {formatCurrency(detail.data.adjustedAmount)}
-                          </span>
-                        </span>
-                      )}
-                      <span>
-                        Balance:{" "}
-                        <span className="font-semibold text-red-600">
-                          {formatCurrency(detail.data.balanceDue)}
-                        </span>
-                      </span>
-                    </div>
+                  <div className="flex items-center justify-between border-b border-border pb-3">
                     <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-muted-foreground">
+                        {locale === "ar" ? "طريقة العرض:" : "View Mode:"}
+                      </span>
                       <Button
-                        variant="outline"
+                        type="button"
+                        variant={viewMode === "saudi" ? "default" : "outline"}
                         size="sm"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          const d = detail.data!;
-                          const clientName = [d.clientFirstName, d.clientLastName]
-                            .filter(Boolean)
-                            .join(" ");
-                          const { generateInvoicePdf } = await import("@/lib/pdf");
-                          generateInvoicePdf({
-                            practiceName,
-                            clientName,
-                            clientEmail: d.clientEmail ?? undefined,
-                            patientName: d.patientName ?? undefined,
-                            invoiceDate: d.createdAt
-                              ? formatBillingInstantDate(
-                                  d.createdAt,
-                                  billingTimeZone
-                                )
-                              : formatBillingInstantDate(
-                                  new Date(),
-                                  billingTimeZone
-                                ),
-                            dueDate: d.dueDate
-                              ? formatBillingDateInput(
-                                  d.dueDate,
-                                  billingTimeZone
-                                )
-                              : undefined,
-                            status: d.status,
-                            items: d.items.map((item) => ({
-                              description: item.description ?? "",
-                              quantity: Number(item.quantity ?? 1),
-                              unitPrice: formatCurrency(item.unitPrice),
-                              total: formatCurrency(item.total),
-                            })),
-                            subtotal: formatCurrency(d.subtotal),
-                            tax: formatCurrency(d.tax),
-                            total: formatCurrency(d.total),
-                            paidAmount: formatCurrency(d.paidAmount),
-                            adjustedAmount: formatCurrency(d.adjustedAmount),
-                            balanceDue: formatCurrency(d.balanceDue),
-                          }).save(`invoice-${clientName || "unknown"}.pdf`);
-                        }}
+                        className="h-7 text-xs gap-1"
+                        onClick={() => setViewMode("saudi")}
                       >
-                        <Download className="mr-1 h-3.5 w-3.5" />
-                        Download PDF
+                        <Receipt className="h-3.5 w-3.5" />
+                        {locale === "ar" ? "الفاتورة الضريبية السعودية (ZATCA)" : "Saudi Tax Invoice (ZATCA)"}
                       </Button>
-                      {canManageBilling &&
-                        (invoice.status === "sent" ||
-                          invoice.status === "overdue") && (
-                        <EmailInvoiceButton invoiceId={invoice.id} />
-                      )}
+                      <Button
+                        type="button"
+                        variant={viewMode === "standard" ? "default" : "outline"}
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setViewMode("standard")}
+                      >
+                        {locale === "ar" ? "العرض المبسط" : "Standard View"}
+                      </Button>
                     </div>
                   </div>
                 )}
 
-                {/* Payment History & Record Payment */}
-                {!invoice.isEstimate && (
-                  <PaymentSection
-                    invoiceId={invoice.id}
-                    invoicePaidAmount={detail.data.paidAmount}
-                    invoiceAdjustedAmount={detail.data.adjustedAmount}
-                    invoiceBalanceDue={detail.data.balanceDue}
-                    invoiceDueDate={detail.data.dueDate}
-                    invoiceStatus={invoice.status}
-                    billingTimeZone={billingTimeZone}
+                {!invoice.isEstimate && viewMode === "saudi" ? (
+                  <SaudiInvoiceView
+                    invoice={detail.data}
+                    practiceName={practiceName}
                     canManageBilling={canManageBilling}
+                    onRefresh={() => {
+                      detail.refetch();
+                      utils.billing.listInvoices.invalidate();
+                    }}
                   />
+                ) : (
+                  <>
+                    <div className="flex items-center gap-6 text-sm">
+                      <span className="text-muted-foreground">
+                        Client:{" "}
+                        <span className="text-foreground font-medium">
+                          {detail.data.clientFirstName}{" "}
+                          {detail.data.clientLastName}
+                        </span>
+                      </span>
+                      {detail.data.clientEmail && (
+                        <span className="text-muted-foreground">
+                          {detail.data.clientEmail}
+                        </span>
+                      )}
+                    </div>
+                    {detail.data.items.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b border-border">
+                            <th className="py-2 text-left font-medium text-muted-foreground">
+                              {t.billing.description}
+                            </th>
+                            <th className="py-2 text-left font-medium text-muted-foreground">
+                              {t.billing.item}
+                            </th>
+                            <th className="py-2 text-right font-medium text-muted-foreground">
+                              {t.billing.qty}
+                            </th>
+                            <th className="py-2 text-right font-medium text-muted-foreground">
+                              {t.billing.unitPrice}
+                            </th>
+                            <th className="py-2 text-right font-medium text-muted-foreground">
+                              {t.billing.lineTotal}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detail.data.items.map((item) => (
+                            <tr
+                              key={item.id}
+                              className="border-b border-border/50 last:border-0"
+                            >
+                              <td className="py-2">{item.description}</td>
+                              <td className="py-2 capitalize text-muted-foreground">
+                                {item.itemType} · {item.taxable ? (t.common.yes + " (خاضع)") : (t.common.no + " (غير خاضع)")}
+                              </td>
+                              <td className="py-2 text-right tabular-nums">
+                                {item.quantity}
+                              </td>
+                              <td className="py-2 text-right tabular-nums">
+                                {formatCurrency(item.unitPrice)}
+                              </td>
+                              <td className="py-2 text-right tabular-nums">
+                                {formatCurrency(item.total)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t border-border">
+                            <td colSpan={4} className="py-2 text-right font-medium">
+                              {t.billing.subtotal}
+                            </td>
+                            <td className="py-2 text-right tabular-nums">
+                              {formatCurrency(detail.data.subtotal)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td colSpan={4} className="py-1 text-right text-muted-foreground">
+                              {t.billing.tax}
+                            </td>
+                            <td className="py-1 text-right tabular-nums text-muted-foreground">
+                              {formatCurrency(detail.data.tax)}
+                            </td>
+                          </tr>
+                          <tr className="font-semibold">
+                            <td colSpan={4} className="py-2 text-right">
+                              {t.billing.total}
+                            </td>
+                            <td className="py-2 text-right tabular-nums">
+                              {formatCurrency(detail.data.total)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        No line items on this invoice.
+                      </p>
+                    )}
+
+                    {/* Balance Summary */}
+                    {!invoice.isEstimate && (
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background p-3 text-sm">
+                        <div className="flex items-center gap-6">
+                          <span>
+                            Total:{" "}
+                            <span className="font-semibold">
+                              {formatCurrency(detail.data.total)}
+                            </span>
+                          </span>
+                          <span>
+                            Paid:{" "}
+                            <span className="font-semibold text-green-600">
+                              {formatCurrency(detail.data.paidAmount)}
+                            </span>
+                          </span>
+                          {Number(detail.data.adjustedAmount ?? 0) > 0 && (
+                            <span>
+                              Adjusted:{" "}
+                              <span className="font-semibold text-teal-600">
+                                {formatCurrency(detail.data.adjustedAmount)}
+                              </span>
+                            </span>
+                          )}
+                          <span>
+                            Balance:{" "}
+                            <span className="font-semibold text-red-600">
+                              {formatCurrency(detail.data.balanceDue)}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const d = detail.data!;
+                              const clientName = [d.clientFirstName, d.clientLastName]
+                                .filter(Boolean)
+                                .join(" ");
+                              const { generateInvoicePdf } = await import("@/lib/pdf");
+                              generateInvoicePdf({
+                                practiceName,
+                                clientName,
+                                clientEmail: d.clientEmail ?? undefined,
+                                patientName: d.patientName ?? undefined,
+                                invoiceDate: d.createdAt
+                                  ? formatBillingInstantDate(
+                                      d.createdAt,
+                                      billingTimeZone
+                                    )
+                                  : formatBillingInstantDate(
+                                      new Date(),
+                                      billingTimeZone
+                                    ),
+                                dueDate: d.dueDate
+                                  ? formatBillingDateInput(
+                                      d.dueDate,
+                                      billingTimeZone
+                                    )
+                                  : undefined,
+                                status: d.status,
+                                items: d.items.map((item) => ({
+                                  description: item.description ?? "",
+                                  quantity: Number(item.quantity ?? 1),
+                                  unitPrice: formatCurrency(item.unitPrice),
+                                  total: formatCurrency(item.total),
+                                })),
+                                subtotal: formatCurrency(d.subtotal),
+                                tax: formatCurrency(d.tax),
+                                total: formatCurrency(d.total),
+                                paidAmount: formatCurrency(d.paidAmount),
+                                adjustedAmount: formatCurrency(d.adjustedAmount),
+                                balanceDue: formatCurrency(d.balanceDue),
+                              }).save(`invoice-${clientName || "unknown"}.pdf`);
+                            }}
+                          >
+                            <Download className="mr-1 h-3.5 w-3.5" />
+                            Download PDF
+                          </Button>
+                          {canManageBilling &&
+                            (invoice.status === "sent" ||
+                          invoice.status === "overdue") && (
+                            <EmailInvoiceButton invoiceId={invoice.id} />
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Payment History & Record Payment */}
+                    {!invoice.isEstimate && (
+                      <PaymentSection
+                        invoiceId={invoice.id}
+                        invoicePaidAmount={detail.data.paidAmount}
+                        invoiceAdjustedAmount={detail.data.adjustedAmount}
+                        invoiceBalanceDue={detail.data.balanceDue}
+                        invoiceDueDate={detail.data.dueDate}
+                        invoiceStatus={invoice.status}
+                        billingTimeZone={billingTimeZone}
+                        canManageBilling={canManageBilling}
+                      />
+                    )}
+                  </>
                 )}
               </div>
             ) : (

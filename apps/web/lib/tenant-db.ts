@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "@openpims/db/client";
 
+export type { Database };
+
 export type TenantTransactionOptions = {
   isolationLevel?: "serializable";
 };

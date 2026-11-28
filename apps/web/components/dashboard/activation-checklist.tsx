@@ -344,7 +344,7 @@ export function ActivationChecklist() {
 
   if (allDone && !guidedSetupIncomplete) {
     return (
-      <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:right-4 sm:z-[70] sm:w-[340px]">
+      <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:end-4 sm:z-30 sm:w-[340px]">
         <div className="flex items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4 text-zinc-50 shadow-2xl shadow-black/30">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-zinc-950">
             <PartyPopper className="h-4 w-4" />
@@ -370,22 +370,22 @@ export function ActivationChecklist() {
     );
   }
 
-  // Docked launcher: a compact dark card pinned bottom-right, out of the way
+  // Docked launcher: a compact dark card pinned bottom-end, out of the way
   // of the day's real work but always one glance from the next setup win.
   return (
-    <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:right-4 sm:z-[70] sm:w-[340px]">
+    <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:end-4 sm:z-30 sm:w-[340px]">
       <div className="relative rounded-2xl border border-zinc-800 bg-zinc-900 p-4 text-zinc-50 shadow-2xl shadow-black/30">
         <button
           type="button"
           onClick={snooze}
           aria-label="Hide for now"
           title="Hide for now"
-          className="absolute right-3 top-3 rounded-md p-1 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200"
+          className="absolute end-3 top-3 rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="flex items-center gap-2.5 pr-6">
+        <div className="flex items-center gap-2.5 pe-6">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
             <Sparkles className="h-4 w-4" />
           </span>
@@ -393,7 +393,7 @@ export function ActivationChecklist() {
             <p className="truncate font-heading text-sm font-semibold">
               Finish {practiceName}&apos;s setup checks
             </p>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs tabular-data text-zinc-400">
               {pathway.shortLabel} · {doneCount} of {total} done
             </p>
           </div>
@@ -408,7 +408,7 @@ export function ActivationChecklist() {
           <button
             type="button"
             onClick={openJourney}
-            className="mt-3 flex w-full items-center gap-3 rounded-xl bg-emerald-500 px-3 py-2.5 text-left text-zinc-950 transition-colors hover:bg-emerald-400"
+            className="mt-3 flex w-full items-center gap-3 rounded-xl bg-emerald-500 px-3 py-2.5 text-start text-zinc-950 transition-colors hover:bg-emerald-400"
           >
             <Sparkles className="h-4 w-4 shrink-0" />
             <span className="min-w-0 flex-1">
@@ -423,7 +423,7 @@ export function ActivationChecklist() {
                   : "Choose your path and save progress as you go"}
               </span>
             </span>
-            <ArrowRight className="h-4 w-4 shrink-0" />
+            <ArrowRight className="h-4 w-4 shrink-0 rtl:rotate-180" />
           </button>
         ) : null}
 
@@ -528,7 +528,7 @@ function ActivationChecklistError({
   onRetry: () => void;
 }) {
   return (
-    <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:right-4 sm:z-[70] sm:w-[340px]">
+    <div className="relative z-20 w-full sm:fixed sm:bottom-4 sm:end-4 sm:z-30 sm:w-[340px]">
       <div className="flex items-start gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4 text-zinc-50 shadow-2xl shadow-black/30">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <div className="min-w-0 flex-1">

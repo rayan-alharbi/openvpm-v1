@@ -69,8 +69,8 @@ export default async function ClinicFitPage({
   const clinicFitDemoUrl = buildClinicFitDemoUrl(inboundAttribution);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-950">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-surface text-foreground">
+      <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-4">
           <Link
             href="/register"
@@ -88,7 +88,7 @@ export default async function ClinicFitPage({
             <Button size="sm" asChild>
               <Link href={clinicFitSignupUrl}>
                 Start free
-                <ArrowRight className="ml-1.5 h-4 w-4" />
+                <ArrowRight className="ms-1.5 h-4 w-4" />
               </Link>
             </Button>
           </div>
@@ -96,16 +96,16 @@ export default async function ClinicFitPage({
       </header>
 
       <main id="main-content">
-        <section className="border-b border-slate-200 bg-white">
+        <section className="border-b border-border bg-card">
           <div className="mx-auto max-w-4xl px-6 py-16 text-center sm:py-20">
-            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+            <span className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success-subtle px-3 py-1 text-xs font-semibold text-success-subtle-foreground">
               <ShieldCheck className="h-3.5 w-3.5" />
               Honest clinic-readiness check
             </span>
             <h1 className="mt-5 font-heading text-4xl font-bold tracking-tight sm:text-5xl">
               Know what is ready before you move clinic work.
             </h1>
-            <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
+            <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">
               OpenVPM is strongest today for companion-animal and house-call
               clinics that can work in a connected browser and start alongside
               their current PIMS. Explore the free shared demo, or start a 14-day Cloud trial with
@@ -115,14 +115,14 @@ export default async function ClinicFitPage({
               <Button size="lg" asChild>
                 <Link href={clinicFitSignupUrl}>
                   Start a 14-day trial
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight className="ms-2 h-4 w-4" />
                 </Link>
               </Button>
               <Button size="lg" variant="outline" asChild>
                 <Link href={clinicFitDemoUrl}>Open the live demo</Link>
               </Button>
             </div>
-            <p className="mt-3 text-xs text-slate-500">
+            <p className="mt-3 text-xs text-muted-foreground">
               The shared demo is free. Cloud trials require a card, with no charge
               today. Keep your current PIMS in place while you validate a real visit.
             </p>
@@ -155,14 +155,14 @@ export default async function ClinicFitPage({
           </div>
         </section>
 
-        <section className="border-y border-slate-200 bg-white">
+        <section className="border-y border-border bg-card">
           <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
             <div>
-              <Laptop className="h-8 w-8 text-emerald-700" />
+              <Laptop className="h-8 w-8 text-primary" />
               <h2 className="mt-4 font-heading text-3xl font-bold">
                 Prove one workflow first.
               </h2>
-              <p className="mt-3 text-sm leading-6 text-slate-600">
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">
                 A safe pilot earns the switch. It does not ask your team to
                 trust a feature list.
               </p>
@@ -192,13 +192,13 @@ export default async function ClinicFitPage({
               ].map(([number, title, description]) => (
                 <li
                   key={number}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                  className="rounded-xl border border-border bg-surface p-4"
                 >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground tabular-data">
                     {number}
                   </span>
                   <p className="mt-3 text-sm font-semibold">{title}</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
                     {description}
                   </p>
                 </li>
@@ -208,11 +208,11 @@ export default async function ClinicFitPage({
         </section>
 
         <section className="mx-auto max-w-3xl px-6 py-16 text-center">
-          <PawPrint className="mx-auto h-8 w-8 text-emerald-700" />
+          <PawPrint className="mx-auto h-8 w-8 text-primary" />
           <h2 className="mt-4 font-heading text-3xl font-bold">
             Unsure about one must-have workflow?
           </h2>
-          <p className="mt-3 text-sm leading-6 text-slate-600">
+          <p className="mt-3 text-sm leading-6 text-muted-foreground">
             Ask before you move data or change clinic operations. We will tell
             you plainly whether it is ready, pilot-only, or not supported.
           </p>
@@ -226,7 +226,7 @@ export default async function ClinicFitPage({
               <Link href={clinicFitSignupUrl}>Start with sample data</Link>
             </Button>
           </div>
-          <p className="mt-4 text-xs text-slate-500">
+          <p className="mt-4 text-xs text-muted-foreground">
             Do not attach clinic exports or patient/client data to ordinary
             email. We will arrange a secure transfer method if a migration
             review needs real data.
@@ -251,23 +251,23 @@ function CapabilityCard({
   tone: "ready" | "pilot" | "later";
 }) {
   const styles = {
-    ready: "border-emerald-200 bg-emerald-50/70 text-emerald-800",
-    pilot: "border-amber-200 bg-amber-50/70 text-amber-800",
-    later: "border-slate-200 bg-slate-100 text-slate-700",
+    ready: "border-success/30 bg-success-subtle text-success-subtle-foreground",
+    pilot: "border-warning/30 bg-warning-subtle text-warning-subtle-foreground",
+    later: "border-border bg-muted text-muted-foreground",
   }[tone];
 
   return (
-    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <article className="rounded-2xl border border-border bg-card p-5 shadow-card">
       <span
         className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border ${styles}`}
       >
         {icon}
       </span>
-      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         {eyebrow}
       </p>
       <h2 className="mt-1 font-heading text-xl font-bold">{title}</h2>
-      <ul className="mt-4 space-y-3 text-sm leading-6 text-slate-600">
+      <ul className="mt-4 space-y-3 text-sm leading-6 text-muted-foreground">
         {items.map((item) => (
           <li key={item} className="flex items-start gap-2">
             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-50" />

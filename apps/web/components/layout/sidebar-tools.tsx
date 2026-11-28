@@ -49,8 +49,8 @@ export function SidebarTools({
     >
       <Dialog.Trigger asChild>{children}</Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[100] bg-black/40" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-background p-4 shadow-xl sm:p-6">
+        <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/50 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-background p-4 shadow-popover sm:p-6">
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="font-heading text-xl font-semibold">
@@ -61,7 +61,7 @@ export function SidebarTools({
               </Dialog.Description>
             </div>
             <Dialog.Close
-              className="rounded-md p-2 text-muted-foreground hover:bg-accent"
+              className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label="Close tools"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -71,7 +71,7 @@ export function SidebarTools({
             <legend className="mb-2 text-xs font-medium text-muted-foreground">
               Sidebar layout
             </legend>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {(
                 [
                   [
@@ -82,17 +82,17 @@ export function SidebarTools({
                   [
                     "focused",
                     "Focused navigation",
-                    "Six core tabs plus your pinned tools",
+                    "Core tabs plus your pinned tools",
                   ],
                 ] as const
               ).map(([value, label, description]) => (
                 <label
                   key={value}
                   className={cn(
-                    "flex cursor-pointer items-start gap-2 rounded-lg border p-3 focus-within:ring-2 focus-within:ring-ring",
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 transition-colors focus-within:ring-2 focus-within:ring-ring",
                     layout === value
                       ? "border-primary bg-primary/5"
-                      : "border-border",
+                      : "border-border hover:border-foreground/20",
                   )}
                 >
                   <input
@@ -105,8 +105,10 @@ export function SidebarTools({
                     className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
                   />
                   <span className="min-w-0">
-                    <span className="block text-sm font-medium">{label}</span>
-                    <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                    <span className="block text-sm font-medium text-foreground">
+                      {label}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
                       {description}
                     </span>
                   </span>
@@ -114,7 +116,7 @@ export function SidebarTools({
               ))}
             </div>
           </fieldset>
-          <label className="my-4 flex shrink-0 items-center gap-2 rounded-md border border-input px-3 focus-within:ring-2 focus-within:ring-ring">
+          <label className="my-4 flex shrink-0 items-center gap-2 rounded-lg border border-input bg-surface/50 px-3 focus-within:border-primary focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25">
             <Search
               className="h-4 w-4 text-muted-foreground"
               aria-hidden="true"
@@ -122,7 +124,7 @@ export function SidebarTools({
             <span className="sr-only">Search tools</span>
             <input
               autoFocus
-              className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none"
+              className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted-foreground"
               placeholder="Search tools…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -140,7 +142,7 @@ export function SidebarTools({
                     <item.icon className="h-5 w-5" aria-hidden="true" />
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-sm font-medium">
+                    <span className="block text-sm font-medium text-foreground">
                       {item.label}
                     </span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
@@ -151,14 +153,14 @@ export function SidebarTools({
               );
               const props = {
                 className:
-                  "flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 hover:bg-accent",
+                  "flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 transition-colors hover:bg-accent",
                 onClick: navigate,
                 "aria-label": `Open ${item.label}`,
               };
               return (
                 <li
                   key={item.href}
-                  className="flex items-center gap-2 rounded-lg border border-transparent p-1 hover:border-border"
+                  className="flex items-center gap-2 rounded-lg border border-transparent p-1 transition-colors hover:border-border"
                 >
                   {item.href.startsWith("/offline/") ? (
                     <a href={item.href} {...props}>
@@ -176,10 +178,10 @@ export function SidebarTools({
                     aria-label={`${isPinned ? "Unpin" : "Pin"} ${item.label}`}
                     title={`${isPinned ? "Unpin" : "Pin"} ${item.label}`}
                     className={cn(
-                      "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border",
+                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isPinned
-                        ? "border-primary/20 bg-primary/10 text-primary"
-                        : "border-border text-muted-foreground hover:bg-accent",
+                        ? "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15"
+                        : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
                     )}
                   >
                     {isPinned ? (
@@ -197,7 +199,7 @@ export function SidebarTools({
               No tools match your search.
             </p>
           )}
-          <p className="mt-4 shrink-0 border-t pt-3 text-xs text-muted-foreground">
+          <p className="mt-4 shrink-0 border-t border-border pt-3 text-xs text-muted-foreground">
             Switch layouts anytime. Your layout and pins are saved for this
             account in this browser.
           </p>

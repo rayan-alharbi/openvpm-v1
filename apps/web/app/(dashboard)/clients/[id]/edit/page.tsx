@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/common/empty-state";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import { toast } from "sonner";
 import {
   CLIENT_ADDRESS_MAX_LENGTH,
@@ -147,6 +148,8 @@ function EditClientForm() {
       setError(err.message);
     },
   });
+  const [confirmDoNotTextOpen, setConfirmDoNotTextOpen] = useState(false);
+
   const revokeSms = trpc.clients.revokeSms.useMutation({
     onSuccess: async ({ clientsRevoked }) => {
       toast.success(
@@ -449,16 +452,7 @@ function EditClientForm() {
             disabled={!persistedSmsPhone || phoneChanged || revokeSms.isPending}
             onClick={() => {
               setError(null);
-              if (
-                window.confirm(
-                  "Stop all SMS to this phone number across the practice?",
-                )
-              ) {
-                revokeSms.mutate({
-                  id: params.id,
-                  expectedPhone: persistedSmsPhone!,
-                });
-              }
+              setConfirmDoNotTextOpen(true);
             }}
           >
             {revokeSms.isPending ? (
@@ -580,6 +574,24 @@ function EditClientForm() {
           </Button>
         </div>
       </form>
+
+      <ActionConfirmationDialog
+        open={confirmDoNotTextOpen}
+        title="Stop all SMS to this phone number"
+        description="Stop all SMS to this phone number across the practice? This immediately suppresses the number and clears SMS consent on every active client record sharing it."
+        confirmLabel="Stop all SMS"
+        confirmVariant="destructive"
+        isPending={revokeSms.isPending}
+        onCancel={() => setConfirmDoNotTextOpen(false)}
+        onConfirm={() => {
+          if (!persistedSmsPhone) return;
+          setConfirmDoNotTextOpen(false);
+          revokeSms.mutate({
+            id: params.id,
+            expectedPhone: persistedSmsPhone,
+          });
+        }}
+      />
     </div>
   );
 }

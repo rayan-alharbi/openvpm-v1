@@ -1,3 +1,5 @@
+import * as React from "react";
+
 /**
  * The OpenVPM brand mark: a paw print. This is the single source for the
  * in-app logo so every surface (sidebar, e-sign / capture headers) renders

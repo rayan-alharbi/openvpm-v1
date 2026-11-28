@@ -25,6 +25,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
 import { EmptyState } from "@/components/common/empty-state";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -33,6 +34,7 @@ import {
 } from "@/components/tour/guide-signals";
 import { toast } from "sonner";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { BreederLivestockPanel } from "./breeder-livestock-panel";
 import {
   formatClinicalDate,
   formatClinicalDateTime,
@@ -79,9 +81,10 @@ function CommunicationChannelIcon({
 
 function ClientDetailLoadingPanel() {
   return (
-    <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" />
-      Loading client...
+    <div className="space-y-4 animate-pulse" aria-label="Loading client">
+      <div className="h-32 rounded-lg border border-border bg-card p-6" />
+      <div className="h-28 rounded-lg border border-border bg-card p-6" />
+      <div className="h-44 rounded-lg border border-border bg-card p-6" />
     </div>
   );
 }
@@ -320,6 +323,12 @@ export default function ClientDetailPage() {
       <WellnessEnrollmentPanel
         client={client}
         canManageWellnessMemberships={canManageWellnessMemberships}
+      />
+
+      <BreederLivestockPanel
+        clientId={client.id}
+        clientName={`${client.firstName} ${client.lastName}`}
+        clientCity={client.city}
       />
 
       <div className="mt-6">
@@ -570,9 +579,10 @@ function WellnessEnrollmentPanel({
     },
   });
 
+  const [pendingCancelEnrollmentId, setPendingCancelEnrollmentId] = useState<string | null>(null);
+
   const handleCancelEnrollment = (enrollmentId: string) => {
-    if (!window.confirm("Cancel this wellness enrollment?")) return;
-    cancelEnrollment.mutate({ enrollmentId });
+    setPendingCancelEnrollmentId(enrollmentId);
   };
   const canCreateEnrollment =
     canManageWellnessMemberships &&
@@ -739,6 +749,22 @@ function WellnessEnrollmentPanel({
           </table>
         </div>
       ) : null}
+
+      <ActionConfirmationDialog
+        open={Boolean(pendingCancelEnrollmentId)}
+        title="Cancel wellness enrollment"
+        description="Cancel this wellness enrollment? Future scheduled invoices will stop, while already-issued invoices remain in billing history."
+        confirmLabel="Cancel enrollment"
+        confirmVariant="destructive"
+        isPending={cancelEnrollment.isPending}
+        onCancel={() => setPendingCancelEnrollmentId(null)}
+        onConfirm={() => {
+          if (!pendingCancelEnrollmentId) return;
+          const id = pendingCancelEnrollmentId;
+          setPendingCancelEnrollmentId(null);
+          cancelEnrollment.mutate({ enrollmentId: id });
+        }}
+      />
     </div>
   );
 }

@@ -77,8 +77,9 @@ export default function PublicBookingPage() {
 
   if (page.isLoading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-teal-600 border-t-transparent" />
+      <div className="space-y-6 animate-pulse" aria-label="Loading booking page">
+        <div className="h-28 rounded-2xl border border-border bg-card" />
+        <div className="h-96 rounded-2xl border border-border bg-card" />
       </div>
     );
   }
@@ -90,6 +91,7 @@ export default function PublicBookingPage() {
         icon={AlertCircle}
         title="This appointment request page isn't available"
         description="The link may be incorrect, or online appointment requests may be turned off. Please contact the clinic directly."
+        action={page.error ? { label: "Retry", onClick: () => void page.refetch() } : undefined}
       />
     );
   }
@@ -145,7 +147,7 @@ export default function PublicBookingPage() {
 
   if (book.data?.success) {
     return (
-      <div className="rounded-2xl bg-white p-8 shadow-sm text-center">
+      <div className="rounded-2xl border border-border bg-card p-8 shadow-card text-center">
         <div
           className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full text-white"
           style={{ backgroundColor: accent }}
@@ -164,38 +166,38 @@ export default function PublicBookingPage() {
             />
           </svg>
         </div>
-        <h1 className="text-xl font-bold text-gray-900 mb-2">Request sent!</h1>
-        <p className="text-gray-600 max-w-sm mx-auto">{book.data.message}</p>
-        <div className="mx-auto mt-5 max-w-sm rounded-xl border border-gray-200 bg-gray-50 p-4 text-left text-sm">
-          <p className="mb-3 font-semibold text-gray-900">
+        <h1 className="text-xl font-bold text-foreground mb-2">Request sent!</h1>
+        <p className="text-muted-foreground max-w-sm mx-auto">{book.data.message}</p>
+        <div className="mx-auto mt-5 max-w-sm rounded-xl border border-border bg-surface p-4 text-start text-sm">
+          <p className="mb-3 font-semibold text-foreground">
             Requested — not yet confirmed
           </p>
-          <dl className="space-y-2 text-gray-600">
+          <dl className="space-y-2 text-muted-foreground">
             <div className="flex justify-between gap-4">
               <dt>Pet</dt>
-              <dd className="font-medium text-gray-900">{petName}</dd>
+              <dd className="font-medium text-foreground">{petName}</dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Visit</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-foreground">
                 {selectedType?.name ?? "Appointment"}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Preferred time</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-foreground tabular-data">
                 {date} at {time}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Clinic</dt>
-              <dd className="text-right font-medium text-gray-900">
+              <dd className="text-end font-medium text-foreground">
                 {selectedLocation?.name ?? data.practice.name}
               </dd>
             </div>
           </dl>
         </div>
-        <p className="text-gray-500 text-sm mt-4">
+        <p className="text-muted-foreground text-sm mt-4">
           We sent the details to the clinic. Questions?{" "}
           {data.practice.phone
             ? `Call ${data.practice.phone}.`
@@ -207,7 +209,7 @@ export default function PublicBookingPage() {
 
   return (
     <div className="space-y-6">
-      <header className="rounded-2xl bg-white p-6 shadow-sm">
+      <header className="rounded-2xl border border-border bg-card p-6 shadow-card">
         <div className="flex items-center gap-4">
           {data.practice.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -225,10 +227,10 @@ export default function PublicBookingPage() {
             </div>
           )}
           <div>
-            <h1 className="text-xl font-bold text-gray-900">
+            <h1 className="text-xl font-bold text-foreground">
               {data.practice.name}
             </h1>
-            <p className="text-sm text-gray-500">
+            <p className="text-sm text-muted-foreground">
               {[
                 selectedLocation?.address ?? data.practice.address,
                 data.practice.phone,
@@ -239,19 +241,19 @@ export default function PublicBookingPage() {
           </div>
         </div>
         {data.welcomeText && (
-          <p className="mt-4 text-sm text-gray-600">{data.welcomeText}</p>
+          <p className="mt-4 text-sm text-muted-foreground">{data.welcomeText}</p>
         )}
       </header>
 
       <form
         onSubmit={submit}
-        className="rounded-2xl bg-white p-6 shadow-sm space-y-5"
+        className="rounded-2xl border border-border bg-card p-6 shadow-card space-y-5"
       >
         <div>
-          <h2 className="text-base font-semibold text-gray-900">
+          <h2 className="text-base font-semibold text-foreground">
             Request an appointment
           </h2>
-          <p className="mt-1 text-sm text-gray-500">
+          <p className="mt-1 text-sm text-muted-foreground">
             Choose a preferred time. The clinic will review your request and
             confirm the appointment with you.
           </p>
@@ -261,7 +263,7 @@ export default function PublicBookingPage() {
           <div>
             <label
               htmlFor={locationFieldId}
-              className="block text-sm font-medium text-gray-700 mb-1.5"
+              className="block text-sm font-medium text-foreground mb-1.5"
             >
               Clinic location
             </label>
@@ -273,7 +275,7 @@ export default function PublicBookingPage() {
                 setTime("");
               }}
               required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="" disabled>
                 Choose a location
@@ -285,14 +287,14 @@ export default function PublicBookingPage() {
               ))}
             </select>
             {selectedLocation?.address ? (
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-muted-foreground">
                 {selectedLocation.address}
               </p>
             ) : null}
           </div>
         ) : data.locations[0] ? (
-          <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600">
-            <span className="font-medium text-gray-800">
+          <p className="rounded-lg bg-surface px-3 py-2 text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">
               {data.locations[0].name}
             </span>
             {data.locations[0].address ? ` · ${data.locations[0].address}` : ""}
@@ -302,7 +304,7 @@ export default function PublicBookingPage() {
         <div>
           <label
             htmlFor={typeFieldId}
-            className="block text-sm font-medium text-gray-700 mb-1.5"
+            className="block text-sm font-medium text-foreground mb-1.5"
           >
             What do you need?
           </label>
@@ -314,7 +316,7 @@ export default function PublicBookingPage() {
               setTime("");
             }}
             required
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="" disabled>
               Choose a visit type
@@ -330,7 +332,7 @@ export default function PublicBookingPage() {
         <div>
           <label
             htmlFor={dateFieldId}
-            className="block text-sm font-medium text-gray-700 mb-1.5"
+            className="block text-sm font-medium text-foreground mb-1.5"
           >
             Pick a day
           </label>
@@ -345,20 +347,20 @@ export default function PublicBookingPage() {
             min={dateBounds?.min}
             max={dateBounds?.max}
             required
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           />
         </div>
 
         {date && typeId && locationId && (
           <fieldset>
-            <legend className="text-sm font-medium text-gray-700 mb-2">
+            <legend className="text-sm font-medium text-foreground mb-2">
               Pick a time
             </legend>
             {slots.isLoading && (
-              <p className="text-xs text-gray-500">Checking suggested times…</p>
+              <p className="text-xs text-muted-foreground">Checking suggested times…</p>
             )}
             {!slots.isLoading && slots.error && (
-              <p className="text-xs text-red-600">
+              <p className="text-xs text-destructive">
                 Suggested times could not be loaded. Please try again.
               </p>
             )}
@@ -366,7 +368,7 @@ export default function PublicBookingPage() {
               !slots.error &&
               slots.data &&
               slots.data.length === 0 && (
-                <div className="flex items-center gap-2 text-xs text-gray-500">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <CalendarX2 className="h-4 w-4" />
                   No suggested request times that day. Try another date.
                 </div>
@@ -390,10 +392,10 @@ export default function PublicBookingPage() {
                           className="peer sr-only"
                         />
                         <span
-                          className={`block rounded-md border px-3 py-1.5 text-sm transition-colors peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-teal-500 peer-focus-visible:ring-offset-2 ${
+                          className={`block rounded-md border px-3 py-1.5 text-sm transition-colors tabular-data peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-focus-visible:ring-offset-2 ${
                             selected
                               ? "text-white"
-                              : "border-gray-200 text-gray-600 hover:border-gray-400"
+                              : "border-border text-muted-foreground hover:border-foreground/40"
                           }`}
                           style={
                             selected
@@ -411,13 +413,13 @@ export default function PublicBookingPage() {
           </fieldset>
         )}
 
-        <div className="border-t border-gray-100 pt-5 space-y-4">
-          <p className="text-sm font-semibold text-gray-900">About you</p>
+        <div className="border-t border-border pt-5 space-y-4">
+          <p className="text-sm font-semibold text-foreground">About you</p>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label
                 htmlFor={firstNameFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 First name
               </label>
@@ -428,13 +430,13 @@ export default function PublicBookingPage() {
                 required
                 maxLength={128}
                 autoComplete="given-name"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
             <div>
               <label
                 htmlFor={lastNameFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Last name
               </label>
@@ -445,7 +447,7 @@ export default function PublicBookingPage() {
                 required
                 maxLength={128}
                 autoComplete="family-name"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
           </div>
@@ -453,7 +455,7 @@ export default function PublicBookingPage() {
             <div>
               <label
                 htmlFor={emailFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Email
               </label>
@@ -465,16 +467,16 @@ export default function PublicBookingPage() {
                 required
                 maxLength={255}
                 autoComplete="email"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
             <div>
               <label
                 htmlFor={phoneFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Phone{" "}
-                <span className="text-gray-400 font-normal">(optional)</span>
+                <span className="text-muted-foreground font-normal">(optional)</span>
               </label>
               <input
                 id={phoneFieldId}
@@ -483,7 +485,7 @@ export default function PublicBookingPage() {
                 onChange={(e) => setPhone(e.target.value)}
                 maxLength={32}
                 autoComplete="tel"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
           </div>
@@ -506,9 +508,9 @@ export default function PublicBookingPage() {
             <div>
               <label
                 htmlFor={petNameFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Pet's name
+                Pet&apos;s name
               </label>
               <input
                 id={petNameFieldId}
@@ -516,13 +518,13 @@ export default function PublicBookingPage() {
                 onChange={(e) => setPetName(e.target.value)}
                 required
                 maxLength={128}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
             <div>
               <label
                 htmlFor={speciesFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Pet type
               </label>
@@ -530,7 +532,7 @@ export default function PublicBookingPage() {
                 id={speciesFieldId}
                 value={species}
                 onChange={(e) => setSpecies(e.target.value as PatientSpecies)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
                 {PATIENT_SPECIES_OPTIONS.map((s) => (
                   <option key={s.value} value={s.value}>
@@ -544,9 +546,9 @@ export default function PublicBookingPage() {
           <div>
             <label
               htmlFor={reasonFieldId}
-              className="block text-sm font-medium text-gray-700 mb-1.5"
+              className="block text-sm font-medium text-foreground mb-1.5"
             >
-              What's this visit about?
+              What&apos;s this visit about?
             </label>
             <textarea
               id={reasonFieldId}
@@ -556,7 +558,7 @@ export default function PublicBookingPage() {
               rows={3}
               maxLength={BOOKING_REASON_MAX_LENGTH}
               placeholder="Tell us a little about what your pet needs"
-              className="w-full resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
+              className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -567,14 +569,14 @@ export default function PublicBookingPage() {
             disabled={book.isPending}
           />
           {intakeLengthError ? (
-            <p className="text-sm text-red-600" role="alert">
+            <p className="text-sm text-destructive" role="alert">
               {intakeLengthError}
             </p>
           ) : null}
         </div>
 
         {book.error && (
-          <p className="text-sm text-red-600">{book.error.message}</p>
+          <p className="text-sm text-destructive">{book.error.message}</p>
         )}
 
         <button
@@ -589,7 +591,7 @@ export default function PublicBookingPage() {
               ? `Request ${selectedType.name}`
               : "Request appointment"}
         </button>
-        <p className="text-center text-xs text-gray-400">
+        <p className="text-center text-xs text-muted-foreground">
           Prefer to talk to a person?
           {data.practice.phone
             ? ` Call ${data.practice.phone}.`

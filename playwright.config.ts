@@ -1,5 +1,15 @@
 import { defineConfig } from "@playwright/test";
 
+if (typeof process.loadEnvFile === "function") {
+  try {
+    process.loadEnvFile(".env.local");
+  } catch {
+    try {
+      process.loadEnvFile(".env");
+    } catch {}
+  }
+}
+
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
 const webServerCommand =
   process.env.PLAYWRIGHT_WEB_SERVER_COMMAND ??
@@ -8,7 +18,12 @@ const webServerCommand =
 export default defineConfig({
   testDir: "./e2e",
   // The offline suite owns a disposable database and server via its dedicated config.
-  testIgnore: "**/offline-workspace.spec.ts",
+  // Specs that directly import @openpims/db/client run with tsx under dedicated node harnesses.
+  testIgnore: [
+    "**/offline-workspace.spec.ts",
+    "**/fresh-clinic-mock-launch.spec.ts",
+    "**/multi-clinic-launch-readiness.spec.ts",
+  ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -20,11 +35,13 @@ export default defineConfig({
   },
   webServer: {
     command: webServerCommand,
-    url: baseURL,
+    url: `${baseURL}/api/health`,
+    stdout: "pipe",
+    stderr: "pipe",
     // The ambulatory acceptance spec mutates a disposable clinical record and
     // must never attach to a pre-existing server with an unknown DATABASE_URL.
     reuseExistingServer:
       (process.env.AMBULATORY_E2E === "1" || process.env.PATIENT_DOCUMENTS_E2E === "1") ? false : !process.env.CI,
-    timeout: 30000,
+    timeout: 120000,
   },
 });

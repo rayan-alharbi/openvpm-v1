@@ -39,21 +39,23 @@ import {
   resolvePortalSession,
   type PortalSessionClient,
 } from "@/lib/portal/session";
+import {
+  type UserRole,
+  isLocationBound,
+  canAccessBranch,
+} from "@/lib/roles-config";
 
-type UserRole =
-  | "admin"
-  | "veterinarian"
-  | "technician"
-  | "front_desk"
-  | "viewer";
+export type { UserRole };
 
-interface AppSession extends Session {
+export interface AppSession extends Session {
   user: {
     id: string;
     email: string;
     name: string;
     role: UserRole;
     practiceId: string;
+    locationId?: string | null;
+    isSuspended?: boolean;
     sessionVersion?: number;
     recoveryHold?: boolean;
     emailVerifiedAt?: Date | string | null;
@@ -124,7 +126,7 @@ function clientIp(req?: Request): string | null {
   return ip === "unknown" ? null : ip;
 }
 
-async function activeSessionOrNull(
+export async function activeSessionOrNull(
   database: Database,
   session: AppSession | null,
 ): Promise<AppSession | null> {
@@ -142,6 +144,10 @@ async function activeSessionOrNull(
           role: users.role,
           sessionVersion: users.sessionVersion,
           emailVerifiedAt: users.emailVerifiedAt,
+          locationId: users.locationId,
+          isSuspended: users.isSuspended,
+          suspendedAt: users.suspendedAt,
+          deletedAt: users.deletedAt,
           practiceCreatedAt: practices.createdAt,
           recoveryHold: practices.recoveryHold,
           billingStatus: practices.billingStatus,
@@ -158,16 +164,21 @@ async function activeSessionOrNull(
           and(
             eq(users.id, session.user.id),
             eq(users.practiceId, session.user.practiceId),
-            isNull(users.deletedAt),
           ),
         )
         .limit(1),
   );
 
-  // A password reset, role change, or deactivation bumps the version and
-  // revokes every session issued before it.
+  // Invalidate immediately if:
+  // - User not found
+  // - User is soft-deleted / deactivated (deletedAt is set)
+  // - User is suspended (isSuspended: true or suspendedAt is set)
+  // - sessionVersion was bumped / does not match token version
   if (
     !activeUser ||
+    Boolean(activeUser.deletedAt) ||
+    Boolean(activeUser.isSuspended) ||
+    Boolean(activeUser.suspendedAt) ||
     !sessionVersionIsCurrent(
       session.user.sessionVersion,
       activeUser.sessionVersion,
@@ -183,6 +194,9 @@ async function activeSessionOrNull(
     user: {
       ...session.user,
       role: activeUser.role,
+      locationId: activeUser.locationId,
+      isSuspended: activeUser.isSuspended,
+      sessionVersion: activeUser.sessionVersion,
       emailVerifiedAt: activeUser.emailVerifiedAt,
       practiceCreatedAt: activeUser.practiceCreatedAt,
       recoveryHold: activeUser.recoveryHold,
@@ -526,6 +540,8 @@ export const protectedProcedure = t.procedure.use(
             session: ctx.session,
             user,
             practiceId: user.practiceId,
+            locationId: user.locationId ?? null,
+            isLocationBound: isLocationBound(user),
             ip: ctx.ip,
             db: tx,
             postCommitEffect: (effect: PostCommitEffect) => {
@@ -705,6 +721,32 @@ export function requireRole(...roles: UserRole[]) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: `Requires one of: ${roles.join(", ")}`,
+      });
+    }
+    return next({
+      ctx: {
+        session: ctx.session,
+        user: ctx.session.user,
+        practiceId: ctx.session.user.practiceId,
+      },
+    });
+  });
+}
+
+/** Requires branch access for location-bound users */
+export function requireBranchAccess(
+  getTargetLocationId: (rawInput: unknown) => string | null | undefined,
+) {
+  return t.middleware(async ({ ctx, next, getRawInput }) => {
+    if (!ctx.session?.user) {
+      throw new TRPCError({ code: "UNAUTHORIZED" });
+    }
+    const rawInput = await getRawInput().catch(() => undefined);
+    const targetLocationId = getTargetLocationId(rawInput);
+    if (!canAccessBranch(ctx.session.user, targetLocationId)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "You are restricted to your assigned branch location.",
       });
     }
     return next({

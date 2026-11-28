@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config } from "dotenv";
+import { loadDbEnv } from "./env";
 import postgres from "postgres";
 import { isPooledDatabaseConnection } from "./connection-policy";
 
@@ -149,7 +149,7 @@ function conformanceMode(value: string | undefined): MigrationConformanceMode {
 }
 
 async function main(): Promise<number> {
-  config({ path: "../../.env" });
+  loadDbEnv();
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (!databaseUrl) {
     console.error("Migration conformance failed: DATABASE_URL is not set");

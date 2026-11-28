@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const MAX_CATALOG_BYTES = 1_000_000;
 const MAX_BACKUP_BYTES = 50_000_000;
-const SUPPORTED_EXPORT_FORMAT_VERSION = 9;
+const SUPPORTED_EXPORT_FORMAT_VERSION = 10;
 const PRACTICE_EXPORT_SECTIONS = [
   "locations",
   "locationMessaging",
@@ -92,8 +92,96 @@ const PRACTICE_EXPORT_SECTIONS = [
   "historicalDocuments",
   "controlledSubstanceLog",
   "communications",
+  // Saudi Catalog
+  "catalogItems",
+  "catalogPackageComponents",
+  "catalogPriceHistory",
+  // Saudi Herds & Livestock
+  "holdings",
+  "breederProfiles",
+  "herds",
+  "herdIdentifiers",
+  "herdHeadCountLedger",
+  "herdPatientLinks",
+  // Saudi Inventory
+  "inventoryLocations",
+  "inventoryBatches",
+  "inventoryMovements",
+  "inventoryCycleCounts",
+  "inventoryCycleCountItems",
+  "inventoryTransfers",
+  "inventoryTransferItems",
+  // Saudi Field Visits
+  "fieldVisits",
+  "fieldVisitItems",
+  "fieldVisitCorrections",
+  "fieldVisitAttachments",
+  // Saudi Lab Orders
+  "labOrders",
+  "labOrderSpecimens",
+  "labOrderItems",
+  "labOrderResults",
+  "labOrderResultCorrections",
+  "labOrderAttachments",
+  // Saudi POS Shifts & Cash Movements
+  "posRegisters",
+  "posShifts",
+  "posShiftSummaries",
+  "posCashDrawerLogs",
+  "posOfflineSyncQueue",
+  // Saudi Billing
+  "saudiCreditNotes",
+  "saudiCreditNoteLines",
+  "saudiPaymentLedger",
+  // Saudi ZATCA
+  "zatcaEgsUnits",
+  "zatcaEgsCounters",
+  "zatcaInvoices",
+  "zatcaOutbox",
 ];
-const ADDITIVE_REPORT_SECTIONS = ["offlineFieldBatches", "labReportReceipts", "labReportDecisions"];
+const ADDITIVE_REPORT_SECTIONS = [
+  "offlineFieldBatches",
+  "labReportReceipts",
+  "labReportDecisions",
+  "catalogItems",
+  "catalogPackageComponents",
+  "catalogPriceHistory",
+  "holdings",
+  "breederProfiles",
+  "herds",
+  "herdIdentifiers",
+  "herdHeadCountLedger",
+  "herdPatientLinks",
+  "inventoryLocations",
+  "inventoryBatches",
+  "inventoryMovements",
+  "inventoryCycleCounts",
+  "inventoryCycleCountItems",
+  "inventoryTransfers",
+  "inventoryTransferItems",
+  "fieldVisits",
+  "fieldVisitItems",
+  "fieldVisitCorrections",
+  "fieldVisitAttachments",
+  "labOrders",
+  "labOrderSpecimens",
+  "labOrderItems",
+  "labOrderResults",
+  "labOrderResultCorrections",
+  "labOrderAttachments",
+  "posRegisters",
+  "posShifts",
+  "posShiftSummaries",
+  "posCashDrawerLogs",
+  "posOfflineSyncQueue",
+  "saudiCreditNotes",
+  "saudiCreditNoteLines",
+  "saudiPaymentLedger",
+  "zatcaEgsUnits",
+  "zatcaEgsCounters",
+  "zatcaInvoices",
+  "zatcaOutbox",
+];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_PATTERN =

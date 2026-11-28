@@ -7,7 +7,7 @@ const PORTAL_ROUTER = fileURLToPath(
 );
 
 describe("portal public read scoping", () => {
-  const src = readFileSync(PORTAL_ROUTER, "utf8");
+  const src = readFileSync(PORTAL_ROUTER, "utf8").replace(/\r\n/g, "\n");
 
   it("requires portal browser sessions while bounding legacy request input", () => {
     expect(src).toContain("const portalTokenCompatibilityInput = z");

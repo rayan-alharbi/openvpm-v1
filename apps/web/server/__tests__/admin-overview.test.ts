@@ -53,6 +53,7 @@ function caller() {
       user: {
         id: USER_ID,
         email: "ops@example.com",
+        emailVerifiedAt: new Date("2026-01-01T00:00:00.000Z"),
         name: "Ops",
         role: "admin",
         practiceId: PRACTICE_ID,
@@ -68,6 +69,26 @@ afterEach(() => {
 });
 
 describe("admin overview", () => {
+  it("refuses an allowlisted address whose mailbox was never verified", async () => {
+    vi.stubEnv("PLATFORM_ADMIN_EMAILS", "ops@example.com");
+    const unverified = adminRouter.createCaller({
+      db: mocks.db,
+      session: {
+        user: {
+          id: USER_ID,
+          email: "ops@example.com",
+          emailVerifiedAt: null,
+          name: "Ops",
+          role: "admin",
+          practiceId: PRACTICE_ID,
+        },
+      },
+    } as never);
+    await expect(unverified.overview()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
   it("counts only unexpired trial windows as active trials", async () => {
     vi.stubEnv("PLATFORM_ADMIN_EMAILS", "ops@example.com");
     mocks.selectResults.push(

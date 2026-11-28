@@ -106,13 +106,13 @@ export default function PortalMessagesPage() {
       </Link>
 
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">Messages</h1>
-        <p className="mt-1 text-gray-500">
+        <h1 className="text-2xl font-bold text-foreground">Messages</h1>
+        <p className="mt-1 text-muted-foreground">
           Send questions and follow-ups directly to your clinic.
         </p>
       </div>
 
-      <div className="rounded-xl border border-gray-200 bg-white">
+      <div className="rounded-xl border border-border bg-card">
         <div className="max-h-[520px] min-h-[280px] space-y-4 overflow-y-auto p-4">
           {messages.length === 0 ? (
             <EmptyState
@@ -133,11 +133,11 @@ export default function PortalMessagesPage() {
                     className={`max-w-[82%] rounded-xl px-4 py-3 text-sm ${
                       isClientMessage
                         ? "bg-primary text-primary-foreground"
-                        : "border border-gray-200 bg-gray-50 text-gray-900"
+                        : "border border-border bg-surface text-foreground"
                     }`}
                   >
                     {message.subject && !isClientMessage ? (
-                      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         {message.subject}
                       </p>
                     ) : null}
@@ -148,7 +148,7 @@ export default function PortalMessagesPage() {
                       className={`mt-2 text-xs ${
                         isClientMessage
                           ? "text-primary-foreground/80"
-                          : "text-gray-500"
+                          : "text-muted-foreground"
                       }`}
                     >
                       {isClientMessage ? "You" : "Clinic"} -{" "}
@@ -165,7 +165,7 @@ export default function PortalMessagesPage() {
           )}
         </div>
 
-        <div className="border-t border-gray-200 p-4">
+        <div className="border-t border-border p-4">
           <label className="sr-only" htmlFor="portal-message-content">
             Message
           </label>
@@ -176,10 +176,10 @@ export default function PortalMessagesPage() {
             maxLength={COMMUNICATION_CONTENT_MAX_LENGTH}
             rows={3}
             placeholder="Type your message..."
-            className="w-full resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none transition-colors placeholder:text-gray-400 focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <div className="mt-3 flex items-center justify-between gap-3">
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-muted-foreground tabular-data">
               {trimmedContent.length}/{COMMUNICATION_CONTENT_MAX_LENGTH}
             </p>
             <button

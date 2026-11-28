@@ -8,7 +8,7 @@ import {
   type EncryptedVaultRecovery,
 } from "./encrypted-vault";
 
-const uuid = z.string().uuid();
+const uuid = z.string().guid();
 const label = z.string().max(500);
 const money = z.string().regex(/^\d{1,8}\.\d{2}$/);
 const date = z.iso.date();

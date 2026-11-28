@@ -104,9 +104,10 @@ function canReview(role?: string | null): boolean {
 
 function LabResultsLoading() {
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-      Loading clinic lab inbox…
+    <div className="space-y-4 animate-pulse" aria-label="Loading clinic lab inbox">
+      <div className="h-16 rounded-xl border border-border bg-card/80" />
+      <div className="h-12 rounded-lg border border-border bg-card/70" />
+      <div className="h-44 rounded-xl border border-border bg-card/70" />
     </div>
   );
 }

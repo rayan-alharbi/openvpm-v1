@@ -9,8 +9,11 @@ import {
   AUTH_PASSWORD_MAX_LENGTH,
   AUTH_PASSWORD_MIN_LENGTH,
 } from "@/lib/auth-password-policy";
+import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 function ResetPasswordInner() {
+  const { t } = useTranslation();
   const params = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
@@ -25,26 +28,33 @@ function ResetPasswordInner() {
     password.length <= AUTH_PASSWORD_MAX_LENGTH;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface">
+    <div className="flex min-h-screen items-center justify-center bg-surface p-4">
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-8">
+        <div className="flex justify-end mb-2">
+          <LanguageSwitcher variant="minimal" />
+        </div>
         <div className="mb-6 text-center">
-          <h1 className="font-heading text-2xl font-bold text-foreground">OpenVPM</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Choose a new password</p>
+          <h1 className="font-heading text-2xl font-bold text-foreground">
+            {t.auth.resetPasswordTitle}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t.auth.chooseNewPassword}
+          </p>
         </div>
 
         {done ? (
           <div className="text-center">
-            <p className="text-sm text-foreground">Your password has been reset.</p>
+            <p className="text-sm text-foreground">{t.auth.passwordResetDone}</p>
             <Link
               href="/login"
               className="mt-6 inline-block rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
             >
-              Sign in
+              {t.auth.signInButton}
             </Link>
           </div>
         ) : !token ? (
           <p className="text-center text-sm text-destructive">
-            This reset link is invalid. Request a new one from the sign-in page.
+            {t.auth.invalidResetLink}
           </p>
         ) : (
           <form
@@ -62,7 +72,7 @@ function ResetPasswordInner() {
           >
             <div>
               <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-foreground">
-                New password
+                {t.auth.newPassword}
               </label>
               <input
                 id="password"
@@ -81,7 +91,7 @@ function ResetPasswordInner() {
               disabled={!canSubmit || reset.isPending}
               className="w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             >
-              {reset.isPending ? "Resetting…" : "Reset password"}
+              {reset.isPending ? t.auth.resettingPassword : t.actions.confirm}
             </button>
           </form>
         )}

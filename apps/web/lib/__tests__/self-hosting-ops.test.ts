@@ -6,7 +6,10 @@ describe("self-hosting operations docs", () => {
     const rootPackage = JSON.parse(
       readFileSync("../../package.json", "utf8"),
     ) as { scripts: Record<string, string> };
-    const compose = readFileSync("../../docker/docker-compose.yml", "utf8");
+    const compose = readFileSync("../../docker/docker-compose.yml", "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
     const readme = readFileSync("../../README.md", "utf8");
     const envExample = readFileSync("../../.env.example", "utf8");
     const hostedRunbook = readFileSync(
@@ -28,7 +31,8 @@ describe("self-hosting operations docs", () => {
     );
 
     expect(compose).toContain("minio-bootstrap:");
-    expect(compose).toContain("mcli mb --ignore-existing local/openpims");
+    expect(compose).toContain("S3_BUCKET: ${S3_BUCKET:-openpims}");
+    expect(compose).toContain('mcli mb --ignore-existing "local/$${S3_BUCKET}"');
     expect(compose).toMatch(
       /minio-bootstrap:\s*\n\s*condition: service_completed_successfully/,
     );

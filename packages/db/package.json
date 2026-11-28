@@ -6,13 +6,18 @@
   "exports": {
     ".": "./schema/index.ts",
     "./client": "./client.ts",
+    "./env": "./env.ts",
     "./connection-policy": "./connection-policy.ts",
     "./schema-drift": "./schema-drift.ts",
     "./rls-preflight": "./rls-preflight.ts",
-    "./migration-conformance": "./migration-conformance.ts"
+    "./migration-conformance": "./migration-conformance.ts",
+    "./audit-migrations": "./audit-migrations.ts",
+    "./legacy-data-migration": "./legacy-data-migration.ts"
   },
   "scripts": {
     "type-check": "tsc --noEmit",
+    "db:audit:migrations": "tsx audit-migrations.ts",
+    "db:legacy:migration": "tsx legacy-data-migration.ts",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -22,10 +27,16 @@
     "db:rls:preflight": "tsx rls-preflight.ts",
     "db:rls:preflight:test": "tsx test-rls-preflight.ts",
     "db:rls:test": "tsx test-rls.ts",
+    "db:field-visits:rls:test": "tsx test-field-visits-rls.ts",
+    "db:saudi-billing:test": "tsx test-saudi-billing-schema.ts",
+    "db:pos-shifts:test": "tsx test-pos-shifts-schema.ts",
+    "db:pos-shifts:rls:test": "tsx test-pos-live-rls.ts",
+    "db:restore-drill:test": "tsx test-db-restore-drill.ts",
     "db:finance-adoption:test": "tsx test-finance-adoption.ts",
     "db:demo-schema-reconciliation:test": "tsx test-demo-schema-reconciliation.ts",
     "db:treatment-plan-evidence:test": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f test-treatment-plan-evidence.sql",
     "db:treatment-plan-concurrency:test": "tsx test-treatment-plan-concurrency.ts",
+    "db:inventory-concurrency:test": "tsx test-inventory-concurrency.ts",
     "db:consent-evidence:test": "tsx test-consent-evidence-integrity.ts",
     "db:sms-provider-resolutions:test": "tsx test-sms-provider-event-resolutions.ts",
     "db:migration-runs:test": "tsx test-migration-runs.ts",
@@ -44,6 +55,7 @@
     "@openpims/config": "workspace:*",
     "drizzle-kit": "^0.31.10",
     "tsx": "^4.23.12",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "vitest": "^4.1.12"
   }
 }

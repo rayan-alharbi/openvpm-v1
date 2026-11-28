@@ -1,0 +1,64 @@
+# ==============================================================================
+# OpenVPM Cloudflare Tunnel Companion Overlay
+# ==============================================================================
+# This companion file enables Cloudflare Tunnel (cloudflared) for secure Zero Trust
+# remote ingress without exposing any public inbound ports on the host or firewall.
+#
+# Quickstart:
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+#
+# Alternatively, using the built-in tunnel profile on the base compose file:
+#   docker compose --profile tunnel up -d
+#
+# Architecture & Security:
+#   1. Internal Network Ingress:
+#      cloudflared establishes an outbound-only encrypted tunnel to Cloudflare's Edge.
+#      Requests routed through the tunnel connect to the web application over Docker's
+#      internal bridge network at: http://web:3000
+#
+#   2. Zero Public Attack Surface:
+#      No inbound ports (0.0.0.0) are published to the host or WAN.
+#      The web service below remains strictly bound to loopback 127.0.0.1 for local
+#      triage and disaster recovery fallback.
+#      To completely unexpose the host port and allow ONLY tunnel ingress, set:
+#        ports: !reset []
+#
+#   3. Reverse Proxy Trusted Hops:
+#      OPENVPM_TRUSTED_PROXY_HOPS defaults to 1 so that sign-in rate limiters and
+#      security audit logs correctly identify client IPs from CF-Connecting-IP /
+#      X-Forwarded-For headers appended by Cloudflare.
+#
+#   4. Credential Ingestion:
+#      Supply your tunnel token securely via:
+#        a) CLOUDFLARE_TUNNEL_TOKEN in your .env.local file
+#        b) Or point CLOUDFLARE_TUNNEL_TOKEN_FILE to a secure secret file (chmod 600)
+# ==============================================================================
+
+services:
+  web:
+    # Ensure port binding remains strictly restricted to local host loopback (127.0.0.1)
+    # when merged with the base compose file. Cannot bind to 0.0.0.0 or LAN.
+    # To run completely headless with zero host ports exposed:
+    #   ports: !reset []
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    environment:
+      # Cloudflare acts as reverse proxy hop 1:
+      OPENVPM_TRUSTED_PROXY_HOPS: "${OPENVPM_TRUSTED_PROXY_HOPS:-1}"
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.0
+    restart: unless-stopped
+    # Reset profiles array so cloudflared starts by default when this companion file is loaded
+    profiles: !reset []
+    depends_on:
+      web:
+        condition: service_started
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+      TUNNEL_TRANSPORT_LOGLEVEL: "${CLOUDFLARE_TUNNEL_LOGLEVEL:-info}"
+      TUNNEL_METRICS: "127.0.0.1:2000"
+    env_file:
+      - path: ${CLOUDFLARE_TUNNEL_TOKEN_FILE:-.env}
+        required: false

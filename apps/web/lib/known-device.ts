@@ -51,7 +51,8 @@ export interface KnownDeviceCookie {
 export function knownDeviceCookieSecure(env: Env = process.env): boolean {
   return (
     env.VERCEL === "1" ||
-    (env.NEXTAUTH_URL?.trim().toLowerCase().startsWith("https://") ?? false)
+    (env.NEXTAUTH_URL?.trim().toLowerCase().startsWith("https://") ?? false) ||
+    (env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase().startsWith("https://") ?? false)
   );
 }
 

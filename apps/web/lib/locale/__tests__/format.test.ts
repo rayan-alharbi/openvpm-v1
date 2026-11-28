@@ -2,9 +2,13 @@ import { describe, it, expect } from "vitest";
 import {
   formatCurrency,
   formatDate,
+  formatHijriDate,
+  formatRiyadhDate,
+  formatRiyadhDateTime,
   regulatoryFramework,
   regionDefaults,
   localeForCountry,
+  RIYADH_TIMEZONE,
 } from "../format";
 
 describe("formatCurrency", () => {
@@ -31,6 +35,15 @@ describe("formatCurrency", () => {
     expect(s).toMatch(/[¥￥]/);
     expect(s).toContain("4,500");
     expect(s).not.toContain(".00");
+  });
+  it("formats SAR in ar-SA with riyal currency notation", () => {
+    const s = formatCurrency(150, "sar", "SA");
+    expect(s).toContain("ر.س");
+  });
+  it("formats SAR with en-US fallback", () => {
+    const s = formatCurrency(150, "sar", "US");
+    expect(s).toContain("SAR");
+    expect(s).toContain("150.00");
   });
   it("accepts string amounts from the DB and coerces them", () => {
     const s = formatCurrency("65.00", "gbp", "GB");
@@ -61,6 +74,49 @@ describe("formatDate", () => {
   });
   it("uses year/month/day order for Japan", () => {
     expect(formatDate("2026-06-07", "JP")).toBe("2026/06/07");
+  });
+  it("formats Saudi dates in ar-SA", () => {
+    const sa = formatDate("2026-06-07", "SA");
+    // ar-SA uses Arabic-Indic digits ٠٧/٠٦/٢٠٢٦
+    expect(sa).toContain("٢٠٢٦");
+  });
+  it("supports optional Hijri date formatting via options", () => {
+    const hijri = formatDate("2026-06-07", "SA", { hijri: true });
+    expect(hijri).toContain("١٤٤٧");
+  });
+});
+
+describe("Riyadh timezone and Hijri date helpers", () => {
+  it("exports RIYADH_TIMEZONE constant", () => {
+    expect(RIYADH_TIMEZONE).toBe("Asia/Riyadh");
+  });
+
+  it("formats date in Asia/Riyadh timezone respecting day boundary transitions", () => {
+    // 22:00 UTC on June 7 is 01:00 on June 8 in Asia/Riyadh (UTC+3)
+    const instant = "2026-06-07T22:00:00.000Z";
+    const dateStr = formatRiyadhDate(instant, "US");
+    expect(dateStr).toBe("06/08/2026");
+
+    const dateAr = formatRiyadhDate(instant, "SA");
+    expect(dateAr).toContain("٢٠٢٦");
+  });
+
+  it("formats datetime in Asia/Riyadh timezone", () => {
+    const instant = "2026-06-07T22:30:00.000Z";
+    const dt = formatRiyadhDateTime(instant, "US");
+    expect(dt).toContain("06/08/2026");
+    expect(dt).toContain("01:30");
+  });
+
+  it("formats Hijri date using islamic-umalqura calendar decoupled from operational comparisons", () => {
+    const date = new Date("2026-06-07T12:00:00.000Z");
+    const hijriAr = formatHijriDate(date, "ar-SA");
+    expect(hijriAr).toContain("١٤٤٧");
+    expect(hijriAr).toContain("هـ");
+
+    const hijriEn = formatHijriDate(date, "en");
+    expect(hijriEn).toContain("1447");
+    expect(hijriEn).toContain("AH");
   });
 });
 
@@ -101,6 +157,15 @@ describe("regionDefaults", () => {
     expect(localeForCountry("JP")).toBe("ja-JP");
     expect(regionDefaults("jp")).toEqual(regionDefaults("JP"));
   });
+  it("returns SAR/15%/Asia/Riyadh for Saudi Arabia", () => {
+    expect(regionDefaults("SA")).toEqual({
+      currency: "sar",
+      taxRatePercent: "15.00",
+      timezone: "Asia/Riyadh",
+    });
+    expect(localeForCountry("SA")).toBe("ar-SA");
+    expect(regionDefaults("sa")).toEqual(regionDefaults("SA"));
+  });
 });
 
 describe("localeForCountry", () => {
@@ -108,6 +173,8 @@ describe("localeForCountry", () => {
     expect(localeForCountry("GB")).toBe("en-GB");
     expect(localeForCountry("IT")).toBe("it-IT");
     expect(localeForCountry("it")).toBe("it-IT");
+    expect(localeForCountry("SA")).toBe("ar-SA");
+    expect(localeForCountry("sa")).toBe("ar-SA");
     expect(localeForCountry("xx")).toBe("en-US");
     expect(localeForCountry(null)).toBe("en-US");
   });

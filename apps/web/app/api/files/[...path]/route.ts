@@ -22,6 +22,7 @@ import {
   checksumSha256Hex,
   schedulePrimaryRepair,
 } from "@/lib/file-replication";
+import { verifyAttachmentSignedToken } from "@/lib/attachment-tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +44,10 @@ async function getActiveFileMetadata({
         checksumSha256: files.checksumSha256,
         fileSizeBytes: files.fileSizeBytes,
         storageStatus: files.storageStatus,
+        category: files.category,
+        documentType: files.documentType,
+        title: files.title,
+        entityType: files.entityType,
         replicaObjectKey: fileObjectReplicas.objectKey,
         replicaObjectVersionId: fileObjectReplicas.objectVersionId,
         replicaChecksumSha256: fileObjectReplicas.checksumSha256,
@@ -102,6 +107,88 @@ function objectKeyFromPath(path: string[]): string | null {
   return decoded.join("/");
 }
 
+const MEDICAL_CLASSIFICATIONS = new Set([
+  "medical",
+  "clinical",
+  "exam",
+  "examination",
+  "soap",
+  "soap_note",
+  "diagnosis",
+  "diagnostic",
+  "lab",
+  "lab_result",
+  "prescription",
+  "rx",
+  "treatment_plan",
+  "treatment",
+  "radiology",
+  "xray",
+  "vaccination",
+  "vaccine",
+  "discharge",
+  "surgery",
+  "anesthesia",
+  "pathology",
+  "consultation",
+  "medical_record",
+  "clinical_note",
+  "clinical_record",
+]);
+
+function isMedicalClassification(metadata: {
+  category?: string | null;
+  documentType?: string | null;
+  title?: string | null;
+  entityType?: string | null;
+}): boolean {
+  if (metadata.category === "lab-results") {
+    return true;
+  }
+  const docType = metadata.documentType?.toLowerCase().trim();
+  if (docType) {
+    if (MEDICAL_CLASSIFICATIONS.has(docType)) return true;
+    if (
+      docType.includes("medical") ||
+      docType.includes("clinical") ||
+      docType.includes("exam") ||
+      docType.includes("soap") ||
+      docType.includes("diagno") ||
+      docType.includes("prescript") ||
+      docType.includes("treatment") ||
+      docType.includes("lab") ||
+      docType.includes("xray") ||
+      docType.includes("radiolog")
+    ) {
+      return true;
+    }
+  }
+  const entityType = metadata.entityType?.toLowerCase().trim();
+  if (
+    entityType === "medical_record" ||
+    entityType === "soap_note" ||
+    entityType === "clinical" ||
+    entityType === "lab_report" ||
+    entityType === "treatment_plan"
+  ) {
+    return true;
+  }
+  const title = metadata.title?.toLowerCase().trim();
+  if (title) {
+    if (
+      title.includes("medical") ||
+      title.includes("clinical") ||
+      title.includes("exam") ||
+      title.includes("soap note") ||
+      title.includes("lab result") ||
+      title.includes("diagnosis")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Same-origin file proxy. Uploaded objects live in a PRIVATE R2/S3 bucket, so
  * the raw storage URL can't be loaded by an <img> tag (it 401s). This streams
@@ -111,10 +198,11 @@ function objectKeyFromPath(path: string[]): string | null {
  *  - `branding/*` (logos) is PUBLIC — logos must render in emails and the
  *    unauthenticated client portal, and contain nothing sensitive.
  *  - everything else (patient-photos, documents, lab-results) is tenant-private:
- *    the caller must be signed in and belong to the owning practice.
+ *    the caller must be signed in or provide a valid signed token, and belong to
+ *    the owning practice.
  */
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await params;
@@ -129,44 +217,83 @@ export async function GET(
   }
 
   const isPublic = category === "branding";
+  let callerRole: string | null = null;
+
   if (!isPublic) {
-    if (nextAuthSecretRejected()) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const token = req.nextUrl
+      ? req.nextUrl.searchParams.get("token")
+      : new URL(req.url).searchParams.get("token");
+
+    if (token) {
+      const verified = verifyAttachmentSignedToken(token, {
+        practiceId,
+        fileKey: key,
+      });
+      if (!verified.valid) {
+        if (verified.reason === "expired") {
+          return NextResponse.json(
+            { error: "Attachment link expired" },
+            { status: 401 },
+          );
+        }
+        return NextResponse.json(
+          { error: "Invalid attachment signature" },
+          { status: 403 },
+        );
+      }
+      callerRole = verified.role;
+    } else {
+      if (nextAuthSecretRejected()) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+
+      const session = await getServerSession(authOptions);
+      if (!session?.user || session.user.practiceId !== practiceId) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+
+      const [activeUser] = await withSystem(db, (tx) =>
+        tx
+          .select({ id: users.id, role: users.role, sessionVersion: users.sessionVersion, deletedAt: users.deletedAt })
+          .from(users)
+          .innerJoin(
+            practices,
+            and(eq(practices.id, users.practiceId), isNull(practices.deletedAt)),
+          )
+          .where(
+            and(
+              eq(users.id, session.user.id),
+              eq(users.practiceId, practiceId),
+              isNull(users.deletedAt),
+            ),
+          )
+          .limit(1),
+      );
+
+      const isSuspended =
+        Boolean((activeUser as any)?.isSuspended) ||
+        Boolean((activeUser as any)?.suspendedAt) ||
+        (activeUser as any)?.status === "suspended";
+
+      if (
+        !activeUser ||
+        isSuspended ||
+        !sessionVersionIsCurrent(
+          session.user.sessionVersion,
+          activeUser.sessionVersion,
+        ) ||
+        (category === "lab-results" &&
+          !["admin", "veterinarian", "technician", "viewer"].includes(
+            activeUser.role,
+          ))
+      ) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+
+      callerRole = activeUser.role;
     }
 
-    const session = await getServerSession(authOptions);
-    if (!session?.user || session.user.practiceId !== practiceId) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const [activeUser] = await withSystem(db, (tx) =>
-      tx
-        .select({ id: users.id, role: users.role, sessionVersion: users.sessionVersion })
-        .from(users)
-        .innerJoin(
-          practices,
-          and(eq(practices.id, users.practiceId), isNull(practices.deletedAt)),
-        )
-        .where(
-          and(
-            eq(users.id, session.user.id),
-            eq(users.practiceId, practiceId),
-            isNull(users.deletedAt),
-          ),
-        )
-        .limit(1),
-    );
-    if (
-      !activeUser ||
-      !sessionVersionIsCurrent(
-        session.user.sessionVersion,
-        activeUser.sessionVersion,
-      ) ||
-      (category === "lab-results" &&
-        !["admin", "veterinarian", "technician", "viewer"].includes(
-          activeUser.role,
-        ))
-    ) {
+    if (callerRole === "cashier" && category === "lab-results") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
@@ -178,6 +305,14 @@ export async function GET(
   });
   if (!metadata) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (
+    !isPublic &&
+    callerRole === "cashier" &&
+    (category === "lab-results" || isMedicalClassification(metadata))
+  ) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   if (isPublic && !metadata.mimeType?.toLowerCase().startsWith("image/")) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });

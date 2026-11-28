@@ -113,7 +113,11 @@ export function resolveClientIp(
   const hops = trustedProxyHops(env);
   if (hops > 0) {
     const entries = forwardedForEntries(headers);
-    if (entries.length === 0) return { ip: null, source: "trusted-proxy" };
+    if (entries.length === 0) {
+      const cfIp = normalizeIp(headerValue(headers, "cf-connecting-ip"));
+      if (cfIp) return { ip: cfIp, source: "trusted-proxy" };
+      return { ip: null, source: "trusted-proxy" };
+    }
     // Each trusted proxy appends the address it received the connection from,
     // so the client is `hops` entries from the right. A shorter chain means
     // every entry was written by a trusted proxy; take the oldest.
@@ -194,7 +198,14 @@ export function proxyWithoutTrustedHops(
   if (onVercel(env) || env[TRUSTED_PROXY_HOPS_ENV]?.trim()) return false;
   const headers = (req as { headers?: unknown } | null)?.headers;
   if (!headers) return false;
-  for (const name of ["x-real-ip", "forwarded", "via", "x-forwarded-server"]) {
+  for (const name of [
+    "x-real-ip",
+    "forwarded",
+    "via",
+    "x-forwarded-server",
+    "cf-connecting-ip",
+    "cf-ray",
+  ]) {
     if (headerValue(headers, name)) return true;
   }
   const entries = forwardedForEntries(headers);
@@ -235,6 +246,11 @@ export function clientIpFromRequest(req: unknown): string {
   if (resolved.source !== "unverified") return "unknown";
 
   const headers = (req as { headers?: unknown } | null)?.headers;
+  const cfConnectingIp = headerValue(headers, "cf-connecting-ip");
+  if (cfConnectingIp) {
+    const normalized = normalizeIp(cfConnectingIp);
+    if (normalized) return normalized;
+  }
   const forwarded = forwardedForEntries(headers)[0];
   if (forwarded) return forwarded.slice(0, MAX_IP_LENGTH);
   return headerValue(headers, "x-real-ip")?.slice(0, MAX_IP_LENGTH) ?? "unknown";

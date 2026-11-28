@@ -1,7 +1,5 @@
-import { config } from "dotenv";
+import "./env";
 import { defineConfig } from "drizzle-kit";
-
-config({ path: "../../.env" });
 
 export default defineConfig({
   schema: "./schema/index.ts",

@@ -15,12 +15,17 @@ import { calculatePortalAge } from "@/lib/portal/date";
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
 export default function PortalHomePage() {
-  const { data, isLoading, error } = trpc.portal.getClient.useQuery({});
+  const { data, isLoading, error, refetch } = trpc.portal.getClient.useQuery({});
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <div className="space-y-6 animate-pulse" aria-label="Loading portal">
+        <div className="h-12 w-64 rounded-lg bg-muted" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="h-28 rounded-xl border border-border bg-card" />
+          <div className="h-28 rounded-xl border border-border bg-card" />
+        </div>
+        <div className="h-14 rounded-xl border border-border bg-card" />
       </div>
     );
   }
@@ -33,6 +38,7 @@ export default function PortalHomePage() {
           icon={AlertCircle}
           title="Unable to load portal"
           description="This portal link is invalid or has expired. Please contact your veterinary clinic for a new link."
+          action={{ label: "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -41,17 +47,17 @@ export default function PortalHomePage() {
   return (
     <div>
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">
+        <h1 className="text-2xl font-bold text-foreground">
           Welcome, {data.firstName}!
         </h1>
-        <p className="text-gray-500 mt-1">
+        <p className="text-muted-foreground mt-1">
           Here is everything about your pets in one place.
         </p>
       </div>
 
       {/* Pet Cards */}
       <section className="mb-10">
-        <h2 className="text-lg font-semibold text-gray-800 mb-4">Your Pets</h2>
+        <h2 className="text-lg font-semibold text-foreground mb-4">Your Pets</h2>
         {data.patients.length === 0 ? (
           <EmptyState
             className="py-10"
@@ -65,20 +71,20 @@ export default function PortalHomePage() {
               <Link
                 key={pet.id}
                 href={`/portal/pets/${pet.id}`}
-                className="block rounded-xl border border-gray-200 p-5 transition-all hover:border-primary/60 hover:shadow-md"
+                className="block rounded-xl border border-border bg-card p-5 transition-all hover:border-primary/60 hover:shadow-card"
               >
                 <div className="flex items-start gap-3">
                   <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-primary/10 text-2xl">
                     {speciesEmoji[pet.species] || "🐾"}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-semibold text-gray-900 truncate">
+                    <h3 className="font-semibold text-foreground truncate">
                       {pet.name}
                     </h3>
-                    <p className="text-sm text-gray-500">
+                    <p className="text-sm text-muted-foreground">
                       {pet.breed || pet.species}
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground/80 mt-1">
                       {calculatePortalAge(pet.dob)}
                     </p>
                   </div>
@@ -102,46 +108,46 @@ export default function PortalHomePage() {
 
       {/* Quick Links */}
       <section>
-        <h2 className="text-lg font-semibold text-gray-800 mb-4">Quick Links</h2>
+        <h2 className="text-lg font-semibold text-foreground mb-4">Quick Links</h2>
         <div className="grid gap-3 sm:grid-cols-3">
           <Link
             href="/portal/messages"
-            className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 transition-all hover:border-primary/60 hover:shadow-sm"
+            className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/60 hover:shadow-card"
           >
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <MessageSquare className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <p className="font-medium text-gray-900">Messages</p>
-              <p className="text-sm text-gray-500">Read and reply to your clinic</p>
+              <p className="font-medium text-foreground">Messages</p>
+              <p className="text-sm text-muted-foreground">Read and reply to your clinic</p>
             </div>
           </Link>
           <Link
             href="/portal/appointments"
-            className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 transition-all hover:border-primary/60 hover:shadow-sm"
+            className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/60 hover:shadow-card"
           >
-            <div className="h-10 w-10 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
+            <div className="h-10 w-10 rounded-lg bg-info-subtle flex items-center justify-center text-info">
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
               </svg>
             </div>
             <div>
-              <p className="font-medium text-gray-900">Appointments</p>
-              <p className="text-sm text-gray-500">View upcoming and past visits</p>
+              <p className="font-medium text-foreground">Appointments</p>
+              <p className="text-sm text-muted-foreground">View upcoming and past visits</p>
             </div>
           </Link>
           <Link
             href="/portal/invoices"
-            className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 transition-all hover:border-primary/60 hover:shadow-sm"
+            className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/60 hover:shadow-card"
           >
-            <div className="h-10 w-10 rounded-lg bg-green-50 flex items-center justify-center text-green-600">
+            <div className="h-10 w-10 rounded-lg bg-success-subtle flex items-center justify-center text-success">
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
               </svg>
             </div>
             <div>
-              <p className="font-medium text-gray-900">Invoices</p>
-              <p className="text-sm text-gray-500">View billing and payments</p>
+              <p className="font-medium text-foreground">Invoices</p>
+              <p className="text-sm text-muted-foreground">View billing and payments</p>
             </div>
           </Link>
         </div>

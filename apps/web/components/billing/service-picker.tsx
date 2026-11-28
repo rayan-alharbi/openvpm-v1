@@ -7,7 +7,9 @@ import { cn } from "@/lib/utils";
 export interface ServicePickerService {
   id: string;
   name: string;
+  nameAr?: string | null;
   code?: string | null;
+  barcode?: string | null;
   category?: string | null;
   defaultPrice: string;
 }
@@ -65,11 +67,26 @@ export function ServicePicker({
     const contains: ServicePickerService[] = [];
     for (const s of services) {
       const name = s.name.toLowerCase();
+      const nameAr = s.nameAr?.toLowerCase() ?? "";
       const code = s.code?.toLowerCase() ?? "";
+      const barcode = s.barcode?.toLowerCase() ?? "";
       const category = s.category?.toLowerCase() ?? "";
-      if (name.startsWith(q) || code.startsWith(q)) starts.push(s);
-      else if (name.includes(q) || code.includes(q) || category.includes(q))
+      if (
+        name.startsWith(q) ||
+        nameAr.startsWith(q) ||
+        code.startsWith(q) ||
+        barcode.startsWith(q)
+      ) {
+        starts.push(s);
+      } else if (
+        name.includes(q) ||
+        nameAr.includes(q) ||
+        code.includes(q) ||
+        barcode.includes(q) ||
+        category.includes(q)
+      ) {
         contains.push(s);
+      }
     }
     return [...starts, ...contains];
   }, [services, query]);
@@ -206,11 +223,19 @@ export function ServicePicker({
                   <span className="min-w-0 flex-1">
                     <span className="block whitespace-normal break-words font-medium">
                       {service.name}
+                      {service.nameAr && (
+                        <span className="ms-2 font-normal text-muted-foreground text-xs" dir="rtl">
+                          ({service.nameAr})
+                        </span>
+                      )}
                     </span>
-                    {service.code || service.category ? (
+                    {service.code || service.barcode || service.category ? (
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                         {service.code ? (
                           <span className="break-all font-mono">{service.code}</span>
+                        ) : null}
+                        {service.barcode ? (
+                          <span className="break-all font-mono bg-muted/60 px-1 rounded">{service.barcode}</span>
                         ) : null}
                         {service.category ? (
                           <span className="max-w-full whitespace-normal break-words rounded-full bg-muted px-2 py-0.5">

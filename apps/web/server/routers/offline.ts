@@ -96,8 +96,8 @@ export const offlineRouter = createRouter({
   prepareChart: offlineProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
-        appointmentId: z.string().uuid().optional(),
+        patientId: z.string().guid(),
+        appointmentId: z.string().guid().optional(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -262,8 +262,8 @@ export const offlineRouter = createRouter({
   saveSoapDraft: offlineProcedure
     .input(
       z.object({
-        userId: z.string().uuid(),
-        practiceId: z.string().uuid(),
+        userId: z.string().guid(),
+        practiceId: z.string().guid(),
         request: soapRequestSchema,
       }),
     )

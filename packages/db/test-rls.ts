@@ -4,8 +4,7 @@
  *
  * Run with: pnpm db:rls:test   (requires the DB up + pnpm db:rls applied)
  */
-import { config } from "dotenv";
-config({ path: "../../.env" });
+import "./env";
 
 import postgres from "postgres";
 import { createHash, randomUUID } from "crypto";
@@ -232,6 +231,43 @@ const historicalSoapReplacementSubjective =
   'Restored replacement quote: "improved".\nDose remains ½ tablet 🐾';
 const historicalSoapOccurredAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
 const historicalSoapDeletedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+
+// Saudi market context fixtures
+const ksaPracticeA = randomUUID();
+const ksaPracticeB = randomUUID();
+const ksaRiyadhMainLocation = randomUUID();
+const ksaOlayaBranchLocation = randomUUID();
+const ksaJeddahBranchLocation = randomUUID();
+const ksaDammamLocationB = randomUUID();
+const ksaUserRiyadh = randomUUID();
+const ksaUserOlaya = randomUUID();
+const ksaUserDammam = randomUUID();
+const ksaClientA = randomUUID();
+const ksaClientB = randomUUID();
+const ksaPatientA = randomUUID();
+const ksaPatientB = randomUUID();
+const ksaRoomRiyadh = randomUUID();
+const ksaRoomOlaya = randomUUID();
+const ksaRoomDammam = randomUUID();
+const ksaProductRiyadh = randomUUID();
+const ksaProductOlaya = randomUUID();
+const ksaProductDammam = randomUUID();
+const ksaAppointmentRiyadh = randomUUID();
+const ksaAppointmentOlaya = randomUUID();
+const ksaAppointmentDammam = randomUUID();
+const ksaInvoiceA = randomUUID();
+const ksaInvoiceB = randomUUID();
+const ksaInvoiceItem1 = randomUUID();
+const ksaInvoiceItem2 = randomUUID();
+const ksaPayment1 = randomUUID();
+const ksaPayment2 = randomUUID();
+const ksaFinancialCloseA = randomUUID();
+const ksaAuthTokenUserA = randomUUID();
+const ksaAuthTokenUserB = randomUUID();
+const ksaSessionUserA = randomUUID();
+const ksaLocationMessagingRiyadh = randomUUID();
+const ksaLocationMessagingOlaya = randomUUID();
+
 let failures = 0;
 let createdPlatformEmailIdentity = false;
 
@@ -257,6 +293,47 @@ function check(name: string, ok: boolean) {
 try {
   // Arrange (as owner — bypasses RLS).
   await owner`insert into practices (id, name) values (${aId}, 'RLS Test A'), (${bId}, 'RLS Test B')`;
+
+  // Saudi Market Context arrangement:
+  await owner`insert into practices (id, name, country, currency, tax_rate_percent, vat_number) values
+    (${ksaPracticeA}, 'Al-Amal Veterinary Hospital Riyadh', 'SA', 'sar', '15.00', '310999999900003'),
+    (${ksaPracticeB}, 'Al-Safwah Animal Center Dammam', 'SA', 'sar', '15.00', '310888888800003')`;
+
+  await owner`insert into locations (id, practice_id, name, is_primary, address, phone) values
+    (${ksaRiyadhMainLocation}, ${ksaPracticeA}, 'Riyadh Flagship Clinic', true, 'King Fahd Rd, Riyadh 12211', '+966114567890'),
+    (${ksaOlayaBranchLocation}, ${ksaPracticeA}, 'Olaya Branch Clinic', false, 'Olaya St, Riyadh 12214', '+966114567891'),
+    (${ksaJeddahBranchLocation}, ${ksaPracticeA}, 'Jeddah Coastal Clinic', false, 'Corniche Rd, Jeddah 23412', '+966126543210'),
+    (${ksaDammamLocationB}, ${ksaPracticeB}, 'Dammam Main Clinic', true, 'Al-Khobar Dammam Hwy, Dammam 32414', '+966138765432')`;
+
+  await owner`insert into users (id, email, password_hash, name, role, practice_id, location_id, license_number, is_veterinarian) values
+    (${ksaUserRiyadh}, ${`vet-riyadh-${ksaUserRiyadh}@alamal-vet.sa`}, 'hash-ksa-1', 'Dr. Tariq Al-Otaibi', 'veterinarian', ${ksaPracticeA}, ${ksaRiyadhMainLocation}, 'SA-VET-9821', true),
+    (${ksaUserOlaya}, ${`tech-olaya-${ksaUserOlaya}@alamal-vet.sa`}, 'hash-ksa-2', 'Mona Al-Ghamdi', 'technician', ${ksaPracticeA}, ${ksaOlayaBranchLocation}, null, false),
+    (${ksaUserDammam}, ${`vet-dammam-${ksaUserDammam}@alsafwah-vet.sa`}, 'hash-ksa-3', 'Dr. Faisal Al-Zahrani', 'veterinarian', ${ksaPracticeB}, ${ksaDammamLocationB}, 'SA-VET-4432', true)`;
+
+  await owner`insert into clients (id, practice_id, first_name, last_name, phone, city) values
+    (${ksaClientA}, ${ksaPracticeA}, 'Sultan', 'Al-Dosari', '+966501234567', 'Riyadh'),
+    (${ksaClientB}, ${ksaPracticeB}, 'Nouf', 'Al-Qahtani', '+966559876543', 'Dammam')`;
+
+  await owner`insert into patients (id, practice_id, client_id, name, species, breed) values
+    (${ksaPatientA}, ${ksaPracticeA}, ${ksaClientA}, 'Najm (Falcon)', 'avian', 'Peregrine Falcon'),
+    (${ksaPatientB}, ${ksaPracticeB}, ${ksaClientB}, 'Antar (Saluki)', 'canine', 'Saluki')`;
+
+  await owner`insert into rooms (id, practice_id, location_id, name, type) values
+    (${ksaRoomRiyadh}, ${ksaPracticeA}, ${ksaRiyadhMainLocation}, 'Exam Room 1 (Riyadh)', 'exam'),
+    (${ksaRoomOlaya}, ${ksaPracticeA}, ${ksaOlayaBranchLocation}, 'Treatment Suite (Olaya)', 'treatment'),
+    (${ksaRoomDammam}, ${ksaPracticeB}, ${ksaDammamLocationB}, 'Exam Room 1 (Dammam)', 'exam')`;
+
+  await owner`insert into products (id, practice_id, location_id, name, unit_price, taxable, stock_quantity, category) values
+    (${ksaProductRiyadh}, ${ksaPracticeA}, ${ksaRiyadhMainLocation}, 'Avian Multivitamin Boost (SAR)', '150.00', true, 50, 'pharmacy'),
+    (${ksaProductOlaya}, ${ksaPracticeA}, ${ksaOlayaBranchLocation}, 'Saluki Joint Care (SAR)', '220.00', true, 30, 'pharmacy'),
+    (${ksaProductDammam}, ${ksaPracticeB}, ${ksaDammamLocationB}, 'Canine Rabies Vaccine (SAR)', '95.00', true, 100, 'vaccines')`;
+
+  await owner`insert into auth_tokens (id, user_id, email, token_hash, type, expires_at) values
+    (${ksaAuthTokenUserA}, ${ksaUserRiyadh}, ${`vet-riyadh-${ksaUserRiyadh}@alamal-vet.sa`}, ${"1".repeat(64)}, 'email_verify', now() + interval '1 day'),
+    (${ksaAuthTokenUserB}, ${ksaUserDammam}, ${`vet-dammam-${ksaUserDammam}@alsafwah-vet.sa`}, ${"2".repeat(64)}, 'email_verify', now() + interval '1 day')`;
+
+  await owner`insert into sessions (id, session_token, user_id, expires) values
+    (${ksaSessionUserA}, ${`session-ksa-${ksaSessionUserA}`}, ${ksaUserRiyadh}, now() + interval '30 days')`;
   const insertedPlatformEmailIdentity =
     await owner`insert into platform_email_identity
     (key_slot, identity_key_fingerprint)
@@ -4706,6 +4783,434 @@ try {
     "application role cannot delete allergy sources even with bypass GUCs",
     bypassCannotDeletePatientAllergy,
   );
+
+  // =========================================================================
+  // SAUDI MARKET CONTEXT & ENHANCED MULTI-LOCATION ISOLATION EDGE CASES
+  // (SAR, Asia/Riyadh, multi-location, cross-practice, concurrency, balance)
+  // =========================================================================
+
+  // 1. Multi-location composite FK constraints
+  let ksaCrossPracticeUserLocationBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into users (practice_id, location_id, email, password_hash, name, role)
+        values (${ksaPracticeA}, ${ksaDammamLocationB}, ${`leak-user-${randomUUID()}@alamal-vet.sa`}, 'hash', 'Test Leak', 'front_desk')`;
+    });
+  } catch {
+    ksaCrossPracticeUserLocationBlocked = true;
+  }
+  check(
+    "Saudi multi-location: users composite FK rejects cross-practice location",
+    ksaCrossPracticeUserLocationBlocked,
+  );
+
+  let ksaCrossPracticeProductLocationBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into products (practice_id, location_id, name, unit_price)
+        values (${ksaPracticeA}, ${ksaDammamLocationB}, 'Illegal Cross-Location Medicine (SAR)', '120.00')`;
+    });
+  } catch {
+    ksaCrossPracticeProductLocationBlocked = true;
+  }
+  check(
+    "Saudi multi-location: products composite FK rejects cross-practice location",
+    ksaCrossPracticeProductLocationBlocked,
+  );
+
+  let ksaCrossLocationRoomAppointmentBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into appointments
+        (practice_id, location_id, room_id, patient_id, client_id, start_time, end_time)
+        values (${ksaPracticeA}, ${ksaRiyadhMainLocation}, ${ksaRoomOlaya}, ${ksaPatientA}, ${ksaClientA},
+                '2026-11-20 10:00:00+03', '2026-11-20 10:30:00+03')`;
+    });
+  } catch {
+    ksaCrossLocationRoomAppointmentBlocked = true;
+  }
+  check(
+    "Saudi multi-location: appointment/room composite FK rejects room at different clinic location",
+    ksaCrossLocationRoomAppointmentBlocked,
+  );
+
+  let ksaCrossPracticeLocMessagingBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into location_messaging (practice_id, location_id, sender_e164)
+        values (${ksaPracticeA}, ${ksaDammamLocationB}, '+966114567899')`;
+    });
+  } catch {
+    ksaCrossPracticeLocMessagingBlocked = true;
+  }
+  check(
+    "Saudi multi-location: location_messaging composite FK rejects cross-practice location",
+    ksaCrossPracticeLocMessagingBlocked,
+  );
+
+  let ksaCrossPracticeSmsSuppressionBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into sms_suppressions (practice_id, location_id, phone, reason)
+        values (${ksaPracticeA}, ${ksaDammamLocationB}, '+966509999999', 'stop')`;
+    });
+  } catch {
+    ksaCrossPracticeSmsSuppressionBlocked = true;
+  }
+  check(
+    "Saudi multi-location: sms_suppressions composite FK rejects cross-practice location",
+    ksaCrossPracticeSmsSuppressionBlocked,
+  );
+
+  const ksaTenantALocations = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select id, name from locations where practice_id = ${ksaPracticeA}`;
+  });
+  check(
+    "Saudi multi-location: Tenant A sees all 3 internal clinic branches and 0 cross-practice locations",
+    ksaTenantALocations.length === 3 &&
+      ksaTenantALocations.every((l) => l.id !== ksaDammamLocationB),
+  );
+
+  // 2. Asia/Riyadh timezone (+03:00) scheduling
+  const [scheduledKsaAppt] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`insert into appointments
+      (id, practice_id, location_id, patient_id, client_id, doctor_id, room_id, start_time, end_time, status)
+      values
+      (${ksaAppointmentRiyadh}, ${ksaPracticeA}, ${ksaRiyadhMainLocation}, ${ksaPatientA}, ${ksaClientA},
+       ${ksaUserRiyadh}, ${ksaRoomRiyadh}, '2026-11-20 09:30:00+03'::timestamptz, '2026-11-20 10:15:00+03'::timestamptz, 'scheduled')
+      returning id, start_time, end_time`;
+  });
+
+  const [ksaRiyadhLocalCheck] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    await tx`set timezone = 'Asia/Riyadh'`;
+    return tx`select
+      to_char(start_time, 'YYYY-MM-DD HH24:MI:SS') as local_start,
+      to_char(end_time, 'YYYY-MM-DD HH24:MI:SS') as local_end,
+      extract(hour from start_time)::int as local_hour,
+      extract(minute from start_time)::int as local_min
+      from appointments where id = ${scheduledKsaAppt!.id}`;
+  });
+  check(
+    "Saudi scheduling: appointment in Asia/Riyadh timezone (+03:00) preserves exact local 09:30 hour",
+    ksaRiyadhLocalCheck?.local_hour === 9 &&
+      ksaRiyadhLocalCheck?.local_min === 30 &&
+      ksaRiyadhLocalCheck?.local_start === "2026-11-20 09:30:00",
+  );
+
+  // Cross-midnight appointment in Asia/Riyadh
+  const [midnightKsaAppt] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`insert into appointments
+      (id, practice_id, location_id, patient_id, client_id, start_time, end_time, status)
+      values
+      (${ksaAppointmentOlaya}, ${ksaPracticeA}, ${ksaOlayaBranchLocation}, ${ksaPatientA}, ${ksaClientA},
+       '2026-11-20 23:30:00+03'::timestamptz, '2026-11-21 00:15:00+03'::timestamptz, 'scheduled')
+      returning id, start_time, end_time`;
+  });
+  check(
+    "Saudi scheduling: cross-midnight appointment in Asia/Riyadh is accepted and valid",
+    Boolean(midnightKsaAppt?.id),
+  );
+
+  const ksaTenantBAppointments = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeB}, true)`;
+    await tx`set timezone = 'Asia/Riyadh'`;
+    return tx`select id from appointments where id in (${ksaAppointmentRiyadh}, ${ksaAppointmentOlaya})`;
+  });
+  check(
+    "Saudi scheduling: Tenant B querying in Asia/Riyadh sees zero Tenant A appointments",
+    ksaTenantBAppointments.length === 0,
+  );
+
+  // 3. Cross-practice leakage prevention: foreign keys & auth infrastructure
+  let ksaCrossPracticePatientClientBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into patients (practice_id, client_id, name, species)
+        values (${ksaPracticeA}, ${ksaClientB}, 'Cross-practice Patient', 'feline')`;
+    });
+  } catch {
+    ksaCrossPracticePatientClientBlocked = true;
+  }
+  check(
+    "cross-practice prevention: patients composite FK rejects client belonging to different practice",
+    ksaCrossPracticePatientClientBlocked,
+  );
+
+  let ksaCrossPracticeInvoiceClientBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into invoices (practice_id, client_id)
+        values (${ksaPracticeA}, ${ksaClientB})`;
+    });
+  } catch {
+    ksaCrossPracticeInvoiceClientBlocked = true;
+  }
+  check(
+    "cross-practice prevention: invoices composite FK rejects cross-practice client",
+    ksaCrossPracticeInvoiceClientBlocked,
+  );
+
+  let ksaCrossPracticeInvoicePatientBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into invoices (practice_id, client_id, patient_id)
+        values (${ksaPracticeA}, ${ksaClientA}, ${ksaPatientB})`;
+    });
+  } catch {
+    ksaCrossPracticeInvoicePatientBlocked = true;
+  }
+  check(
+    "cross-practice prevention: invoices composite FK rejects cross-practice patient",
+    ksaCrossPracticeInvoicePatientBlocked,
+  );
+
+  // auth_tokens RLS enforcement
+  const ksaTenantAAuthTokens = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select id, email from auth_tokens where id in (${ksaAuthTokenUserA}, ${ksaAuthTokenUserB})`;
+  });
+  check(
+    "auth_tokens RLS: tenant context sees only tokens for users within own practice",
+    ksaTenantAAuthTokens.length === 1 &&
+      ksaTenantAAuthTokens[0]!.id === ksaAuthTokenUserA,
+  );
+
+  const ksaDeletedCrossTenantToken = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`delete from auth_tokens where id = ${ksaAuthTokenUserB} returning id`;
+  });
+  check(
+    "auth_tokens RLS: tenant context cannot delete auth token of another practice",
+    ksaDeletedCrossTenantToken.length === 0,
+  );
+
+  const ksaUpdatedCrossTenantToken = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`update auth_tokens set email = 'hacked@example.com' where id = ${ksaAuthTokenUserB} returning id`;
+  });
+  check(
+    "auth_tokens RLS: tenant context cannot update auth token of another practice",
+    ksaUpdatedCrossTenantToken.length === 0,
+  );
+
+  const ksaBypassAuthTokens = await appTransaction(async (tx) => {
+    await tx`select set_config('app.rls_bypass', 'on', true)`;
+    return tx`select id from auth_tokens where id in (${ksaAuthTokenUserA}, ${ksaAuthTokenUserB})`;
+  });
+  check(
+    "auth_tokens RLS: system bypass can view tokens across all practices",
+    ksaBypassAuthTokens.length === 2,
+  );
+
+  // sessions and verification_tokens system_only RLS
+  const ksaTenantSessions = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select id from sessions where id = ${ksaSessionUserA}`;
+  });
+  check(
+    "sessions RLS: system-only policy hides sessions from tenant context",
+    ksaTenantSessions.length === 0,
+  );
+
+  let ksaTenantSessionInsertBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`insert into sessions (id, session_token, user_id, expires)
+        values (${randomUUID()}, 'fake-session', ${ksaUserRiyadh}, now() + interval '1 hour')`;
+    });
+  } catch {
+    ksaTenantSessionInsertBlocked = true;
+  }
+  check(
+    "sessions RLS: system-only policy rejects session insert from tenant context",
+    ksaTenantSessionInsertBlocked,
+  );
+
+  const ksaBypassSessions = await appTransaction(async (tx) => {
+    await tx`select set_config('app.rls_bypass', 'on', true)`;
+    return tx`select id from sessions where id = ${ksaSessionUserA}`;
+  });
+  check(
+    "sessions RLS: system bypass can view session records",
+    ksaBypassSessions.length === 1 && ksaBypassSessions[0]!.id === ksaSessionUserA,
+  );
+
+  // 4. Financial Balance Integrity under openpims_app (SAR, 15% VAT, payments)
+  await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    await tx`insert into invoices
+      (id, practice_id, client_id, patient_id, status, subtotal, tax, total, paid_amount)
+      values
+      (${ksaInvoiceA}, ${ksaPracticeA}, ${ksaClientA}, ${ksaPatientA}, 'sent', '1000.00', '150.00', '1150.00', '0.00')`;
+
+    await tx`insert into invoice_items
+      (id, invoice_id, description, quantity, unit_price, total, taxable, item_type)
+      values
+      (${ksaInvoiceItem1}, ${ksaInvoiceA}, 'Falcon Specialized Examination (SAR)', 1, '600.00', '600.00', true, 'service'),
+      (${ksaInvoiceItem2}, ${ksaInvoiceA}, 'Falcon Wing Care & Dressing (SAR)', 1, '400.00', '400.00', true, 'service')`;
+
+    // First payment: 500.00 SAR cash
+    await tx`insert into payments (id, invoice_id, amount, method, received_by)
+      values (${ksaPayment1}, ${ksaInvoiceA}, '500.00', 'cash', ${ksaUserRiyadh})`;
+    await tx`update invoices set paid_amount = '500.00' where id = ${ksaInvoiceA}`;
+
+    // Second payment: 650.00 SAR credit card (settling invoice in full)
+    await tx`insert into payments (id, invoice_id, amount, method, received_by)
+      values (${ksaPayment2}, ${ksaInvoiceA}, '650.00', 'credit_card', ${ksaUserRiyadh})`;
+    await tx`update invoices set paid_amount = '1150.00', status = 'paid' where id = ${ksaInvoiceA}`;
+  });
+
+  const [ksaInvoiceBalance] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select
+      subtotal::numeric as subtotal,
+      tax::numeric as tax,
+      total::numeric as total,
+      paid_amount::numeric as paid_amount,
+      (total::numeric - paid_amount::numeric) as balance_due,
+      status
+      from invoices where id = ${ksaInvoiceA}`;
+  });
+  check(
+    "Saudi finance: SAR invoice balance accurately reflects 15% VAT, payments, and 0.00 SAR balance due",
+    ksaInvoiceBalance?.subtotal === "1000.00" &&
+      ksaInvoiceBalance?.tax === "150.00" &&
+      ksaInvoiceBalance?.total === "1150.00" &&
+      ksaInvoiceBalance?.paid_amount === "1150.00" &&
+      Number(ksaInvoiceBalance?.balance_due) === 0 &&
+      ksaInvoiceBalance?.status === "paid",
+  );
+
+  const ksaTenantBInvoiceView = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeB}, true)`;
+    return tx`select id from invoices where id = ${ksaInvoiceA}`;
+  });
+  check(
+    "Saudi finance: Tenant B cannot query Tenant A's SAR invoice",
+    ksaTenantBInvoiceView.length === 0,
+  );
+
+  let ksaTenantBPaymentLeakBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeB}, true)`;
+      await tx`insert into payments (invoice_id, amount, method, received_by)
+        values (${ksaInvoiceA}, '100.00', 'cash', ${ksaUserDammam})`;
+    });
+  } catch {
+    ksaTenantBPaymentLeakBlocked = true;
+  }
+  check(
+    "Saudi finance: Tenant B cannot apply payment to Tenant A's invoice",
+    ksaTenantBPaymentLeakBlocked,
+  );
+
+  // Financial close attestation in SAR & immutability
+  await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    await tx`insert into financial_closes
+      (id, practice_id, business_date, timezone, cutoff_at, closed_by,
+       payment_count, gross_receipts_cents, refunds_cents, net_receipts_cents,
+       cash_cents, check_cents, card_and_online_cents, other_cents,
+       processor_gross_cents, processor_fee_cents, application_fee_cents,
+       clinic_net_cents, paid_out_cents, open_dispute_cents, unreconciled_count)
+      values
+      (${ksaFinancialCloseA}, ${ksaPracticeA}, '2026-11-20', 'Asia/Riyadh',
+       '2026-11-20 23:59:59+03'::timestamptz, ${ksaUserRiyadh},
+       2, 115000, 0, 115000, 50000, 0, 65000, 0, 65000, 1500, 500, 63000, 0, 0, 0)`;
+  });
+
+  let ksaFinancialCloseUpdateBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`update financial_closes set net_receipts_cents = 0 where id = ${ksaFinancialCloseA}`;
+    });
+  } catch {
+    ksaFinancialCloseUpdateBlocked = true;
+  }
+  check(
+    "financial closes: application role cannot update staff financial close attestation",
+    ksaFinancialCloseUpdateBlocked,
+  );
+
+  let ksaFinancialCloseDeleteBlocked = false;
+  try {
+    await appTransaction(async (tx) => {
+      await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      await tx`delete from financial_closes where id = ${ksaFinancialCloseA}`;
+    });
+  } catch {
+    ksaFinancialCloseDeleteBlocked = true;
+  }
+  check(
+    "financial closes: application role cannot delete staff financial close attestation",
+    ksaFinancialCloseDeleteBlocked,
+  );
+
+  // 5. Concurrent requests under openpims_app role
+  let ksaConcurrentIsolationMaintained = true;
+  await Promise.all([
+    appTransaction(async (tx1) => {
+      await tx1`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      const aInvoices = await tx1`select id from invoices where id = ${ksaInvoiceA}`;
+      if (aInvoices.length !== 1) ksaConcurrentIsolationMaintained = false;
+    }),
+    appPeerTransaction(async (tx2) => {
+      await tx2`select set_config('app.current_practice_id', ${ksaPracticeB}, true)`;
+      const bInvoices = await tx2`select id from invoices where id = ${ksaInvoiceA}`;
+      if (bInvoices.length !== 0) ksaConcurrentIsolationMaintained = false;
+    }),
+  ]);
+  check(
+    "concurrent requests: simultaneous peer tenant queries maintain zero cross-tenant leakage",
+    ksaConcurrentIsolationMaintained,
+  );
+
+  // Concurrent row locking on invoice payment balance
+  const [initialBalance] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select paid_amount::numeric from invoices where id = ${ksaInvoiceA}`;
+  });
+
+  // Execute two concurrent payment increments with pessimistic row locks
+  await Promise.all([
+    appTransaction(async (tx1) => {
+      await tx1`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      const [inv] = await tx1`select id, paid_amount::numeric from invoices where id = ${ksaInvoiceA} for update`;
+      const nextPaid = Number(inv!.paid_amount) + 25.0;
+      await tx1`update invoices set paid_amount = ${nextPaid.toFixed(2)} where id = ${ksaInvoiceA}`;
+    }),
+    appPeerTransaction(async (tx2) => {
+      await tx2`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+      const [inv] = await tx2`select id, paid_amount::numeric from invoices where id = ${ksaInvoiceA} for update`;
+      const nextPaid = Number(inv!.paid_amount) + 35.0;
+      await tx2`update invoices set paid_amount = ${nextPaid.toFixed(2)} where id = ${ksaInvoiceA}`;
+    }),
+  ]);
+
+  const [finalLockedBalance] = await appTransaction(async (tx) => {
+    await tx`select set_config('app.current_practice_id', ${ksaPracticeA}, true)`;
+    return tx`select paid_amount::numeric from invoices where id = ${ksaInvoiceA}`;
+  });
+  const expectedIncrement = Number(initialBalance!.paid_amount) + 60.0;
+  check(
+    "concurrent requests: pessimistic row locking preserves financial balance arithmetic under concurrent updates",
+    Number(finalLockedBalance?.paid_amount) === expectedIncrement,
+  );
 } catch (err) {
   console.error("Unexpected error:", err);
   failures++;
@@ -4778,6 +5283,24 @@ try {
     await cleanup`delete from locations where id in (${aLocation}, ${aAltLocation}, ${bLocation})`;
     await cleanup`delete from users where id in (${aUser}, ${bUser})`;
     await cleanup`delete from practices where id in (${aId}, ${bId})`;
+
+    // Cleanup Saudi Market Context fixtures
+    await cleanup`delete from invoice_items where id in (${ksaInvoiceItem1}, ${ksaInvoiceItem2})`;
+    await cleanup`delete from payments where id in (${ksaPayment1}, ${ksaPayment2})`;
+    await cleanup`delete from financial_closes where id = ${ksaFinancialCloseA}`;
+    await cleanup`delete from invoices where id in (${ksaInvoiceA}, ${ksaInvoiceB})`;
+    await cleanup`delete from appointments where id in (${ksaAppointmentRiyadh}, ${ksaAppointmentOlaya}, ${ksaAppointmentDammam})`;
+    await cleanup`delete from rooms where id in (${ksaRoomRiyadh}, ${ksaRoomOlaya}, ${ksaRoomDammam})`;
+    await cleanup`delete from products where id in (${ksaProductRiyadh}, ${ksaProductOlaya}, ${ksaProductDammam})`;
+    await cleanup`delete from location_messaging where id in (${ksaLocationMessagingRiyadh}, ${ksaLocationMessagingOlaya})`;
+    await cleanup`delete from sms_suppressions where practice_id in (${ksaPracticeA}, ${ksaPracticeB})`;
+    await cleanup`delete from auth_tokens where id in (${ksaAuthTokenUserA}, ${ksaAuthTokenUserB})`;
+    await cleanup`delete from sessions where id = ${ksaSessionUserA}`;
+    await cleanup`delete from patients where id in (${ksaPatientA}, ${ksaPatientB})`;
+    await cleanup`delete from clients where practice_id in (${ksaPracticeA}, ${ksaPracticeB})`;
+    await cleanup`delete from users where id in (${ksaUserRiyadh}, ${ksaUserOlaya}, ${ksaUserDammam})`;
+    await cleanup`delete from locations where id in (${ksaRiyadhMainLocation}, ${ksaOlayaBranchLocation}, ${ksaJeddahBranchLocation}, ${ksaDammamLocationB})`;
+    await cleanup`delete from practices where id in (${ksaPracticeA}, ${ksaPracticeB})`;
   });
   await owner.end();
   await app.end();

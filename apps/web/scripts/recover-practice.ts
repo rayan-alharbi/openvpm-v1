@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -26,6 +26,12 @@ import { PRACTICE_BACKUP_JSON_MAX_BYTES } from "../lib/backup/policy";
 import { withSystem } from "../lib/tenant-db";
 import { loadSmsProviderEventGateSummaryInTransaction } from "../lib/messaging/sms-provider-event-operations";
 import { projectSmsProviderEventForLockedPracticeInTransaction } from "../lib/messaging/sms-provider-events";
+import {
+  evaluateAttachmentsGateInTransaction,
+  evaluatePaymentsGateInTransaction,
+  evaluateZatcaGateInTransaction,
+} from "../lib/backup/recovery-reconcile";
+import type { AttachmentIntegrityProof } from "../lib/backup/attachment-integrity";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -48,6 +54,8 @@ type ParsedArgs = {
   timezone: string;
   restoreLegalEvidence: boolean;
   releaseFlags: Record<(typeof RELEASE_FLAGS)[number], boolean>;
+  missingAttachmentsProofPath?: string;
+  missingAttachmentsProof?: AttachmentIntegrityProof;
 };
 
 function flagValue(args: string[], name: string): string | undefined {
@@ -77,7 +85,24 @@ export function parseRecoveryArgs(args: string[]): ParsedArgs {
     releaseFlags: Object.fromEntries(
       RELEASE_FLAGS.map((flag) => [flag, args.includes(`--${flag}`)]),
     ) as ParsedArgs["releaseFlags"],
+    missingAttachmentsProofPath:
+      flagValue(args, "missing-attachments-proof") ||
+      flagValue(args, "proof-missing-attachments"),
   };
+
+  if (parsed.missingAttachmentsProofPath) {
+    if (existsSync(parsed.missingAttachmentsProofPath)) {
+      try {
+        parsed.missingAttachmentsProof = JSON.parse(
+          readFileSync(parsed.missingAttachmentsProofPath, "utf8"),
+        );
+      } catch {
+        throw new Error("Failed to parse missing attachments proof file.");
+      }
+    } else {
+      throw new Error("Missing attachments proof file does not exist.");
+    }
+  }
 
   if (command === "restore" && (!parsed.backupPath || !parsed.practiceName)) {
     throw new Error("restore requires --backup and --practice-name.");
@@ -279,9 +304,19 @@ async function release(database: Database, args: ParsedArgs) {
         ),
     ]);
     if ((unavailableFiles[0]?.count ?? 0) > 0) {
-      throw new Error(
-        "Recovery cannot be released while file manifests remain unavailable.",
+      const attachmentsGate = await evaluateAttachmentsGateInTransaction(
+        tx as unknown as Database,
+        {
+          practiceId: args.practiceId,
+          missingProof: args.missingAttachmentsProof,
+        },
       );
+      if (attachmentsGate.status === "blocked") {
+        throw new Error(
+          attachmentsGate.blockReason ||
+            "Recovery cannot be released while file manifests remain unavailable.",
+        );
+      }
     }
     if ((activeUsers[0]?.count ?? 0) < 1) {
       throw new Error(
@@ -403,6 +438,62 @@ async function release(database: Database, args: ParsedArgs) {
       };
     }
 
+    const paymentsGate = await evaluatePaymentsGateInTransaction(
+      tx as unknown as Database,
+      {
+        practiceId: args.practiceId,
+        holdSetAt: practice.recoveryHoldSetAt,
+      },
+    );
+    if (paymentsGate.status === "blocked") {
+      await tx.insert(auditLog).values({
+        practiceId: args.practiceId,
+        userId: null,
+        action: "hold_release_blocked",
+        entityType: "practice_recovery",
+        entityId: args.practiceId,
+        changes: {
+          source: "owner_recovery_cli",
+          state: "held",
+          reason: "payments_unreconciled",
+          details: paymentsGate.summary,
+        },
+      });
+      return {
+        released: false as const,
+        blockedGate: "payments",
+        reason: paymentsGate.blockReason,
+      };
+    }
+
+    const zatcaGate = await evaluateZatcaGateInTransaction(
+      tx as unknown as Database,
+      {
+        practiceId: args.practiceId,
+        holdSetAt: practice.recoveryHoldSetAt,
+      },
+    );
+    if (zatcaGate.status === "blocked") {
+      await tx.insert(auditLog).values({
+        practiceId: args.practiceId,
+        userId: null,
+        action: "hold_release_blocked",
+        entityType: "practice_recovery",
+        entityId: args.practiceId,
+        changes: {
+          source: "owner_recovery_cli",
+          state: "held",
+          reason: "zatca_unreconciled",
+          details: zatcaGate.summary,
+        },
+      });
+      return {
+        released: false as const,
+        blockedGate: "zatca",
+        reason: zatcaGate.blockReason,
+      };
+    }
+
     const now = new Date();
     const [updated] = await tx
       .update(practices)
@@ -433,13 +524,20 @@ async function release(database: Database, args: ParsedArgs) {
         state: "released",
         checklist: RELEASE_FLAGS,
         providerEvents: providerEventAudit,
+        paymentsGate: paymentsGate.summary,
+        zatcaGate: zatcaGate.summary,
       },
     });
     return { released: true as const, releasedAt: now.toISOString() };
   });
   if (!outcome.released) {
+    if ("remainingProviderEvents" in outcome) {
+      throw new Error(
+        `Recovery remains held: ${outcome.remainingProviderEvents} provider event${outcome.remainingProviderEvents === 1 ? "" : "s"} require projection or owner reconciliation.`,
+      );
+    }
     throw new Error(
-      `Recovery remains held: ${outcome.remainingProviderEvents} provider event${outcome.remainingProviderEvents === 1 ? "" : "s"} require projection or owner reconciliation.`,
+      `Recovery remains held: ${(outcome as { reason?: string }).reason || "Reconciliation gate blocked release."}`,
     );
   }
   return { releasedAt: outcome.releasedAt };

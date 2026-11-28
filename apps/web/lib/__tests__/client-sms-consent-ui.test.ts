@@ -63,7 +63,9 @@ describe("client SMS consent forms", () => {
     expect(EDIT_CLIENT_SOURCE).toContain(
       "!persistedSmsPhone || phoneChanged || revokeSms.isPending",
     );
-    expect(EDIT_CLIENT_SOURCE).toContain("expectedPhone: persistedSmsPhone!");
+    // The revoke handler bails out instead of asserting a persisted phone.
+    expect(EDIT_CLIENT_SOURCE).toContain("if (!persistedSmsPhone) return;");
+    expect(EDIT_CLIENT_SOURCE).toContain("expectedPhone: persistedSmsPhone,");
     expect(EDIT_CLIENT_SOURCE).toContain(
       "Save or discard the unsaved phone change",
     );

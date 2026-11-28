@@ -44,14 +44,15 @@ describe("command search UI", () => {
     expect(source).toContain("!patients.data");
     expect(source).toContain("!clients.data");
     expect(source).toContain("const searchAccessUnavailable =");
-    expect(source).toContain("Unable to confirm search access");
-    expect(source).toContain("Unable to load search results");
-    expect(source).toContain("Retry before deciding this client or patient is missing.");
+    // Copy lives in the en/ar dictionaries so both locales get the same states.
+    expect(source).toContain("t.search.unableToConfirmAccess");
+    expect(source).toContain("t.search.unableToLoadResults");
+    expect(source).toContain("t.search.retryBeforeMissing");
     expect(source).toContain("void patients.refetch();");
     expect(source).toContain("void clients.refetch();");
-    expect(source).toContain("Retry search");
+    expect(source).toContain("t.search.retrySearch");
     expect(source.indexOf("{searchUnavailable && (")).toBeLessThan(
-      source.indexOf("No patients or clients found.")
+      source.indexOf("t.search.noResults")
     );
     expect(source).toContain(
       "!searchAccessUnavailable &&\n              !searchUnavailable"
@@ -63,7 +64,7 @@ describe("command search UI", () => {
       "{hasQuery && !searchUnavailable && clientResults.length > 0 && ("
     );
     expect(source).toContain("patient.clientFirstName || patient.clientLastName");
-    expect(source).toContain("Owner:");
+    expect(source).toContain("t.search.ownerLabel");
     expect(source).not.toContain("const patientResults = patients.data ?? []");
     expect(source).not.toContain("const clientResults = clients.data ?? []");
   });

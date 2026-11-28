@@ -20,7 +20,7 @@
  *
  * Anything after --through is left for `pnpm db:migrate` to apply normally.
  */
-import { config } from "dotenv";
+import { loadDbEnv } from "./env";
 import { createHash } from "crypto";
 import { existsSync, readFileSync } from "fs";
 import { dirname, join, resolve } from "path";
@@ -416,7 +416,7 @@ export async function runBaseline({
 }
 
 async function main() {
-  config({ path: "../../.env" });
+  loadDbEnv();
 
   const args = process.argv.slice(2);
   const apply = args.includes("--apply");

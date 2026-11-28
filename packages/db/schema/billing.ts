@@ -13,6 +13,7 @@ import {
   index,
   uniqueIndex,
   check,
+  foreignKey,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
@@ -27,10 +28,13 @@ import { prescriptions } from "./prescriptions";
 
 export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft",
-  "sent",
+  "issued",
+  "partially_paid",
   "paid",
   "overdue",
   "void",
+  "credited",
+  "sent",
 ]);
 
 export const invoiceItemTypeEnum = pgEnum("invoice_item_type", [
@@ -176,8 +180,30 @@ export const invoices = pgTable(
       .default("0"),
     dueDate: date("due_date"),
     isEstimate: boolean("is_estimate").notNull().default(false),
+    invoiceNumber: varchar("invoice_number", { length: 64 }),
+    issueDate: timestamp("issue_date", { withTimezone: true }),
+    taxCategory: varchar("tax_category", { length: 32 }).default("standard_15"),
+    exchangeRate: numeric("exchange_rate", { precision: 10, scale: 6 })
+      .notNull()
+      .default("1.000000"),
+    currency: varchar("currency", { length: 3 }).notNull().default("SAR"),
+    taxInCurrency: numeric("tax_in_currency", { precision: 10, scale: 2 })
+      .notNull()
+      .default("0.00"),
+    totalInCurrency: numeric("total_in_currency", { precision: 10, scale: 2 })
+      .notNull()
+      .default("0.00"),
+    isTaxInclusive: boolean("is_tax_inclusive").notNull().default(false),
+    billingType: varchar("billing_type", { length: 32 })
+      .notNull()
+      .default("clinic_customer"),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    version: integer("version").notNull().default(1),
   },
   (table) => ({
+    invoiceNumberUq: uniqueIndex("invoices_invoice_number_uq")
+      .on(table.practiceId, table.invoiceNumber)
+      .where(sql`${table.invoiceNumber} is not null`),
     practiceIdx: index("invoices_practice_idx").on(
       table.practiceId,
       table.deletedAt,
@@ -219,6 +245,21 @@ export const invoices = pgTable(
       table.practiceId,
       table.id
     ),
+    clientTenantFk: foreignKey({
+      columns: [table.practiceId, table.clientId],
+      foreignColumns: [clients.practiceId, clients.id],
+      name: "invoices_client_tenant_fk",
+    }),
+    patientTenantFk: foreignKey({
+      columns: [table.practiceId, table.patientId],
+      foreignColumns: [patients.practiceId, patients.id],
+      name: "invoices_patient_tenant_fk",
+    }),
+    appointmentTenantFk: foreignKey({
+      columns: [table.practiceId, table.appointmentId],
+      foreignColumns: [appointments.practiceId, appointments.id],
+      name: "invoices_appointment_tenant_fk",
+    }),
   })
 );
 
@@ -247,6 +288,12 @@ export const invoiceItems = pgTable(
     // Durable per-dispensation billing identity. Unlike a prescription, this
     // distinguishes the initial fill from every later clinic-stock refill.
     sourceDispenseChargeId: uuid("source_dispense_charge_id"),
+    taxCategory: varchar("tax_category", { length: 32 }).default("standard_15"),
+    discount: numeric("discount", { precision: 10, scale: 2 }).default("0.00"),
+    isTaxInclusive: boolean("is_tax_inclusive").default(false),
+    taxRate: numeric("tax_rate", { precision: 5, scale: 4 }).default("0.1500"),
+    taxAmount: numeric("tax_amount", { precision: 10, scale: 2 }).default("0.00"),
+    grossAmount: numeric("gross_amount", { precision: 10, scale: 2 }).default("0.00"),
   },
   (table) => ({
     invoiceIdx: index("invoice_items_invoice_idx").on(
@@ -354,6 +401,11 @@ export const products = pgTable(
       table.locationId,
       table.deletedAt
     ),
+    locationTenantFk: foreignKey({
+      columns: [table.practiceId, table.locationId],
+      foreignColumns: [locations.practiceId, locations.id],
+      name: "products_location_tenant_fk",
+    }),
     skuIdx: index("products_sku_idx").on(table.practiceId, table.sku),
     expirationIdx: index("products_expiration_idx").on(
       table.practiceId,

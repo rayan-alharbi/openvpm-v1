@@ -13,7 +13,7 @@ describe("patient duplicate review UI", () => {
       'const canReviewDuplicates = session?.user?.role === "admin"',
     );
     expect(listSource).toContain('router.push("/patients/duplicates")');
-    expect(listSource).toContain("Review duplicates");
+    expect(listSource).toContain("{t.patients.reviewDuplicates}");
     expect(reviewSource).toContain(
       'const isAdmin = session?.user?.role === "admin"',
     );

@@ -10,6 +10,7 @@ import { readHostedAiAccess } from "@/lib/billing/ai-access";
 import { withSystem } from "@/lib/tenant-db";
 import { clientIpFromRequest } from "@/lib/request-ip";
 import { API_KEY_HASH_COST } from "@/lib/auth-hashing";
+import { validateCloudflareServiceAuth } from "@/lib/cloudflare-service-auth";
 
 /** Public prefix for every issued key. Also used as the human-visible label. */
 export const API_KEY_PREFIX = "ovpm_";
@@ -28,6 +29,8 @@ export interface ApiKeyContext {
   practiceId: string;
   apiKeyId: string;
   scopes: string[];
+  correlationId?: string;
+  serviceClientId?: string;
 }
 
 export type AuthResult =
@@ -78,10 +81,15 @@ function hasApiKeyShape(raw: string): boolean {
 function err(
   message: string,
   status: number,
+  correlationId?: string | null,
 ): { ok: false; response: NextResponse } {
+  const headers: Record<string, string> = {};
+  if (correlationId) {
+    headers["X-Correlation-ID"] = correlationId;
+  }
   return {
     ok: false,
-    response: NextResponse.json({ error: { message } }, { status }),
+    response: NextResponse.json({ error: { message } }, { status, headers }),
   };
 }
 
@@ -90,17 +98,22 @@ function rateLimitErr(
   limit: number,
   remaining: number,
   resetAt: Date,
+  correlationId?: string | null,
 ): {
   ok: false;
   response: NextResponse;
 } {
+  const headers = rateLimitResponseHeaders(limit, { remaining, resetAt });
+  if (correlationId) {
+    headers["X-Correlation-ID"] = correlationId;
+  }
   return {
     ok: false,
     response: NextResponse.json(
       { error: { message } },
       {
         status: 429,
-        headers: rateLimitResponseHeaders(limit, { remaining, resetAt }),
+        headers,
       },
     ),
   };
@@ -108,6 +121,7 @@ function rateLimitErr(
 
 async function enforceApiKeyAuthAttemptLimit(
   req: Request,
+  correlationId?: string | null,
 ): Promise<AuthResult | null> {
   const ip = clientIpFromRequest(req);
   try {
@@ -123,11 +137,12 @@ async function enforceApiKeyAuthAttemptLimit(
         AUTH_ATTEMPT_RATE_LIMIT,
         attemptLimit.remaining,
         attemptLimit.resetAt,
+        correlationId,
       );
     }
   } catch (e) {
     console.error("[api-auth] auth attempt rate limit failed:", e);
-    return err("Internal error", 500);
+    return err("Internal error", 500, correlationId);
   }
 
   return null;
@@ -145,19 +160,34 @@ export async function authenticateApiKey(
   req: Request,
   requiredScope: string,
 ): Promise<AuthResult> {
-  const attemptLimit = await enforceApiKeyAuthAttemptLimit(req);
+  const correlationId =
+    req.headers.get("x-correlation-id") ||
+    req.headers.get("x-request-id") ||
+    null;
+
+  const attemptLimit = await enforceApiKeyAuthAttemptLimit(req, correlationId);
   if (attemptLimit) return attemptLimit;
+
+  const serviceAuth = validateCloudflareServiceAuth(req);
+  if (!serviceAuth.ok) {
+    return err(
+      serviceAuth.error || "Unauthorized machine.",
+      serviceAuth.status || 401,
+      correlationId,
+    );
+  }
 
   const raw = extractApiKey(req.headers);
   if (!raw) {
     return err(
       "Missing API key. Send 'Authorization: Bearer <key>' or 'X-API-Key'.",
       401,
+      correlationId,
     );
   }
 
   if (!hasApiKeyShape(raw)) {
-    return err("Invalid API key.", 401);
+    return err("Invalid API key.", 401, correlationId);
   }
 
   const prefix = raw.slice(0, LOOKUP_PREFIX_LEN);
@@ -173,7 +203,7 @@ export async function authenticateApiKey(
     );
   } catch (e) {
     console.error("[api-auth] key lookup failed:", e);
-    return err("Internal error", 500);
+    return err("Internal error", 500, correlationId);
   }
 
   let matched: (typeof candidates)[number] | null = null;
@@ -184,8 +214,8 @@ export async function authenticateApiKey(
     }
   }
 
-  if (!matched) {
-    return err("Invalid API key.", 401);
+  if (!matched || (matched as { deletedAt?: Date | null }).deletedAt) {
+    return err("Invalid API key.", 401, correlationId);
   }
 
   let practice:
@@ -216,18 +246,18 @@ export async function authenticateApiKey(
     );
   } catch (e) {
     console.error("[api-auth] practice lookup failed:", e);
-    return err("Internal error", 500);
+    return err("Internal error", 500, correlationId);
   }
 
   if (!practice) {
-    return err("Invalid API key.", 401);
+    return err("Invalid API key.", 401, correlationId);
   }
 
   const scopes = Array.isArray(matched.scopes)
     ? (matched.scopes as string[])
     : [];
   if (!hasScope(scopes, requiredScope)) {
-    return err(`API key missing required scope: ${requiredScope}`, 403);
+    return err(`API key missing required scope: ${requiredScope}`, 403, correlationId);
   }
 
   const writeLikeScope = apiScopeCanMutate(requiredScope);
@@ -235,6 +265,7 @@ export async function authenticateApiKey(
     return err(
       "This clinic is in protected data review mode. API changes and agent runs remain paused.",
       423,
+      correlationId,
     );
   }
 
@@ -252,6 +283,7 @@ export async function authenticateApiKey(
       return err(
         "OpenVPM Cloud is read-only until your trial or subscription is active.",
         403,
+        correlationId,
       );
     }
 
@@ -263,13 +295,13 @@ export async function authenticateApiKey(
         );
       } catch (e) {
         console.error("[api-auth] AI entitlement lookup failed:", e);
-        return err("Internal error", 500);
+        return err("Internal error", 500, correlationId);
       }
       if (!aiAccess) {
-        return err("Invalid API key.", 401);
+        return err("Invalid API key.", 401, correlationId);
       }
       if (!aiAccess.allowed) {
-        return err(aiAccess.message ?? "OpenVPM AI is not available.", 403);
+        return err(aiAccess.message ?? "OpenVPM AI is not available.", 403, correlationId);
       }
     }
   }
@@ -283,7 +315,7 @@ export async function authenticateApiKey(
     });
   } catch (e) {
     console.error("[api-auth] per-key rate limit failed:", e);
-    return err("Internal error", 500);
+    return err("Internal error", 500, correlationId);
   }
 
   const { success } = keyLimit;
@@ -293,6 +325,7 @@ export async function authenticateApiKey(
       RATE_LIMIT,
       keyLimit.remaining,
       keyLimit.resetAt,
+      correlationId,
     );
   }
 
@@ -306,17 +339,45 @@ export async function authenticateApiKey(
 
   return {
     ok: true,
-    ctx: { practiceId: matched.practiceId, apiKeyId: matched.id, scopes },
+    ctx: {
+      practiceId: matched.practiceId,
+      apiKeyId: matched.id,
+      scopes,
+      ...(correlationId ? { correlationId } : {}),
+      ...(serviceAuth.clientId ? { serviceClientId: serviceAuth.clientId } : {}),
+    },
   };
 }
+
+export const verifyApiKey = authenticateApiKey;
 
 /** Scopes a practice admin can grant to an API key. */
 export const API_SCOPES = [
   "clients:read",
+  "clients:write",
   "patients:read",
+  "patients:write",
   "appointments:read",
   "appointments:write",
+  "field-visits:read",
+  "field-visits:write",
+  "catalog:read",
+  "catalog:write",
+  "inventory:read",
+  "inventory:write",
+  "billing:read",
+  "billing:write",
+  "reports:read",
+  "records:read",
   "records:write",
+  "holdings:read",
+  "holdings:write",
+  "herds:read",
+  "herds:write",
+  "lab-orders:read",
+  "lab-orders:write",
+  "labs:read",
+  "labs:write",
   "agent:run",
   "agent:write",
   "*",
@@ -333,3 +394,9 @@ export function apiScopesHaveValidDependencies(
     scopes.includes("*")
   );
 }
+
+export {
+  validateCloudflareServiceAuth,
+  isCloudflareServiceAuthConfigured,
+  type CloudflareServiceAuthResult,
+} from "./cloudflare-service-auth";

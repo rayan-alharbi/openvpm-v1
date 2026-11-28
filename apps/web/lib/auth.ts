@@ -5,9 +5,16 @@ import { z } from "zod";
 import { db } from "@openpims/db/client";
 import { practices, users } from "@openpims/db";
 import { and, eq, isNull } from "drizzle-orm";
-import { withSystem } from "@/lib/tenant-db";
+import { withSystem, withTenant } from "@/lib/tenant-db";
 import { rateLimitRetryAfterSeconds } from "@/lib/rate-limit";
 import { resolveClientIp } from "@/lib/request-ip";
+import { sessionVersionIsCurrent } from "@/lib/session-version";
+import { billingEnforced } from "@/lib/billing/plans";
+import { isPreviewPractice } from "@/lib/billing/preview";
+import {
+  type UserRole,
+  isUserSuspended,
+} from "@/lib/roles-config";
 import {
   cleanupRateLimitsOccasionally,
   loginIpBucket,
@@ -69,8 +76,10 @@ declare module "next-auth" {
       id: string;
       email: string;
       name: string;
-      role: "admin" | "veterinarian" | "technician" | "front_desk" | "viewer";
+      role: UserRole;
       practiceId: string;
+      locationId?: string | null;
+      isSuspended?: boolean;
       /** Identity generation the session was issued for (users.session_version). */
       sessionVersion?: number;
       emailVerifiedAt?: Date | string | null;
@@ -82,8 +91,10 @@ declare module "next-auth" {
     id: string;
     email: string;
     name: string;
-    role: "admin" | "veterinarian" | "technician" | "front_desk" | "viewer";
+    role: UserRole;
     practiceId: string;
+    locationId?: string | null;
+    isSuspended?: boolean;
     sessionVersion: number;
   }
 }
@@ -93,14 +104,28 @@ declare module "next-auth/jwt" {
     id: string;
     // Display hint only. Server authorization re-reads the role from the
     // database on every request.
-    role: "admin" | "veterinarian" | "technician" | "front_desk" | "viewer";
+    role: UserRole;
     practiceId: string;
+    locationId?: string | null;
+    isSuspended?: boolean;
     /** Absent on sessions issued before versioning; treated as the default. */
     sessionVersion?: number;
   }
 }
 
+export function isAuthSecure(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    (env.NODE_ENV ?? process.env.NODE_ENV) === "production" ||
+    env.VERCEL === "1" ||
+    (env.NEXTAUTH_URL?.trim().toLowerCase().startsWith("https://") ?? false) ||
+    (env.NEXT_PUBLIC_APP_URL?.trim().toLowerCase().startsWith("https://") ?? false)
+  );
+}
+
 export const authOptions: NextAuthOptions = {
+  useSecureCookies: isAuthSecure(),
   providers: [
     CredentialsProvider({
       name: "credentials",
@@ -158,7 +183,7 @@ export const authOptions: NextAuthOptions = {
             .limit(1)
         );
 
-        if (!user) {
+        if (!user || isUserSuspended(user)) {
           await compare(password, DUMMY_PASSWORD_HASH);
           await recordLoginFailure(throttleKeys, gate);
           return null;
@@ -182,6 +207,8 @@ export const authOptions: NextAuthOptions = {
           name: user.name,
           role: user.role,
           practiceId: user.practiceId,
+          locationId: user.locationId,
+          isSuspended: user.isSuspended,
           sessionVersion: user.sessionVersion,
         };
       },
@@ -226,13 +253,15 @@ export const authOptions: NextAuthOptions = {
           return practice ? candidate : null;
         });
 
-        if (!user) return null;
+        if (!user || isUserSuspended(user)) return null;
         return {
           id: user.id,
           email: user.email,
           name: user.name,
           role: user.role,
           practiceId: user.practiceId,
+          locationId: user.locationId,
+          isSuspended: user.isSuspended,
           sessionVersion: user.sessionVersion,
         };
       },
@@ -244,6 +273,8 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id;
         token.role = user.role;
         token.practiceId = user.practiceId;
+        token.locationId = user.locationId;
+        token.isSuspended = user.isSuspended;
         token.sessionVersion = user.sessionVersion;
       }
       return token;
@@ -252,6 +283,8 @@ export const authOptions: NextAuthOptions = {
       session.user.id = token.id;
       session.user.role = token.role;
       session.user.practiceId = token.practiceId;
+      session.user.locationId = token.locationId;
+      session.user.isSuspended = token.isSuspended;
       session.user.sessionVersion = token.sessionVersion;
       return session;
     },
@@ -264,3 +297,86 @@ export const authOptions: NextAuthOptions = {
   },
   secret: nextAuthSecret(),
 };
+
+export type { UserRole };
+
+/**
+ * Validates active session state against the database, immediately rejecting
+ * suspended or deactivated users and outdated session versions.
+ */
+export async function activeSessionOrNull<T extends { user: any }>(
+  database: any,
+  session: T | null,
+): Promise<T | null> {
+  if (!session?.user?.id || !session.user.practiceId) {
+    return null;
+  }
+
+  const [activeUser] = await withTenant<any[]>(
+    database,
+    session.user.practiceId,
+    (tx: any) =>
+      tx
+        .select({
+          id: users.id,
+          role: users.role,
+          sessionVersion: users.sessionVersion,
+          emailVerifiedAt: users.emailVerifiedAt,
+          locationId: users.locationId,
+          isSuspended: users.isSuspended,
+          suspendedAt: users.suspendedAt,
+          deletedAt: users.deletedAt,
+          practiceCreatedAt: practices.createdAt,
+          recoveryHold: practices.recoveryHold,
+          billingStatus: practices.billingStatus,
+          trialEndsAt: practices.trialEndsAt,
+          stripeSubscriptionId: practices.stripeSubscriptionId,
+          previewEndsAt: practices.previewEndsAt,
+        })
+        .from(users)
+        .innerJoin(
+          practices,
+          and(eq(practices.id, users.practiceId), isNull(practices.deletedAt)),
+        )
+        .where(
+          and(
+            eq(users.id, session.user.id),
+            eq(users.practiceId, session.user.practiceId),
+          ),
+        )
+        .limit(1),
+  );
+
+  // Invalidate immediately if:
+  // - User not found in active practice
+  // - User is soft-deleted / deactivated (deletedAt is set)
+  // - User is suspended (isSuspended: true or suspendedAt is set)
+  // - sessionVersion was bumped / does not match token version
+  if (
+    !activeUser ||
+    Boolean(activeUser.deletedAt) ||
+    Boolean(activeUser.isSuspended) ||
+    Boolean(activeUser.suspendedAt) ||
+    !sessionVersionIsCurrent(
+      session.user.sessionVersion,
+      activeUser.sessionVersion,
+    )
+  ) {
+    return null;
+  }
+
+  return {
+    ...session,
+    user: {
+      ...session.user,
+      role: activeUser.role,
+      locationId: activeUser.locationId,
+      isSuspended: activeUser.isSuspended,
+      sessionVersion: activeUser.sessionVersion,
+      emailVerifiedAt: activeUser.emailVerifiedAt,
+      practiceCreatedAt: activeUser.practiceCreatedAt,
+      recoveryHold: activeUser.recoveryHold,
+      practiceInPreview: billingEnforced() && isPreviewPractice(activeUser),
+    },
+  };
+}

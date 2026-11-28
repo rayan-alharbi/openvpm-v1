@@ -10,6 +10,7 @@ import {
   numeric,
   index,
   uniqueIndex,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
 import { baseColumns } from "./common";
@@ -110,6 +111,11 @@ export const patients = pgTable(
       "patients_external_identity_pair_check",
       sql`(${table.externalSource} is null) = (${table.externalId} is null)`,
     ),
+    clientTenantFk: foreignKey({
+      columns: [table.practiceId, table.clientId],
+      foreignColumns: [clients.practiceId, clients.id],
+      name: "patients_client_tenant_fk",
+    }),
   }),
 );
 

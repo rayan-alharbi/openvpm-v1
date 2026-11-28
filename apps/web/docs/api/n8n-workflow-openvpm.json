@@ -1,0 +1,424 @@
+{
+  "name": "OpenVPM - Saudi Practice Operations & Integrator Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e0b1c2d3-0001-4000-8000-000000000001",
+      "name": "Manual / Scheduled Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "openvpm-invoice-webhook",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "e0b1c2d3-0002-4000-8000-000000000002",
+      "name": "Webhook - Invoice & Payment Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        560
+      ],
+      "webhookId": "openvpm-invoice-webhook"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/clients",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-sync-clients-{{ $execution.id }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": false
+            }
+          }
+        }
+      },
+      "id": "e0b1c2d3-0003-4000-8000-000000000003",
+      "name": "HTTP - Sync Breeders & Clients",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/holdings",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-sync-holdings-{{ $execution.id }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0b1c2d3-0004-4000-8000-000000000004",
+      "name": "HTTP - Sync MEWA Holdings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/inventory/availability",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "branch_id",
+              "value": "={{ $node['Set Practice Context'].json.branchId || '11111111-2222-3333-4444-555555555555' }}"
+            },
+            {
+              "name": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-inv-avail-{{ $execution.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0b1c2d3-0005-4000-8000-000000000005",
+      "name": "HTTP - Query Branch Inventory Availability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/inventory/batches",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "alertFilter",
+              "value": "expiring_soon"
+            },
+            {
+              "name": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-inv-batches-{{ $execution.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0b1c2d3-0006-4000-8000-000000000006",
+      "name": "HTTP - Alert on Expiring Batches",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/field-visits",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=n8n-book-{{ $execution.id }}-{{ $now.toMillis() }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-field-booking-{{ $execution.id }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"client_id\": \"{{ $json.clientId || 'a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d' }}\",\n  \"holding_id\": \"{{ $json.holdingId || 'b2c3d4e5-f6a1-4b2c-9d3e-4f5a6b7c8d9e' }}\",\n  \"scheduled_date\": \"{{ $json.scheduledDate || '2026-03-05' }}\",\n  \"stage_status\": \"scheduled\",\n  \"clinical_status\": \"pending\",\n  \"billing_status\": \"unbilled\",\n  \"purpose\": \"زيارة ميدانية لفحص قطيع إبل المجاهيم وتطعيم الحيران\",\n  \"notes\": \"حجز تلقائي مجدول عبر n8n لمنطقة الخرج\"\n}",
+        "options": {}
+      },
+      "id": "e0b1c2d3-0007-4000-8000-000000000007",
+      "name": "HTTP - Book Field Visit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        290
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/billing/invoices/{{ $json.body.invoice_id || $json.body.data.id || '44444444-5555-6666-7777-888888888888' }}/receipt",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "format",
+              "value": "json"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-webhook-receipt-{{ $execution.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0b1c2d3-0008-4000-8000-000000000008",
+      "name": "HTTP - Fetch Thermal Receipt Payload",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare thermal receipt printing / notification payload\nconst receiptData = $input.first().json;\n\nreturn [{\n  json: {\n    invoiceNumber: receiptData.invoiceNumber,\n    status: receiptData.status,\n    totalAmountSar: receiptData.receipt?.totals?.grandTotal,\n    vatAmountSar: receiptData.receipt?.totals?.taxTotal,\n    isVatRegistered: receiptData.isVatRegistered,\n    zatcaQrBase64: receiptData.zatcaQrPayload,\n    sellerName: receiptData.receipt?.seller?.name,\n    buyerName: receiptData.receipt?.buyer?.name || 'عميل نقدي',\n    receiptHtml: receiptData.htmlPreview,\n    processedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "e0b1c2d3-0009-4000-8000-000000000009",
+      "name": "Code - Parse POS Receipt & ZATCA QR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.OPENVPM_BASE_URL || 'https://api.openvpm.com' }}/api/v1/reports",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "type",
+              "value": "all"
+            },
+            {
+              "name": "from",
+              "value": "2026-03-01"
+            },
+            {
+              "name": "to",
+              "value": "2026-03-31"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENVPM_API_KEY }}"
+            },
+            {
+              "name": "X-Correlation-ID",
+              "value": "=n8n-monthly-report-{{ $execution.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0b1c2d3-0010-4000-8000-000000000010",
+      "name": "HTTP - Generate Monthly Financial & Field Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        560
+      ]
+    }
+  ],
+  "connections": {
+    "Manual / Scheduled Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Sync Breeders & Clients",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP - Sync MEWA Holdings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Sync Breeders & Clients": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Query Branch Inventory Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Sync MEWA Holdings": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Alert on Expiring Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Query Branch Inventory Availability": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Book Field Visit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Invoice & Payment Events": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Fetch Thermal Receipt Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Fetch Thermal Receipt Payload": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse POS Receipt & ZATCA QR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse POS Receipt & ZATCA QR": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Generate Monthly Financial & Field Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

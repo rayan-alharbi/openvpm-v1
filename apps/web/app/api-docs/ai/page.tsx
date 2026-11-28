@@ -2,17 +2,14 @@ import { WEBHOOK_EVENT_DEFINITIONS } from "@/lib/webhook-events";
 
 export default function AIIntegrationDocs() {
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-surface text-foreground">
       <div className="mx-auto max-w-4xl px-6 py-16">
         {/* Header */}
         <div className="mb-12">
-          <p className="mb-2 text-sm font-semibold uppercase tracking-wider text-teal-600">
-            Developer Documentation
-          </p>
-          <h1 className="mb-4 text-4xl font-bold text-gray-900">
+          <h1 className="mb-4 text-4xl font-bold text-foreground">
             AI Integration Guide
           </h1>
-          <p className="text-lg text-gray-600">
+          <p className="text-lg text-muted-foreground">
             Connect AI tools to OpenVPM for automated clinical workflows,
             intelligent queries, and real-time event processing.
           </p>
@@ -20,36 +17,36 @@ export default function AIIntegrationDocs() {
 
         {/* Overview */}
         <Section id="overview" title="Overview">
-          <p className="mb-4 text-gray-700">
-            OpenVPM is designed to be <strong>AI-first</strong>. Every clinical
+          <p className="mb-4 text-muted-foreground">
+            OpenVPM is designed to be <strong className="text-foreground">AI-first</strong>. Every clinical
             action &mdash; creating SOAP notes, querying patient records,
             tracking vaccinations &mdash; is available via a structured API. This
             means AI scribes, voice agents, and dashboard assistants can
             integrate directly with your practice management system.
           </p>
-          <p className="text-gray-700">
-            Dashboard workflows use <strong>tRPC</strong> over HTTP with the
+          <p className="text-muted-foreground">
+            Dashboard workflows use <strong className="text-foreground">tRPC</strong> over HTTP with the
             signed-in user&apos;s session. External integrations can use API keys
-            for <strong>/api/v1</strong> endpoints, including the agent endpoint
-            with the <strong>agent:run</strong> scope. Write-enabled agent runs
-            also require <strong>agent:write</strong> plus each write
+            for <strong className="text-foreground">/api/v1</strong> endpoints, including the agent endpoint
+            with the <strong className="text-foreground">agent:run</strong> scope. Write-enabled agent runs
+            also require <strong className="text-foreground">agent:write</strong> plus each write
             tool&apos;s underlying resource scope. All requests are scoped to the
             authenticated practice; clinical record writes such as SOAP note
-            creation require <strong>records:write</strong>.
+            creation require <strong className="text-foreground">records:write</strong>.
           </p>
         </Section>
 
         {/* API Key Agent Endpoint */}
         <Section id="api-key-agent" title="API Key Agent Endpoint">
-          <p className="mb-4 text-gray-700">
+          <p className="mb-4 text-muted-foreground">
             For server-to-server automations, create an API key in Settings with
-            the <strong>agent:run</strong> scope and call the REST agent
+            the <strong className="text-foreground">agent:run</strong> scope and call the REST agent
             endpoint. Use <code>allow_writes: false</code> for read-only
             summaries. To set <code>allow_writes: true</code>, grant
-            <strong>agent:write</strong> as well as the resource scopes the
+            <strong className="text-foreground">agent:write</strong> as well as the resource scopes the
             trusted workflow may mutate, such as
-            <strong>appointments:write</strong> or
-            <strong>records:write</strong>.
+            <strong className="text-foreground">appointments:write</strong> or
+            <strong className="text-foreground">records:write</strong>.
           </p>
 
           <CodeBlock>
@@ -65,16 +62,16 @@ export default function AIIntegrationDocs() {
 
         {/* SOAP Note Integration */}
         <Section id="soap-notes" title="SOAP Note Integration">
-          <p className="mb-4 text-gray-700">
-            Connect an AI scribe &mdash; such as <strong>Scribenote</strong>,{" "}
-            <strong>VetRec</strong>, or <strong>HappyDoc</strong> &mdash; to
+          <p className="mb-4 text-muted-foreground">
+            Connect an AI scribe &mdash; such as <strong className="text-foreground">Scribenote</strong>,{" "}
+            <strong className="text-foreground">VetRec</strong>, or <strong className="text-foreground">HappyDoc</strong> &mdash; to
             automatically populate SOAP notes during an active visit. This
             endpoint creates an immediately finalized, immutable clinical
             record; use it only after the clinician has reviewed the generated
             content.
           </p>
 
-          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-gray-500">
+          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             Endpoint
           </h3>
           <CodeBlock>
@@ -84,7 +81,7 @@ Authorization: Bearer ovpm_<key>
 Content-Type: application/json`}
           </CodeBlock>
 
-          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-gray-500">
+          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             Input Schema
           </h3>
           <CodeBlock>
@@ -99,15 +96,15 @@ Content-Type: application/json`}
   "source": "string"             // Required - e.g. "scribenote", "vetrec"
 }`}
           </CodeBlock>
-          <p className="mt-3 text-sm text-gray-500">
-            Create the key with the <strong>records:write</strong> scope.
+          <p className="mt-3 text-sm text-muted-foreground">
+            Create the key with the <strong className="text-foreground">records:write</strong> scope.
             OpenVPM validates the patient, active in-exam appointment, and
             author against the authenticated practice. A saved draft or
             effective finalized SOAP note for the encounter returns a conflict
             so an integration cannot silently replace clinical documentation.
           </p>
 
-          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-gray-500">
+          <h3 className="mb-2 mt-6 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
             Example (cURL)
           </h3>
           <CodeBlock>
@@ -128,11 +125,11 @@ Content-Type: application/json`}
 
         {/* Dashboard Query Helpers */}
         <Section id="dashboard-query-helpers" title="Dashboard Query Helpers">
-          <p className="mb-6 text-gray-700">
+          <p className="mb-6 text-muted-foreground">
             Signed-in dashboard experiences can use these tRPC procedures for
             actionable clinical insights. They require a session cookie and are
             not API-key REST endpoints; server-to-server integrations should use
-            the <strong>/api/v1</strong> REST surface and signed webhooks.
+            the <strong className="text-foreground">/api/v1</strong> REST surface and signed webhooks.
           </p>
 
           <QueryCard
@@ -194,14 +191,14 @@ Content-Type: application/json`}
 
         {/* Webhook Events */}
         <Section id="webhooks" title="Webhook Events">
-          <p className="mb-4 text-gray-700">
+          <p className="mb-4 text-muted-foreground">
             Subscribe to real-time events for reactive AI workflows. When
             something happens in OpenVPM, your AI system gets notified
             instantly.
           </p>
 
-          <div className="mb-6 rounded-lg border border-gray-200 bg-white p-6">
-            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wider text-gray-500">
+          <div className="mb-6 rounded-lg border border-border bg-card p-6">
+            <h3 className="mb-4 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
               Available Events
             </h3>
             <div className="space-y-3">
@@ -230,7 +227,7 @@ Content-Type: application/json`}
 }`}
           </CodeBlock>
 
-          <p className="mt-4 text-sm text-gray-500">
+          <p className="mt-4 text-sm text-muted-foreground">
             Admins can create webhook subscriptions in Settings or through the
             <code>webhooks.create</code> API. The signing secret is returned once
             at creation time.
@@ -238,7 +235,7 @@ Content-Type: application/json`}
         </Section>
 
         {/* Footer */}
-        <div className="mt-16 border-t border-gray-200 pt-8 text-center text-sm text-gray-500">
+        <div className="mt-16 border-t border-border pt-8 text-center text-sm text-muted-foreground">
           <p>
             OpenVPM AI Integration API &mdash; Built for the next generation of
             veterinary care.
@@ -264,7 +261,7 @@ function Section({
 }) {
   return (
     <section id={id} className="mb-12">
-      <h2 className="mb-4 text-2xl font-bold text-gray-900">{title}</h2>
+      <h2 className="mb-4 text-2xl font-bold text-foreground">{title}</h2>
       {children}
     </section>
   );
@@ -272,7 +269,7 @@ function Section({
 
 function CodeBlock({ children }: { children: string }) {
   return (
-    <pre className="overflow-x-auto rounded-lg border border-gray-200 bg-gray-900 p-4 text-sm leading-relaxed text-gray-100">
+    <pre className="overflow-x-auto rounded-lg border border-border bg-slate-950 p-4 text-sm leading-relaxed text-slate-100">
       <code>{children}</code>
     </pre>
   );
@@ -290,11 +287,11 @@ function QueryCard({
   response: string;
 }) {
   return (
-    <div className="mb-6 rounded-lg border border-gray-200 bg-white p-6">
-      <h3 className="mb-1 text-lg font-semibold text-gray-900">{name}</h3>
-      <code className="mb-3 block text-sm text-teal-600">{endpoint}</code>
-      <p className="mb-4 text-sm text-gray-600">{description}</p>
-      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
+    <div className="mb-6 rounded-lg border border-border bg-card p-6">
+      <h3 className="mb-1 text-lg font-semibold text-foreground">{name}</h3>
+      <code className="mb-3 block text-sm text-primary">{endpoint}</code>
+      <p className="mb-4 text-sm text-muted-foreground">{description}</p>
+      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         Response
       </p>
       <CodeBlock>{response}</CodeBlock>
@@ -311,10 +308,10 @@ function EventRow({
 }) {
   return (
     <div className="flex items-center gap-4">
-      <code className="shrink-0 rounded bg-teal-50 px-2 py-1 text-sm font-medium text-teal-700">
+      <code className="shrink-0 rounded bg-primary/10 px-2 py-1 text-sm font-medium text-primary">
         {event}
       </code>
-      <span className="text-sm text-gray-600">{description}</span>
+      <span className="text-sm text-muted-foreground">{description}</span>
     </div>
   );
 }

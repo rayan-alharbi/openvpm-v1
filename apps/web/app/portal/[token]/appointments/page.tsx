@@ -16,13 +16,13 @@ import { formatPortalDateTime } from "@/lib/portal/date";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
 
 const statusStyles: Record<string, string> = {
-  scheduled: "bg-blue-100 text-blue-700",
+  scheduled: "bg-info-subtle text-info-subtle-foreground",
   confirmed: "bg-primary/10 text-primary",
-  checked_in: "bg-amber-100 text-amber-700",
-  in_exam: "bg-purple-100 text-purple-700",
-  checked_out: "bg-green-100 text-green-700",
-  no_show: "bg-red-100 text-red-700",
-  cancelled: "bg-gray-100 text-gray-500",
+  checked_in: "bg-warning-subtle text-warning-subtle-foreground",
+  in_exam: "bg-primary/15 text-primary",
+  checked_out: "bg-success-subtle text-success-subtle-foreground",
+  no_show: "bg-destructive-subtle text-destructive-subtle-foreground",
+  cancelled: "bg-muted text-muted-foreground",
 };
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
@@ -46,12 +46,14 @@ function formatStatusLabel(status: string, isClientRequest: boolean): string {
 export default function AppointmentsPage() {
   const router = useRouter();
 
-  const { data, isLoading, error } = trpc.portal.getAppointments.useQuery({});
+  const { data, isLoading, error, refetch } = trpc.portal.getAppointments.useQuery({});
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <div className="space-y-4 animate-pulse" aria-label="Loading appointments">
+        <div className="h-10 w-48 rounded-lg bg-muted" />
+        <div className="h-24 rounded-xl border border-border bg-card" />
+        <div className="h-24 rounded-xl border border-border bg-card" />
       </div>
     );
   }
@@ -64,6 +66,7 @@ export default function AppointmentsPage() {
           icon={AlertCircle}
           title="Unable to load appointments"
           description="Please refresh this page or contact your clinic if the portal link has expired."
+          action={{ label: "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -94,7 +97,7 @@ export default function AppointmentsPage() {
       </Link>
 
       <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900">Appointments</h1>
+        <h1 className="text-2xl font-bold text-foreground">Appointments</h1>
         <Link
           href="/portal/book"
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
@@ -118,7 +121,7 @@ export default function AppointmentsPage() {
 
       {/* Upcoming and active */}
       <section className="mb-10">
-        <h2 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
+        <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-primary" />
           Upcoming and requests
         </h2>
@@ -138,34 +141,34 @@ export default function AppointmentsPage() {
             {upcoming.map((appt) => (
               <div
                 key={appt.id}
-                className="rounded-xl border border-gray-200 p-4 transition-colors hover:border-primary/30"
+                className="rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/30"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="font-medium text-gray-900">
+                    <p className="font-medium text-foreground tabular-data">
                       {formatDateTime(appt.startTime, appt.timezone)}
                     </p>
-                    <p className="text-sm text-gray-600 mt-1">
+                    <p className="text-sm text-muted-foreground mt-1">
                       {appt.patientSpecies && (
-                        <span className="mr-1">
+                        <span className="me-1">
                           {speciesEmoji[appt.patientSpecies] || "🐾"}
                         </span>
                       )}
                       {appt.patientName || "No patient"}
                       {appt.typeName && (
-                        <span className="text-gray-400">
+                        <span className="text-muted-foreground/80">
                           {" "}
                           &middot; {appt.typeName}
                         </span>
                       )}
                     </p>
                     {appt.doctorName && (
-                      <p className="text-sm text-gray-400 mt-0.5">
+                      <p className="text-sm text-muted-foreground mt-0.5">
                         with {appt.doctorName}
                       </p>
                     )}
                     {appt.locationName && (
-                      <p className="mt-0.5 flex items-center gap-1 text-sm text-gray-400">
+                      <p className="mt-0.5 flex items-center gap-1 text-sm text-muted-foreground">
                         <MapPin className="h-3.5 w-3.5" />
                         {appt.locationName}
                       </p>
@@ -173,7 +176,7 @@ export default function AppointmentsPage() {
                   </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-xs font-medium flex-shrink-0 ${
-                      statusStyles[appt.status] || "bg-gray-100 text-gray-600"
+                      statusStyles[appt.status] || "bg-muted text-muted-foreground"
                     }`}
                   >
                     {formatStatusLabel(appt.status, appt.isClientRequest)}
@@ -187,8 +190,8 @@ export default function AppointmentsPage() {
 
       {/* Past */}
       <section>
-        <h2 className="text-lg font-semibold text-gray-800 mb-4 flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-gray-400" />
+        <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-muted-foreground" />
           Past
         </h2>
         {past.length === 0 ? (
@@ -202,34 +205,34 @@ export default function AppointmentsPage() {
             {past.map((appt) => (
               <div
                 key={appt.id}
-                className="rounded-xl border border-gray-100 p-4 bg-gray-50/50"
+                className="rounded-xl border border-border p-4 bg-muted/40"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="font-medium text-gray-700">
+                    <p className="font-medium text-foreground tabular-data">
                       {formatDateTime(appt.startTime, appt.timezone)}
                     </p>
-                    <p className="text-sm text-gray-500 mt-1">
+                    <p className="text-sm text-muted-foreground mt-1">
                       {appt.patientSpecies && (
-                        <span className="mr-1">
+                        <span className="me-1">
                           {speciesEmoji[appt.patientSpecies] || "🐾"}
                         </span>
                       )}
                       {appt.patientName || "No patient"}
                       {appt.typeName && (
-                        <span className="text-gray-400">
+                        <span className="text-muted-foreground/80">
                           {" "}
                           &middot; {appt.typeName}
                         </span>
                       )}
                     </p>
                     {appt.doctorName && (
-                      <p className="text-sm text-gray-400 mt-0.5">
+                      <p className="text-sm text-muted-foreground mt-0.5">
                         with {appt.doctorName}
                       </p>
                     )}
                     {appt.locationName && (
-                      <p className="mt-0.5 flex items-center gap-1 text-sm text-gray-400">
+                      <p className="mt-0.5 flex items-center gap-1 text-sm text-muted-foreground">
                         <MapPin className="h-3.5 w-3.5" />
                         {appt.locationName}
                       </p>
@@ -237,7 +240,7 @@ export default function AppointmentsPage() {
                   </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-xs font-medium flex-shrink-0 ${
-                      statusStyles[appt.status] || "bg-gray-100 text-gray-600"
+                      statusStyles[appt.status] || "bg-muted text-muted-foreground"
                     }`}
                   >
                     {formatStatusLabel(appt.status, appt.isClientRequest)}

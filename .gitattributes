@@ -1,0 +1,13 @@
+# Keep source files LF on every platform. Several source-contract tests match
+# multi-line snippets, and mixed endings also make diffs unreadable.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.dump binary
+*.woff binary
+*.woff2 binary

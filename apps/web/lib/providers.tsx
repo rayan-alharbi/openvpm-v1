@@ -11,15 +11,19 @@ import { Analytics } from "@vercel/analytics/next";
 import { filterVercelAnalyticsEvent } from "./analytics-privacy";
 import { createAppQueryClient } from "./query-client";
 import { trpc } from "./trpc";
+import { I18nProvider } from "./i18n";
+import type { Locale } from "./i18n";
 
 export const ACTIVE_THEME = "light";
 
 export function Providers({
   children,
   analyticsEnabled = false,
+  initialLocale = "en",
 }: {
   children: React.ReactNode;
   analyticsEnabled?: boolean;
+  initialLocale?: Locale;
 }) {
   const [queryClient] = useState(() => {
     let signingOut = false;
@@ -76,7 +80,9 @@ export function Providers({
             forcedTheme={ACTIVE_THEME}
             enableSystem={false}
           >
-            {children}
+            <I18nProvider initialLocale={initialLocale}>
+              {children}
+            </I18nProvider>
             <Toaster richColors position="bottom-right" />
             {analyticsEnabled ? (
               <Analytics beforeSend={filterVercelAnalyticsEvent} />

@@ -55,3 +55,54 @@ export function bumpSessionVersionOnRoleChange(
 export function bumpSessionVersionOnRestore() {
   return sql`case when ${users.deletedAt} is null then ${users.sessionVersion} else ${users.sessionVersion} + 1 end`;
 }
+
+/**
+ * Update-set fragment for suspending an account: immediately revokes all
+ * active sessions issued for this user so far.
+ */
+export function bumpSessionVersionOnSuspension() {
+  return bumpSessionVersion();
+}
+
+/**
+ * Validates that an account is both active (not soft-deleted, not suspended)
+ * and the presented session token matches the database session version.
+ */
+export function isAccountActiveAndCurrent(
+  tokenVersion: unknown,
+  user: {
+    sessionVersion: number;
+    deletedAt?: Date | string | null;
+    isSuspended?: boolean | null;
+    suspendedAt?: Date | string | null;
+  },
+): boolean {
+  if (user.deletedAt !== null && user.deletedAt !== undefined) return false;
+  if (user.isSuspended === true) return false;
+  if (user.suspendedAt !== null && user.suspendedAt !== undefined) return false;
+  return sessionVersionIsCurrent(tokenVersion, user.sessionVersion);
+}
+
+/**
+ * Update payload helper for suspending a user account and revoking all active sessions.
+ */
+export function suspendUserPayload(reason?: string) {
+  return {
+    isSuspended: true,
+    suspendedAt: new Date(),
+    suspendedReason: reason ?? null,
+    sessionVersion: bumpSessionVersion(),
+  };
+}
+
+/**
+ * Update payload helper for reactivating a suspended user account.
+ */
+export function reactivateUserPayload() {
+  return {
+    isSuspended: false,
+    suspendedAt: null,
+    suspendedReason: null,
+    sessionVersion: bumpSessionVersion(),
+  };
+}

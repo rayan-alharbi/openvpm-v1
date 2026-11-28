@@ -102,6 +102,8 @@ export function SoapNoteEditor({
             variant={editor.isActive("bold") ? "default" : "outline"}
             onClick={toggleBold}
             title="Bold (Ctrl+B)"
+            aria-label="Bold"
+            aria-pressed={editor.isActive("bold")}
             className="h-8 w-8 p-0"
           >
             <Bold className="h-4 w-4" />
@@ -112,6 +114,8 @@ export function SoapNoteEditor({
             variant={editor.isActive("italic") ? "default" : "outline"}
             onClick={toggleItalic}
             title="Italic (Ctrl+I)"
+            aria-label="Italic"
+            aria-pressed={editor.isActive("italic")}
             className="h-8 w-8 p-0"
           >
             <Italic className="h-4 w-4" />
@@ -122,6 +126,8 @@ export function SoapNoteEditor({
             variant={editor.isActive("underline") ? "default" : "outline"}
             onClick={toggleUnderline}
             title="Underline (Ctrl+U)"
+            aria-label="Underline"
+            aria-pressed={editor.isActive("underline")}
             className="h-8 w-8 p-0"
           >
             <u className="text-sm font-bold">U</u>
@@ -134,9 +140,11 @@ export function SoapNoteEditor({
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant={editor.isActive("bulletList") ? "default" : "outline"}
             onClick={() => editor.chain().focus().toggleBulletList().run()}
             title="Bullet List"
+            aria-label="Bullet list"
+            aria-pressed={editor.isActive("bulletList")}
             className="h-8 px-2 text-xs"
           >
             • List
@@ -144,9 +152,11 @@ export function SoapNoteEditor({
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant={editor.isActive("orderedList") ? "default" : "outline"}
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
             title="Ordered List"
+            aria-label="Ordered list"
+            aria-pressed={editor.isActive("orderedList")}
             className="h-8 px-2 text-xs"
           >
             1. List
@@ -161,6 +171,7 @@ export function SoapNoteEditor({
           variant="outline"
           onClick={clearFormatting}
           title="Clear Formatting"
+          aria-label="Clear formatting"
           className="h-8 w-8 p-0"
         >
           <Trash2 className="h-4 w-4" />
@@ -171,7 +182,7 @@ export function SoapNoteEditor({
       <div className="relative">
         <EditorContent editor={editor} />
         {isEmpty && (
-          <div className="pointer-events-none absolute left-3 top-3 text-sm text-muted-foreground">
+          <div className="pointer-events-none absolute start-3 top-3 text-sm text-muted-foreground">
             {placeholder}
           </div>
         )}

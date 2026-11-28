@@ -1,3 +1,4 @@
+import * as React from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,10 @@ interface EmptyStateProps {
     onClick: () => void;
     icon?: LucideIcon;
   };
+  secondaryAction?: {
+    label: string;
+    onClick: () => void;
+  };
   className?: string;
 }
 
@@ -19,28 +24,48 @@ export function EmptyState({
   title,
   description,
   action,
+  secondaryAction,
   className,
 }: EmptyStateProps) {
   const ActionIcon = action?.icon;
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card p-12 text-center",
-        className
+        "flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center shadow-card",
+        className,
       )}
     >
-      <Icon className="h-10 w-10 text-muted-foreground/50" />
-      <p className="mt-3 font-medium text-muted-foreground">{title}</p>
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface-sunken text-primary shadow-sm">
+        <Icon className="h-5 w-5" aria-hidden="true" />
+      </div>
+      <h3 className="mt-4 font-heading text-base font-semibold text-foreground">
+        {title}
+      </h3>
       {description && (
-        <p className="mt-1 max-w-sm text-sm text-muted-foreground/70">
+        <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
           {description}
         </p>
       )}
-      {action && (
-        <Button size="sm" className="mt-4" onClick={action.onClick}>
-          {ActionIcon ? <ActionIcon className="mr-2 h-4 w-4" /> : null}
-          {action.label}
-        </Button>
+      {(action || secondaryAction) && (
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {action && (
+            <Button size="sm" onClick={action.onClick}>
+              {ActionIcon ? (
+                <ActionIcon className="me-2 h-4 w-4" aria-hidden="true" />
+              ) : null}
+              {action.label}
+            </Button>
+          )}
+          {secondaryAction && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={secondaryAction.onClick}
+            >
+              {secondaryAction.label}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );

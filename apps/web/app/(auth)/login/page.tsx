@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { Eye, EyeOff } from "lucide-react";
 import {
   AUTH_EMAIL_MAX_LENGTH,
   isAuthEmailLengthValid,
@@ -14,6 +15,8 @@ import { DemoLogin } from "@/components/demo/demo-login";
 import { isValidEmail } from "@/lib/utils";
 import { safeAuthNextPath } from "@/lib/auth-redirect";
 import { loginErrorMessage } from "@/lib/login-error-message";
+import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE?.trim() === "true";
 
@@ -34,6 +37,7 @@ export default function LoginPage() {
 function PracticeLogin() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { t } = useTranslation();
   const checkoutState = searchParams.get("checkout");
   const nextPath = safeAuthNextPath(
     searchParams.get("next"),
@@ -41,6 +45,7 @@ function PracticeLogin() {
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const passwordMeetsPolicy =
@@ -65,10 +70,10 @@ function PracticeLogin() {
         router.push(nextPath);
         router.refresh();
       } else {
-        setError("Sign-in is temporarily unavailable. Please try again.");
+        setError(t.auth.serviceUnavailable);
       }
     } catch {
-      setError("Sign-in is temporarily unavailable. Please try again.");
+      setError(t.auth.serviceUnavailable);
     } finally {
       setLoading(false);
     }
@@ -79,16 +84,19 @@ function PracticeLogin() {
       id="main-content"
       className="flex min-h-screen items-center justify-center bg-surface p-4"
     >
-      <div className="w-full max-w-md rounded-lg border border-border bg-card p-8">
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 shadow-elevated">
+        <div className="flex justify-end mb-2">
+          <LanguageSwitcher variant="minimal" />
+        </div>
         <div className="mb-6 text-center">
           <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
             <PawMark className="h-6 w-6" />
           </span>
           <h1 className="font-heading text-2xl font-bold text-foreground">
-            OpenVPM
+            {t.auth.signInTitle}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Sign in to your practice
+            {t.auth.signInSubtitle}
           </p>
         </div>
         {(checkoutState === "success" || checkoutState === "cancelled") && (
@@ -97,8 +105,8 @@ function PracticeLogin() {
             className="mb-6 rounded-md border border-primary/20 bg-primary/5 p-4 text-sm leading-6"
           >
             {checkoutState === "success"
-              ? "Checkout completed. Sign in to open your clinic workspace. Your billing status updates after Stripe confirms checkout."
-              : "Your account is saved, but your trial has not started. Sign in to resume secure checkout in Plan & Billing. No subscription charge was made."}
+              ? t.auth.checkoutSuccess
+              : t.auth.checkoutCancelled}
           </div>
         )}
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -115,7 +123,7 @@ function PracticeLogin() {
               htmlFor="email"
               className="mb-1.5 block text-sm font-medium text-foreground"
             >
-              Email
+              {t.auth.email}
             </label>
             <input
               id="email"
@@ -125,7 +133,7 @@ function PracticeLogin() {
               required
               maxLength={AUTH_EMAIL_MAX_LENGTH}
               className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              placeholder="you@clinic.com"
+              placeholder={t.auth.emailPlaceholder}
               autoComplete="email"
             />
           </div>
@@ -134,26 +142,40 @@ function PracticeLogin() {
               htmlFor="password"
               className="mb-1.5 block text-sm font-medium text-foreground"
             >
-              Password
+              {t.auth.password}
             </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              maxLength={AUTH_PASSWORD_MAX_LENGTH}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              placeholder="Enter your password"
-              autoComplete="current-password"
-            />
+            <div className="relative">
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                maxLength={AUTH_PASSWORD_MAX_LENGTH}
+                className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 pe-10 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                placeholder={t.auth.passwordPlaceholder}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
           <button
             type="submit"
             disabled={!canSubmit || loading}
             className="min-h-11 w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
           >
-            {loading ? "Signing in..." : "Sign in"}
+            {loading ? t.auth.signingIn : t.auth.signInButton}
           </button>
         </form>
         <p className="mt-4 text-center text-sm text-muted-foreground">
@@ -161,11 +183,11 @@ function PracticeLogin() {
             href="/forgot-password"
             className="text-primary hover:underline"
           >
-            Forgot your password?
+            {t.auth.forgotPassword}
           </Link>
         </p>
         <p className="mt-2 text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
+          {t.auth.dontHaveAccount}{" "}
           <Link
             href={
               nextPath === "/post-login"
@@ -174,7 +196,7 @@ function PracticeLogin() {
             }
             className="text-primary hover:underline"
           >
-            Register your practice
+            {t.auth.registerPractice}
           </Link>
         </p>
       </div>

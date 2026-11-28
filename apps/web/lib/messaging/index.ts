@@ -15,7 +15,7 @@ import type {
 } from "./types";
 
 export * from "./types";
-export { normalizeE164 } from "./phone";
+export { normalizeE164, convertArabicIndicDigits } from "./phone";
 export {
   isSuppressed,
   addSuppression,

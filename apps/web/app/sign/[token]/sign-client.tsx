@@ -156,6 +156,7 @@ function SignaturePad({
         onPointerMove={handleMove}
         onPointerUp={handleUp}
         onPointerCancel={handleUp}
+        onLostPointerCapture={handleUp}
       />
       <div className="mt-2 flex items-center justify-between">
         <p className="text-xs text-gray-500">Sign above with your finger.</p>

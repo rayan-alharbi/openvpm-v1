@@ -169,34 +169,34 @@ export default function BookAppointmentPage() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
           </svg>
         </div>
-        <h1 className="text-xl font-bold text-gray-900 mb-2">Request sent!</h1>
-        <p className="text-gray-600 max-w-sm mx-auto mb-6">{request.data.message}</p>
-        <div className="mx-auto mb-6 max-w-sm rounded-xl border border-gray-200 bg-gray-50 p-4 text-left text-sm">
-          <p className="mb-3 font-semibold text-gray-900">
+        <h1 className="text-xl font-bold text-foreground mb-2">Request sent!</h1>
+        <p className="text-muted-foreground max-w-sm mx-auto mb-6">{request.data.message}</p>
+        <div className="mx-auto mb-6 max-w-sm rounded-xl border border-border bg-surface p-4 text-start text-sm">
+          <p className="mb-3 font-semibold text-foreground">
             Requested — not yet confirmed
           </p>
-          <dl className="space-y-2 text-gray-600">
+          <dl className="space-y-2 text-muted-foreground">
             <div className="flex justify-between gap-4">
               <dt>Pet</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-foreground">
                 {selectedPet?.name ?? "Patient"}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Visit</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-foreground">
                 {selectedType?.name ?? "Appointment"}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Preferred time</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-foreground tabular-data">
                 {preferredDate} at {preferredTime}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
               <dt>Clinic</dt>
-              <dd className="text-right font-medium text-gray-900">
+              <dd className="text-end font-medium text-foreground">
                 {selectedLocation?.name ?? "Clinic"}
               </dd>
             </div>
@@ -224,8 +224,8 @@ export default function BookAppointmentPage() {
         Back to appointments
       </Link>
 
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">Request an appointment</h1>
-      <p className="text-gray-500 text-sm mb-8">
+      <h1 className="text-2xl font-bold text-foreground mb-2">Request an appointment</h1>
+      <p className="text-muted-foreground text-sm mb-8">
         Pick a time that works for you. The clinic will confirm the final time.
       </p>
 
@@ -242,7 +242,7 @@ export default function BookAppointmentPage() {
             <div>
               <label
                 htmlFor={locationFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Clinic location
               </label>
@@ -254,7 +254,7 @@ export default function BookAppointmentPage() {
                   setPreferredTime("");
                 }}
                 required
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
                 <option value="" disabled>
                   Choose a location…
@@ -266,14 +266,14 @@ export default function BookAppointmentPage() {
                 ))}
               </select>
               {selectedLocation?.address ? (
-                <p className="mt-1.5 text-xs text-gray-500">
+                <p className="mt-1.5 text-xs text-muted-foreground">
                   {selectedLocation.address}
                 </p>
               ) : null}
             </div>
           ) : clientData.locations[0] ? (
-            <p className="rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-600">
-              <span className="font-medium text-gray-800">
+            <p className="rounded-lg bg-surface px-3 py-2 text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">
                 {clientData.locations[0].name}
               </span>
               {clientData.locations[0].address
@@ -285,7 +285,7 @@ export default function BookAppointmentPage() {
           <div>
             <label
               htmlFor={patientFieldId}
-              className="block text-sm font-medium text-gray-700 mb-1.5"
+              className="block text-sm font-medium text-foreground mb-1.5"
             >
               Pet
             </label>
@@ -294,7 +294,7 @@ export default function BookAppointmentPage() {
               value={patientId}
               onChange={(e) => setPatientId(e.target.value)}
               required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="">Select a pet…</option>
               {pets.map((p) => (
@@ -308,7 +308,7 @@ export default function BookAppointmentPage() {
           <div>
             <label
               htmlFor={typeFieldId}
-              className="block text-sm font-medium text-gray-700 mb-1.5"
+              className="block text-sm font-medium text-foreground mb-1.5"
             >
               Reason for visit
             </label>
@@ -320,7 +320,7 @@ export default function BookAppointmentPage() {
                 setPreferredTime("");
               }}
               required
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="" disabled>
                 Select a visit type…
@@ -337,7 +337,7 @@ export default function BookAppointmentPage() {
             <div>
               <label
                 htmlFor={dateFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Preferred date
               </label>
@@ -351,13 +351,13 @@ export default function BookAppointmentPage() {
                 }}
                 min={today}
                 required
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
             </div>
             <div>
               <label
                 htmlFor={timeFieldId}
-                className="block text-sm font-medium text-gray-700 mb-1.5"
+                className="block text-sm font-medium text-foreground mb-1.5"
               >
                 Preferred time
               </label>
@@ -372,12 +372,12 @@ export default function BookAppointmentPage() {
                 aria-invalid={showTimeBoundsError}
                 aria-describedby={timeHelpId}
                 required
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               />
               <p
                 id={timeHelpId}
                 className={`mt-1.5 text-xs ${
-                  showTimeBoundsError ? "text-red-600" : "text-gray-500"
+                  showTimeBoundsError ? "text-destructive" : "text-muted-foreground"
                 }`}
               >
                 {showTimeBoundsError
@@ -390,11 +390,11 @@ export default function BookAppointmentPage() {
           </div>
 
           {preferredDate && slots.isLoading && (
-            <p className="text-xs text-gray-500">Checking suggested times…</p>
+            <p className="text-xs text-muted-foreground">Checking suggested times…</p>
           )}
 
           {slotsUnavailable && (
-            <p className="text-xs text-red-600">
+            <p className="text-xs text-destructive">
               Suggested times could not be loaded. You can still enter a preferred time.
             </p>
           )}
@@ -404,7 +404,7 @@ export default function BookAppointmentPage() {
             !slots.error &&
             slots.data &&
             slots.data.length === 0 && (
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-muted-foreground">
                 No suggested request times are available for this date.
               </p>
             )}
@@ -415,7 +415,7 @@ export default function BookAppointmentPage() {
             slots.data &&
             slots.data.length > 0 && (
               <div>
-                <p className="text-xs font-medium text-gray-500 mb-2">
+                <p className="text-xs font-medium text-muted-foreground mb-2">
                   Suggested request times on {preferredDate} (tap to pick)
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -424,10 +424,10 @@ export default function BookAppointmentPage() {
                       key={s.iso}
                       type="button"
                       onClick={() => setPreferredTime(s.time)}
-                      className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                      className={`rounded-md border px-2.5 py-1 text-xs transition-colors tabular-data ${
                         preferredTime === s.time
                           ? "border-primary bg-primary/5 text-primary"
-                          : "border-gray-200 text-gray-600 hover:border-primary/40"
+                          : "border-border text-muted-foreground hover:border-primary/40"
                       }`}
                     >
                       {s.time}
@@ -440,7 +440,7 @@ export default function BookAppointmentPage() {
           <div>
             <label
               htmlFor={reasonFieldId}
-              className="block text-sm font-medium text-gray-700 mb-1.5"
+              className="block text-sm font-medium text-foreground mb-1.5"
             >
               Anything we should know?
             </label>
@@ -453,12 +453,12 @@ export default function BookAppointmentPage() {
               maxLength={PORTAL_BOOKING_REASON_MAX_LENGTH}
               aria-invalid={reason.length > 0 && !hasValidReason}
               placeholder="Briefly describe the reason for the visit"
-              className="w-full resize-none rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
           {request.error && (
-            <p className="text-sm text-red-600">{request.error.message}</p>
+            <p className="text-sm text-destructive">{request.error.message}</p>
           )}
 
           <button

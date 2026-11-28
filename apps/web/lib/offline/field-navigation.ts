@@ -11,9 +11,9 @@ export function fieldPreparationTarget(hash: string) {
   const patientId = params.get("patientId");
   const appointmentId = params.get("appointmentId");
   if (
-    !z.string().uuid().safeParse(patientId).success ||
+    !z.string().guid().safeParse(patientId).success ||
     (appointmentId !== null &&
-      !z.string().uuid().safeParse(appointmentId).success)
+      !z.string().guid().safeParse(appointmentId).success)
   )
     return null;
   return { patientId: patientId!, ...(appointmentId ? { appointmentId } : {}) };

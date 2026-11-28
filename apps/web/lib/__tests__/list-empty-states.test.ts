@@ -36,7 +36,7 @@ describe("dashboard list empty/error states", () => {
     expect(page).toContain("{error || clientsMissing ? (");
     expect(page).toContain(") : isLoading ? (");
     expect(page.indexOf("error || clientsMissing")).toBeLessThan(
-      page.indexOf("No clients yet")
+      page.indexOf("t.clients.emptyTitle")
     );
     expect(page).toContain("<EmptyState");
     expect(page).not.toContain("{error && (");
@@ -57,7 +57,7 @@ describe("dashboard list empty/error states", () => {
     expect(page).toContain("{error || patientsMissing ? (");
     expect(page).toContain(") : isLoading ? (");
     expect(page.indexOf("error || patientsMissing")).toBeLessThan(
-      page.indexOf("No patients yet")
+      page.indexOf("t.patients.emptyTitle")
     );
     expect(page).toContain("<EmptyState");
     expect(page).not.toContain("{error && (");
@@ -99,14 +99,15 @@ describe("dashboard list empty/error states", () => {
     expect(page).toContain("{suppliersQuery.error || suppliersMissing ? (");
     expect(page).toContain(") : suppliersQuery.isLoading ? (");
     expect(page.indexOf("productsQuery.error || productsMissing")).toBeLessThan(
-      page.indexOf("No products yet")
+      page.indexOf("t.inventory.emptyStates.noProducts")
     );
     expect(page.indexOf("suppliersQuery.error || suppliersMissing")).toBeLessThan(
-      page.indexOf("No suppliers yet")
+      page.indexOf("t.inventory.emptyStates.noSuppliers")
     );
-    expect(page).toContain('title="No suppliers yet"');
-    expect(page).toContain('label: "Add first product"');
-    expect(page).toContain('label: "Add first supplier"');
+    // Copy lives in the en/ar dictionaries.
+    expect(page).toContain("title={t.inventory.emptyStates.noSuppliers}");
+    expect(page).toContain("label: t.inventory.actions.addProduct");
+    expect(page).toContain("label: t.inventory.actions.addSupplier");
   });
 
   it("keeps Billing invoice-list errors exclusive from empty states", () => {

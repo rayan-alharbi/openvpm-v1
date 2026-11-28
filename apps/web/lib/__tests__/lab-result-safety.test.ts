@@ -227,7 +227,7 @@ describe("lab result clinical safety contract", () => {
     const records = read("app/(dashboard)/records/page.tsx");
     const inbox = sourceSection(
       router,
-      "listLabReviewInbox: protectedProcedure",
+      "listLabReviewInbox: clinicalProcedure",
       "listLabAssignees: protectedProcedure",
     );
 

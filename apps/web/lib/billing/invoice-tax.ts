@@ -1,5 +1,13 @@
 import { BILLING_MAX_MONEY_CENTS } from "./policy";
 import { isValidSettingsTaxRate } from "@/lib/settings-policy";
+import {
+  calculateSaudiInvoiceTotals,
+  type SaudiInvoiceCalculationOptions,
+  type SaudiInvoiceTotals,
+  type SaudiLineItemInput,
+} from "./saudi-tax";
+
+export * from "./saudi-tax";
 
 export type TaxableInvoiceLine = {
   lineTotalCents: number;
@@ -123,4 +131,33 @@ export function tryCalculateInvoiceTaxTotals(
     if (error instanceof InvoiceTaxCalculationError) return null;
     throw error;
   }
+}
+
+/**
+ * Map Saudi exact halala totals to the standard InvoiceTaxTotals shape.
+ */
+export function saudiTotalsToInvoiceTaxTotals(
+  totals: SaudiInvoiceTotals,
+): InvoiceTaxTotals {
+  return {
+    subtotalCents: totals.subtotalHalalas,
+    taxableSubtotalCents: totals.taxableSubtotalHalalas,
+    taxCents: totals.taxAmountHalalas,
+    totalCents: totals.totalHalalas,
+  };
+}
+
+/**
+ * Calculate Saudi invoice tax totals and return both the legacy InvoiceTaxTotals
+ * format and full Saudi breakdown.
+ */
+export function calculateSaudiInvoiceTaxTotals(
+  lines: readonly SaudiLineItemInput[],
+  options?: SaudiInvoiceCalculationOptions,
+): InvoiceTaxTotals & { saudiTotals: SaudiInvoiceTotals } {
+  const saudiTotals = calculateSaudiInvoiceTotals(lines, options);
+  return {
+    ...saudiTotalsToInvoiceTaxTotals(saudiTotals),
+    saudiTotals,
+  };
 }

@@ -122,14 +122,31 @@ type InvoiceForPayment = {
   id: string;
   total: string | null;
   paidAmount: string | null;
-  status: "draft" | "sent" | "paid" | "overdue" | "void";
+  status:
+    | "draft"
+    | "issued"
+    | "partially_paid"
+    | "paid"
+    | "overdue"
+    | "void"
+    | "credited"
+    | "sent";
   isEstimate: boolean;
   appointmentId?: string | null;
   dueDate?: string | null;
+  currency?: string | null;
 };
 
 type InvoiceAdjustmentType = "credit" | "write_off";
-type InvoiceStatus = "draft" | "sent" | "paid" | "overdue" | "void";
+type InvoiceStatus =
+  | "draft"
+  | "issued"
+  | "partially_paid"
+  | "paid"
+  | "overdue"
+  | "void"
+  | "credited"
+  | "sent";
 
 async function assertInvoiceItemsNotReconciled(
   ctx: BillingContext,
@@ -158,10 +175,13 @@ const allowedInvoiceStatusTransitions: Record<
   InvoiceStatus,
   readonly InvoiceStatus[]
 > = {
-  draft: ["sent"],
-  sent: ["overdue"],
-  overdue: ["sent"],
-  paid: [],
+  draft: ["sent", "issued"],
+  sent: ["overdue", "partially_paid", "paid", "credited"],
+  issued: ["overdue", "partially_paid", "paid", "credited"],
+  partially_paid: ["paid", "credited", "overdue"],
+  paid: ["credited"],
+  credited: [],
+  overdue: ["sent", "issued", "partially_paid", "paid"],
   void: [],
 };
 
@@ -195,9 +215,12 @@ const billingAdminProcedure = protectedProcedure.use(requireRole("admin"));
 const invoiceStatusSchema = z.enum([
   "draft",
   "sent",
+  "issued",
+  "partially_paid",
   "paid",
   "overdue",
   "void",
+  "credited",
 ]);
 
 const currencyAmountSchema = z.string().trim().refine((value) => {

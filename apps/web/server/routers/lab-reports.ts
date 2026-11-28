@@ -65,8 +65,8 @@ export const labReportsRouter = createRouter({
     .input(
       z.object({
         filter: z.enum(["unmatched", "unreviewed", "all"]).default("unmatched"),
-        patientId: z.string().uuid().optional(),
-        reportId: z.string().uuid().optional(),
+        patientId: z.string().guid().optional(),
+        reportId: z.string().guid().optional(),
         offset: z.number().int().min(0).max(100000).default(0),
       }),
     )
@@ -145,7 +145,7 @@ export const labReportsRouter = createRouter({
       };
     }),
   history: reportProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       return ctx.db
         .select({
@@ -183,11 +183,11 @@ export const labReportsRouter = createRouter({
   decide: reportProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
-        operationId: z.string().uuid(),
+        id: z.string().guid(),
+        operationId: z.string().guid(),
         expectedVersion: z.number().int().nonnegative(),
         state: z.enum(["matched", "reviewed", "unmatched", "dismissed"]),
-        patientId: z.string().uuid().nullable(),
+        patientId: z.string().guid().nullable(),
         reason: z.string().trim().max(500).default(""),
       }),
     )

@@ -1,0 +1,7 @@
+# OpenVPM Local Crontab Schedule
+# m h dom mon dow command
+*/5 * * * * /usr/local/bin/cron-runner.sh reminders
+*/15 * * * * /usr/local/bin/cron-runner.sh rate-limit-cleanup
+0 * * * * /usr/local/bin/cron-runner.sh auth-cleanup
+0 2 * * * /usr/local/bin/cron-runner.sh prescription-expiry
+0 3 * * * /usr/local/bin/cron-runner.sh backup

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { parseCsv, normalizeKey, normalizeRow } from "./parse";
+import { parseCsv, normalizeKey, normalizeRow, normalizeNumericString } from "./parse";
+import { withUtf8Bom } from "./serialize";
 import {
   normalizeDateValue,
   normalizePatientStatusValue,
@@ -125,10 +126,66 @@ export function remapRowIssues(
 
 export interface RowIssueGroup {
   message: string;
+  field: string;
+  reason: string;
   count: number;
   /** First 20 distinct data-row positions, sorted ascending. */
   rows: number[];
   remaining: number;
+}
+
+/**
+ * Parse an error message into a target field and human-readable reason.
+ * Recognizes common OpenVPM import validation patterns, field prefixes, and aliases.
+ */
+export function parseIssueFieldAndReason(message: string): {
+  field: string;
+  reason: string;
+} {
+  const trimmed = message.trim();
+  // Check if formatted like "field: reason"
+  const colonMatch = /^([^:]+):\s*(.+)$/.exec(trimmed);
+  if (colonMatch && !colonMatch[1]!.includes(" ")) {
+    return { field: colonMatch[1]!.trim(), reason: colonMatch[2]!.trim() };
+  }
+
+  // "Missing <field>." e.g. "Missing owner." or "Missing species."
+  const missingMatch = /^Missing\s+([^.]+?)\.?$/i.exec(trimmed);
+  if (missingMatch) {
+    return { field: missingMatch[1]!.trim(), reason: trimmed };
+  }
+
+  // "Check <field>." e.g. "Check date."
+  const checkMatch = /^Check\s+([^.]+?)\.?$/i.exec(trimmed);
+  if (checkMatch) {
+    return { field: checkMatch[1]!.trim(), reason: trimmed };
+  }
+
+  // "<field> is/are required" e.g. "firstName and lastName are required." or "name is required."
+  const reqMatch = /^(.+?)\s+(?:is|are)\s+required\.?$/i.exec(trimmed);
+  if (reqMatch) {
+    return { field: reqMatch[1]!.trim(), reason: trimmed };
+  }
+
+  // "an? <field> is required" e.g. "an owner email or owner ID is required."
+  const anReqMatch = /^an?\s+([^.]+?)\s+is\s+required/i.exec(trimmed);
+  if (anReqMatch) {
+    return { field: anReqMatch[1]!.trim(), reason: trimmed };
+  }
+
+  // "<field> must be ..." e.g. "species must be one of ..."
+  const mustBeMatch =
+    /^(.+?)\s+(?:must be|could not be|is not a valid|is too long)\b/i.exec(
+      trimmed,
+    );
+  if (mustBeMatch) {
+    return { field: mustBeMatch[1]!.trim(), reason: trimmed };
+  }
+
+  // Fallback: take first word if alphanumeric/unicode
+  const firstWordMatch = /^([a-zA-Z\p{L}0-9_]+)\b/u.exec(trimmed);
+  const field = firstWordMatch ? firstWordMatch[1]! : "general";
+  return { field, reason: trimmed };
 }
 
 /** Groups identical issues without conflating warning rows with skipped rows. */
@@ -137,9 +194,13 @@ export function summarizeRowIssues(errors: readonly string[]): {
   fileIssues: string[];
   affectedRows: number;
 } {
-  const groups = new Map<string, Set<number>>();
+  const groups = new Map<
+    string,
+    { field: string; reason: string; rows: Set<number> }
+  >();
   const allRows = new Set<number>();
   const fileIssues = new Set<string>();
+
   for (const error of errors) {
     const match = /^Row ([1-9]\d*):\s*(.+)$/s.exec(error);
     const row = match ? Number(match[1]) : NaN;
@@ -148,56 +209,132 @@ export function summarizeRowIssues(errors: readonly string[]): {
       continue;
     }
     const message = match[2]!;
-    const rows = groups.get(message) ?? new Set<number>();
-    rows.add(row);
+    const { field, reason } = parseIssueFieldAndReason(message);
+    const existing = groups.get(message) ?? {
+      field,
+      reason,
+      rows: new Set<number>(),
+    };
+    existing.rows.add(row);
     allRows.add(row);
-    groups.set(message, rows);
+    groups.set(message, existing);
   }
+
   return {
-    groups: [...groups].map(([message, values]) => {
-      const rows = [...values].sort((a, b) => a - b);
-      return { message, count: rows.length, rows: rows.slice(0, 20), remaining: Math.max(0, rows.length - 20) };
+    groups: [...groups].map(([message, data]) => {
+      const rows = [...data.rows].sort((a, b) => a - b);
+      return {
+        message,
+        field: data.field,
+        reason: data.reason,
+        count: rows.length,
+        rows: rows.slice(0, 20),
+        remaining: Math.max(0, rows.length - 20),
+      };
     }),
     fileIssues: [...fileIssues],
     affectedRows: allRows.size,
   };
 }
 
-/** A local repair worksheet, never an import or an automatic retry. */
-export function rowIssuesCsv(csv: string, errors: readonly string[]): string | null {
+export interface RowIssuesCsvOptions {
+  /** Prepend UTF-8 BOM (\uFEFF) for clean Excel display. Defaults to true. */
+  bom?: boolean;
+  /** Keep legacy column headers ("OpenVPM data row", "OpenVPM issues"). Defaults to false. */
+  legacyHeaders?: boolean;
+}
+
+/**
+ * Produce a downloadable CSV containing only the error rows from the original import.
+ * Columns: 'Row Number', 'Field', 'Error Reason', plus all original CSV headers.
+ * Formula safety: quotes and prefixes leading trigger characters (=, +, -, @, \t, \r, \n).
+ * Character encoding: prepends UTF-8 BOM so Excel opens Arabic text cleanly.
+ */
+export function rowIssuesCsv(
+  csv: string,
+  errors: readonly string[],
+  options?: RowIssuesCsvOptions,
+): string | null {
   const parsed = parseCsv(csv);
   // Never guess at columns or rows when the source file could not be parsed.
   if (parsed.errors.length || !parsed.rows.length) return null;
-  const issues = new Map<number, Set<string>>();
+  const issues = new Map<
+    number,
+    { fields: Set<string>; messages: Set<string> }
+  >();
+
   for (const error of errors) {
     const match = /^Row ([1-9]\d*):\s*(.+)$/s.exec(error);
     if (!match) continue;
     const row = Number(match[1]);
     if (!Number.isSafeInteger(row) || row > parsed.rows.length) continue;
-    const messages = issues.get(row) ?? new Set<string>();
-    messages.add(match[2]!);
-    issues.set(row, messages);
+    const item = issues.get(row) ?? {
+      fields: new Set<string>(),
+      messages: new Set<string>(),
+    };
+    const rawMsg = match[2]!;
+    item.messages.add(rawMsg);
+    const { field } = parseIssueFieldAndReason(rawMsg);
+    item.fields.add(field);
+    issues.set(row, item);
   }
   if (!issues.size) return null;
+
   const uniqueHeader = (base: string) => {
     let name = base;
-    while (parsed.headers.some((header) => normalizeKey(header) === normalizeKey(name))) name += "_report";
+    while (
+      parsed.headers.some((header) => normalizeKey(header) === normalizeKey(name))
+    ) {
+      name += "_report";
+    }
     return name;
   };
+
   // Quote every field and neutralize spreadsheet formulas, including headers.
   const cell = (value: string) => {
-    const safe = /^[\s\uFEFF]*[=+@-]/.test(value) || /^[\t\r\n]/.test(value) ? `'${value}` : value;
+    const safe =
+      /^[\s\uFEFF]*[=+@-]/.test(value) || /^[\t\r\n]/.test(value)
+        ? `'${value}`
+        : value;
     return `"${safe.replace(/"/g, '""')}"`;
   };
-  const records = [
-    [uniqueHeader("OpenVPM data row"), uniqueHeader("OpenVPM issues"), ...parsed.headers],
-    ...[...issues].sort(([a], [b]) => a - b).map(([row, messages]) => [
-      String(row),
-      [...messages].join("; "),
-      ...parsed.headers.map((header) => parsed.rows[row - 1]![header] ?? ""),
-    ]),
-  ];
-  return records.map((record) => record.map(cell).join(",")).join("\r\n");
+
+  let headerRow: string[];
+  let dataRows: string[][];
+
+  if (options?.legacyHeaders) {
+    headerRow = [
+      uniqueHeader("OpenVPM data row"),
+      uniqueHeader("OpenVPM issues"),
+      ...parsed.headers,
+    ];
+    dataRows = [...issues]
+      .sort(([a], [b]) => a - b)
+      .map(([row, data]) => [
+        String(row),
+        [...data.messages].join("; "),
+        ...parsed.headers.map((header) => parsed.rows[row - 1]![header] ?? ""),
+      ]);
+  } else {
+    headerRow = [
+      uniqueHeader("Row Number"),
+      uniqueHeader("Field"),
+      uniqueHeader("Error Reason"),
+      ...parsed.headers,
+    ];
+    dataRows = [...issues]
+      .sort(([a], [b]) => a - b)
+      .map(([row, data]) => [
+        String(row),
+        [...data.fields].join("; "),
+        [...data.messages].join("; "),
+        ...parsed.headers.map((header) => parsed.rows[row - 1]![header] ?? ""),
+      ]);
+  }
+
+  const records = [headerRow, ...dataRows];
+  const output = records.map((record) => record.map(cell).join(",")).join("\r\n");
+  return options?.bom === false ? output : withUtf8Bom(output);
 }
 
 const SPECIES = [
@@ -229,6 +366,10 @@ const CLIENT_ALIASES: Record<keyof ClientImportRecord, string[]> = {
     "clientnumber",
     "ownernumber",
     "accountnumber",
+    "رقمالعميل",
+    "معرفالعميل",
+    "رقمالهوية",
+    "رقمالمربي",
   ],
   firstName: [
     "firstname",
@@ -237,6 +378,10 @@ const CLIENT_ALIASES: Record<keyof ClientImportRecord, string[]> = {
     "ownerfirstname",
     "fname",
     "givenname",
+    "الاسمالاول",
+    "الاسم_الاول",
+    "الاسم",
+    "اسمالعميل",
   ],
   lastName: [
     "lastname",
@@ -246,8 +391,23 @@ const CLIENT_ALIASES: Record<keyof ClientImportRecord, string[]> = {
     "ownerlastname",
     "lname",
     "familyname",
+    "اسمالعائلة",
+    "اسم_العائلة",
+    "اللقب",
+    "العائلة",
+    "اسمالاب",
   ],
-  email: ["email", "emailaddress", "clientemail", "owneremail", "email1"],
+  email: [
+    "email",
+    "emailaddress",
+    "clientemail",
+    "owneremail",
+    "email1",
+    "البريدالالكتروني",
+    "البريد_الالكتروني",
+    "الايميل",
+    "البريد",
+  ],
   phone: [
     "phone",
     "phonenumber",
@@ -257,11 +417,26 @@ const CLIENT_ALIASES: Record<keyof ClientImportRecord, string[]> = {
     "mobile",
     "phone1",
     "contactnumber",
+    "رقمالجوال",
+    "رقم_الجوال",
+    "الجوال",
+    "رقمالهاتف",
+    "رقم_الهاتف",
+    "الهاتف",
   ],
-  address: ["address", "address1", "streetaddress", "addressline1", "street"],
-  city: ["city", "town"],
-  state: ["state", "province", "region"],
-  zip: ["zip", "zipcode", "postalcode", "postcode"],
+  address: [
+    "address",
+    "address1",
+    "streetaddress",
+    "addressline1",
+    "street",
+    "العنوان",
+    "الموقع",
+    "الشارع",
+  ],
+  city: ["city", "town", "المدينة", "مدينة"],
+  state: ["state", "province", "region", "المنطقة", "منطقة", "المحافظة"],
+  zip: ["zip", "zipcode", "postalcode", "postcode", "الرمزالبريدي", "الرمز_البريدي"],
 };
 
 const PATIENT_ALIASES: Record<keyof PatientImportRecord, string[]> = {
@@ -272,6 +447,10 @@ const PATIENT_ALIASES: Record<keyof PatientImportRecord, string[]> = {
     "clientnumber",
     "ownernumber",
     "accountnumber",
+    "رقمالعميل",
+    "معرفالعميل",
+    "رقمالمربي",
+    "رقمالهوية",
   ],
   externalPatientId: [
     "patientid",
@@ -280,22 +459,71 @@ const PATIENT_ALIASES: Record<keyof PatientImportRecord, string[]> = {
     "patientnumber",
     "petnumber",
     "animalnumber",
+    "رقمالحيوان",
+    "معرفالحيوان",
+    "رقمالملف",
+    "رقمالمريض",
   ],
-  clientEmail: ["clientemail", "owneremail", "email", "emailaddress"],
-  name: ["name", "patientname", "petname", "patient", "pet", "animalname"],
-  species: ["species", "speciesdescription", "kind", "animaltype"],
-  breed: ["breed", "breeddescription"],
-  sex: ["sex", "gender"],
-  dob: ["dob", "dateofbirth", "birthday", "birthdate", "born"],
-  color: ["color", "colour", "markings"],
+  clientEmail: [
+    "clientemail",
+    "owneremail",
+    "email",
+    "emailaddress",
+    "بريدالمالك",
+    "بريدالمربي",
+    "البريدالالكتروني",
+    "الايميل",
+    "البريد",
+  ],
+  name: [
+    "name",
+    "patientname",
+    "petname",
+    "patient",
+    "pet",
+    "animalname",
+    "اسمالحيوان",
+    "اسم_الحيوان",
+    "الاسم",
+    "اسمالمريض",
+    "اسمالاليف",
+  ],
+  species: [
+    "species",
+    "speciesdescription",
+    "kind",
+    "animaltype",
+    "نوعالحيوان",
+    "نوع_الحيوان",
+    "الفصيلة",
+    "النوع",
+    "فصيلةالحيوان",
+  ],
+  breed: ["breed", "breeddescription", "السلالة", "سلالةالحيوان", "النوعالفرعي"],
+  sex: ["sex", "gender", "الجنس", "جنسالحيوان"],
+  dob: [
+    "dob",
+    "dateofbirth",
+    "birthday",
+    "birthdate",
+    "born",
+    "تاريخالميلاد",
+    "تاريخ_الميلاد",
+    "الميلاد",
+    "تاريخالولادة",
+  ],
+  color: ["color", "colour", "markings", "اللون", "لونالحيوان"],
   microchipNumber: [
     "microchipnumber",
     "microchip",
     "chipnumber",
     "microchipid",
     "chipid",
+    "رقمالشريحة",
+    "رقم_الشريحة",
+    "الشريحة",
   ],
-  status: ["status", "patientstatus", "chartstatus", "animalstatus"],
+  status: ["status", "patientstatus", "chartstatus", "animalstatus", "الحالة", "حالةالحيوان"],
 };
 
 const VACCINATION_ALIASES: Record<keyof VaccinationImportRecord, string[]> = {
@@ -527,6 +755,10 @@ const EXTERNAL_CLIENT_ID_ALIASES = [
   "clientnumber",
   "ownernumber",
   "accountnumber",
+  "رقمالعميل",
+  "معرفالعميل",
+  "رقمالمربي",
+  "رقمالهوية",
 ];
 const EXTERNAL_PATIENT_ID_ALIASES = [
   "patientid",
@@ -535,11 +767,15 @@ const EXTERNAL_PATIENT_ID_ALIASES = [
   "patientnumber",
   "petnumber",
   "animalnumber",
+  "رقمالحيوان",
+  "معرفالحيوان",
+  "رقمالملف",
+  "رقمالمريض",
 ];
 
 function hasHeader(headers: string[], aliases: string[]): boolean {
   const normalized = new Set(headers.map(normalizeKey));
-  return aliases.some((alias) => normalized.has(alias));
+  return aliases.some((alias) => normalized.has(normalizeKey(alias)));
 }
 
 function preflightCsvHeaders(
@@ -610,9 +846,9 @@ function opt(v: string | undefined): string | undefined {
 }
 
 function normalizeImportMoney(value: string | undefined): string | undefined {
-  const raw = value?.trim();
-  if (!raw || !/^\d+(?:\.\d{1,2})?$/.test(raw)) return undefined;
-  const [whole, fraction = ""] = raw.split(".");
+  const normalized = normalizeNumericString(value);
+  if (!normalized || !/^\d+(?:\.\d{1,2})?$/.test(normalized)) return undefined;
+  const [whole, fraction = ""] = normalized.split(".");
   const cents = BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, "0"));
   if (cents > 9_999_999_999n) return undefined;
   return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
@@ -1287,4 +1523,92 @@ export function csvToServiceRecords(
   });
 
   return { records, errors, sourceRows };
+}
+
+// ---------------------------------------------------------------------------
+// Batching / Chunking Support
+// ---------------------------------------------------------------------------
+
+export interface CsvBatch<T> {
+  batchIndex: number;
+  records: T[];
+  sourceRows: number[];
+  startRow: number;
+  endRow: number;
+  count: number;
+}
+
+/**
+ * Chunk an array of parsed import records into configurable batch slices
+ * (e.g. 100-500 rows) while tracking source CSV row indices for each batch.
+ */
+export function chunkRecords<T>(
+  records: readonly T[],
+  batchSize = 200,
+  sourceRows?: readonly number[],
+): CsvBatch<T>[] {
+  const size = Math.max(1, Math.min(1000, batchSize));
+  const batches: CsvBatch<T>[] = [];
+  const total = records.length;
+  let batchIndex = 0;
+
+  for (let i = 0; i < total; i += size) {
+    const chunk = records.slice(i, i + size);
+    const chunkRows = sourceRows
+      ? sourceRows.slice(i, i + size)
+      : chunk.map((_, idx) => i + idx + 1);
+    batches.push({
+      batchIndex,
+      records: [...chunk],
+      sourceRows: [...chunkRows],
+      startRow: chunkRows[0] ?? i + 1,
+      endRow: chunkRows[chunkRows.length - 1] ?? i + chunk.length,
+      count: chunk.length,
+    });
+    batchIndex++;
+  }
+
+  return batches;
+}
+
+/**
+ * Chunk a raw CSV text into multiple smaller CSV strings (each with the original header
+ * and UTF-8 BOM) for staged transmission or background processing.
+ */
+export function chunkCsvText(
+  csv: string,
+  batchSize = 200,
+): {
+  headers: string[];
+  batches: string[];
+  totalRows: number;
+  batchCount: number;
+} {
+  const { headers, rows, errors } = parseCsv(csv);
+  if (errors.length > 0 || rows.length === 0) {
+    return { headers, batches: [], totalRows: 0, batchCount: 0 };
+  }
+  const size = Math.max(1, Math.min(1000, batchSize));
+  const chunks = chunkRecords(rows, size);
+  const headerLine = headers
+    .map((h) => (/[",\r\n]/.test(h) ? `"${h.replace(/"/g, '""')}"` : h))
+    .join(",");
+  const batches = chunks.map((batch) => {
+    const rowLines = batch.records.map((r) =>
+      headers
+        .map((h) => {
+          const val = r[h] ?? "";
+          return /[",\r\n]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val;
+        })
+        .join(","),
+    );
+    return withUtf8Bom([headerLine, ...rowLines].join("\r\n"));
+  });
+
+  return {
+    headers,
+    batches,
+    totalRows: rows.length,
+    batchCount: batches.length,
+  };
 }

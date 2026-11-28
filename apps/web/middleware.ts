@@ -13,6 +13,17 @@ import {
   nextAuthSecretRejected,
 } from "./lib/auth-secret";
 import { isSecretIndependentPath } from "./lib/secret-independent-paths";
+import {
+  isCloudflareAccessEnforced,
+  isCloudflareAccessBypassPath,
+  verifyCloudflareAccessRequest,
+  cloudflareAccessRejectionResponse,
+} from "./lib/cloudflare-access";
+import {
+  isRestrictedBypassPath,
+  validateCloudflareServiceAuth,
+  isCloudflareServiceAuthConfigured,
+} from "./lib/cloudflare-service-auth";
 
 const CAPABILITY_PATH_PREFIXES = [
   "/newsletter/confirm",
@@ -120,8 +131,66 @@ function authSecretSetupResponse(pathname: string): NextResponse {
 export async function middleware(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const pathname = requestUrl.pathname;
+  const requestHeaders = new Headers(request.headers);
 
-  // Fail closed before any route can read or issue a session. Health stays
+  // 1. Cloudflare Access Perimeter Enforcement (Zero Trust Edge Gate)
+  const isBypass =
+    isCloudflareAccessBypassPath(pathname) ||
+    isRestrictedBypassPath(pathname);
+
+  const cfAccessEnforced = isCloudflareAccessEnforced();
+  const cfServiceAuthEnforced = isCloudflareServiceAuthConfigured();
+
+  if (!isBypass && (cfAccessEnforced || cfServiceAuthEnforced)) {
+    const hasServiceAuthCredentials =
+      Boolean(request.headers.get("cf-access-client-id")) ||
+      Boolean(request.headers.get("x-cf-access-client-id"));
+
+    if (
+      hasServiceAuthCredentials ||
+      (cfServiceAuthEnforced &&
+        !request.headers.get("cf-access-jwt-assertion") &&
+        !request.headers.get("Cf-Access-Jwt-Assertion"))
+    ) {
+      const serviceResult = validateCloudflareServiceAuth(request);
+      if (!serviceResult.ok) {
+        return applySecurityHeaders(
+          NextResponse.json(
+            {
+              error: "Cloudflare Access Service Auth failed",
+              detail: serviceResult.error,
+            },
+            {
+              status: serviceResult.status ?? 403,
+              headers: { "Cache-Control": "no-store" },
+            },
+          ),
+        );
+      }
+      if (serviceResult.clientId) {
+        requestHeaders.set("x-cf-access-client-id", serviceResult.clientId);
+      }
+    } else {
+      // Human / Staff Perimeter Check via Cf-Access-Jwt-Assertion
+      const accessResult = await verifyCloudflareAccessRequest(request);
+      if (!accessResult.valid) {
+        return cloudflareAccessRejectionResponse(request, accessResult);
+      }
+
+      // Valid Access assertion passes staff identity to application context
+      requestHeaders.set(
+        "x-cf-access-authenticated-user-email",
+        accessResult.email,
+      );
+      requestHeaders.set("x-cf-access-user-id", accessResult.userId);
+      requestHeaders.set(
+        "x-cf-access-authenticated-user-id",
+        accessResult.userId,
+      );
+    }
+  }
+
+  // 2. Fail closed before any route can read or issue a session. Health stays
   // reachable so operators and orchestrators can see why the app is down.
   if (
     nextAuthSecretRejected() &&
@@ -137,17 +206,25 @@ export async function middleware(request: NextRequest) {
   }
 
   if (isVercelObservabilityPath(pathname)) {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+    );
   }
 
   if (isCapabilityPath(pathname)) {
-    return applyCapabilitySecurityHeaders(NextResponse.next());
+    return applyCapabilitySecurityHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+    );
   }
 
   if (isPublicPath(pathname)) {
-    return applySecurityHeaders(NextResponse.next());
+    return applySecurityHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+    );
   }
 
+  // 3. NextAuth session check and clinic role RBAC enforcement.
+  // Passing Cloudflare Access perimeter does NOT bypass NextAuth session or clinic RBAC.
   const secret = nextAuthSecret();
   const token = secret ? await getToken({ req: request, secret }) : null;
 
@@ -163,7 +240,7 @@ export async function middleware(request: NextRequest) {
     return applySecurityHeaders(NextResponse.redirect(loginUrl));
   }
 
-  const response = NextResponse.next();
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
   return applySecurityHeaders(response);
 }
 

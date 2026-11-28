@@ -26,32 +26,41 @@ export function EmailLayout({
   unsubscribeUrl,
   recipientReason,
   children,
+  dir,
+  lang = "en",
 }: {
   brand: Brand;
   preview: string;
   unsubscribeUrl?: string;
   recipientReason?: string;
   children: React.ReactNode;
+  dir?: "rtl" | "ltr";
+  lang?: string;
 }) {
   return (
-    <Html lang="en">
+    <Html lang={lang} dir={dir}>
       <Head />
       <Preview>{preview}</Preview>
       <Body
+        dir={dir}
         style={{
           backgroundColor: theme.page,
           margin: 0,
           padding: 0,
           fontFamily: theme.fontBody,
           color: theme.text,
+          direction: dir,
         }}
       >
         <Container
+          dir={dir}
           style={{
             maxWidth: "600px",
             width: "100%",
             margin: "0 auto",
             padding: "32px 16px",
+            direction: dir,
+            textAlign: dir === "rtl" ? "right" : "left",
           }}
         >
           {/* Brand header */}

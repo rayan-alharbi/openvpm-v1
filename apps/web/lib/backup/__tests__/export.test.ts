@@ -11,6 +11,8 @@ import {
   PRACTICE_EXPORT_FORMAT_VERSION,
   PRACTICE_EXPORT_SYSTEM_EXCLUSIONS,
   PRACTICE_EXPORT_SECTIONS,
+  PRACTICE_EXPORT_OPTIONAL_RESTORE_SECTIONS,
+  SAUDI_PRACTICE_EXPORT_SECTIONS,
   prepareLegacySmsConsentRestore,
   practiceBackupContainsSealedConsentEvidence,
   restorePracticeData,
@@ -19,10 +21,14 @@ import {
   validatePracticeFileRestoreTarget,
   validatePracticeExportRestore,
 } from "../export";
-import { patients } from "@openpims/db";
+import { patients, inventoryBatches, saudiCreditNotes } from "@openpims/db";
 import {
   PRACTICE_BACKUP_JSON_MAX_BYTES,
+  PRACTICE_BACKUP_JSON_NEAR_LIMIT_PERCENT,
+  PRACTICE_BACKUP_JSON_NEAR_LIMIT_BYTES,
   isPracticeBackupJsonSizeValid,
+  isPracticeBackupJsonNearLimit,
+  isPracticeBackupJsonOversized,
   practiceBackupJsonByteLength,
 } from "../policy";
 
@@ -170,7 +176,7 @@ describe("backupKey", () => {
 
 describe("staff attribution retention", () => {
   it("keeps all source staff rows so historical ledgers remain restorable", () => {
-    const source = readFileSync("lib/backup/export.ts", "utf8");
+    const source = readFileSync(new URL("../export.ts", import.meta.url), "utf8");
 
     expect(source).toContain("const userRows = allUserRows;");
     expect(source).not.toContain("user.deletedAt == null || referencedUserIds");
@@ -204,7 +210,7 @@ describe("attachment manifest restore safety", () => {
   }
 
   it("uses a migration-safe explicit file manifest projection", () => {
-    const source = readFileSync("lib/backup/export.ts", "utf8");
+    const source = readFileSync(new URL("../export.ts", import.meta.url), "utf8");
 
     expect(source).toContain("async function activeFileRows");
     expect(source).toContain("const fileRows = await activeFileRows(");
@@ -448,7 +454,7 @@ describe("sealed signed-consent backup v9", () => {
   it("validates signed evidence, exact referenced form/file, and canonical counts", () => {
     const backup = signedConsentBackup();
 
-    expect(PRACTICE_EXPORT_FORMAT_VERSION).toBe(9);
+    expect(PRACTICE_EXPORT_FORMAT_VERSION).toBe(10);
     expect(practiceBackupContainsSealedConsentEvidence(backup)).toBe(true);
     expect(validatePracticeExportRestore(backup)).toEqual({
       valid: true,
@@ -683,7 +689,7 @@ describe("sealed signed-consent backup v9", () => {
   });
 
   it("keeps restore order and projection explicit in source", () => {
-    const source = readFileSync("lib/backup/export.ts", "utf8");
+    const source = readFileSync(new URL("../export.ts", import.meta.url), "utf8");
     expect(source).toContain("async function sealedSignedConsentEvidenceRows");
     expect(source).not.toContain("token: consentRequests.token");
     expect(source).not.toContain("tokenHash: consentRequests.tokenHash");
@@ -1365,7 +1371,7 @@ describe("location-aware scheduling backup compatibility", () => {
 });
 
 describe("exportPracticeData query scoping", () => {
-  const source = readFileSync(new URL("../export.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../export.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
   it("retains both endpoints of immutable SOAP replacement history", () => {
     expect(source).toContain(
@@ -1627,6 +1633,7 @@ describe("practice backup secret handling", () => {
       {
         id: "webhook-1",
         secret: PRACTICE_EXPORT_SECRET_REPLACEMENTS.webhookSecret,
+        previousSecret: null,
         active: false,
       },
     ]);
@@ -3954,5 +3961,332 @@ describe("restorePracticeData", () => {
         patients: [],
       }),
     ).rejects.toThrow("Backup is missing required sections");
+  });
+
+  describe("Saudi domain practice backup and restore integration", () => {
+    it("defines all 38 Saudi domain sections in export and optional restore constants", () => {
+      expect(PRACTICE_EXPORT_FORMAT_VERSION).toBe(10);
+      expect(SAUDI_PRACTICE_EXPORT_SECTIONS).toHaveLength(38);
+      for (const section of SAUDI_PRACTICE_EXPORT_SECTIONS) {
+        expect(PRACTICE_EXPORT_SECTIONS).toContain(section);
+        expect(PRACTICE_EXPORT_OPTIONAL_RESTORE_SECTIONS).toContain(section);
+      }
+    });
+
+    it("sanitizes sensitive fields in payments, saudi payment ledger, and zatca units", () => {
+      const sanitizedPayments = sanitizePracticeExportRows("payments", [
+        {
+          id: "payment-1",
+          practiceId: "practice-1",
+          invoiceId: "inv-1",
+          amount: "500.00",
+          externalId: "ch_secret_stripe_12345",
+        },
+      ]);
+      expect(sanitizedPayments[0]?.externalId).toBeNull();
+      expect(sanitizedPayments[0]?.amount).toBe("500.00");
+
+      const sanitizedLedger = sanitizePracticeExportRows("saudiPaymentLedger", [
+        {
+          id: "ledger-1",
+          practiceId: "practice-1",
+          invoiceId: "inv-1",
+          transactionRef: "bank_internal_secret_ref_xyz",
+          amount: "150.00",
+        },
+      ]);
+      expect(sanitizedLedger[0]?.transactionRef).toBeNull();
+      expect(sanitizedLedger[0]?.amount).toBe("150.00");
+
+      const sanitizedZatca = sanitizePracticeExportRows("zatcaEgsUnits", [
+        {
+          id: "egs-1",
+          practiceId: "practice-1",
+          unitName: "Main Clinic Register 1",
+          privateKeyEncrypted: "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMII...",
+          complianceSecret: "secret-compliance-token-123",
+          productionSecret: "secret-production-token-456",
+          complianceCsid: "compliance-cert-secret-789",
+          productionCsid: "production-cert-secret-abc",
+        },
+      ]);
+      expect(sanitizedZatca[0]?.privateKeyEncrypted).toBe("[REDACTED]");
+      expect(sanitizedZatca[0]?.complianceSecret).toBeNull();
+      expect(sanitizedZatca[0]?.productionSecret).toBeNull();
+      expect(sanitizedZatca[0]?.complianceCsid).toBeNull();
+      expect(sanitizedZatca[0]?.productionCsid).toBeNull();
+      expect(sanitizedZatca[0]?.unitName).toBe("Main Clinic Register 1");
+    });
+
+    it("coerces dates properly for timestamp and date-only columns in Saudi tables", () => {
+      const rawBatches = [
+        {
+          id: "batch-1",
+          batchNumber: "BN-2026-001",
+          expirationDate: "2027-12-31T00:00:00.000Z",
+          createdAt: "2026-08-01T10:00:00.000Z",
+          updatedAt: "2026-08-01T10:00:00.000Z",
+        },
+      ];
+      const coercedBatches = coerceRowDates(inventoryBatches, rawBatches);
+      expect(coercedBatches[0]?.expirationDate).toBe("2027-12-31");
+      expect(coercedBatches[0]?.createdAt).toBeInstanceOf(Date);
+      expect(coercedBatches[0]?.updatedAt).toBeInstanceOf(Date);
+
+      const rawCreditNotes = [
+        {
+          id: "cn-1",
+          issueDate: "2026-11-20T14:30:00.000Z",
+          createdAt: "2026-11-20T14:30:00.000Z",
+        },
+      ];
+      const coercedCreditNotes = coerceRowDates(saudiCreditNotes, rawCreditNotes);
+      expect(coercedCreditNotes[0]?.issueDate).toBeInstanceOf(Date);
+      expect(coercedCreditNotes[0]?.createdAt).toBeInstanceOf(Date);
+    });
+
+    it("validates Saudi foreign-key references and rejects missing or broken parents", () => {
+      const practiceId = "target-practice";
+      const baseValidSaudiBackup = () =>
+        withCanonicalCounts({
+          practiceId,
+          formatVersion: 10,
+          practice: { id: practiceId, name: "Target Practice" },
+          ...emptyBackup(),
+          locations: [{ id: "loc-1", practiceId, isPrimary: true }],
+          users: [{ id: "user-1", practiceId }],
+          clients: [{ id: "client-1", practiceId }],
+          patients: [{ id: "patient-1", practiceId, clientId: "client-1" }],
+          services: [{ id: "srv-1", practiceId }],
+          products: [{ id: "prod-1", practiceId }],
+          invoices: [{ id: "inv-1", practiceId, clientId: "client-1", patientId: "patient-1", status: "draft" }],
+          invoiceItems: [{ id: "line-1", invoiceId: "inv-1" }],
+          payments: [{ id: "pay-1", invoiceId: "inv-1" }],
+          holdings: [{ id: "holding-1", practiceId, clientId: "client-1" }],
+          breederProfiles: [{ id: "breeder-1", practiceId, clientId: "client-1" }],
+          herds: [{ id: "herd-1", practiceId, clientId: "client-1", holdingId: "holding-1", breederProfileId: "breeder-1" }],
+          herdIdentifiers: [{ id: "ident-1", practiceId, herdId: "herd-1" }],
+          herdHeadCountLedger: [{ id: "hcl-1", practiceId, herdId: "herd-1", recordedBy: "user-1" }],
+          herdPatientLinks: [{ id: "link-1", practiceId, herdId: "herd-1", patientId: "patient-1" }],
+          catalogItems: [{ id: "cat-item-1", practiceId, productId: "prod-1", serviceId: "srv-1" }],
+          catalogPackageComponents: [{ id: "comp-1", practiceId, packageId: "cat-item-1", componentItemId: "cat-item-1" }],
+          catalogPriceHistory: [{ id: "hist-1", practiceId, catalogItemId: "cat-item-1", changedBy: "user-1" }],
+          inventoryLocations: [{ id: "inv-loc-1", practiceId, locationId: "loc-1" }],
+          inventoryBatches: [{ id: "batch-1", practiceId, productId: "prod-1", expirationDate: "2027-12-31" }],
+          inventoryMovements: [{ id: "mov-1", practiceId, productId: "prod-1", batchId: "batch-1", locationId: "inv-loc-1", performedBy: "user-1", invoiceId: "inv-1" }],
+          inventoryCycleCounts: [{ id: "cc-1", practiceId, locationId: "inv-loc-1", initiatedBy: "user-1" }],
+          inventoryCycleCountItems: [{ id: "cci-1", practiceId, cycleCountId: "cc-1", productId: "prod-1", batchId: "batch-1" }],
+          inventoryTransfers: [{ id: "trans-1", practiceId, sourceLocationId: "inv-loc-1", destinationLocationId: "inv-loc-1", requestedBy: "user-1" }],
+          inventoryTransferItems: [{ id: "tri-1", practiceId, transferId: "trans-1", productId: "prod-1", batchId: "batch-1" }],
+          posRegisters: [{ id: "reg-1", practiceId, locationId: "loc-1" }],
+          posShifts: [{ id: "shift-1", practiceId, locationId: "loc-1", registerId: "reg-1", openedByUserId: "user-1" }],
+          posShiftSummaries: [{ id: "summ-1", practiceId, shiftId: "shift-1", generatedBy: "user-1" }],
+          posCashDrawerLogs: [{ id: "cash-1", practiceId, shiftId: "shift-1", registerId: "reg-1", performedBy: "user-1" }],
+          posOfflineSyncQueue: [{ id: "sync-1", practiceId, registerId: "reg-1", shiftId: "shift-1", createdBy: "user-1" }],
+          saudiCreditNotes: [{ id: "cn-1", practiceId, invoiceId: "inv-1", createdBy: "user-1" }],
+          saudiCreditNoteLines: [{ id: "cnl-1", practiceId, creditNoteId: "cn-1", invoiceItemId: "line-1" }],
+          saudiPaymentLedger: [{ id: "spl-1", practiceId, invoiceId: "inv-1", paymentId: "pay-1", recordedBy: "user-1" }],
+          zatcaEgsUnits: [{ id: "egs-1", practiceId, locationId: "loc-1", registeredBy: "user-1" }],
+          zatcaEgsCounters: [{ egsUnitId: "egs-1", lastInvoiceId: "inv-1" }],
+          zatcaInvoices: [{ id: "zi-1", practiceId, invoiceId: "inv-1", egsUnitId: "egs-1", creditNoteId: "cn-1", reportedBy: "user-1" }],
+          zatcaOutbox: [{ id: "out-1", practiceId, zatcaInvoiceId: "zi-1" }],
+          files: [{ id: "file-1", practiceId, uploadedBy: "user-1", fileKey: `${practiceId}/docs/file-1.pdf`, checksumSha256: "a".repeat(64), fileSizeBytes: 10 }],
+          offlineFieldBatches: [{ id: "ofb-1", practiceId, userId: "user-1", patientId: "patient-1" }],
+          appointments: [{ id: "appt-1", practiceId, clientId: "client-1", patientId: "patient-1", locationId: "loc-1" }],
+          fieldVisits: [{ id: "fv-1", practiceId, appointmentId: "appt-1", clientId: "client-1", holdingId: "holding-1", herdId: "herd-1", offlineBatchId: "ofb-1", veterinarianId: "user-1" }],
+          fieldVisitItems: [{ id: "fvi-1", practiceId, fieldVisitId: "fv-1", catalogItemId: "cat-item-1", serviceId: "srv-1", productId: "prod-1", batchId: "batch-1" }],
+          fieldVisitCorrections: [{ id: "fvc-1", practiceId, fieldVisitId: "fv-1", requestedBy: "user-1" }],
+          fieldVisitAttachments: [{ id: "fva-1", practiceId, fieldVisitId: "fv-1", fileId: "file-1", uploadedBy: "user-1" }],
+          labOrders: [{ id: "lo-1", practiceId, patientId: "patient-1", clientId: "client-1", fieldVisitId: "fv-1", herdId: "herd-1", appointmentId: "appt-1", orderedBy: "user-1" }],
+          labOrderSpecimens: [{ id: "los-1", practiceId, labOrderId: "lo-1", collectedBy: "user-1" }],
+          labOrderItems: [{ id: "loi-1", practiceId, labOrderId: "lo-1", serviceId: "srv-1", catalogItemId: "cat-item-1" }],
+          labOrderResults: [{ id: "lor-1", practiceId, labOrderId: "lo-1", labOrderItemId: "loi-1", verifiedBy: "user-1" }],
+          labOrderResultCorrections: [{ id: "lorc-1", practiceId, labResultId: "lor-1", correctedBy: "user-1" }],
+          labOrderAttachments: [{ id: "loa-1", practiceId, labOrderId: "lo-1", fileId: "file-1", uploadedBy: "user-1" }],
+        });
+
+      const valid = validatePracticeExportRestore(baseValidSaudiBackup());
+      expect(valid).toEqual({ valid: true, errors: [] });
+
+      // Test rejection on broken parent FKs
+      const brokenHerd = baseValidSaudiBackup();
+      (brokenHerd.herds[0] as Record<string, unknown>).clientId = "non-existent-client";
+      const herdResult = validatePracticeExportRestore(brokenHerd);
+      expect(herdResult.valid).toBe(false);
+      expect(herdResult.errors.some((e) => e.includes('references missing clients row "non-existent-client"'))).toBe(true);
+
+      const brokenBatch = baseValidSaudiBackup();
+      (brokenBatch.inventoryBatches[0] as Record<string, unknown>).productId = "non-existent-product";
+      const batchResult = validatePracticeExportRestore(brokenBatch);
+      expect(batchResult.valid).toBe(false);
+      expect(batchResult.errors.some((e) => e.includes('references missing products row "non-existent-product"'))).toBe(true);
+
+      const brokenCreditNote = baseValidSaudiBackup();
+      (brokenCreditNote.saudiCreditNotes[0] as Record<string, unknown>).invoiceId = "non-existent-invoice";
+      const cnResult = validatePracticeExportRestore(brokenCreditNote);
+      expect(cnResult.valid).toBe(false);
+      expect(cnResult.errors.some((e) => e.includes('references missing invoices row "non-existent-invoice"'))).toBe(true);
+
+      const brokenZatcaCounter = baseValidSaudiBackup();
+      (brokenZatcaCounter.zatcaEgsCounters[0] as Record<string, unknown>).egsUnitId = "non-existent-egs";
+      const zcResult = validatePracticeExportRestore(brokenZatcaCounter);
+      expect(zcResult.valid).toBe(false);
+      expect(zcResult.errors.some((e) => e.includes('references missing zatcaEgsUnits row "non-existent-egs"'))).toBe(true);
+
+      const brokenFieldVisit = baseValidSaudiBackup();
+      (brokenFieldVisit.fieldVisitItems[0] as Record<string, unknown>).fieldVisitId = "non-existent-visit";
+      const fvResult = validatePracticeExportRestore(brokenFieldVisit);
+      expect(fvResult.valid).toBe(false);
+      expect(fvResult.errors.some((e) => e.includes('references missing fieldVisits row "non-existent-visit"'))).toBe(true);
+
+      const brokenLabOrder = baseValidSaudiBackup();
+      (brokenLabOrder.labOrders[0] as Record<string, unknown>).orderedBy = "non-existent-user";
+      const loResult = validatePracticeExportRestore(brokenLabOrder);
+      expect(loResult.valid).toBe(false);
+      expect(loResult.errors.some((e) => e.includes('references missing users row "non-existent-user"'))).toBe(true);
+    });
+
+    it("restores all 38 Saudi entities in strict topological order", async () => {
+      const practiceId = "target-practice";
+      const baseBackup = withCanonicalCounts({
+        practiceId,
+        formatVersion: 10,
+        practice: { id: practiceId, name: "Target Practice" },
+        ...emptyBackup(),
+        locations: [{ id: "loc-1", practiceId, isPrimary: true }],
+        users: [{ id: "user-1", practiceId }],
+        clients: [{ id: "client-1", practiceId }],
+        patients: [{ id: "patient-1", practiceId, clientId: "client-1" }],
+        services: [{ id: "srv-1", practiceId }],
+        products: [{ id: "prod-1", practiceId }],
+        invoices: [{ id: "inv-1", practiceId, clientId: "client-1", patientId: "patient-1", status: "draft" }],
+        invoiceItems: [{ id: "line-1", invoiceId: "inv-1" }],
+        payments: [{ id: "pay-1", invoiceId: "inv-1", externalId: "secret-pay" }],
+        holdings: [{ id: "holding-1", practiceId, clientId: "client-1" }],
+        breederProfiles: [{ id: "breeder-1", practiceId, clientId: "client-1" }],
+        herds: [{ id: "herd-1", practiceId, clientId: "client-1", holdingId: "holding-1", breederProfileId: "breeder-1" }],
+        herdIdentifiers: [{ id: "ident-1", practiceId, herdId: "herd-1" }],
+        herdHeadCountLedger: [{ id: "hcl-1", practiceId, herdId: "herd-1", recordedBy: "user-1" }],
+        herdPatientLinks: [{ id: "link-1", practiceId, herdId: "herd-1", patientId: "patient-1" }],
+        catalogItems: [{ id: "cat-item-1", practiceId, productId: "prod-1", serviceId: "srv-1" }],
+        catalogPackageComponents: [{ id: "comp-1", practiceId, packageId: "cat-item-1", componentItemId: "cat-item-1" }],
+        catalogPriceHistory: [{ id: "hist-1", practiceId, catalogItemId: "cat-item-1", changedBy: "user-1" }],
+        inventoryLocations: [{ id: "inv-loc-1", practiceId, locationId: "loc-1" }],
+        inventoryBatches: [{ id: "batch-1", practiceId, productId: "prod-1", expirationDate: "2027-12-31" }],
+        inventoryMovements: [{ id: "mov-1", practiceId, productId: "prod-1", batchId: "batch-1", locationId: "inv-loc-1", performedBy: "user-1", invoiceId: "inv-1" }],
+        inventoryCycleCounts: [{ id: "cc-1", practiceId, locationId: "inv-loc-1", initiatedBy: "user-1" }],
+        inventoryCycleCountItems: [{ id: "cci-1", practiceId, cycleCountId: "cc-1", productId: "prod-1", batchId: "batch-1" }],
+        inventoryTransfers: [{ id: "trans-1", practiceId, sourceLocationId: "inv-loc-1", destinationLocationId: "inv-loc-1", requestedBy: "user-1" }],
+        inventoryTransferItems: [{ id: "tri-1", practiceId, transferId: "trans-1", productId: "prod-1", batchId: "batch-1" }],
+        posRegisters: [{ id: "reg-1", practiceId, locationId: "loc-1" }],
+        posShifts: [{ id: "shift-1", practiceId, locationId: "loc-1", registerId: "reg-1", openedByUserId: "user-1" }],
+        posShiftSummaries: [{ id: "summ-1", practiceId, shiftId: "shift-1", generatedBy: "user-1" }],
+        posCashDrawerLogs: [{ id: "cash-1", practiceId, shiftId: "shift-1", registerId: "reg-1", performedBy: "user-1" }],
+        posOfflineSyncQueue: [{ id: "sync-1", practiceId, registerId: "reg-1", shiftId: "shift-1", createdBy: "user-1" }],
+        saudiCreditNotes: [{ id: "cn-1", practiceId, invoiceId: "inv-1", createdBy: "user-1" }],
+        saudiCreditNoteLines: [{ id: "cnl-1", practiceId, creditNoteId: "cn-1", invoiceItemId: "line-1" }],
+        saudiPaymentLedger: [{ id: "spl-1", practiceId, invoiceId: "inv-1", paymentId: "pay-1", recordedBy: "user-1", transactionRef: "secret-txn" }],
+        zatcaEgsUnits: [{ id: "egs-1", practiceId, locationId: "loc-1", registeredBy: "user-1", privateKeyEncrypted: "secret-pk" }],
+        zatcaEgsCounters: [{ egsUnitId: "egs-1", lastInvoiceId: "inv-1" }],
+        zatcaInvoices: [{ id: "zi-1", practiceId, invoiceId: "inv-1", egsUnitId: "egs-1", creditNoteId: "cn-1", reportedBy: "user-1" }],
+        zatcaOutbox: [{ id: "out-1", practiceId, zatcaInvoiceId: "zi-1" }],
+        files: [{ id: "file-1", practiceId, uploadedBy: "user-1", fileKey: `${practiceId}/docs/file-1.pdf`, checksumSha256: "a".repeat(64), fileSizeBytes: 10 }],
+        offlineFieldBatches: [{ id: "ofb-1", practiceId, userId: "user-1", patientId: "patient-1" }],
+        appointments: [{ id: "appt-1", practiceId, clientId: "client-1", patientId: "patient-1", locationId: "loc-1" }],
+        fieldVisits: [{ id: "fv-1", practiceId, appointmentId: "appt-1", clientId: "client-1", holdingId: "holding-1", herdId: "herd-1", offlineBatchId: "ofb-1", veterinarianId: "user-1" }],
+        fieldVisitItems: [{ id: "fvi-1", practiceId, fieldVisitId: "fv-1", catalogItemId: "cat-item-1", serviceId: "srv-1", productId: "prod-1", batchId: "batch-1" }],
+        fieldVisitCorrections: [{ id: "fvc-1", practiceId, fieldVisitId: "fv-1", requestedBy: "user-1" }],
+        fieldVisitAttachments: [{ id: "fva-1", practiceId, fieldVisitId: "fv-1", fileId: "file-1", uploadedBy: "user-1" }],
+        labOrders: [{ id: "lo-1", practiceId, patientId: "patient-1", clientId: "client-1", fieldVisitId: "fv-1", herdId: "herd-1", appointmentId: "appt-1", orderedBy: "user-1" }],
+        labOrderSpecimens: [{ id: "los-1", practiceId, labOrderId: "lo-1", collectedBy: "user-1" }],
+        labOrderItems: [{ id: "loi-1", practiceId, labOrderId: "lo-1", serviceId: "srv-1", catalogItemId: "cat-item-1" }],
+        labOrderResults: [{ id: "lor-1", practiceId, labOrderId: "lo-1", labOrderItemId: "loi-1", verifiedBy: "user-1" }],
+        labOrderResultCorrections: [{ id: "lorc-1", practiceId, labResultId: "lor-1", correctedBy: "user-1" }],
+        labOrderAttachments: [{ id: "loa-1", practiceId, labOrderId: "lo-1", fileId: "file-1", uploadedBy: "user-1" }],
+      });
+
+      const { db, inserted, timeline } = restoreDb();
+      const result = await restorePracticeData(db as never, "target-practice", baseBackup);
+
+      expect(result.totalRows).toBeGreaterThan(45);
+      const restoredRows = inserted.flatMap(({ rows }) => rows);
+
+      // Verify sanitization during restore
+      const restoredPayment = restoredRows.find((r) => r.id === "pay-1");
+      expect(restoredPayment?.externalId).toBeNull();
+      const restoredLedger = restoredRows.find((r) => r.id === "spl-1");
+      expect(restoredLedger?.transactionRef).toBeNull();
+      const restoredZatca = restoredRows.find((r) => r.id === "egs-1");
+      expect(restoredZatca?.privateKeyEncrypted).toBe("[REDACTED]");
+
+      // Verify topological ordering in timeline:
+      // 1. Clients before Herds
+      expect(timeline.indexOf("insert:client-1")).toBeLessThan(timeline.indexOf("insert:herd-1"));
+      // 2. Locations and Users before POS shifts
+      expect(timeline.indexOf("insert:loc-1")).toBeLessThan(timeline.indexOf("insert:shift-1"));
+      expect(timeline.indexOf("insert:user-1")).toBeLessThan(timeline.indexOf("insert:shift-1"));
+      // 3. Products and Services before Catalog Items
+      expect(timeline.indexOf("insert:prod-1")).toBeLessThan(timeline.indexOf("insert:cat-item-1"));
+      expect(timeline.indexOf("insert:srv-1")).toBeLessThan(timeline.indexOf("insert:cat-item-1"));
+      // 4. Invoices before Saudi Credit Notes and ZATCA Invoices
+      expect(timeline.indexOf("insert:inv-1")).toBeLessThan(timeline.indexOf("insert:cn-1"));
+      expect(timeline.indexOf("insert:inv-1")).toBeLessThan(timeline.indexOf("insert:zi-1"));
+      // 5. Files and Herds before Field Visits
+      expect(timeline.indexOf("insert:file-1")).toBeLessThan(timeline.indexOf("insert:fv-1"));
+      expect(timeline.indexOf("insert:herd-1")).toBeLessThan(timeline.indexOf("insert:fv-1"));
+      // 6. Field Visits before Lab Orders
+      expect(timeline.indexOf("insert:fv-1")).toBeLessThan(timeline.indexOf("insert:lo-1"));
+    });
+
+    it("ensures backward compatibility: legacy v9 backups without Saudi sections validate and restore", async () => {
+      const legacyV9Backup: Record<string, unknown> = {
+        formatVersion: 9,
+        practiceId: "legacy-practice",
+        practice: { id: "legacy-practice", name: "Legacy Clinic" },
+        ...emptyBackup(),
+        locations: [{ id: "loc-1", practiceId: "legacy-practice", isPrimary: true }],
+        users: [{ id: "user-1", practiceId: "legacy-practice" }],
+        clients: [{ id: "client-1", practiceId: "legacy-practice" }],
+        patients: [{ id: "patient-1", practiceId: "legacy-practice", clientId: "client-1" }],
+      };
+
+      // Formatted without any Saudi sections in body or counts
+      for (const section of SAUDI_PRACTICE_EXPORT_SECTIONS) {
+        delete legacyV9Backup[section];
+      }
+      legacyV9Backup.counts = Object.fromEntries(
+        PRACTICE_EXPORT_SECTIONS.filter(
+          (s) => !SAUDI_PRACTICE_EXPORT_SECTIONS.includes(s as any),
+        ).map((s) => [s, Array.isArray(legacyV9Backup[s]) ? (legacyV9Backup[s] as any[]).length : 0]),
+      );
+
+      const validation = validatePracticeExportRestore(legacyV9Backup);
+      expect(validation.valid).toBe(true);
+      expect(validation.errors).toEqual([]);
+
+      const { db } = restoreDb();
+      const result = await restorePracticeData(db as never, "target-practice", legacyV9Backup);
+      expect(result.restored.locations).toBe(1);
+      expect(result.restored.users).toBe(1);
+      expect(result.restored.clients).toBe(1);
+      expect(result.restored.patients).toBe(1);
+      // Unpopulated Saudi sections default cleanly to 0
+      expect(result.restored.herds).toBe(0);
+      expect(result.restored.catalogItems).toBe(0);
+      expect(result.restored.fieldVisits).toBe(0);
+    });
+
+    it("validates backup sizing policies and metrics integration", () => {
+      expect(PRACTICE_BACKUP_JSON_MAX_BYTES).toBe(50_000_000);
+      expect(PRACTICE_BACKUP_JSON_NEAR_LIMIT_PERCENT).toBe(0.8);
+      expect(PRACTICE_BACKUP_JSON_NEAR_LIMIT_BYTES).toBe(40_000_000);
+
+      expect(isPracticeBackupJsonNearLimit(39_999_999)).toBe(false);
+      expect(isPracticeBackupJsonNearLimit(40_000_000)).toBe(true);
+      expect(isPracticeBackupJsonNearLimit(45_000_000)).toBe(true);
+
+      expect(isPracticeBackupJsonOversized(50_000_000)).toBe(false);
+      expect(isPracticeBackupJsonOversized(50_000_001)).toBe(true);
+    });
   });
 });

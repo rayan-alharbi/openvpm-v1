@@ -39,7 +39,7 @@ for (const file of tracked) {
   if (forbiddenNames.has(name)) {
     findings.push({ file, rule: "private migration handoff artifact" });
   }
-  if (name.startsWith(".env") && name !== ".env.example") {
+  if (name.startsWith(".env") && name !== ".env.example" && name !== ".env.local.example") {
     findings.push({ file, rule: "tracked environment file" });
   }
   if (forbiddenArchiveExtensions.has(extname(name).toLowerCase())) {

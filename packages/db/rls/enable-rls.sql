@@ -26,6 +26,34 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO openpims_app;
 
+-- Grants for openpims_anon role (multi-tenant RLS applies, restricted schema access)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openpims_anon') THEN
+    GRANT USAGE ON SCHEMA public TO openpims_anon;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO openpims_anon;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO openpims_anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT SELECT ON TABLES TO openpims_anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT USAGE, SELECT ON SEQUENCES TO openpims_anon;
+  END IF;
+END$$;
+
+-- Grants for openpims_admin role (administrative operations and migrations)
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openpims_admin') THEN
+    GRANT ALL PRIVILEGES ON SCHEMA public TO openpims_admin;
+    GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO openpims_admin;
+    GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO openpims_admin;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT ALL PRIVILEGES ON TABLES TO openpims_admin;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT ALL PRIVILEGES ON SEQUENCES TO openpims_admin;
+  END IF;
+END$$;
+
 -- 2) Context helpers (NULL/false when the GUC is unset → deny by default).
 CREATE OR REPLACE FUNCTION app_current_practice_id() RETURNS uuid
   LANGUAGE sql STABLE
@@ -70,18 +98,55 @@ DECLARE
     'recent_clinical_items','recurring_series','rooms','services','sms_consent_events','sms_send_attempt_events','sms_send_attempts','sms_suppressions','soap_note_addenda','soap_note_replacements','soap_notes','staff_schedules','suppliers',
     'treatment_plans','treatment_templates','usage_records','users','vaccination_records',
     'visit_treatment_plan_presentations','visit_treatment_plan_response_lines','visit_treatment_plan_responses','visit_treatment_plan_revision_lines','visit_treatment_plan_revisions','visit_treatment_plans',
-    'visit_closeouts','visit_work_items','vital_signs','webhooks','wellness_enrollments','wellness_plans'
+    'visit_closeouts','visit_work_items','vital_signs','webhooks','wellness_enrollments','wellness_plans',
+    'holdings','breeder_profiles','herds','herd_identifiers','herd_head_count_ledger','herd_patient_links',
+    'field_visits','field_visit_items','field_visit_corrections','field_visit_attachments',
+    'catalog_items','catalog_package_components','catalog_price_history',
+    'inventory_locations','inventory_batches','inventory_movements',
+    'inventory_cycle_counts','inventory_cycle_count_items',
+    'inventory_transfers','inventory_transfer_items',
+    'lab_orders','lab_order_items','lab_order_specimens','lab_order_results','lab_order_attachments','lab_order_result_corrections',
+    'saudi_credit_notes','saudi_credit_note_lines','saudi_payment_ledger',
+    'zatca_egs_units','zatca_invoices','zatca_outbox',
+    'webhook_outbox',
+    'pos_registers','pos_shifts','pos_shift_summaries','pos_cash_drawer_logs','pos_offline_sync_queue'
   ];
 BEGIN
   FOREACH t IN ARRAY tbls LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %I '
-      'USING (app_rls_bypass() OR practice_id = app_current_practice_id()) '
-      'WITH CHECK (app_rls_bypass() OR practice_id = app_current_practice_id())',
-      t
-    );
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation ON %I '
+        'USING (app_rls_bypass() OR practice_id = app_current_practice_id()) '
+        'WITH CHECK (app_rls_bypass() OR practice_id = app_current_practice_id())',
+        t
+      );
+    END IF;
+  END LOOP;
+END$$;
+
+-- Align Saudi billing, ZATCA, POS, herds, field visits, batches, and webhooks with OpenVPM RLS architecture (owner bypass without FORCE)
+DO $$
+DECLARE
+  t text;
+  no_force_tbls text[] := array[
+    'saudi_credit_notes', 'saudi_credit_note_lines', 'saudi_payment_ledger',
+    'zatca_egs_units', 'zatca_egs_counters', 'zatca_invoices', 'zatca_outbox',
+    'pos_registers', 'pos_shifts', 'pos_shift_summaries', 'pos_cash_drawer_logs', 'pos_offline_sync_queue',
+    'field_visits', 'field_visit_items', 'field_visit_corrections', 'field_visit_attachments', 'offline_field_batches',
+    'holdings', 'breeder_profiles', 'herds', 'herd_identifiers', 'herd_head_count_ledger', 'herd_patient_links',
+    'catalog_items', 'catalog_package_components', 'catalog_price_history',
+    'inventory_locations', 'inventory_batches', 'inventory_movements',
+    'inventory_cycle_counts', 'inventory_cycle_count_items',
+    'inventory_transfers', 'inventory_transfer_items',
+    'webhooks', 'webhook_outbox', 'webhook_deliveries'
+  ];
+BEGIN
+  FOREACH t IN ARRAY no_force_tbls LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I NO FORCE ROW LEVEL SECURITY', t);
+    END IF;
   END LOOP;
 END$$;
 
@@ -427,18 +492,22 @@ DECLARE
     ['treatment_template_items','template_id','treatment_templates'],
     ['invoice_items','invoice_id','invoices'],
     ['invoice_adjustments','invoice_id','invoices'],
-    ['payments','invoice_id','invoices']
+    ['payments','invoice_id','invoices'],
+    ['zatca_egs_counters','egs_unit_id','zatca_egs_units'],
+    ['webhook_deliveries','webhook_id','webhooks']
   ];
 BEGIN
   FOR i IN 1 .. array_length(child_tbls, 1) LOOP
-    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', child_tbls[i][1]);
-    EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', child_tbls[i][1]);
-    EXECUTE format(
-      'CREATE POLICY tenant_isolation ON %1$I '
-      'USING (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id())) '
-      'WITH CHECK (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id()))',
-      child_tbls[i][1], child_tbls[i][2], child_tbls[i][3]
-    );
+    IF to_regclass(format('public.%I', child_tbls[i][1])) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', child_tbls[i][1]);
+      EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', child_tbls[i][1]);
+      EXECUTE format(
+        'CREATE POLICY tenant_isolation ON %1$I '
+        'USING (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id())) '
+        'WITH CHECK (app_rls_bypass() OR EXISTS (SELECT 1 FROM %3$I p WHERE p.id = %1$I.%2$I AND p.practice_id = app_current_practice_id()))',
+        child_tbls[i][1], child_tbls[i][2], child_tbls[i][3]
+      );
+    END IF;
   END LOOP;
 END$$;
 
@@ -696,3 +765,122 @@ REVOKE UPDATE, DELETE ON lab_report_receipts, lab_report_decisions FROM openpims
 -- Retain replay identity and original receipt for the lifetime of the record.
 REVOKE DELETE ON TABLE offline_field_batches FROM openpims_app;
 REVOKE ALL ON FUNCTION guard_offline_field_batch() FROM openpims_app;
+
+-- 8) Strict cross-entity composite foreign keys ensuring practiceId and locationId
+-- boundary integrity across multi-location practices and related entities.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'users_location_tenant_fk'
+  ) THEN
+    ALTER TABLE users
+      ADD CONSTRAINT users_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'products_location_tenant_fk'
+  ) THEN
+    ALTER TABLE products
+      ADD CONSTRAINT products_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'location_messaging_location_tenant_fk'
+  ) THEN
+    ALTER TABLE location_messaging
+      ADD CONSTRAINT location_messaging_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'sms_suppressions_location_tenant_fk'
+  ) THEN
+    ALTER TABLE sms_suppressions
+      ADD CONSTRAINT sms_suppressions_location_tenant_fk
+      FOREIGN KEY (practice_id, location_id)
+      REFERENCES locations (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'patients_client_tenant_fk'
+  ) THEN
+    ALTER TABLE patients
+      ADD CONSTRAINT patients_client_tenant_fk
+      FOREIGN KEY (practice_id, client_id)
+      REFERENCES clients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_client_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_client_tenant_fk
+      FOREIGN KEY (practice_id, client_id)
+      REFERENCES clients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_patient_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_patient_tenant_fk
+      FOREIGN KEY (practice_id, patient_id)
+      REFERENCES patients (practice_id, id);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'invoices_appointment_tenant_fk'
+  ) THEN
+    ALTER TABLE invoices
+      ADD CONSTRAINT invoices_appointment_tenant_fk
+      FOREIGN KEY (practice_id, appointment_id)
+      REFERENCES appointments (practice_id, id);
+  END IF;
+END $$;
+
+-- 9) Auth tokens and auth session infrastructure defense-in-depth:
+-- Auth tokens are single-use email verification and password reset hashes.
+-- System context (pre-login flows, cleanup cron) accesses all tokens via bypass;
+-- tenant context may only read, update, or remove tokens belonging to users within
+-- its own practice.
+ALTER TABLE auth_tokens ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON auth_tokens;
+CREATE POLICY tenant_isolation ON auth_tokens
+  USING (
+    app_rls_bypass()
+    OR EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = auth_tokens.user_id
+        AND u.practice_id = app_current_practice_id()
+    )
+  )
+  WITH CHECK (
+    app_rls_bypass()
+    OR EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = auth_tokens.user_id
+        AND u.practice_id = app_current_practice_id()
+    )
+  );
+
+-- NextAuth session and verification tables are unused under the JWT strategy;
+-- restrict access strictly to system context and revoke from the application role.
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS system_only ON sessions;
+CREATE POLICY system_only ON sessions
+  USING (app_rls_bypass())
+  WITH CHECK (app_rls_bypass());
+
+ALTER TABLE verification_tokens ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS system_only ON verification_tokens;
+CREATE POLICY system_only ON verification_tokens
+  USING (app_rls_bypass())
+  WITH CHECK (app_rls_bypass());
+
+REVOKE ALL ON sessions, verification_tokens FROM openpims_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, verification_tokens TO openpims_app;

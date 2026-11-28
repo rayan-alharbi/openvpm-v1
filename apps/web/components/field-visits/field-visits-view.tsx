@@ -1,0 +1,1815 @@
+"use client";
+
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import {
+  Tractor,
+  Plus,
+  Search,
+  Calendar,
+  Clock,
+  User,
+  Users,
+  ShieldCheck,
+  AlertTriangle,
+  RefreshCw,
+} from "lucide-react";
+import {
+  FieldVisit,
+  FieldVisitAttachment,
+  FieldVisitCorrection,
+  FieldVisitItem,
+  FieldVisitItemStatus,
+  FieldVisitStageStatus,
+  ReferenceMode,
+} from "./types";
+import {
+  formatHeadCount,
+  formatRiyadhDate,
+  formatRiyadhDateTime,
+  formatRiyadhTime,
+  formatSAR,
+  getClinicalStatusBadge,
+  getStageStatusBadge,
+} from "./utils";
+import { StageQueueStepper } from "./stage-queue-stepper";
+import {
+  ReferenceSelector,
+  type ReferenceClientOption,
+  type ReferenceHoldingOption,
+  type ReferenceHerdOption,
+  type ReferencePatientOption,
+} from "./reference-selector";
+import { HeadCountCoveredCard } from "./head-count-covered-card";
+import { ItemsTable } from "./items-table";
+import { ClinicalNotesCard } from "./clinical-notes-card";
+import { CloseoutActions } from "./closeout-actions";
+import { ReopenDialog } from "./reopen-dialog";
+import { AmendmentDialog } from "./amendment-dialog";
+import { OfflineSyncIndicator } from "./offline-sync-indicator";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/common/empty-state";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
+
+function toIsoString(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === "string") return val;
+  return null;
+}
+
+function normalizeFindings(val: unknown): string {
+  if (!val) return "";
+  if (typeof val === "string") return val;
+  if (typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.summary === "string") return obj.summary;
+    if (typeof obj.notes === "string") return obj.notes;
+    try {
+      return JSON.stringify(obj);
+    } catch {
+      return "";
+    }
+  }
+  return String(val);
+}
+
+export function FieldVisitsView() {
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const [selectedVisitId, setSelectedVisitId] = useState<string>("");
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+
+  // Create visit form state
+  const [newVisitForm, setNewVisitForm] = useState({
+    referenceMode: "herd" as ReferenceMode,
+    clientId: "",
+    holdingId: "",
+    herdId: "",
+    patientId: "",
+    doctorId: "",
+    locationName: "",
+    headCountCovered: "",
+    notes: "",
+  });
+
+  // Filters & Search
+  const [stageFilter, setStageFilter] = useState<string>("all");
+  const [modeFilter, setModeFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Offline Drafts State (kept only for genuine offline mode / pending sync)
+  const [isOffline, setIsOffline] = useState(false);
+  const [offlineDrafts, setOfflineDrafts] = useState<FieldVisit[]>([]);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [hasConflict, setHasConflict] = useState(false);
+
+  // Local optimistic edits buffer keyed by visitId for immediate typing feedback
+  const [localOverrides, setLocalOverrides] = useState<
+    Record<string, Partial<FieldVisit>>
+  >({});
+  const notesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Modals State
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [amendOpen, setAmendOpen] = useState(false);
+
+  const isUUID = (str: string) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+
+  // tRPC Queries
+  const utils = trpc.useUtils();
+  const meQuery = trpc.auth.me.useQuery(undefined, {
+    retry: false,
+    enabled: !isOffline,
+  });
+  const listQuery = trpc.fieldVisits.list.useQuery(
+    { limit: 100, offset: 0 },
+    {
+      retry: false,
+      enabled: !isOffline,
+    }
+  );
+  const detailQuery = trpc.fieldVisits.getById.useQuery(
+    { id: selectedVisitId },
+    {
+      retry: false,
+      enabled: !isOffline && isUUID(selectedVisitId),
+    }
+  );
+  const clientsQuery = trpc.clients.list.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false, enabled: !isOffline }
+  );
+  const holdingsQuery = trpc.herds.listHoldings.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false, enabled: !isOffline }
+  );
+  const herdsQuery = trpc.herds.listHerds.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false, enabled: !isOffline }
+  );
+  const patientsQuery = trpc.patients.list.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false, enabled: !isOffline }
+  );
+  const doctorsQuery = trpc.appointments.listDoctors.useQuery(undefined, {
+    retry: false,
+    enabled: !isOffline,
+  });
+
+  // Reference options from DB
+  const clientOptions: ReferenceClientOption[] = useMemo(() => {
+    const items = clientsQuery.data?.items ?? [];
+    return items.map((c) => ({
+      id: c.id,
+      name: `${c.firstName} ${c.lastName}`.trim() || c.email || c.phone || c.id,
+      phone: c.phone,
+      city: c.city,
+      region: c.state,
+    }));
+  }, [clientsQuery.data?.items]);
+
+  const holdingOptions: ReferenceHoldingOption[] = useMemo(() => {
+    const items = holdingsQuery.data?.items ?? [];
+    return items.map((h) => ({
+      id: h.id,
+      clientId: h.clientId,
+      name: h.name,
+      holdingNumber: h.holdingNumber,
+      city: h.city,
+      region: h.region,
+    }));
+  }, [holdingsQuery.data?.items]);
+
+  const herdOptions: ReferenceHerdOption[] = useMemo(() => {
+    const items = herdsQuery.data?.items ?? [];
+    return items.map((hrd) => ({
+      id: hrd.id,
+      holdingId: hrd.holdingId,
+      clientId: hrd.clientId,
+      name: hrd.name,
+      species: hrd.species,
+      currentCount: hrd.currentCount ?? 0,
+    }));
+  }, [herdsQuery.data?.items]);
+
+  const patientOptions: ReferencePatientOption[] = useMemo(() => {
+    const items = patientsQuery.data?.items ?? [];
+    return items.map((p: any) => ({
+      id: p.id,
+      clientId: p.clientId,
+      name: p.name,
+      species: p.species,
+      breed: p.breed,
+      microchip: p.microchipNumber ?? null,
+      tagNumber: p.microchipNumber ?? null,
+    }));
+  }, [patientsQuery.data?.items]);
+
+  const doctorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of doctorsQuery.data ?? []) {
+      map.set(d.id, d.name || d.id);
+    }
+    if (meQuery.data?.id) {
+      map.set(
+        meQuery.data.id,
+        meQuery.data.name || meQuery.data.email || map.get(meQuery.data.id) || "الطبيب المعالج"
+      );
+    }
+    return map;
+  }, [doctorsQuery.data, meQuery.data]);
+
+  const clientMap = useMemo(
+    () => new Map(clientOptions.map((c) => [c.id, c])),
+    [clientOptions]
+  );
+  const holdingMap = useMemo(
+    () => new Map(holdingOptions.map((h) => [h.id, h])),
+    [holdingOptions]
+  );
+  const herdMap = useMemo(
+    () => new Map(herdOptions.map((h) => [h.id, h])),
+    [herdOptions]
+  );
+  const patientMap = useMemo(
+    () => new Map(patientOptions.map((p) => [p.id, p])),
+    [patientOptions]
+  );
+
+  // Map server visits + detail + offline drafts into FieldVisit[]
+  const visits: FieldVisit[] = useMemo(() => {
+    const serverRows = listQuery.data?.items ?? [];
+    const mappedServer: FieldVisit[] = serverRows.map((row: any) => {
+      const client = clientMap.get(row.clientId);
+      const holding = row.holdingId ? holdingMap.get(row.holdingId) : undefined;
+      const herd = row.herdId ? herdMap.get(row.herdId) : undefined;
+      const patient = row.patientId ? patientMap.get(row.patientId) : undefined;
+      const detail =
+        detailQuery.data && detailQuery.data.id === row.id ? detailQuery.data : null;
+
+      const referenceMode: ReferenceMode =
+        row.herdId || row.holdingId || !row.patientId ? "herd" : "individual";
+
+      const items: FieldVisitItem[] = (detail?.items ?? []).map((it: any) => ({
+        id: it.id,
+        practiceId: it.practiceId,
+        fieldVisitId: it.fieldVisitId,
+        itemType: it.itemType,
+        serviceId: it.serviceId,
+        catalogItemId: it.catalogItemId,
+        productId: it.productId,
+        name: it.name,
+        headCountCovered: it.headCountCovered ?? null,
+        quantity: Number(it.quantity ?? 1),
+        unitPriceCents: Number(it.unitPriceCents ?? 0),
+        totalPriceCents: Number(it.totalPriceCents ?? 0),
+        status: it.status,
+        notes: it.notes ?? null,
+        inventoryDeducted: Boolean(it.inventoryDeducted),
+        invoiceItemId: it.invoiceItemId ?? null,
+        executionProvenance: it.executionProvenance ?? null,
+      }));
+
+      const corrections: FieldVisitCorrection[] = (detail?.corrections ?? []).map(
+        (c: any) => ({
+          id: c.id,
+          practiceId: c.practiceId,
+          fieldVisitId: c.fieldVisitId,
+          correctedBy: c.correctedBy,
+          correctedByName: doctorMap.get(c.correctedBy) ?? "الطبيب المعالج",
+          reason: c.reason,
+          previousState: c.previousState ?? null,
+          newState: c.newState ?? null,
+          createdAt: toIsoString(c.createdAt) ?? new Date().toISOString(),
+        })
+      );
+
+      const attachments: FieldVisitAttachment[] = (detail?.attachments ?? []).map(
+        (a: any) => ({
+          id: a.id,
+          practiceId: a.practiceId,
+          fieldVisitId: a.fieldVisitId,
+          fileName: a.fileName,
+          fileUrl: a.fileUrl,
+          fileType: a.fileType ?? "application/octet-stream",
+          notes: a.notes ?? null,
+          uploadedBy: a.uploadedBy ? doctorMap.get(a.uploadedBy) ?? a.uploadedBy : undefined,
+          createdAt: toIsoString(a.createdAt) ?? new Date().toISOString(),
+        })
+      );
+
+      const base: FieldVisit = {
+        id: row.id,
+        practiceId: row.practiceId,
+        referenceMode,
+        holdingId: row.holdingId ?? null,
+        holdingName: holding?.name ?? null,
+        holdingNumber: holding?.holdingNumber ?? null,
+        herdId: row.herdId ?? null,
+        herdName: herd?.name ?? null,
+        species: herd?.species ?? patient?.species ?? null,
+        herdSnapshotCount: row.herdSnapshotCount ?? herd?.currentCount ?? null,
+        patientId: row.patientId ?? null,
+        patientName: patient?.name ?? null,
+        individualAnimalIds: Array.isArray(row.individualAnimalIds)
+          ? row.individualAnimalIds
+          : [],
+        clientId: row.clientId,
+        clientName: client?.name ?? "عميل",
+        clientPhone: client?.phone ?? undefined,
+        doctorId: row.doctorId ?? "",
+        doctorName: row.doctorId
+          ? doctorMap.get(row.doctorId) ?? "الطبيب المعالج"
+          : meQuery.data?.name ?? "الطبيب المعالج",
+        appointmentId: row.appointmentId ?? null,
+        locationId: row.locationId ?? null,
+        locationName: row.locationName ?? null,
+        scheduledStartTime:
+          toIsoString(row.scheduledStartTime) ??
+          toIsoString(row.createdAt) ??
+          new Date().toISOString(),
+        scheduledEndTime:
+          toIsoString(row.scheduledEndTime) ??
+          toIsoString(row.scheduledStartTime) ??
+          toIsoString(row.createdAt) ??
+          new Date().toISOString(),
+        actualStartTime: toIsoString(row.actualStartTime),
+        actualEndTime: toIsoString(row.actualEndTime),
+        stageStatus: row.stageStatus,
+        clinicalStatus: row.clinicalStatus,
+        clinicalFinalizedAt: toIsoString(row.clinicalFinalizedAt),
+        clinicalFinalizedBy: row.clinicalFinalizedBy ?? null,
+        clinicalFinalizedByName: row.clinicalFinalizedBy
+          ? doctorMap.get(row.clinicalFinalizedBy) ?? null
+          : null,
+        billingStatus: row.billingStatus,
+        billingClosedAt: toIsoString(row.billingClosedAt),
+        billingClosedBy: row.billingClosedBy ?? null,
+        billingClosedByName: row.billingClosedBy
+          ? doctorMap.get(row.billingClosedBy) ?? null
+          : null,
+        invoiceId: row.invoiceId ?? null,
+        headCountCovered: row.headCountCovered ?? null,
+        notes: row.notes ?? "",
+        findings: normalizeFindings(row.findings),
+        version: row.version ?? 1,
+        offlineBatchId: row.offlineBatchId ?? null,
+        clientDraftId: row.clientDraftId ?? null,
+        items,
+        corrections,
+        attachments,
+        createdAt: toIsoString(row.createdAt) ?? new Date().toISOString(),
+      };
+
+      const override = localOverrides[row.id];
+      return override ? { ...base, ...override } : base;
+    });
+
+    // Combine offline drafts (avoid duplicate IDs)
+    const serverIds = new Set(mappedServer.map((v) => v.id));
+    const uniqueOffline = offlineDrafts.filter((d) => !serverIds.has(d.id));
+    return [...uniqueOffline, ...mappedServer];
+  }, [
+    listQuery.data?.items,
+    detailQuery.data,
+    clientMap,
+    holdingMap,
+    herdMap,
+    patientMap,
+    doctorMap,
+    meQuery.data?.name,
+    localOverrides,
+    offlineDrafts,
+  ]);
+
+  // Auto-select first visit when list loads or current selection disappears
+  useEffect(() => {
+    if (visits.length > 0 && !visits.some((v) => v.id === selectedVisitId)) {
+      setSelectedVisitId(visits[0].id);
+    }
+  }, [visits, selectedVisitId]);
+
+  // Initialize default form values when opening Create Visit dialog
+  useEffect(() => {
+    if (!createDialogOpen) return;
+    setNewVisitForm((prev) => ({
+      ...prev,
+      clientId: prev.clientId || clientOptions[0]?.id || "",
+      doctorId: prev.doctorId || meQuery.data?.id || doctorsQuery.data?.[0]?.id || "",
+    }));
+  }, [createDialogOpen, clientOptions, meQuery.data?.id, doctorsQuery.data]);
+
+  // tRPC Mutations
+  const invalidateVisits = useCallback(async () => {
+    await Promise.all([
+      utils.fieldVisits.list.invalidate(),
+      utils.fieldVisits.getById.invalidate(),
+    ]);
+  }, [utils]);
+
+  const startMutation = trpc.fieldVisits.start.useMutation({
+    onSuccess: async (created: any) => {
+      if (created?.id) {
+        setSelectedVisitId(created.id);
+      }
+      await invalidateVisits();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const updateMutation = trpc.fieldVisits.update.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const addItemMutation = trpc.fieldVisits.addItem.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تمت إضافة البند بنجاح.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const updateItemMutation = trpc.fieldVisits.updateItem.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const removeItemMutation = trpc.fieldVisits.removeItem.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تم حذف البند بنجاح.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const addAttachmentMutation = trpc.fieldVisits.addAttachment.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تم إرفاق الملف بنجاح.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const closeClinicalMutation = trpc.fieldVisits.closeClinical.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تم إنهاء العمل السريري واعتماده بنجاح.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const closeBillingMutation = trpc.fieldVisits.closeBilling.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تم إصدار الفاتورة وخصم المستهلكات من المخزون.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const reopenMutation = trpc.fieldVisits.reopen.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const amendMutation = trpc.fieldVisits.amend.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+      toast.success("تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const syncOfflineMutation = trpc.fieldVisits.syncOffline.useMutation({
+    onSuccess: async () => {
+      await invalidateVisits();
+    },
+    onError: (err) => {
+      if (err.data?.code === "CONFLICT") {
+        setHasConflict(true);
+      }
+      toast.error(err.message);
+    },
+  });
+
+  const showToast = (msg: string) => {
+    toast.success(msg);
+  };
+
+  // Currently Selected Visit
+  const currentVisit = useMemo(() => {
+    return visits.find((v) => v.id === selectedVisitId) ?? visits[0] ?? null;
+  }, [visits, selectedVisitId]);
+
+  // Filtered Visits for the Queue List
+  const filteredVisits = useMemo(() => {
+    return visits.filter((v) => {
+      if (stageFilter !== "all" && v.stageStatus !== stageFilter) return false;
+      if (modeFilter !== "all" && v.referenceMode !== modeFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchesClient = v.clientName.toLowerCase().includes(q);
+        const matchesHolding = (v.holdingName ?? "").toLowerCase().includes(q);
+        const matchesHerd = (v.herdName ?? "").toLowerCase().includes(q);
+        const matchesPatient = (v.patientName ?? "").toLowerCase().includes(q);
+        const matchesId = v.id.toLowerCase().includes(q);
+        if (
+          !matchesClient &&
+          !matchesHolding &&
+          !matchesHerd &&
+          !matchesPatient &&
+          !matchesId
+        )
+          return false;
+      }
+      return true;
+    });
+  }, [visits, stageFilter, modeFilter, searchQuery]);
+
+  // Stage counts for badges
+  const stageCounts = useMemo(() => {
+    return {
+      all: visits.length,
+      scheduled: visits.filter((v) => v.stageStatus === "scheduled").length,
+      in_progress: visits.filter((v) => v.stageStatus === "in_progress").length,
+      completed: visits.filter((v) => v.stageStatus === "completed").length,
+      cancelled: visits.filter((v) => v.stageStatus === "cancelled").length,
+    };
+  }, [visits]);
+
+  // Update Field Visit in Local State / Offline Drafts / Server
+  const updateCurrentVisit = useCallback(
+    (updater: (prev: FieldVisit) => FieldVisit) => {
+      if (!currentVisit) return;
+      const updated = updater(currentVisit);
+
+      if (isOffline || !isUUID(currentVisit.id)) {
+        setOfflineDrafts((prev) => {
+          const exists = prev.some((d) => d.id === currentVisit.id);
+          return exists
+            ? prev.map((d) => (d.id === currentVisit.id ? updated : d))
+            : [updated, ...prev];
+        });
+        return;
+      }
+
+      setLocalOverrides((prev) => ({
+        ...prev,
+        [currentVisit.id]: {
+          ...prev[currentVisit.id],
+          ...updated,
+        },
+      }));
+    },
+    [currentVisit, isOffline]
+  );
+
+  const persistVisitPatch = useCallback(
+    (
+      visit: FieldVisit,
+      patch: {
+        headCountCovered?: number | null;
+        notes?: string | null;
+        findings?: string | null;
+        individualAnimalIds?: string[] | null;
+      }
+    ) => {
+      if (isOffline || !isUUID(visit.id)) return;
+      updateMutation.mutate({
+        id: visit.id,
+        expectedVersion: visit.version,
+        ...patch,
+      });
+    },
+    [isOffline, updateMutation]
+  );
+
+  const scheduleNotesSave = useCallback(
+    (visit: FieldVisit, notes: string, findings: string) => {
+      if (isOffline || !isUUID(visit.id)) return;
+      if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
+      notesTimerRef.current = setTimeout(() => {
+        updateMutation.mutate({
+          id: visit.id,
+          expectedVersion: visit.version,
+          notes,
+          findings: findings ? { summary: findings } : null,
+        });
+      }, 800);
+    },
+    [isOffline, updateMutation]
+  );
+
+  // Handlers for Visit Actions
+  const handleStartVisit = () => {
+    if (!currentVisit) return;
+    if (!isOffline && isUUID(currentVisit.id)) {
+      startMutation.mutate(
+        {
+          visitId: currentVisit.id,
+          expectedVersion: currentVisit.version,
+        },
+        {
+          onSuccess: () =>
+            showToast("تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ."),
+        }
+      );
+      return;
+    }
+
+    updateCurrentVisit((prev) => ({
+      ...prev,
+      stageStatus: "in_progress",
+      actualStartTime: new Date().toISOString(),
+      version: prev.version + 1,
+    }));
+    showToast("تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ.");
+  };
+
+  const handleCloseClinical = () => {
+    if (!currentVisit) return;
+    if (!isOffline && isUUID(currentVisit.id)) {
+      closeClinicalMutation.mutate({
+        id: currentVisit.id,
+        expectedVersion: currentVisit.version,
+      });
+      return;
+    }
+
+    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorId = meQuery.data?.id || "";
+    updateCurrentVisit((prev) => ({
+      ...prev,
+      clinicalStatus: "finalized",
+      clinicalFinalizedAt: new Date().toISOString(),
+      clinicalFinalizedBy: actorId,
+      clinicalFinalizedByName: actorName,
+      version: prev.version + 1,
+    }));
+    showToast("تم إنهاء العمل السريري واعتماده بنجاح.");
+  };
+
+  const handleCloseBilling = () => {
+    if (!currentVisit) return;
+    if (!isOffline && isUUID(currentVisit.id)) {
+      closeBillingMutation.mutate({
+        id: currentVisit.id,
+        expectedVersion: currentVisit.version,
+      });
+      return;
+    }
+
+    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorId = meQuery.data?.id || "";
+    const invNum = `INV-${new Date().getFullYear()}-${Math.floor(
+      1000 + Math.random() * 9000
+    )}`;
+    updateCurrentVisit((prev) => {
+      const updatedItems = prev.items.map((i) =>
+        i.itemType === "consumable" && i.status === "executed"
+          ? { ...i, inventoryDeducted: true }
+          : i
+      );
+      const shouldComplete = prev.clinicalStatus === "finalized";
+      return {
+        ...prev,
+        stageStatus: shouldComplete ? "completed" : prev.stageStatus,
+        actualEndTime: shouldComplete
+          ? new Date().toISOString()
+          : prev.actualEndTime,
+        billingStatus: "invoiced",
+        billingClosedAt: new Date().toISOString(),
+        billingClosedBy: actorId,
+        billingClosedByName: actorName,
+        invoiceNumber: invNum,
+        items: updatedItems,
+        version: prev.version + 1,
+      };
+    });
+    showToast(`تم إصدار الفاتورة (${invNum}) وخصم المستهلكات من المخزون.`);
+  };
+
+  const handleConfirmReopen = (reason: string) => {
+    if (!currentVisit) return;
+    if (!isOffline && isUUID(currentVisit.id)) {
+      reopenMutation.mutate({
+        id: currentVisit.id,
+        reason,
+        expectedVersion: currentVisit.version,
+      });
+      return;
+    }
+
+    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorId = meQuery.data?.id || "";
+    updateCurrentVisit((prev) => {
+      const correction: FieldVisitCorrection = {
+        id: `corr-${Date.now()}`,
+        fieldVisitId: prev.id,
+        correctedBy: actorId,
+        correctedByName: actorName,
+        reason,
+        previousState: { stageStatus: prev.stageStatus, version: prev.version },
+        newState: { stageStatus: "in_progress", version: prev.version + 1 },
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        stageStatus: "in_progress",
+        clinicalStatus: "draft",
+        version: prev.version + 1,
+        corrections: [...(prev.corrections || []), correction],
+      };
+    });
+    showToast("تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق.");
+  };
+
+  const handleConfirmAmend = (reason: string, notesDelta?: string) => {
+    if (!currentVisit) return;
+    const amendedText = `${currentVisit.findings || ""}\n[ملحق تعديل]: ${notesDelta || reason}`;
+    if (!isOffline && isUUID(currentVisit.id)) {
+      amendMutation.mutate({
+        id: currentVisit.id,
+        reason,
+        expectedVersion: currentVisit.version,
+        changes: {
+          findings: amendedText,
+        },
+      });
+      return;
+    }
+
+    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorId = meQuery.data?.id || "";
+    updateCurrentVisit((prev) => {
+      const correction: FieldVisitCorrection = {
+        id: `corr-${Date.now()}`,
+        fieldVisitId: prev.id,
+        correctedBy: actorId,
+        correctedByName: actorName,
+        reason,
+        previousState: {
+          findings: prev.findings,
+          clinicalStatus: prev.clinicalStatus,
+        },
+        newState: {
+          findings: amendedText,
+          clinicalStatus: "amended",
+        },
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        ...prev,
+        clinicalStatus: "amended",
+        findings: amendedText,
+        version: prev.version + 1,
+        corrections: [...(prev.corrections || []), correction],
+      };
+    });
+    showToast("تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي.");
+  };
+
+  const handleManualSync = async () => {
+    if (offlineDrafts.length === 0) return;
+    setIsSyncing(true);
+    try {
+      for (const draft of offlineDrafts) {
+        await syncOfflineMutation.mutateAsync({
+          fieldVisitId: isUUID(draft.id) ? draft.id : null,
+          clientDraftId: draft.clientDraftId || draft.id,
+          baseVersion: draft.version,
+          payload: {
+            clientId: isUUID(draft.clientId) ? draft.clientId : undefined,
+            holdingId: draft.holdingId && isUUID(draft.holdingId) ? draft.holdingId : null,
+            herdId: draft.herdId && isUUID(draft.herdId) ? draft.herdId : null,
+            patientId: draft.patientId && isUUID(draft.patientId) ? draft.patientId : null,
+            stageStatus: draft.stageStatus,
+            headCountCovered: draft.headCountCovered,
+            notes: draft.notes ?? null,
+            findings: draft.findings ?? null,
+            individualAnimalIds: draft.individualAnimalIds ?? null,
+            actualStartTime: draft.actualStartTime ?? undefined,
+            actualEndTime: draft.actualEndTime ?? undefined,
+          },
+        });
+      }
+      setOfflineDrafts([]);
+      showToast("تمت مزامنة جميع المسودات المحلية مع الخادم بنجاح.");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // Create New Visit Submit Handler
+  const handleCreateVisitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newVisitForm.clientId) {
+      toast.error("يرجى اختيار المربي / العميل أولاً.");
+      return;
+    }
+
+    const parsedHeadCount =
+      newVisitForm.headCountCovered.trim() === ""
+        ? null
+        : parseInt(newVisitForm.headCountCovered, 10);
+
+    if (!isOffline) {
+      try {
+        const selectedHerd = newVisitForm.herdId
+          ? herdMap.get(newVisitForm.herdId)
+          : undefined;
+        await startMutation.mutateAsync({
+          clientId: newVisitForm.clientId,
+          holdingId:
+            newVisitForm.referenceMode === "herd" && newVisitForm.holdingId
+              ? newVisitForm.holdingId
+              : null,
+          herdId:
+            newVisitForm.referenceMode === "herd" && newVisitForm.herdId
+              ? newVisitForm.herdId
+              : null,
+          patientId:
+            newVisitForm.referenceMode === "individual" && newVisitForm.patientId
+              ? newVisitForm.patientId
+              : null,
+          doctorId: newVisitForm.doctorId || undefined,
+          locationName: newVisitForm.locationName.trim() || null,
+          headCountCovered:
+            newVisitForm.referenceMode === "individual"
+              ? 1
+              : Number.isFinite(parsedHeadCount)
+              ? parsedHeadCount
+              : null,
+          herdSnapshotCount: selectedHerd?.currentCount ?? null,
+          notes: newVisitForm.notes.trim() || null,
+          stageStatus: "scheduled",
+        });
+        setCreateDialogOpen(false);
+        setNewVisitForm({
+          referenceMode: "herd",
+          clientId: clientOptions[0]?.id || "",
+          holdingId: "",
+          herdId: "",
+          patientId: "",
+          doctorId: meQuery.data?.id || "",
+          locationName: "",
+          headCountCovered: "",
+          notes: "",
+        });
+        showToast("تم إنشاء زيارة ميدانية جديدة بنجاح.");
+      } catch {
+        // Error surfaced by startMutation.onError
+      }
+      return;
+    }
+
+    // Offline draft fallback when explicitly in offline mode
+    const client = clientMap.get(newVisitForm.clientId);
+    const holding = newVisitForm.holdingId
+      ? holdingMap.get(newVisitForm.holdingId)
+      : undefined;
+    const herd = newVisitForm.herdId ? herdMap.get(newVisitForm.herdId) : undefined;
+    const patient = newVisitForm.patientId
+      ? patientMap.get(newVisitForm.patientId)
+      : undefined;
+    const draftId = `draft-${Date.now()}`;
+    const draft: FieldVisit = {
+      id: draftId,
+      clientDraftId: draftId,
+      referenceMode: newVisitForm.referenceMode,
+      clientId: newVisitForm.clientId,
+      clientName: client?.name || "عميل",
+      clientPhone: client?.phone ?? undefined,
+      holdingId: newVisitForm.holdingId || null,
+      holdingName: holding?.name ?? null,
+      holdingNumber: holding?.holdingNumber ?? null,
+      herdId: newVisitForm.herdId || null,
+      herdName: herd?.name ?? null,
+      species: herd?.species ?? patient?.species ?? null,
+      herdSnapshotCount: herd?.currentCount ?? null,
+      patientId: newVisitForm.patientId || null,
+      patientName: patient?.name ?? null,
+      doctorId: newVisitForm.doctorId || meQuery.data?.id || "",
+      doctorName:
+        (newVisitForm.doctorId && doctorMap.get(newVisitForm.doctorId)) ||
+        meQuery.data?.name ||
+        "الطبيب المعالج",
+      locationName: newVisitForm.locationName.trim() || null,
+      scheduledStartTime: new Date().toISOString(),
+      scheduledEndTime: new Date(Date.now() + 3 * 3600000).toISOString(),
+      stageStatus: "scheduled",
+      clinicalStatus: "draft",
+      billingStatus: "pending",
+      headCountCovered:
+        newVisitForm.referenceMode === "individual" ? 1 : parsedHeadCount,
+      notes: newVisitForm.notes.trim(),
+      findings: "",
+      version: 1,
+      items: [],
+      createdAt: new Date().toISOString(),
+    };
+    setOfflineDrafts((prev) => [draft, ...prev]);
+    setSelectedVisitId(draftId);
+    setCreateDialogOpen(false);
+    showToast("تم حفظ مسودة الزيارة الميدانية محلياً للمزامنة لاحقاً.");
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-border/80">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
+              <Tractor className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold text-foreground">
+                {isAr ? "الزيارات الحقلية والفحص الجماعي" : "Field Visits & Herd Examinations"}
+              </h1>
+              <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
+                {isAr
+                  ? "إدارة الزيارات الميدانية للقطعان والحيازات الزراعية وفحص الحالات الفردية (Asia/Riyadh)"
+                  : "Manage field visits for livestock herds, holdings, and individual ambulatory cases (Asia/Riyadh)"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Action Controls & Offline Indicator */}
+        <div className="flex flex-wrap items-center gap-3">
+          <OfflineSyncIndicator
+            isOffline={isOffline}
+            onToggleOffline={() => setIsOffline(!isOffline)}
+            pendingDraftCount={offlineDrafts.length}
+            onManualSync={handleManualSync}
+            isSyncing={isSyncing}
+            hasConflict={hasConflict}
+            onResolveConflict={() => setHasConflict(false)}
+          />
+
+          <Button
+            onClick={() => setCreateDialogOpen(true)}
+            className="h-9 px-4 text-xs font-bold gap-2 bg-primary text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{isAr ? "زيارة حقلية جديدة" : "New Field Visit"}</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Loading / Error / Empty States */}
+      {!isOffline && listQuery.isLoading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-4 space-y-3">
+            <Skeleton className="h-28 w-full rounded-xl" />
+            <Skeleton className="h-32 w-full rounded-xl" />
+            <Skeleton className="h-32 w-full rounded-xl" />
+          </div>
+          <div className="lg:col-span-8 space-y-4">
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-56 w-full rounded-xl" />
+          </div>
+        </div>
+      ) : !isOffline && listQuery.error ? (
+        <div className="rounded-xl border border-destructive/30 bg-destructive-subtle p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                {isAr ? "تعذر تحميل قائمة الزيارات الميدانية" : t.errors.generic}
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {listQuery.error.message}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => listQuery.refetch()}
+            className="gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{isAr ? "إعادة المحاولة" : t.errors.tryAgain}</span>
+          </Button>
+        </div>
+      ) : visits.length === 0 ? (
+        <EmptyState
+          icon={Tractor}
+          title={isAr ? "لا توجد زيارات ميدانية مسجلة بعد" : "No field visits recorded yet"}
+          description={
+            isAr
+              ? "ابدأ بإنشاء زيارة حقلية جديدة لتوثيق الفحص الجماعي للقطعان أو الكشف الفردي وتحصيل الفواتير."
+              : "Start a new field visit to record herd group examinations, individual ambulatory care, and billing."
+          }
+          action={{
+            label: isAr ? "زيارة حقلية جديدة" : "New Field Visit",
+            onClick: () => setCreateDialogOpen(true),
+          }}
+        />
+      ) : (
+        /* Main Operational 2-Column Grid */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT COLUMN (ON RTL: RIGHT/QUEUE LIST): 4 COLS */}
+        <div className="lg:col-span-4 space-y-4">
+          {/* Stage Tabs Filter */}
+          <div className="rounded-xl border border-border bg-card p-3 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-foreground">
+                {isAr ? "طابور الزيارات الميدانية" : "Field Visits Queue"}
+              </span>
+              <Badge variant="outline" className="text-[11px] tabular-data">
+                {filteredVisits.length} {isAr ? "زيارة" : "visits"}
+              </Badge>
+            </div>
+
+            {/* Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "all", label: isAr ? "الكل" : "All", count: stageCounts.all },
+                {
+                  id: "scheduled",
+                  label: isAr ? "مجدولة" : "Scheduled",
+                  count: stageCounts.scheduled,
+                },
+                {
+                  id: "in_progress",
+                  label: isAr ? "جارية" : "In Progress",
+                  count: stageCounts.in_progress,
+                },
+                {
+                  id: "completed",
+                  label: isAr ? "مكتملة" : "Completed",
+                  count: stageCounts.completed,
+                },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStageFilter(tab.id)}
+                  className={cn(
+                    "px-2.5 py-1 text-xs rounded-md font-semibold transition-all flex items-center gap-1",
+                    stageFilter === tab.id
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "bg-muted/60 text-muted-foreground hover:bg-muted"
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  <span className="text-[10px] opacity-80 font-mono">
+                    ({tab.count})
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 absolute start-2.5 top-2.5 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder={
+                  isAr
+                    ? "بحث بالمربي، الحيازة، القطيع، أو المعرف..."
+                    : "Search breeder, holding, herd, or ID..."
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full h-8 ps-8 pe-3 text-xs rounded-lg border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Visits Queue List */}
+          <div className="space-y-2.5 max-h-[750px] overflow-y-auto pe-1">
+            {filteredVisits.length === 0 ? (
+              <div className="p-8 text-center rounded-xl border border-dashed text-muted-foreground text-xs">
+                {isAr ? "لا توجد زيارات تطابق معايير البحث الحالية." : "No visits match the current filters."}
+              </div>
+            ) : (
+              filteredVisits.map((visit) => {
+                const isSelected = visit.id === selectedVisitId;
+                const stageBadge = getStageStatusBadge(visit.stageStatus);
+                const clinicalBadge = getClinicalStatusBadge(visit.clinicalStatus);
+                const isHerdMode = visit.referenceMode === "herd";
+
+                const totalSAR = visit.items.reduce(
+                  (sum, i) =>
+                    i.status !== "cancelled" ? sum + i.totalPriceCents : sum,
+                  0
+                );
+
+                return (
+                  <div
+                    key={visit.id}
+                    onClick={() => setSelectedVisitId(visit.id)}
+                    className={cn(
+                      "p-3.5 rounded-xl border text-start cursor-pointer transition-all space-y-2.5",
+                      isSelected
+                        ? "bg-card border-primary ring-1 ring-primary/40 shadow-sm"
+                        : "bg-card/70 border-border/80 hover:bg-card hover:border-border"
+                    )}
+                  >
+                    {/* Header: ID, Date & Stage Badge */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono">
+                        <span className="font-bold text-foreground">
+                          #{visit.id}
+                        </span>
+                        <span>•</span>
+                        <span>
+                          {formatRiyadhDate(visit.scheduledStartTime)}
+                        </span>
+                      </div>
+                      <Badge
+                        variant={stageBadge.variant}
+                        className="text-[10px] h-5 px-2"
+                      >
+                        {stageBadge.label}
+                      </Badge>
+                    </div>
+
+                    {/* Client & Reference Name */}
+                    <div>
+                      <h4 className="text-sm font-bold text-foreground truncate">
+                        {visit.clientName}
+                      </h4>
+                      <p className="text-xs text-muted-foreground truncate mt-0.5">
+                        {isHerdMode
+                          ? `${visit.holdingName || "حيازة"} • ${
+                              visit.herdName || "قطيع"
+                            }`
+                          : `حيوان فردي: ${visit.patientName || "كشف خاص"}`}
+                      </p>
+                    </div>
+
+                    {/* Head Count & SAR Total */}
+                    <div className="flex items-center justify-between pt-1 border-t border-border/50 text-xs">
+                      <div className="flex items-center gap-1.5 text-muted-foreground">
+                        <Users className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <span className="font-semibold text-foreground font-mono">
+                          {formatHeadCount(visit.headCountCovered)}
+                        </span>
+                        {isHerdMode && visit.herdSnapshotCount && (
+                          <span className="text-[10px] text-muted-foreground/70">
+                            / {visit.herdSnapshotCount}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="font-mono font-bold text-foreground text-xs">
+                        {formatSAR(totalSAR)}
+                      </span>
+                    </div>
+
+                    {/* Decoupled Statuses Footer */}
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1">
+                      <span className="truncate">
+                        سريري: {clinicalBadge.label}
+                      </span>
+                      <span>
+                        {visit.billingStatus === "invoiced"
+                          ? "تمت الفوترة"
+                          : "بانتظار الفوترة"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN (ON RTL: LEFT/ACTIVE OPERATIONAL VIEW): 8 COLS */}
+        <div className="lg:col-span-8 space-y-6">
+          {currentVisit ? (
+            <>
+              {/* Visit Identification & Quick Info Bar */}
+              <div className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-bold text-foreground">
+                      زيارة ميدانية #{currentVisit.id}
+                    </h2>
+                    <Badge variant="outline" className="font-mono text-xs">
+                      v{currentVisit.version}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5 text-primary" />
+                      <span>{formatRiyadhDate(currentVisit.scheduledStartTime)}</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5 text-primary" />
+                      <span>
+                        {formatRiyadhTime(currentVisit.scheduledStartTime)} -{" "}
+                        {formatRiyadhTime(currentVisit.scheduledEndTime)}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <User className="h-3.5 w-3.5 text-primary" />
+                      <span>{currentVisit.doctorName}</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <Badge
+                    variant={getStageStatusBadge(currentVisit.stageStatus).variant}
+                    className="h-8 px-3 text-xs"
+                  >
+                    الحالة: {getStageStatusBadge(currentVisit.stageStatus).label}
+                  </Badge>
+                </div>
+              </div>
+
+              {/* 1. Stage Queue Stepper */}
+              <StageQueueStepper
+                currentStage={currentVisit.stageStatus}
+                scheduledTime={currentVisit.scheduledStartTime}
+                actualStartTime={currentVisit.actualStartTime}
+                actualEndTime={currentVisit.actualEndTime}
+                onStartVisit={handleStartVisit}
+                canTransition={currentVisit.stageStatus === "scheduled"}
+              />
+
+              {/* 2. Reference Selector (Herd/Holding vs Individual Patient) */}
+              <ReferenceSelector
+                clients={clientOptions}
+                holdings={holdingOptions}
+                herds={herdOptions}
+                patients={patientOptions}
+                mode={currentVisit.referenceMode}
+                onModeChange={(newMode: ReferenceMode) => {
+                  const nextHead =
+                    newMode === "individual" ? 1 : currentVisit.headCountCovered;
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    referenceMode: newMode,
+                    headCountCovered: nextHead,
+                  }));
+                  if (newMode === "individual") {
+                    persistVisitPatch(currentVisit, { headCountCovered: 1 });
+                  }
+                }}
+                clientId={currentVisit.clientId}
+                onClientChange={(cId) => {
+                  const clientObj = clientMap.get(cId);
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    clientId: cId,
+                    clientName: clientObj?.name || prev.clientName,
+                    holdingId: null,
+                    herdId: null,
+                  }));
+                }}
+                holdingId={currentVisit.holdingId}
+                onHoldingChange={(hId) => {
+                  const holdingObj = holdingMap.get(hId);
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    holdingId: hId,
+                    holdingName: holdingObj?.name || null,
+                    holdingNumber: holdingObj?.holdingNumber || null,
+                    herdId: null,
+                  }));
+                }}
+                herdId={currentVisit.herdId}
+                onHerdChange={(hrdId) => {
+                  const herdObj = herdMap.get(hrdId);
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    herdId: hrdId,
+                    herdName: herdObj?.name || null,
+                    species: herdObj?.species || null,
+                    herdSnapshotCount: herdObj?.currentCount || null,
+                  }));
+                }}
+                patientId={currentVisit.patientId}
+                onPatientChange={(pId) => {
+                  const patObj = patientMap.get(pId);
+                  const tags = patObj
+                    ? [patObj.tagNumber, patObj.microchip].filter(
+                        (v): v is string => Boolean(v)
+                      )
+                    : [];
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    patientId: pId,
+                    patientName: patObj?.name || null,
+                    individualAnimalIds: tags,
+                    headCountCovered: 1,
+                  }));
+                  persistVisitPatch(currentVisit, {
+                    individualAnimalIds: tags,
+                    headCountCovered: 1,
+                  });
+                }}
+                individualAnimalIds={currentVisit.individualAnimalIds}
+                onAddAnimalId={(tag) => {
+                  const nextTags = [
+                    ...(currentVisit.individualAnimalIds || []),
+                    tag,
+                  ];
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    individualAnimalIds: nextTags,
+                  }));
+                  persistVisitPatch(currentVisit, {
+                    individualAnimalIds: nextTags,
+                  });
+                }}
+                onRemoveAnimalId={(tag) => {
+                  const nextTags = (
+                    currentVisit.individualAnimalIds || []
+                  ).filter((t) => t !== tag);
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    individualAnimalIds: nextTags,
+                  }));
+                  persistVisitPatch(currentVisit, {
+                    individualAnimalIds: nextTags,
+                  });
+                }}
+                readOnly={currentVisit.stageStatus === "completed"}
+              />
+
+              {/* 3. Head Count Covered Card */}
+              <HeadCountCoveredCard
+                headCountCovered={currentVisit.headCountCovered}
+                onChangeHeadCount={(count) => {
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    headCountCovered: count,
+                  }));
+                  persistVisitPatch(currentVisit, { headCountCovered: count });
+                }}
+                herdSnapshotCount={currentVisit.herdSnapshotCount}
+                readOnly={currentVisit.stageStatus === "completed"}
+                referenceMode={currentVisit.referenceMode}
+              />
+
+              {/* 4. Items Table (Services, Examinations, Consumables) */}
+              <ItemsTable
+                items={currentVisit.items}
+                onAddItem={(newItem) => {
+                  if (!isOffline && isUUID(currentVisit.id)) {
+                    addItemMutation.mutate({
+                      fieldVisitId: currentVisit.id,
+                      itemType: newItem.itemType,
+                      name: newItem.name,
+                      serviceId: newItem.serviceId ?? null,
+                      catalogItemId: newItem.catalogItemId ?? null,
+                      productId: newItem.productId ?? null,
+                      headCountCovered: newItem.headCountCovered ?? null,
+                      quantity: newItem.quantity,
+                      unitPriceCents: newItem.unitPriceCents,
+                      totalPriceCents: newItem.totalPriceCents,
+                      status: newItem.status,
+                      notes: newItem.notes ?? null,
+                    });
+                    return;
+                  }
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    items: [
+                      ...prev.items,
+                      {
+                        ...newItem,
+                        id: `fvi-${Date.now()}`,
+                        fieldVisitId: prev.id,
+                      },
+                    ],
+                  }));
+                }}
+                onUpdateItemStatus={(itemId, status) => {
+                  if (!isOffline && isUUID(currentVisit.id) && isUUID(itemId)) {
+                    updateItemMutation.mutate({
+                      id: itemId,
+                      fieldVisitId: currentVisit.id,
+                      status,
+                    });
+                    return;
+                  }
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    items: prev.items.map((i) =>
+                      i.id === itemId ? { ...i, status } : i
+                    ),
+                  }));
+                }}
+                onRemoveItem={(itemId) => {
+                  if (!isOffline && isUUID(currentVisit.id) && isUUID(itemId)) {
+                    removeItemMutation.mutate({
+                      id: itemId,
+                      fieldVisitId: currentVisit.id,
+                    });
+                    return;
+                  }
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    items: prev.items.filter((i) => i.id !== itemId),
+                  }));
+                }}
+                readOnly={currentVisit.stageStatus === "completed"}
+                defaultHeadCount={currentVisit.headCountCovered}
+              />
+
+              {/* 5. Clinical Notes & Findings Card */}
+              <ClinicalNotesCard
+                notes={currentVisit.notes}
+                onNotesChange={(newNotes) => {
+                  updateCurrentVisit((prev) => ({ ...prev, notes: newNotes }));
+                  scheduleNotesSave(
+                    currentVisit,
+                    newNotes,
+                    currentVisit.findings || ""
+                  );
+                }}
+                findings={currentVisit.findings}
+                onFindingsChange={(newFindings) => {
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    findings: newFindings,
+                  }));
+                  scheduleNotesSave(
+                    currentVisit,
+                    currentVisit.notes || "",
+                    newFindings
+                  );
+                }}
+                attachments={currentVisit.attachments}
+                onAddAttachment={(newAtt) => {
+                  if (!isOffline && isUUID(currentVisit.id)) {
+                    addAttachmentMutation.mutate({
+                      fieldVisitId: currentVisit.id,
+                      fileName: newAtt.fileName,
+                      fileUrl: newAtt.fileUrl,
+                      fileType: newAtt.fileType,
+                      notes: newAtt.notes ?? null,
+                    });
+                    return;
+                  }
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    attachments: [
+                      ...(prev.attachments || []),
+                      {
+                        ...newAtt,
+                        id: `att-${Date.now()}`,
+                        fieldVisitId: prev.id,
+                      },
+                    ],
+                  }));
+                }}
+                onRemoveAttachment={(attId) =>
+                  updateCurrentVisit((prev) => ({
+                    ...prev,
+                    attachments: (prev.attachments || []).filter(
+                      (a) => a.id !== attId
+                    ),
+                  }))
+                }
+                clinicalStatus={currentVisit.clinicalStatus}
+                readOnly={currentVisit.stageStatus === "completed"}
+              />
+
+              {/* Audit Corrections History (if amended or reopened) */}
+              {currentVisit.corrections &&
+                currentVisit.corrections.length > 0 && (
+                  <div className="rounded-xl border border-warning/30 bg-warning-subtle p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-bold text-warning-subtle-foreground">
+                      <ShieldCheck className="h-4 w-4 text-warning" />
+                      <span>سجل تدقيق التعديلات وإعادة الفتح (Audit Trail)</span>
+                    </div>
+                    <div className="space-y-2">
+                      {currentVisit.corrections.map((corr) => (
+                        <div
+                          key={corr.id}
+                          className="p-2.5 rounded-lg bg-card border border-warning/25 text-xs text-foreground space-y-1"
+                        >
+                          <div className="flex items-center justify-between font-semibold">
+                            <span>بواسطة: {corr.correctedByName}</span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {formatRiyadhDateTime(corr.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            السبب: {corr.reason}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              {/* 6. Closeout Actions (Decoupled Clinical and Billing) */}
+              <CloseoutActions
+                stageStatus={currentVisit.stageStatus}
+                clinicalStatus={currentVisit.clinicalStatus}
+                clinicalFinalizedAt={currentVisit.clinicalFinalizedAt}
+                clinicalFinalizedByName={currentVisit.clinicalFinalizedByName}
+                billingStatus={currentVisit.billingStatus}
+                billingClosedAt={currentVisit.billingClosedAt}
+                billingClosedByName={currentVisit.billingClosedByName}
+                invoiceId={currentVisit.invoiceId}
+                invoiceNumber={currentVisit.invoiceNumber}
+                totalCents={currentVisit.items.reduce(
+                  (sum, i) =>
+                    i.status !== "cancelled" ? sum + i.totalPriceCents : sum,
+                  0
+                )}
+                consumablesPendingCount={
+                  currentVisit.items.filter(
+                    (i) =>
+                      i.itemType === "consumable" &&
+                      i.status === "executed" &&
+                      !i.inventoryDeducted
+                  ).length
+                }
+                onCloseClinical={handleCloseClinical}
+                onCloseBilling={handleCloseBilling}
+                onOpenReopenDialog={() => setReopenOpen(true)}
+                onOpenAmendDialog={() => setAmendOpen(true)}
+              />
+            </>
+          ) : (
+            <div className="p-12 text-center rounded-xl border border-dashed text-muted-foreground">
+              اختر زيارة ميدانية من القائمة لاستعراض التفاصيل وإدارتها.
+            </div>
+          )}
+        </div>
+      </div>
+      )}
+
+      {/* Reopen Dialog */}
+      {currentVisit && (
+        <ReopenDialog
+          isOpen={reopenOpen}
+          onClose={() => setReopenOpen(false)}
+          onConfirmReopen={handleConfirmReopen}
+          visitId={currentVisit.id}
+          currentVersion={currentVisit.version}
+        />
+      )}
+
+      {/* Amendment Dialog */}
+      {currentVisit && (
+        <AmendmentDialog
+          isOpen={amendOpen}
+          onClose={() => setAmendOpen(false)}
+          onConfirmAmend={handleConfirmAmend}
+          visitId={currentVisit.id}
+        />
+      )}
+
+      {/* Create New Field Visit Dialog */}
+      <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Tractor className="h-5 w-5 text-primary" />
+              <span>{isAr ? "إنشاء زيارة حقلية جديدة" : "Create New Field Visit"}</span>
+            </DialogTitle>
+            <DialogDescription>
+              {isAr
+                ? "اختر المربي والقطيع أو الحيوان الفردي لتسجيل زيارة ميدانية مرتبطة بقاعدة البيانات."
+                : "Select a breeder and herd or individual patient to start a tracked field visit."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateVisitSubmit} className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={newVisitForm.referenceMode === "herd" ? "default" : "outline"}
+                size="sm"
+                onClick={() =>
+                  setNewVisitForm((f) => ({ ...f, referenceMode: "herd", patientId: "" }))
+                }
+              >
+                {isAr ? "قطيع / حيازة زراعية" : "Herd / Holding"}
+              </Button>
+              <Button
+                type="button"
+                variant={
+                  newVisitForm.referenceMode === "individual" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() =>
+                  setNewVisitForm((f) => ({
+                    ...f,
+                    referenceMode: "individual",
+                    holdingId: "",
+                    herdId: "",
+                  }))
+                }
+              >
+                {isAr ? "حيوان فردي" : "Individual Patient"}
+              </Button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                {isAr ? "المربي / العميل *" : "Breeder / Client *"}
+              </label>
+              <Select
+                value={newVisitForm.clientId}
+                onChange={(e) =>
+                  setNewVisitForm((f) => ({
+                    ...f,
+                    clientId: e.target.value,
+                    holdingId: "",
+                    herdId: "",
+                    patientId: "",
+                  }))
+                }
+                required
+              >
+                <option value="">{isAr ? "-- اختر العميل --" : "-- Select Client --"}</option>
+                {clientOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.phone ? `(${c.phone})` : ""}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            {newVisitForm.referenceMode === "herd" ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                    {isAr ? "الحيازة الزراعية" : "Holding / Farm"}
+                  </label>
+                  <Select
+                    value={newVisitForm.holdingId}
+                    onChange={(e) =>
+                      setNewVisitForm((f) => ({
+                        ...f,
+                        holdingId: e.target.value,
+                        herdId: "",
+                      }))
+                    }
+                  >
+                    <option value="">{isAr ? "-- اختياري --" : "-- Optional --"}</option>
+                    {holdingOptions
+                      .filter((h) => !newVisitForm.clientId || h.clientId === newVisitForm.clientId)
+                      .map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name}
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                    {isAr ? "القطيع المستهدف" : "Target Herd"}
+                  </label>
+                  <Select
+                    value={newVisitForm.herdId}
+                    onChange={(e) =>
+                      setNewVisitForm((f) => ({ ...f, herdId: e.target.value }))
+                    }
+                  >
+                    <option value="">{isAr ? "-- اختياري --" : "-- Optional --"}</option>
+                    {herdOptions
+                      .filter(
+                        (hrd) =>
+                          (!newVisitForm.clientId || hrd.clientId === newVisitForm.clientId) &&
+                          (!newVisitForm.holdingId || hrd.holdingId === newVisitForm.holdingId)
+                      )
+                      .map((hrd) => (
+                        <option key={hrd.id} value={hrd.id}>
+                          {hrd.name} ({hrd.currentCount} {isAr ? "رأس" : "heads"})
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  {isAr ? "الحيوان الفردي" : "Individual Patient"}
+                </label>
+                <Select
+                  value={newVisitForm.patientId}
+                  onChange={(e) =>
+                    setNewVisitForm((f) => ({ ...f, patientId: e.target.value }))
+                  }
+                >
+                  <option value="">{isAr ? "-- اختر الحيوان --" : "-- Select Patient --"}</option>
+                  {patientOptions
+                    .filter((p) => !newVisitForm.clientId || p.clientId === newVisitForm.clientId)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </Select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  {isAr ? "الطبيب البيطري المسؤول" : "Attending Veterinarian"}
+                </label>
+                <Select
+                  value={newVisitForm.doctorId}
+                  onChange={(e) =>
+                    setNewVisitForm((f) => ({ ...f, doctorId: e.target.value }))
+                  }
+                >
+                  <option value="">{isAr ? "-- الطبيب الحالي --" : "-- Current Doctor --"}</option>
+                  {(doctorsQuery.data ?? []).map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name || d.id}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              {newVisitForm.referenceMode === "herd" && (
+                <div>
+                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                    {isAr ? "عدد الرؤوس المشمولة (اختياري)" : "Heads Covered (optional)"}
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={newVisitForm.headCountCovered}
+                    onChange={(e) =>
+                      setNewVisitForm((f) => ({
+                        ...f,
+                        headCountCovered: e.target.value,
+                      }))
+                    }
+                    placeholder={isAr ? "اتركه فارغاً لعد لاحق" : "Leave blank to count later"}
+                    className="tabular-data"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-foreground mb-1.5">
+                {isAr ? "موقع الزيارة الميداني" : "Visit Location / Site"}
+              </label>
+              <Input
+                value={newVisitForm.locationName}
+                onChange={(e) =>
+                  setNewVisitForm((f) => ({ ...f, locationName: e.target.value }))
+                }
+                placeholder={isAr ? "مثال: مزرعة الخرج - الحظيرة ٣" : "e.g., Al-Kharj Farm - Pen 3"}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateDialogOpen(false)}
+              >
+                {isAr ? "إلغاء" : "Cancel"}
+              </Button>
+              <Button
+                type="submit"
+                disabled={startMutation.isPending || !newVisitForm.clientId}
+              >
+                {startMutation.isPending
+                  ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                  : isAr ? "إنشاء الزيارة" : "Create Visit"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

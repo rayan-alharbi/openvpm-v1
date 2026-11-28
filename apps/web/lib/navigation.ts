@@ -16,7 +16,13 @@ import {
   ShieldAlert,
   Bot,
   FlaskConical,
+  ClipboardCheck,
+  FileSpreadsheet,
   Archive,
+  Tractor,
+  Store,
+  Tag,
+  ShieldCheck,
 } from "lucide-react";
 
 export type UserRole =
@@ -47,6 +53,8 @@ const baseItems: {
   { href: "/", label: "Dashboard", icon: LayoutDashboard, roles: allRoles },
   { href: "/patients", label: "Patients", icon: PawPrint, roles: allRoles },
   { href: "/clients", label: "Clients", icon: Users, roles: allRoles },
+  { href: "/farms", label: "Livestock & Herds", icon: Tractor, roles: allRoles },
+  { href: "/field-visits", label: "Field Visits", icon: Tractor, roles: allRoles },
   { href: "/schedule", label: "Schedule", icon: Calendar, roles: allRoles },
   { href: "/records", label: "Records", icon: FileText, roles: allRoles },
   {
@@ -55,7 +63,26 @@ const baseItems: {
     icon: FlaskConical,
     roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
   },
+  {
+    href: "/lab-orders",
+    label: "Lab Orders",
+    icon: ClipboardCheck,
+    roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
+  },
+  {
+    href: "/lab-reports",
+    label: "Lab Reports",
+    icon: FileSpreadsheet,
+    roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
+  },
+  { href: "/pos", label: "Point of Sale", icon: Store, roles: allRoles },
   { href: "/billing", label: "Billing", icon: Receipt, roles: allRoles },
+  {
+    href: "/catalog",
+    label: "Service Catalog",
+    icon: Tag,
+    roles: ["admin", "veterinarian", "front_desk", "viewer"],
+  },
   { href: "/inventory", label: "Inventory", icon: Package, roles: allRoles },
   { href: "/inbox", label: "Inbox", icon: MessageSquare, roles: allRoles },
   {
@@ -100,11 +127,18 @@ const baseItems: {
     icon: BarChart3,
     roles: ["admin", "veterinarian"],
   },
+  {
+    href: "/admin",
+    label: "Practice Admin",
+    icon: ShieldCheck,
+    roles: ["admin"],
+  },
   { href: "/settings", label: "Settings", icon: Settings, roles: ["admin"] },
 ];
 
 export const CORE_PATHS = [
   "/",
+  "/pos",
   "/schedule",
   "/patients",
   "/clients",
@@ -115,8 +149,14 @@ export type NavigationItem = (typeof baseItems)[number] & {
   description: string;
 };
 const descriptions: Record<string, string> = {
+  "/pos": "Point of sale cash register, shift reconciliation, and fast Saudi VAT checkout",
+  "/farms": "Breeders, agricultural holdings, herds, and MEWA livestock registry",
+  "/field-visits": "Field visits, herd clinical examinations, and mobile veterinary operations",
   "/records": "Clinical notes and patient records",
   "/lab-results": "Review incoming laboratory results",
+  "/lab-orders": "Create and track diagnostic laboratory orders",
+  "/lab-reports": "Diagnostic laboratory reports and clinical trends",
+  "/catalog": "Unified catalog of services, products, and clinic packages",
   "/inventory": "Stock, products and supplies",
   "/recalls": "Vaccination recalls and follow-ups",
   "/care-reminders": "Upcoming preventive care",
@@ -125,10 +165,11 @@ const descriptions: Record<string, string> = {
   "/agent": "Ask for help with clinic work",
   "/controlled-substances": "Controlled drug records and accountability",
   "/reports": "Practice activity and financial reports",
+  "/admin": "Practice administration, billing recovery, and operations",
 };
 const fieldItem: NavigationItem = {
   href: "/offline/field.html",
-  label: "Field Visits",
+  label: "Offline Field",
   icon: WifiOff,
   roles: ["admin"],
   description: "Prepare house calls, write notes and print receipts offline",
@@ -158,7 +199,5 @@ export function availableNavigation(
 export function isNavigationActive(href: string, pathname: string) {
   return href === "/"
     ? pathname === "/"
-    : pathname === href ||
-        pathname.startsWith(`${href}/`) ||
-        (href === "/lab-results" && pathname.startsWith("/lab-reports"));
+    : pathname === href || pathname.startsWith(`${href}/`);
 }

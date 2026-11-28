@@ -17,7 +17,7 @@ const draftSchema = z
   .object({
     content: z.string().max(PATIENT_NOTE_MAX_LENGTH),
     noteType: z.enum(PATIENT_NOTE_TYPES),
-    operationId: z.string().uuid().nullable(),
+    operationId: z.string().guid().nullable(),
   })
   .strict();
 export type OfflineNoteDraft = z.infer<typeof draftSchema>;
@@ -30,7 +30,7 @@ export const DRAFT_DATABASE = "openvpm-encrypted-note-drafts-v1";
 export async function noteDraftStorageKey(
   scope: NoteDraftScope,
 ): Promise<string> {
-  const id = z.string().uuid();
+  const id = z.string().guid();
   const context = JSON.stringify([
     id.parse(scope.practiceId),
     id.parse(scope.userId),

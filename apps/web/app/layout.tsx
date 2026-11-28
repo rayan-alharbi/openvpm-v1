@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
-import { Inter, DM_Sans } from "next/font/google";
+import { Inter, DM_Sans, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
+import { cookies } from "next/headers";
 import { Providers } from "@/lib/providers";
+import { LOCALE_COOKIE_NAME, type Locale } from "@/lib/i18n";
 import "@/styles/globals.css";
 
 const inter = Inter({
@@ -13,6 +15,16 @@ const dmSans = DM_Sans({
   variable: "--font-dm-sans",
 });
 
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+});
+
+const notoArabic = Noto_Sans_Arabic({
+  subsets: ["arabic"],
+  variable: "--font-arabic",
+});
+
 export const metadata: Metadata = {
   title: "OpenVPM: Open-Source Veterinary Practice Management",
   description:
@@ -22,23 +34,31 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const cookieStore = await cookies();
+  const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
+  const locale: Locale = rawLocale === "ar" ? "ar" : "en";
+  const dir = locale === "ar" ? "rtl" : "ltr";
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={locale} dir={dir} suppressHydrationWarning>
       <body
-        className={`${inter.variable} ${dmSans.variable} font-sans antialiased`}
+        className={`${inter.variable} ${dmSans.variable} ${jetbrainsMono.variable} ${notoArabic.variable} font-sans antialiased`}
       >
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:start-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
         >
           Skip to main content
         </a>
-        <Providers analyticsEnabled={process.env.VERCEL === "1"}>
+        <Providers
+          analyticsEnabled={process.env.VERCEL === "1"}
+          initialLocale={locale}
+        >
           {children}
         </Providers>
       </body>

@@ -4,8 +4,16 @@ import { db } from "@openpims/db/client";
 import { patients } from "@openpims/db";
 import { authenticateApiKey } from "@/lib/api-auth";
 import { withTenant } from "@/lib/tenant-db";
-import { apiError, withErrorHandling } from "@/lib/compat/shared/errors";
-import { parsePagination, paginated } from "@/lib/compat/shared/pagination";
+import {
+  apiError,
+  badRequest,
+  withErrorHandling,
+} from "@/lib/compat/shared/errors";
+import {
+  parsePagination,
+  parseCursorPagination,
+  paginated,
+} from "@/lib/compat/shared/pagination";
 import { isUuid } from "@/lib/compat/shared/validation";
 import { toApiPatient } from "@/lib/compat/openvpm";
 import { assertActivePractice } from "@/lib/compat/shared/active-practice";
@@ -19,6 +27,12 @@ export async function GET(req: Request) {
 
   return withErrorHandling(async () => {
     const { searchParams } = new URL(req.url);
+
+    const cursorResult = parseCursorPagination(searchParams);
+    if (!cursorResult.ok) {
+      return badRequest(cursorResult.error);
+    }
+
     const { limit, offset } = parsePagination(searchParams);
     const clientId = searchParams.get("client_id");
     if (clientId && !isUuid(clientId)) {
@@ -52,5 +66,5 @@ export async function GET(req: Request) {
         paginated(rows.map(toApiPatient), { limit, offset }, total)
       );
     });
-  });
+  }, req);
 }

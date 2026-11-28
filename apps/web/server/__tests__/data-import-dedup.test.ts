@@ -1768,4 +1768,75 @@ describe("data import duplicate handling", () => {
       },
     });
   });
+
+  describe("livestock CSV import router endpoints", () => {
+    it("handles dryRun and deduplication on importBreedersCsv via dataRouter", async () => {
+      const { db, insertValues } = createDb([
+        [], // existingClients
+        [], // existingProfiles
+      ]);
+
+      const result = await callerWithDb(db).importBreedersCsv({
+        csv: "first_name,last_name,phone,national_id\nفهد,العتيبي,+966501112233,1083928172",
+        dryRun: true,
+      });
+
+      expect(Boolean(result.dryRun)).toBe(true);
+      if ("willInsert" in result) {
+        expect(result.willInsert).toBe(1);
+        expect(result.duplicates).toBe(0);
+      }
+      expect(insertValues).not.toHaveBeenCalled();
+    });
+
+    it("rejects importBreedersCsv when practice does not exist", async () => {
+      const { db } = createDb([], []); // empty practiceRows
+
+      await expect(
+        callerWithDb(db).importBreedersCsv({
+          csv: "first_name,last_name,phone,national_id\nفهد,العتيبي,+966501112233,1083928172",
+          dryRun: false,
+        }),
+      ).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: "Practice not found",
+      });
+    });
+
+    it("handles duplicate breeder detection when matching client exists", async () => {
+      const { db, insertValues } = createDb([
+        [
+          {
+            id: CLIENT_ID,
+            phone: "+966501112233",
+            email: null,
+            firstName: "فهد",
+            lastName: "العتيبي",
+            importFingerprint: null,
+          },
+        ], // existingClients
+        [
+          {
+            id: "00000000-0000-0000-0000-0000000000b1",
+            clientId: CLIENT_ID,
+            nationalId: "1083928172",
+            commercialRegistration: null,
+            agriculturalRegistryNumber: null,
+            breederType: "individual",
+          },
+        ], // existingProfiles
+      ]);
+
+      const result = await callerWithDb(db).importBreedersCsv({
+        csv: "first_name,last_name,phone,national_id\nفهد,العتيبي,+966501112233,1083928172",
+        dryRun: false,
+      });
+
+      if ("duplicates" in result && "imported" in result) {
+        expect(result.duplicates).toBe(1);
+        expect(result.imported).toBe(0);
+      }
+      expect(insertValues).not.toHaveBeenCalled();
+    });
+  });
 });

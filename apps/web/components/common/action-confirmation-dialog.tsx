@@ -99,7 +99,7 @@ export function ActionConfirmationDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !isPending) onCancel();
       }}
@@ -110,7 +110,7 @@ export function ActionConfirmationDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl"
+        className="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-popover animate-in fade-in-0 zoom-in-95 duration-150"
       >
         <h2 id={titleId} className="font-heading text-lg font-semibold">
           {title}
@@ -135,7 +135,7 @@ export function ActionConfirmationDialog({
               aria-invalid={reason.value.length > 0 && !reasonIsValid}
               onChange={(event) => reason.onChange(event.target.value)}
             />
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1.5 text-xs tabular-data text-muted-foreground">
               {reason.minLength
                 ? `${reason.minLength} characters minimum. `
                 : null}
@@ -148,7 +148,7 @@ export function ActionConfirmationDialog({
 
         {children ? <div className="mt-4">{children}</div> : null}
 
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex justify-end gap-2">
           <Button variant="outline" disabled={isPending} onClick={onCancel}>
             Cancel
           </Button>
@@ -159,7 +159,7 @@ export function ActionConfirmationDialog({
             onClick={onConfirm}
           >
             {isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : null}
             {confirmLabel}
           </Button>

@@ -44,61 +44,61 @@ export default function DashboardLayout({
     <TourProvider>
       <OnboardingJourneyProvider>
         <WelcomeProvider>
-        <PendingLogoUpload />
-        <div className="flex h-screen overflow-hidden">
-          <Sidebar className="hidden lg:flex" />
-          {mobileNavOpen && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Main navigation"
-              className="fixed inset-0 z-50 lg:hidden"
-            >
-              <button
-                type="button"
-                aria-label="Close navigation"
-                className="absolute inset-0 bg-black/40"
-                onClick={() => setMobileNavOpen(false)}
-              />
-              <div className="relative flex h-full w-72 max-w-[85vw] bg-surface shadow-xl">
-                <Sidebar
-                  className="h-full"
-                  collapsible={false}
-                  onNavigate={() => setMobileNavOpen(false)}
-                  width="full"
-                />
+          <PendingLogoUpload />
+          <div className="flex h-screen overflow-hidden bg-surface">
+            <Sidebar className="hidden lg:flex" />
+            {mobileNavOpen && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Main navigation"
+                className="fixed inset-0 z-50 lg:hidden"
+              >
                 <button
                   type="button"
                   aria-label="Close navigation"
-                  className="absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
                   onClick={() => setMobileNavOpen(false)}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                />
+                <div className="relative flex h-full w-72 max-w-[85vw] border-e border-sidebar-border bg-sidebar shadow-popover animate-in fade-in-0 duration-150">
+                  <Sidebar
+                    className="h-full border-e-0"
+                    collapsible={false}
+                    onNavigate={() => setMobileNavOpen(false)}
+                    width="full"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Close navigation"
+                    className="absolute end-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => setMobileNavOpen(false)}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
+            )}
+            <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-hidden">
+              <TopBar
+                onMenuOpen={() => setMobileNavOpen(true)}
+                onSearchOpen={() => setSearchOpen(true)}
+              />
+              <DemoConversionBar />
+              <DemoFunnelTracker />
+              <VerifyEmailBanner />
+              <RecoveryReviewBanner />
+              <main
+                id="main-content"
+                className="min-w-0 w-full max-w-full flex-1 overflow-x-hidden overflow-y-auto bg-surface p-4 sm:p-6"
+              >
+                <ErrorBoundary>{children}</ErrorBoundary>
+              </main>
             </div>
-          )}
-          <div className="flex min-w-0 w-full max-w-full flex-1 flex-col overflow-hidden">
-            <TopBar
-              onMenuOpen={() => setMobileNavOpen(true)}
-              onSearchOpen={() => setSearchOpen(true)}
+            <CommandSearch
+              open={searchOpen}
+              onClose={() => setSearchOpen(false)}
             />
-            <DemoConversionBar />
-            <DemoFunnelTracker />
-            <VerifyEmailBanner />
-            <RecoveryReviewBanner />
-            <main
-              id="main-content"
-              className="min-w-0 w-full max-w-full flex-1 overflow-x-hidden overflow-y-auto bg-surface p-4 sm:p-6"
-            >
-              <ErrorBoundary>{children}</ErrorBoundary>
-            </main>
           </div>
-          <CommandSearch
-            open={searchOpen}
-            onClose={() => setSearchOpen(false)}
-          />
-        </div>
         </WelcomeProvider>
       </OnboardingJourneyProvider>
       <BrandTheme />

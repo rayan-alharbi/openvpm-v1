@@ -116,6 +116,7 @@ function caller(email = "ops@example.com") {
       user: {
         id: "00000000-0000-0000-0000-000000000001",
         email,
+        emailVerifiedAt: new Date("2026-01-01T00:00:00.000Z"),
         name: "Ops",
         role: "admin",
         practiceId: PRACTICE_ID,

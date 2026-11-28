@@ -2,7 +2,7 @@
 
 import { MarkupInput } from "@/components/inventory/markup-input";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import {
   Search,
@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/common/empty-state";
 import { TableScroll } from "@/components/common/table-scroll";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import { toast } from "sonner";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
 import {
@@ -1047,6 +1048,7 @@ function EditSupplierRow({
 export default function InventoryPage() {
   const { data: session } = useSession();
   const formatCurrency = useCurrencyFormatter();
+  const { t } = useTranslation();
   const [tab, setTab] = useState<"products" | "suppliers">("products");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -1061,6 +1063,46 @@ export default function InventoryPage() {
   const searchFilter = search.trim();
   const canManageInventory = canManageInventoryRole(session?.user?.role);
   const canManagePricing = canManageProductPricing(session?.user?.role);
+
+  const categories = useMemo(() => [
+    { label: t.inventory.categories.all, value: "" },
+    { label: t.inventory.categories.medication, value: "medication" },
+    { label: t.inventory.categories.preventive, value: "preventive" },
+    { label: t.inventory.categories.supplement, value: "supplement" },
+    { label: t.inventory.categories.food, value: "food" },
+    { label: t.inventory.categories.supply, value: "supply" },
+  ], [t.inventory]);
+
+  const alertFilters = useMemo(() => [
+    { label: t.inventory.alerts.all, value: "all" },
+    { label: t.inventory.alerts.attention, value: "attention" },
+    { label: t.inventory.alerts.lowStock, value: "low_stock" },
+    { label: t.inventory.alerts.expired, value: "expired" },
+    { label: t.inventory.alerts.expiringSoon, value: "expiring_soon" },
+  ], [t.inventory]);
+
+  const getStockBadge = useCallback((status: string) => {
+    if (status === "not_tracked") {
+      return { label: t.inventory.alerts.notTracked, className: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" };
+    }
+    if (status === "out") {
+      return { label: t.inventory.alerts.outOfStock, className: "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300" };
+    }
+    if (status === "low") {
+      return { label: t.inventory.alerts.lowStock, className: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300" };
+    }
+    return { label: t.inventory.alerts.inStock, className: "bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-300" };
+  }, [t.inventory]);
+
+  const getExpirationBadge = useCallback((status: string) => {
+    if (status === "expired") {
+      return { label: t.inventory.alerts.expired, className: "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300" };
+    }
+    if (status === "expiring_soon") {
+      return { label: t.inventory.alerts.expiringSoon, className: "bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300" };
+    }
+    return null;
+  }, [t.inventory]);
 
   const productsQuery = trpc.inventory.list.useQuery(
     {
@@ -1091,9 +1133,9 @@ export default function InventoryPage() {
     <div>
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Inventory</h2>
+          <h2 className="font-heading text-xl font-semibold">{t.inventory.title}</h2>
           <p className="text-sm text-muted-foreground">
-            Products, stock management, and suppliers
+            {t.inventory.subtitle}
           </p>
         </div>
       </div>
@@ -1110,7 +1152,7 @@ export default function InventoryPage() {
           )}
         >
           <Package className="h-4 w-4" />
-          Products
+          {t.inventory.tabs.products}
         </button>
         <button
           onClick={() => setTab("suppliers")}
@@ -1122,7 +1164,7 @@ export default function InventoryPage() {
           )}
         >
           <Truck className="h-4 w-4" />
-          Suppliers
+          {t.inventory.tabs.suppliers}
         </button>
       </div>
 
@@ -1133,7 +1175,7 @@ export default function InventoryPage() {
             <div className="relative w-full min-w-48 flex-1 sm:max-w-sm">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                placeholder="Search by name or SKU..."
+                placeholder={t.inventory.searchPlaceholder}
                 value={search}
                 maxLength={INVENTORY_PRODUCT_SEARCH_MAX_LENGTH}
                 onChange={(e) => setSearch(e.target.value)}
@@ -1145,7 +1187,7 @@ export default function InventoryPage() {
               onChange={(e) => setCategory(e.target.value)}
               className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              {CATEGORIES.map((cat) => (
+              {categories.map((cat) => (
                 <option key={cat.value} value={cat.value}>
                   {cat.label}
                 </option>
@@ -1156,7 +1198,7 @@ export default function InventoryPage() {
               onChange={(e) => setAlertFilter(e.target.value as AlertFilter)}
               className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              {ALERT_FILTERS.map((filter) => (
+              {alertFilters.map((filter) => (
                 <option key={filter.value} value={filter.value}>
                   {filter.label}
                 </option>
@@ -1164,8 +1206,7 @@ export default function InventoryPage() {
             </select>
             {productsQuery.data && (
               <p className="text-sm text-muted-foreground">
-                {productsQuery.data.total} product
-                {productsQuery.data.total !== 1 ? "s" : ""}
+                {productsQuery.data.total} {t.inventory.headers.stock}
               </p>
             )}
             {canManagePricing && (
@@ -1174,7 +1215,7 @@ export default function InventoryPage() {
                 onClick={() => setShowAddProduct(true)}
                 className="ml-auto"
               >
-                <Plus className="h-4 w-4 mr-1" /> Add Product
+                <Plus className="h-4 w-4 mr-1" /> {t.inventory.actions.addProduct}
               </Button>
             )}
           </div>
@@ -1195,7 +1236,7 @@ export default function InventoryPage() {
               >
                 <span className="flex items-center gap-2 text-muted-foreground">
                   <AlertTriangle className="h-4 w-4 text-amber-600" />
-                  Needs attention
+                  {t.inventory.alerts.attention}
                 </span>
                 <span className="mt-1 block text-xl font-semibold">
                   {productsQuery.data.alertCounts.attention}
@@ -1209,7 +1250,7 @@ export default function InventoryPage() {
                   alertFilter === "low_stock" && "border-primary bg-primary/5"
                 )}
               >
-                <span className="text-muted-foreground">Low stock</span>
+                <span className="text-muted-foreground">{t.inventory.alerts.lowStock}</span>
                 <span className="mt-1 block text-xl font-semibold">
                   {productsQuery.data.alertCounts.lowStock}
                 </span>
@@ -1222,7 +1263,7 @@ export default function InventoryPage() {
                   alertFilter === "expired" && "border-primary bg-primary/5"
                 )}
               >
-                <span className="text-muted-foreground">Expired</span>
+                <span className="text-muted-foreground">{t.inventory.alerts.expired}</span>
                 <span className="mt-1 block text-xl font-semibold">
                   {productsQuery.data.alertCounts.expired}
                 </span>
@@ -1236,7 +1277,7 @@ export default function InventoryPage() {
                     "border-primary bg-primary/5"
                 )}
               >
-                <span className="text-muted-foreground">Expiring soon</span>
+                <span className="text-muted-foreground">{t.inventory.alerts.expiringSoon}</span>
                 <span className="mt-1 block text-xl font-semibold">
                   {productsQuery.data.alertCounts.expiringSoon}
                 </span>
@@ -1259,37 +1300,37 @@ export default function InventoryPage() {
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Name
+                      {t.inventory.headers.name}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      SKU
+                      {t.inventory.headers.sku}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Category
+                      {t.inventory.headers.category}
                     </th>
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                      Price / unit
+                      {t.inventory.headers.unitPrice}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Tax
+                      {t.inventory.headers.taxable}
                     </th>
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                      Cost
+                      {t.inventory.headers.costPrice}
                     </th>
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                      Stock units
+                      {t.inventory.headers.stock}
                     </th>
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                      Reorder Pt
+                      {t.inventory.headers.reorderPoint}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
                       Lot / Expiry
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Status
+                      {t.inventory.headers.status}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Actions
+                      {t.inventory.headers.actions}
                     </th>
                   </tr>
                 </thead>
@@ -1306,8 +1347,8 @@ export default function InventoryPage() {
                       );
                     }
 
-                    const stock = stockBadge(product.stockStatus);
-                    const expiration = expirationBadge(
+                    const stock = getStockBadge(product.stockStatus);
+                    const expiration = getExpirationBadge(
                       product.expirationStatus
                     );
 
@@ -1447,27 +1488,15 @@ export default function InventoryPage() {
             <EmptyState
               className="mt-6"
               icon={Package}
-              title={
-                alertFilter !== "all"
-                  ? "No products match this alert filter"
-                  : search || category
-                    ? "No products match your filters"
-                    : "No products yet"
-              }
-              description={
-                alertFilter !== "all"
-                  ? "Clear the alert filter to see all inventory items."
-                  : search || category
-                    ? "Clear the search or category filter to broaden the list."
-                    : "Add medications, supplies, food, and other inventory before dispensing or invoicing stock-backed items."
-              }
+              title={t.inventory.emptyStates.noProducts}
+              description={t.inventory.emptyStates.noProductsDesc}
               action={
                 canManagePricing &&
                 alertFilter === "all" &&
                 !search &&
                 !category
                   ? {
-                      label: "Add first product",
+                      label: t.inventory.actions.addProduct,
                       onClick: () => setShowAddProduct(true),
                       icon: Plus,
                     }
@@ -1494,7 +1523,7 @@ export default function InventoryPage() {
                 onClick={() => setShowAddSupplier(true)}
                 className="ml-auto"
               >
-                <Plus className="h-4 w-4 mr-1" /> Add Supplier
+                <Plus className="h-4 w-4 mr-1" /> {t.inventory.actions.addSupplier}
               </Button>
             )}
           </div>
@@ -1510,7 +1539,7 @@ export default function InventoryPage() {
             </div>
           ) : suppliersQuery.isLoading ? (
             <div className="mt-6 text-center text-muted-foreground">
-              Loading...
+              {t.common.loading}
             </div>
           ) : suppliersQuery.data && suppliersQuery.data.length > 0 ? (
             <TableScroll className="mt-4 rounded-lg border border-border">
@@ -1518,22 +1547,22 @@ export default function InventoryPage() {
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Name
+                      {t.inventory.headers.name}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Email
+                      {t.inventory.headers.email}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Phone
+                      {t.inventory.headers.phone}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Address
+                      {t.inventory.headers.address}
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
                       Notes
                     </th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Actions
+                      {t.inventory.headers.actions}
                     </th>
                   </tr>
                 </thead>
@@ -1602,12 +1631,12 @@ export default function InventoryPage() {
             <EmptyState
               className="mt-6"
               icon={Truck}
-              title="No suppliers yet"
-              description="Add supplier contact details so reorder workflows have the right vendor information at hand."
+              title={t.inventory.emptyStates.noSuppliers}
+              description={t.inventory.emptyStates.noSuppliersDesc}
               action={
                 canManageInventory
                   ? {
-                      label: "Add first supplier",
+                      label: t.inventory.actions.addSupplier,
                       onClick: () => setShowAddSupplier(true),
                       icon: Plus,
                     }
