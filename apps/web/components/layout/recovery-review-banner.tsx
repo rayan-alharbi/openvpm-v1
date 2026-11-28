@@ -14,7 +14,7 @@ export function RecoveryReviewBanner() {
   return (
     <aside
       aria-label="Protected data review mode"
-      className="border-b border-amber-300/70 bg-amber-50 px-4 py-3 text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-100 sm:px-6"
+      className="border-b border-warning/30 bg-warning-subtle px-4 py-3 text-warning-subtle-foreground sm:px-6"
     >
       <div className="mx-auto flex max-w-7xl items-start gap-3">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />

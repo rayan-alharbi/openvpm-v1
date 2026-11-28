@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, DM_Sans, Noto_Sans_Arabic } from "next/font/google";
+import { Inter, DM_Sans, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
 import { cookies } from "next/headers";
 import { Providers } from "@/lib/providers";
 import { LOCALE_COOKIE_NAME, type Locale } from "@/lib/i18n";
@@ -13,6 +13,11 @@ const inter = Inter({
 const dmSans = DM_Sans({
   subsets: ["latin"],
   variable: "--font-dm-sans",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
 });
 
 const notoArabic = Noto_Sans_Arabic({
@@ -42,7 +47,7 @@ export default async function RootLayout({
   return (
     <html lang={locale} dir={dir} suppressHydrationWarning>
       <body
-        className={`${inter.variable} ${dmSans.variable} ${notoArabic.variable} font-sans antialiased`}
+        className={`${inter.variable} ${dmSans.variable} ${jetbrainsMono.variable} ${notoArabic.variable} font-sans antialiased`}
       >
         <a
           href="#main-content"

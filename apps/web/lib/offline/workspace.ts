@@ -14,7 +14,7 @@ export const SOAP_FIELDS = [
   "assessment",
   "plan",
 ] as const;
-const uuid = z.string().uuid();
+const uuid = z.string().guid();
 const text = z.string().max(10_000);
 export const soapSectionsSchema = z
   .object({ subjective: text, objective: text, assessment: text, plan: text })

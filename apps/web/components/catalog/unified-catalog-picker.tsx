@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/locale/format";
 import { Bdi } from "@/lib/i18n/bdi";
+import { useTranslation } from "@/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 import type { CatalogItem, CatalogItemType } from "@/lib/catalog/types";
 
@@ -35,7 +36,14 @@ export interface UnifiedCatalogPickerProps {
   required?: boolean;
 }
 
-export function getItemTypeBadge(item: CatalogItem) {
+const SERVICE_BILLING_LABELS: Record<string, { en: string; ar: string }> = {
+  visit: { en: "Visit", ar: "زيارة" },
+  herd: { en: "Herd", ar: "قطيع" },
+  head: { en: "Head", ar: "رأس" },
+  sample: { en: "Sample", ar: "عينة" },
+};
+
+export function getItemTypeBadge(item: CatalogItem, isAr: boolean) {
   switch (item.itemType) {
     case "product": {
       const stock = Number(item.stockQuantity ?? 0);
@@ -49,7 +57,7 @@ export function getItemTypeBadge(item: CatalogItem) {
             className="border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/60 dark:text-emerald-300 font-medium text-[11px] px-1.5 py-0.5"
           >
             <Boxes className="h-3 w-3 me-1 text-emerald-600 dark:text-emerald-400" />
-            <span>منتج مخزني / Inventory Product</span>
+            <span>{isAr ? "منتج مخزني" : "Inventory product"}</span>
           </Badge>
           {item.inventoryTracked && (
             <span
@@ -73,20 +81,15 @@ export function getItemTypeBadge(item: CatalogItem) {
       );
     }
     case "service": {
-      const billingLabels: Record<string, string> = {
-        visit: "زيارة / Visit",
-        herd: "قطيع / Herd",
-        head: "رأس / Head",
-        sample: "عينة / Sample",
-      };
-      const label = item.billingType ? (billingLabels[item.billingType] ?? item.billingType) : "زيارة / Visit";
+      const billing = SERVICE_BILLING_LABELS[item.billingType ?? "visit"];
+      const label = billing ? (isAr ? billing.ar : billing.en) : item.billingType;
       return (
         <Badge
           variant="secondary"
           className="border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/50 dark:bg-blue-950/60 dark:text-blue-300 font-medium text-[11px] px-1.5 py-0.5"
         >
           <Stethoscope className="h-3 w-3 me-1 text-blue-600 dark:text-blue-400" />
-          <span>خدمة / Service</span>
+          <span>{isAr ? "خدمة" : "Service"}</span>
           <span className="ms-1 font-normal opacity-80">({label})</span>
         </Badge>
       );
@@ -98,7 +101,7 @@ export function getItemTypeBadge(item: CatalogItem) {
           className="border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-900/50 dark:bg-purple-950/60 dark:text-purple-300 font-medium text-[11px] px-1.5 py-0.5"
         >
           <PackageIcon className="h-3 w-3 me-1 text-purple-600 dark:text-purple-400" />
-          <span>باقة / Package</span>
+          <span>{isAr ? "باقة" : "Package"}</span>
         </Badge>
       );
     default:
@@ -116,13 +119,17 @@ export function UnifiedCatalogPicker({
   items = [],
   value,
   onSelect,
-  placeholder = "ابحث بالاسم، SKU أو الباركود... / Search catalog items...",
+  placeholder: placeholderProp,
   disabled = false,
   filterType = "all",
   className,
   autoFocus = false,
   required = false,
 }: UnifiedCatalogPickerProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const placeholder =
+    placeholderProp ?? (isAr ? "ابحث بالاسم أو SKU أو الباركود..." : "Search by name, SKU, or barcode...");
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -302,8 +309,8 @@ export function UnifiedCatalogPicker({
               maxLength={120}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Search Arabic, English, SKU, or Barcode..."
-              aria-label="Search catalog items"
+              placeholder={isAr ? "ابحث بالعربية أو الإنجليزية أو SKU أو الباركود..." : "Search Arabic, English, SKU, or Barcode..."}
+              aria-label={isAr ? "البحث في عناصر الدليل" : "Search catalog items"}
               aria-activedescendant={activeOptionId}
               role="combobox"
               aria-autocomplete="list"
@@ -317,12 +324,12 @@ export function UnifiedCatalogPicker({
             id={listboxId}
             ref={listRef}
             role="listbox"
-            aria-label="Catalog items"
+            aria-label={isAr ? "عناصر الدليل" : "Catalog items"}
             className="max-h-72 overflow-y-auto p-1 divide-y divide-border/30"
           >
             {results.length === 0 ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                لم يتم العثور على نتائج / No catalog items match &quot;{query}&quot;
+                {isAr ? `لم يتم العثور على نتائج لـ "${query}"` : `No catalog items match "${query}"`}
               </p>
             ) : (
               results.map((item, index) => {
@@ -370,13 +377,15 @@ export function UnifiedCatalogPicker({
                             <Bdi>{formatCurrency(item.salePrice, "SAR", "SA")}</Bdi>
                           </span>
                           <span className="ms-1 text-[10px] text-muted-foreground">
-                            {item.isTaxInclusive ? "(شامل)" : "(غير شامل)"}
+                            {item.isTaxInclusive
+                              ? isAr ? "(شامل)" : "(incl. VAT)"
+                              : isAr ? "(غير شامل)" : "(excl. VAT)"}
                           </span>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 text-xs">
-                        {getItemTypeBadge(item)}
+                        {getItemTypeBadge(item, isAr)}
 
                         {item.sku && (
                           <span className="font-mono text-[11px] text-muted-foreground bg-muted/60 px-1 rounded">
@@ -386,7 +395,7 @@ export function UnifiedCatalogPicker({
 
                         {item.barcode && (
                           <span className="font-mono text-[11px] text-muted-foreground bg-muted/60 px-1 rounded">
-                            <Bdi>Barcode: {item.barcode}</Bdi>
+                            <Bdi>{isAr ? "الباركود" : "Barcode"}: {item.barcode}</Bdi>
                           </span>
                         )}
 

@@ -1,7 +1,5 @@
 import { and, desc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
 import { db } from "@openpims/db/client";
 import {
   labOrders,
@@ -51,95 +49,41 @@ export type ApiAuthResult =
   | { ok: false; response: NextResponse };
 
 export async function authLabOrdersRead(req: Request): Promise<ApiAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await verifyApiKey(req, "lab-orders:read");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallbackRecords = await verifyApiKey(req, "records:read");
-      if (fallbackRecords.ok) auth = fallbackRecords;
-      else {
-        const fallbackPatients = await verifyApiKey(req, "patients:read");
-        if (fallbackPatients.ok) auth = fallbackPatients;
-      }
+  let auth = await verifyApiKey(req, "lab-orders:read");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallbackRecords = await verifyApiKey(req, "records:read");
+    if (fallbackRecords.ok) auth = fallbackRecords;
+    else {
+      const fallbackPatients = await verifyApiKey(req, "patients:read");
+      if (fallbackPatients.ok) auth = fallbackPatients;
     }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: {
-          practiceId: auth.ctx.practiceId,
-        },
-      };
-    }
-    return auth;
   }
-
-  // Fallback to session
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
+  if (auth.ok) {
     return {
       ok: true,
       ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-        isVeterinarian:
-          session.user.isVeterinarian ?? session.user.role === "veterinarian",
+        practiceId: auth.ctx.practiceId,
       },
     };
   }
-
-  return await verifyApiKey(req, "lab-orders:read");
+  return auth;
 }
 
 export async function authLabOrdersWrite(req: Request): Promise<ApiAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await verifyApiKey(req, "lab-orders:write");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallbackRecords = await verifyApiKey(req, "records:write");
-      if (fallbackRecords.ok) auth = fallbackRecords;
-    }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: {
-          practiceId: auth.ctx.practiceId,
-        },
-      };
-    }
-    return auth;
+  let auth = await verifyApiKey(req, "lab-orders:write");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallbackRecords = await verifyApiKey(req, "records:write");
+    if (fallbackRecords.ok) auth = fallbackRecords;
   }
-
-  // Fallback to session
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
-    const role = session.user.role;
-    if (role === "viewer") {
-      return {
-        ok: false,
-        response: apiError(
-          "Viewer accounts do not have write access to lab orders.",
-          403,
-        ),
-      };
-    }
+  if (auth.ok) {
     return {
       ok: true,
       ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-        isVeterinarian:
-          session.user.isVeterinarian ?? session.user.role === "veterinarian",
+        practiceId: auth.ctx.practiceId,
       },
     };
   }
-
-  return await verifyApiKey(req, "lab-orders:write");
+  return auth;
 }
 
 export function toApiLabOrder(row: any) {
@@ -188,16 +132,16 @@ export function toApiLabOrder(row: any) {
 }
 
 const LabOrderCreateInputSchema = z.object({
-  patient_id: z.string().uuid().nullable().optional(),
-  patientId: z.string().uuid().nullable().optional(),
-  herd_id: z.string().uuid().nullable().optional(),
-  herdId: z.string().uuid().nullable().optional(),
-  holding_id: z.string().uuid().nullable().optional(),
-  holdingId: z.string().uuid().nullable().optional(),
-  appointment_id: z.string().uuid().nullable().optional(),
-  appointmentId: z.string().uuid().nullable().optional(),
-  field_visit_id: z.string().uuid().nullable().optional(),
-  fieldVisitId: z.string().uuid().nullable().optional(),
+  patient_id: z.string().guid().nullable().optional(),
+  patientId: z.string().guid().nullable().optional(),
+  herd_id: z.string().guid().nullable().optional(),
+  herdId: z.string().guid().nullable().optional(),
+  holding_id: z.string().guid().nullable().optional(),
+  holdingId: z.string().guid().nullable().optional(),
+  appointment_id: z.string().guid().nullable().optional(),
+  appointmentId: z.string().guid().nullable().optional(),
+  field_visit_id: z.string().guid().nullable().optional(),
+  fieldVisitId: z.string().guid().nullable().optional(),
   priority: z.enum(["routine", "urgent", "stat"]).default("routine"),
   lab_source: z.enum(["internal", "external_lab"]).optional(),
   labSource: z.enum(["internal", "external_lab"]).optional(),
@@ -238,8 +182,8 @@ const LabOrderCreateInputSchema = z.object({
           .optional(),
         collectedAt: z.union([z.string(), z.date()]).nullable().optional(),
         collected_at: z.union([z.string(), z.date()]).nullable().optional(),
-        collectedBy: z.string().uuid().nullable().optional(),
-        collected_by: z.string().uuid().nullable().optional(),
+        collectedBy: z.string().guid().nullable().optional(),
+        collected_by: z.string().guid().nullable().optional(),
         rejectionReason: z.string().nullable().optional(),
         rejection_reason: z.string().nullable().optional(),
       }),
@@ -248,10 +192,10 @@ const LabOrderCreateInputSchema = z.object({
   items: z
     .array(
       z.object({
-        serviceId: z.string().uuid().nullable().optional(),
-        service_id: z.string().uuid().nullable().optional(),
-        catalogItemId: z.string().uuid().nullable().optional(),
-        catalog_item_id: z.string().uuid().nullable().optional(),
+        serviceId: z.string().guid().nullable().optional(),
+        service_id: z.string().guid().nullable().optional(),
+        catalogItemId: z.string().guid().nullable().optional(),
+        catalog_item_id: z.string().guid().nullable().optional(),
         testName: z.string().min(1).optional(),
         test_name: z.string().min(1).optional(),
         testCode: z.string().nullable().optional(),

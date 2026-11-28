@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { EmptyState } from "@/components/common/empty-state";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import { RecordMovementDialog } from "./modals/record-movement-dialog";
 import { TransferHeadsDialog } from "./modals/transfer-heads-dialog";
 import { RecordVisitDialog } from "./modals/record-visit-dialog";
@@ -86,6 +87,7 @@ export function HerdCardView({
   const [transferHeadsOpen, setTransferHeadsOpen] = useState(false);
   const [recordVisitOpen, setRecordVisitOpen] = useState(false);
   const [linkPatientOpen, setLinkPatientOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
 
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
 
@@ -253,19 +255,17 @@ export function HerdCardView({
   };
 
   const handleArchiveToggle = () => {
-    const newStatus = herd.status === "archived" ? "active" : "archived";
-    const confirmed = window.confirm(
-      newStatus === "archived"
-        ? t.farms.actions.confirmArchive
-        : "هل تريد إعادة تفعيل هذا القطيع؟"
-    );
-    if (!confirmed) return;
+    setArchiveConfirmOpen(true);
+  };
 
+  const confirmArchiveToggle = () => {
+    const newStatus = herd.status === "archived" ? "active" : "archived";
     onUpdateHerd({
       ...herd,
       status: newStatus,
       archivedAt: newStatus === "archived" ? new Date().toISOString() : null,
     });
+    setArchiveConfirmOpen(false);
     toast.success(
       newStatus === "archived"
         ? "تمت أرشفة القطيع بنجاح مع الاحتفاظ بكامل السجل الحركي"
@@ -804,6 +804,20 @@ export function HerdCardView({
         onOpenChange={setLinkPatientOpen}
         herd={herd}
         onSuccess={onAddPatientLink}
+      />
+
+      <ActionConfirmationDialog
+        open={archiveConfirmOpen}
+        title={herd.status === "archived" ? "إعادة تفعيل القطيع" : "أرشفة القطيع"}
+        description={
+          herd.status === "archived"
+            ? "هل تريد إعادة تفعيل هذا القطيع وإعادته للقائمة النشطة؟"
+            : t.farms.actions.confirmArchive
+        }
+        confirmLabel={herd.status === "archived" ? "إعادة التفعيل" : "تأكيد الأرشفة"}
+        confirmVariant={herd.status === "archived" ? "default" : "destructive"}
+        onCancel={() => setArchiveConfirmOpen(false)}
+        onConfirm={confirmArchiveToggle}
       />
     </div>
   );

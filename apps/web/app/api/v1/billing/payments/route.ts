@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getServerSession } from "next-auth";
 import { randomUUID } from "node:crypto";
-import { authOptions } from "@/lib/auth";
 import { db } from "@openpims/db/client";
 import { invoices, saudiPaymentLedger } from "@openpims/db";
 import { verifyApiKey } from "@/lib/api-auth";
@@ -27,7 +25,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const recordPaymentSchema = z.object({
-  invoiceId: z.string().uuid(),
+  invoiceId: z.string().guid(),
   amount: z.union([z.string(), z.number()]).transform((val) =>
     typeof val === "number" ? val.toFixed(2) : String(val).trim(),
   ),

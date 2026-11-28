@@ -9,7 +9,7 @@ import {
 import { isUuid } from "@/lib/compat/shared/validation";
 import { assertActivePractice } from "@/lib/compat/shared/active-practice";
 import { authBillingRead } from "@/app/api/v1/billing/invoices/route";
-import { loadFullSaudiInvoice } from "@/server/routers/saudi-billing";
+import { loadFullSaudiInvoice } from "@/lib/billing/saudi-invoice-helpers";
 
 export const dynamic = "force-dynamic";
 

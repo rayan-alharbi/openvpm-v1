@@ -235,8 +235,8 @@ export const offlineFieldRouter = createRouter({
   prepare: fieldProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
-        appointmentId: z.string().uuid().optional(),
+        patientId: z.string().guid(),
+        appointmentId: z.string().guid().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {

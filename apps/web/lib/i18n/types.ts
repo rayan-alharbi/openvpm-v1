@@ -27,12 +27,18 @@ export interface NavTranslations {
   importedHistory: string;
   whiteboard: string;
   labInbox: string;
+  labOrders?: string;
+  labReports?: string;
+  catalog?: string;
+  pos?: string;
+  admin?: string;
   agent: string;
   controlledSubstances: string;
   settings: string;
   reports: string;
   farms: string;
   fieldVisits?: string;
+  offlineField?: string;
   logout: string;
   profile: string;
   newAction: string;
@@ -40,6 +46,9 @@ export interface NavTranslations {
   newPatient: string;
   newAppointment: string;
   newInvoice: string;
+  collapseSidebar: string;
+  expandSidebar: string;
+  collapse: string;
 }
 
 export interface AuthTranslations {
@@ -191,6 +200,12 @@ export interface SearchTranslations {
   unableToLoadResults: string;
   unableToConfirmAccess: string;
   retrySearch: string;
+  retryBeforeMissing: string;
+  reopenAfterSession: string;
+  closeSearch: string;
+  hintNavigate: string;
+  hintOpen: string;
+  hintClose: string;
   patientsHeading: string;
   clientsHeading: string;
   holdingsHeading: string;
@@ -367,6 +382,7 @@ export interface OnboardingTranslations {
 
 export interface ErrorTranslations {
   generic: string;
+  general: string;
   required: string;
   invalidEmail: string;
   invalidPhone: string;
@@ -735,6 +751,9 @@ export interface Dictionary {
     none: string;
     yes: string;
     no: string;
+    previous: string;
+    next: string;
+    retry: string;
   };
   nav: NavTranslations;
   actions: ActionTranslations;

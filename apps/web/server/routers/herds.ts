@@ -165,7 +165,7 @@ export const herdsRouter = createRouter({
   listHoldings: protectedProcedure
     .input(
       z.object({
-        clientId: z.string().uuid().optional(),
+        clientId: z.string().guid().optional(),
         search: z.string().trim().optional(),
         limit: z.number().int().min(1).max(100).default(50),
         offset: listOffsetInput,
@@ -241,7 +241,7 @@ export const herdsRouter = createRouter({
     }),
 
   getHolding: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
       const [holding] = await ctx.db
@@ -297,7 +297,7 @@ export const herdsRouter = createRouter({
   createHolding: protectedProcedure
     .input(
       z.object({
-        clientId: z.string().uuid(),
+        clientId: z.string().guid(),
         name: z.string().trim().min(1).max(255),
         holdingNumber: z.string().trim().max(64).optional().nullable(),
         region: z.string().trim().max(64).optional().nullable(),
@@ -373,7 +373,7 @@ export const herdsRouter = createRouter({
   updateHolding: protectedProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().guid(),
         name: z.string().trim().min(1).max(255).optional(),
         holdingNumber: z.string().trim().max(64).optional().nullable(),
         region: z.string().trim().max(64).optional().nullable(),
@@ -455,7 +455,7 @@ export const herdsRouter = createRouter({
     }),
 
   deleteHolding: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
 
@@ -635,7 +635,7 @@ export const herdsRouter = createRouter({
     }),
 
   getBreeder: protectedProcedure
-    .input(z.object({ clientId: z.string().uuid() }))
+    .input(z.object({ clientId: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
 
@@ -705,7 +705,7 @@ export const herdsRouter = createRouter({
   upsertBreederProfile: protectedProcedure
     .input(
       z.object({
-        clientId: z.string().uuid(),
+        clientId: z.string().guid(),
         breederType: breederTypeInput.optional().default("individual"),
         nationalId: z.string().trim().max(32).optional().nullable(),
         commercialRegistration: z.string().trim().max(64).optional().nullable(),
@@ -778,8 +778,8 @@ export const herdsRouter = createRouter({
   listHerds: protectedProcedure
     .input(
       z.object({
-        holdingId: z.string().uuid().optional(),
-        clientId: z.string().uuid().optional(),
+        holdingId: z.string().guid().optional(),
+        clientId: z.string().guid().optional(),
         species: herdSpeciesInput.optional(),
         purpose: herdPurposeInput.optional(),
         status: herdStatusInput.optional(),
@@ -875,7 +875,7 @@ export const herdsRouter = createRouter({
     }),
 
   getHerd: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
 
@@ -991,8 +991,8 @@ export const herdsRouter = createRouter({
   createHerd: protectedProcedure
     .input(
       z.object({
-        clientId: z.string().uuid(),
-        holdingId: z.string().uuid().optional().nullable(),
+        clientId: z.string().guid(),
+        holdingId: z.string().guid().optional().nullable(),
         name: z.string().trim().min(1).max(255),
         species: herdSpeciesInput,
         purpose: herdPurposeInput.optional().default("mixed"),
@@ -1112,8 +1112,8 @@ export const herdsRouter = createRouter({
   updateHerd: protectedProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
-        holdingId: z.string().uuid().optional().nullable(),
+        id: z.string().guid(),
+        holdingId: z.string().guid().optional().nullable(),
         name: z.string().trim().min(1).max(255).optional(),
         species: herdSpeciesInput.optional(),
         purpose: herdPurposeInput.optional(),
@@ -1162,7 +1162,7 @@ export const herdsRouter = createRouter({
     }),
 
   archiveHerd: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
 
@@ -1198,7 +1198,7 @@ export const herdsRouter = createRouter({
     }),
 
   unarchiveHerd: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
 
@@ -1239,7 +1239,7 @@ export const herdsRouter = createRouter({
   getLedger: protectedProcedure
     .input(
       z.object({
-        herdId: z.string().uuid(),
+        herdId: z.string().guid(),
         limit: z.number().int().min(1).max(200).default(50),
         offset: listOffsetInput,
       }),
@@ -1290,7 +1290,7 @@ export const herdsRouter = createRouter({
   recordMovement: protectedProcedure
     .input(
       z.object({
-        herdId: z.string().uuid(),
+        herdId: z.string().guid(),
         movementType: herdMovementTypeInput,
         count: z.number().int().min(0).optional(),
         delta: z.number().int().optional(),
@@ -1470,8 +1470,8 @@ export const herdsRouter = createRouter({
   transferHeads: protectedProcedure
     .input(
       z.object({
-        sourceHerdId: z.string().uuid(),
-        targetHerdId: z.string().uuid(),
+        sourceHerdId: z.string().guid(),
+        targetHerdId: z.string().guid(),
         count: z.number().int().min(1),
         reason: z.string().trim().max(255).optional().nullable(),
         notes: z.string().trim().optional().nullable(),
@@ -1693,7 +1693,7 @@ export const herdsRouter = createRouter({
   recordVisit: protectedProcedure
     .input(
       z.object({
-        herdId: z.string().uuid(),
+        herdId: z.string().guid(),
         servedCount: z.number().int().min(1),
         reason: z.string().trim().max(255).optional().nullable(),
         notes: z.string().trim().optional().nullable(),
@@ -1797,8 +1797,8 @@ export const herdsRouter = createRouter({
   linkPatient: protectedProcedure
     .input(
       z.object({
-        herdId: z.string().uuid(),
-        patientId: z.string().uuid(),
+        herdId: z.string().guid(),
+        patientId: z.string().guid(),
         tagNumber: z.string().trim().max(64).optional().nullable(),
         tagType: z.string().trim().max(64).optional().nullable(),
         notes: z.string().trim().optional().nullable(),
@@ -1890,9 +1890,9 @@ export const herdsRouter = createRouter({
   unlinkPatient: protectedProcedure
     .input(
       z.object({
-        linkId: z.string().uuid().optional(),
-        herdId: z.string().uuid().optional(),
-        patientId: z.string().uuid().optional(),
+        linkId: z.string().guid().optional(),
+        herdId: z.string().guid().optional(),
+        patientId: z.string().guid().optional(),
         notes: z.string().trim().optional().nullable(),
       }),
     )
@@ -1942,7 +1942,7 @@ export const herdsRouter = createRouter({
   listHerdPatients: protectedProcedure
     .input(
       z.object({
-        herdId: z.string().uuid(),
+        herdId: z.string().guid(),
         status: herdPatientLinkStatusInput.optional().default("active"),
       }),
     )
@@ -2357,8 +2357,8 @@ export const herdsRouter = createRouter({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
         source: z.string().optional().default("other"),
-        locationId: z.string().uuid().optional().nullable(),
-        previewToken: z.string().uuid().optional(),
+        locationId: z.string().guid().optional().nullable(),
+        previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
         batchSize: z.number().int().min(1).max(1000).optional().default(100),
       }),
@@ -2373,8 +2373,8 @@ export const herdsRouter = createRouter({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
         source: z.string().optional().default("other"),
-        locationId: z.string().uuid().optional().nullable(),
-        previewToken: z.string().uuid().optional(),
+        locationId: z.string().guid().optional().nullable(),
+        previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
         batchSize: z.number().int().min(1).max(1000).optional().default(100),
       }),
@@ -2389,8 +2389,8 @@ export const herdsRouter = createRouter({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
         source: z.string().optional().default("other"),
-        locationId: z.string().uuid().optional().nullable(),
-        previewToken: z.string().uuid().optional(),
+        locationId: z.string().guid().optional().nullable(),
+        previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
         batchSize: z.number().int().min(1).max(1000).optional().default(100),
       }),
@@ -2405,8 +2405,8 @@ export const herdsRouter = createRouter({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
         source: z.string().optional().default("other"),
-        locationId: z.string().uuid().optional().nullable(),
-        previewToken: z.string().uuid().optional(),
+        locationId: z.string().guid().optional().nullable(),
+        previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
         batchSize: z.number().int().min(1).max(1000).optional().default(100),
       }),
@@ -2421,8 +2421,8 @@ export const herdsRouter = createRouter({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
         source: z.string().optional().default("other"),
-        locationId: z.string().uuid().optional().nullable(),
-        previewToken: z.string().uuid().optional(),
+        locationId: z.string().guid().optional().nullable(),
+        previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
         batchSize: z.number().int().min(1).max(1000).optional().default(100),
       }),

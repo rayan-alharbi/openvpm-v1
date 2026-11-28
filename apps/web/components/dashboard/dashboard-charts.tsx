@@ -12,19 +12,28 @@ import {
   PieChart,
   Pie,
   Cell,
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
 } from "recharts";
 import { formatCurrency, localeForCountry } from "@/lib/locale/format";
 
 const SPECIES_COLORS: Record<string, string> = {
-  Canine: "#3b82f6",
-  Feline: "#f59e0b",
-  Avian: "#10b981",
-  Rabbit: "#8b5cf6",
-  Reptile: "#ef4444",
-  Equine: "#06b6d4",
-  Other: "#6b7280",
+  Canine: "#0d9488",
+  Feline: "#d97706",
+  Avian: "#059669",
+  Rabbit: "#7c3aed",
+  Reptile: "#e11d48",
+  Equine: "#2563eb",
+  Other: "#64748b",
+};
+
+const CHART_TOOLTIP_STYLE = {
+  backgroundColor: "hsl(var(--popover))",
+  border: "1px solid hsl(var(--border))",
+  borderRadius: "0.75rem",
+  boxShadow: "0 12px 32px -6px rgba(15, 23, 42, 0.12)",
+  fontSize: "0.8125rem",
+  fontVariantNumeric: "tabular-nums" as const,
 };
 
 type AppointmentChartPoint = {
@@ -67,16 +76,16 @@ function PieLabel({
   name: string;
 }) {
   const RADIAN = Math.PI / 180;
-  const radius = innerRadius + (outerRadius - innerRadius) * 1.4;
+  const radius = innerRadius + (outerRadius - innerRadius) * 1.45;
   const x = cx + radius * Math.cos(-midAngle * RADIAN);
   const y = cy + radius * Math.sin(-midAngle * RADIAN);
-  if (percent < 0.03) return null;
+  if (percent < 0.04) return null;
   return (
     <text
       x={x}
       y={y}
       fill="currentColor"
-      className="text-xs fill-foreground"
+      className="fill-foreground text-[11px] font-medium tabular-data"
       textAnchor={x > cx ? "start" : "end"}
       dominantBaseline="central"
     >
@@ -109,148 +118,195 @@ export function DashboardCharts({
       maximumFractionDigits: 0,
     }).format(value);
 
+  const totalSpeciesPatients = speciesDistribution.reduce(
+    (sum, item) => sum + item.value,
+    0,
+  );
+
   return (
-    <>
+    <div className="space-y-4">
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-border bg-card p-6">
-          <h2 className="mb-4 font-heading text-lg font-semibold">
-            Appointments This Week
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
+        <section className="rounded-xl border border-border bg-card p-6 shadow-card">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 className="font-heading text-base font-semibold tracking-tight text-foreground">
+              Appointments This Week
+            </h2>
+            <span className="text-xs text-muted-foreground">7-day volume</span>
+          </div>
+          <ResponsiveContainer width="100%" height={290}>
             <BarChart data={appointmentsByDay}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+              <CartesianGrid
+                strokeDasharray="3 3"
+                vertical={false}
+                className="stroke-border/70"
+              />
               <XAxis
                 dataKey="date"
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
               />
               <YAxis
                 allowDecimals={false}
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs tabular-data"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
               />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "0.5rem",
-                  fontSize: "0.875rem",
-                }}
-              />
-              <Legend wrapperStyle={{ fontSize: "0.75rem" }} />
+              <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+              <Legend wrapperStyle={{ fontSize: "0.75rem", paddingTop: "8px" }} />
               <Bar
                 dataKey="completed"
                 name="Completed"
                 stackId="a"
-                fill="#22c55e"
+                fill="#0d9488"
                 radius={[0, 0, 0, 0]}
               />
               <Bar
                 dataKey="scheduled"
                 name="Scheduled"
                 stackId="a"
-                fill="#3b82f6"
+                fill="#2563eb"
                 radius={[0, 0, 0, 0]}
               />
               <Bar
                 dataKey="cancelled"
                 name="Cancelled"
                 stackId="a"
-                fill="#ef4444"
+                fill="#e11d48"
                 radius={[4, 4, 0, 0]}
               />
             </BarChart>
           </ResponsiveContainer>
-        </div>
+        </section>
 
-        <div className="rounded-lg border border-border bg-card p-6">
-          <h2 className="mb-4 font-heading text-lg font-semibold">
-            Species Distribution
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={speciesDistribution}
-                cx="50%"
-                cy="50%"
-                outerRadius={100}
-                dataKey="value"
-                label={PieLabel}
+        <section className="rounded-xl border border-border bg-card p-6 shadow-card">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 className="font-heading text-base font-semibold tracking-tight text-foreground">
+              Species Distribution
+            </h2>
+            <span className="text-xs tabular-data text-muted-foreground">
+              {totalSpeciesPatients} total
+            </span>
+          </div>
+          <div className="relative">
+            <ResponsiveContainer width="100%" height={290}>
+              <PieChart>
+                <Pie
+                  data={speciesDistribution}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={58}
+                  outerRadius={92}
+                  paddingAngle={2.5}
+                  dataKey="value"
+                  label={PieLabel}
+                >
+                  {speciesDistribution.map((entry) => (
+                    <Cell
+                      key={entry.name}
+                      fill={SPECIES_COLORS[entry.name] ?? "#64748b"}
+                      strokeWidth={0}
+                    />
+                  ))}
+                </Pie>
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
+              </PieChart>
+            </ResponsiveContainer>
+            {totalSpeciesPatients > 0 ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"
               >
-                {speciesDistribution.map((entry) => (
-                  <Cell
-                    key={entry.name}
-                    fill={SPECIES_COLORS[entry.name] ?? "#6b7280"}
-                  />
-                ))}
-              </Pie>
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "0.5rem",
-                  fontSize: "0.875rem",
-                }}
-              />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
+                <span className="font-heading text-xl font-bold tabular-data text-foreground">
+                  {totalSpeciesPatients}
+                </span>
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  Patients
+                </span>
+              </div>
+            ) : null}
+          </div>
+        </section>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-lg border border-border bg-card p-6">
-          <h2 className="mb-4 font-heading text-lg font-semibold">
-            Net collections (Last 30 Days)
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={revenueByDay}>
-              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+        <section className="rounded-xl border border-border bg-card p-6 shadow-card">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 className="font-heading text-base font-semibold tracking-tight text-foreground">
+              Net collections (Last 30 Days)
+            </h2>
+            <span className="text-xs text-muted-foreground">Daily net</span>
+          </div>
+          <ResponsiveContainer width="100%" height={290}>
+            <AreaChart data={revenueByDay}>
+              <defs>
+                <linearGradient id="ovpmRevenueFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0d9488" stopOpacity={0.22} />
+                  <stop offset="95%" stopColor="#0d9488" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                vertical={false}
+                className="stroke-border/70"
+              />
               <XAxis
                 dataKey="date"
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
               />
               <YAxis
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs tabular-data"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
                 tickFormatter={fmtAxisMoney}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "0.5rem",
-                  fontSize: "0.875rem",
-                }}
+                contentStyle={CHART_TOOLTIP_STYLE}
                 formatter={(value: number) => [fmtMoney(value), "Net collections"]}
               />
-              <Line
+              <Area
                 type="monotone"
                 dataKey="revenue"
                 name="Net collections"
                 stroke="#0d9488"
                 strokeWidth={2}
-                dot={false}
+                fillOpacity={1}
+                fill="url(#ovpmRevenueFill)"
                 activeDot={{ r: 4, fill: "#0d9488" }}
               />
-            </LineChart>
+            </AreaChart>
           </ResponsiveContainer>
-        </div>
+        </section>
 
-        <div className="rounded-lg border border-border bg-card p-6">
-          <h2 className="mb-4 font-heading text-lg font-semibold">
-            Net collections by doctor (MTD)
-          </h2>
-          <ResponsiveContainer width="100%" height={300}>
+        <section className="rounded-xl border border-border bg-card p-6 shadow-card">
+          <div className="mb-4 flex items-baseline justify-between gap-2">
+            <h2 className="font-heading text-base font-semibold tracking-tight text-foreground">
+              Net collections by doctor (MTD)
+            </h2>
+            <span className="text-xs text-muted-foreground">Month to date</span>
+          </div>
+          <ResponsiveContainer width="100%" height={290}>
             <BarChart
               data={productionByDoctor}
               layout="vertical"
-              margin={{ left: 16, right: 24 }}
+              margin={{ left: 12, right: 24 }}
             >
-              <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+              <CartesianGrid
+                strokeDasharray="3 3"
+                horizontal={false}
+                className="stroke-border/70"
+              />
               <XAxis
                 type="number"
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs tabular-data"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
                 tickFormatter={fmtAxisMoney}
               />
@@ -258,28 +314,25 @@ export function DashboardCharts({
                 dataKey="doctorName"
                 type="category"
                 width={120}
-                className="text-xs fill-muted-foreground"
+                className="fill-muted-foreground text-xs"
+                tickLine={false}
+                axisLine={false}
                 tick={{ fontSize: 12 }}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "hsl(var(--card))",
-                  border: "1px solid hsl(var(--border))",
-                  borderRadius: "0.5rem",
-                  fontSize: "0.875rem",
-                }}
+                contentStyle={CHART_TOOLTIP_STYLE}
                 formatter={(value: number) => [fmtMoney(value), "Net collections"]}
               />
               <Bar
                 dataKey="production"
                 name="Net collections"
-                fill="#14b8a6"
-                radius={[0, 4, 4, 0]}
+                fill="#0d9488"
+                radius={[0, 6, 6, 0]}
               />
             </BarChart>
           </ResponsiveContainer>
-        </div>
+        </section>
       </div>
-    </>
+    </div>
   );
 }

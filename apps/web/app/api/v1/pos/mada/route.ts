@@ -19,8 +19,8 @@ export const dynamic = "force-dynamic";
 
 const authorizeSchema = z.object({
   action: z.literal("authorize").optional(),
-  registerId: z.string().uuid(),
-  shiftId: z.string().uuid(),
+  registerId: z.string().guid(),
+  shiftId: z.string().guid(),
   amountHalalas: z.number().int().positive(),
   idempotencyKey: z.string().min(1),
   terminalId: z.string().optional(),

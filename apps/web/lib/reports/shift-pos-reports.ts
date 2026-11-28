@@ -46,10 +46,10 @@ export const RIYADH_UTC_OFFSET_HOURS = 3;
 export const RIYADH_UTC_OFFSET_MS = RIYADH_UTC_OFFSET_HOURS * 60 * 60 * 1000;
 
 export const posShiftReportInputSchema = z.object({
-  branchId: z.string().uuid("Invalid branchId UUID").nullable().optional(),
-  registerId: z.string().uuid("Invalid registerId UUID").nullable().optional(),
-  cashierId: z.string().uuid("Invalid cashierId UUID").nullable().optional(),
-  supervisorId: z.string().uuid("Invalid supervisorId UUID").nullable().optional(),
+  branchId: z.string().guid("Invalid branchId UUID").nullable().optional(),
+  registerId: z.string().guid("Invalid registerId UUID").nullable().optional(),
+  cashierId: z.string().guid("Invalid cashierId UUID").nullable().optional(),
+  supervisorId: z.string().guid("Invalid supervisorId UUID").nullable().optional(),
   status: z.enum(["open", "closed", "all"]).optional().default("all"),
   reviewStatus: z
     .enum(["pending", "approved", "flagged", "all"])
@@ -67,7 +67,7 @@ export const posShiftReportInputSchema = z.object({
 });
 
 export const posShiftReportFilterSchema = posShiftReportInputSchema.extend({
-  practiceId: z.string().uuid("practiceId must be a valid UUID"),
+  practiceId: z.string().guid("practiceId must be a valid UUID"),
 });
 
 export type PosShiftReportInput = z.infer<typeof posShiftReportInputSchema>;

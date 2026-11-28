@@ -56,9 +56,9 @@ export const clinicalRouter = createRouter({
   getMedicalExam: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
-        examId: z.string().uuid().optional(),
-        appointmentId: z.string().uuid().optional(),
+        patientId: z.string().guid(),
+        examId: z.string().guid().optional(),
+        appointmentId: z.string().guid().optional(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -104,7 +104,7 @@ export const clinicalRouter = createRouter({
   listMedicalExams: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
+        patientId: z.string().guid(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -147,8 +147,8 @@ export const clinicalRouter = createRouter({
   saveMedicalExam: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
-        appointmentId: z.string().uuid().optional(),
+        patientId: z.string().guid(),
+        appointmentId: z.string().guid().optional(),
         subjective: z.string().optional(),
         objective: z.string().optional(),
         assessment: z.string().optional(),
@@ -189,7 +189,7 @@ export const clinicalRouter = createRouter({
   getClinicalNotes: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
+        patientId: z.string().guid(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -227,7 +227,7 @@ export const clinicalRouter = createRouter({
   createClinicalNote: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
+        patientId: z.string().guid(),
         content: z.string().min(1),
         noteType: z.enum(["general", "follow_up", "phone_call"]).default("general"),
       }),
@@ -261,7 +261,7 @@ export const clinicalRouter = createRouter({
   getSoapNotes: clinicalProcedure
     .input(
       z.object({
-        patientId: z.string().uuid(),
+        patientId: z.string().guid(),
       }),
     )
     .query(async ({ ctx, input }) => {

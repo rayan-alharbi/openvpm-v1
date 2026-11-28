@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Holding, BreederSummary } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,35 +43,54 @@ export function AddHoldingDialog({
   const [contactPhone, setContactPhone] = useState(breeder.phone);
   const [isPrimary, setIsPrimary] = useState(false);
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const utils = trpc.useUtils();
+  const createHoldingMutation = trpc.herds.createHolding.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = createHoldingMutation.isPending;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !holdingNumber.trim() || !city.trim()) {
       toast.error(t.errors.required);
       return;
     }
 
-    setIsSubmitting(true);
-    setTimeout(() => {
-      const newHolding: Holding = {
-        id: `holding-${Date.now()}`,
+    try {
+      const created = await createHoldingMutation.mutateAsync({
         clientId: breeder.clientId,
         name: name.trim(),
         holdingNumber: holdingNumber.trim(),
-        region: region.trim(),
-        city: city.trim(),
+        region: region.trim() || null,
+        city: city.trim() || null,
         address: address.trim() || `${city}، ${region}`,
         contactName: contactName.trim() || breeder.name,
         contactPhone: contactPhone.trim() || breeder.phone,
         isPrimary,
-        notes: notes.trim() || undefined,
+        notes: notes.trim() || null,
+      });
+
+      const newHolding: Holding = {
+        id: created.id,
+        clientId: created.clientId,
+        name: created.name,
+        holdingNumber: created.holdingNumber || holdingNumber.trim(),
+        region: created.region || region.trim(),
+        city: created.city || city.trim(),
+        address: created.address || `${city}، ${region}`,
+        contactName: created.contactName || breeder.name,
+        contactPhone: created.contactPhone || breeder.phone,
+        isPrimary: Boolean(created.isPrimary),
+        notes: created.notes || undefined,
         herdsCount: 0,
         totalHeads: 0,
-        createdAt: new Date().toISOString(),
+        createdAt:
+          created.createdAt instanceof Date
+            ? created.createdAt.toISOString()
+            : String(created.createdAt ?? new Date().toISOString()),
       };
+      await utils.herds.invalidate();
       onSuccess(newHolding);
-      setIsSubmitting(false);
       toast.success(
         `تمت إضافة الحيازة الزراعية "${newHolding.name}" برقم MEWA: ${newHolding.holdingNumber}`
       );
@@ -78,7 +98,9 @@ export function AddHoldingDialog({
       setName("");
       setAddress("");
       setNotes("");
-    }, 250);
+    } catch {
+      // Handled by createHoldingMutation.onError
+    }
   };
 
   return (

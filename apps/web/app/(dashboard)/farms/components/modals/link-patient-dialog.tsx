@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { Herd, HerdPatientLink } from "@/lib/farms/types";
-import { AVAILABLE_PATIENTS_TO_LINK } from "@/lib/farms/mock-data";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Select } from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -31,59 +32,85 @@ export function LinkPatientDialog({
   herd,
   onSuccess,
 }: LinkPatientDialogProps) {
-  const { t } = useTranslation();
-  const [selectedPatientId, setSelectedPatientId] = useState<string>(
-    AVAILABLE_PATIENTS_TO_LINK[0]?.id || ""
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const utils = trpc.useUtils();
+  const patientsQuery = trpc.patients.list.useQuery(
+    { limit: 100, offset: 0 },
+    { enabled: open, retry: false }
   );
-  const selectedPatient = AVAILABLE_PATIENTS_TO_LINK.find(
-    (p) => p.id === selectedPatientId
-  );
-  const [tagNumber, setTagNumber] = useState<string>(
-    selectedPatient?.defaultTag || ""
-  );
-  const [tagType, setTagType] = useState<string>(
-    selectedPatient?.tagType || "شريحة إلكترونية (RFID)"
-  );
+  const availablePatients = patientsQuery.data?.items ?? [];
+
+  const [selectedPatientId, setSelectedPatientId] = useState<string>("");
+  const [tagNumber, setTagNumber] = useState<string>("");
+  const [tagType, setTagType] = useState<string>("شريحة إلكترونية (RFID)");
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const linkPatientMutation = trpc.herds.linkPatient.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = linkPatientMutation.isPending;
+
+  useEffect(() => {
+    if (open && availablePatients.length > 0 && !selectedPatientId) {
+      const first = availablePatients[0] as any;
+      setSelectedPatientId(first.id);
+      setTagNumber(first.microchipNumber || "");
+    }
+  }, [open, availablePatients, selectedPatientId]);
+
+  const selectedPatient = availablePatients.find(
+    (p: any) => p.id === selectedPatientId
+  ) as any;
 
   const handlePatientChange = (id: string) => {
     setSelectedPatientId(id);
-    const pat = AVAILABLE_PATIENTS_TO_LINK.find((p) => p.id === id);
-    if (pat) {
-      setTagNumber(pat.defaultTag);
-      setTagType(pat.tagType);
+    const pat = availablePatients.find((p: any) => p.id === id) as any;
+    if (pat?.microchipNumber) {
+      setTagNumber(pat.microchipNumber);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatientId || !tagNumber.trim()) {
       toast.error("يرجى اختيار المريض وتحديد رقم الوسم أو الشريحة");
       return;
     }
 
-    setIsSubmitting(true);
-    setTimeout(() => {
+    try {
+      const created = await linkPatientMutation.mutateAsync({
+        herdId: herd.id,
+        patientId: selectedPatientId,
+        tagNumber: tagNumber.trim(),
+        tagType,
+        notes: notes.trim() || null,
+      });
+
       const newLink: HerdPatientLink = {
-        id: `link-${Date.now()}`,
+        id: created.id,
         herdId: herd.id,
         patientId: selectedPatientId,
         patientName: selectedPatient?.name || "حيوان موسوم",
-        tagNumber: tagNumber.trim(),
-        tagType,
-        linkedAt: new Date().toISOString(),
-        status: "linked",
-        notes: notes.trim() || undefined,
+        tagNumber: created.tagNumber || tagNumber.trim(),
+        tagType: created.tagType || tagType,
+        linkedAt:
+          created.linkedAt instanceof Date
+            ? created.linkedAt.toISOString()
+            : String(created.linkedAt ?? new Date().toISOString()),
+        status: (created.status as HerdPatientLink["status"]) || "active",
+        notes: created.notes || undefined,
       };
+      await utils.herds.invalidate();
       onSuccess(newLink);
-      setIsSubmitting(false);
       toast.success(
-        `تم ربط الحيوان (${selectedPatient?.name}) بالقطيع بنجاح برقم وسم ${tagNumber}`
+        `تم ربط الحيوان (${selectedPatient?.name ?? newLink.patientName}) بالقطيع بنجاح برقم وسم ${newLink.tagNumber}`
       );
       onOpenChange(false);
       setNotes("");
-    }, 250);
+    } catch {
+      // Handled by linkPatientMutation.onError
+    }
   };
 
   return (
@@ -105,18 +132,25 @@ export function LinkPatientDialog({
             <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
               {t.farms.modals.selectPatient} *
             </label>
-            <select
+            <Select
               value={selectedPatientId}
               onChange={(e) => handlePatientChange(e.target.value)}
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              disabled={patientsQuery.isLoading}
               required
             >
-              {AVAILABLE_PATIENTS_TO_LINK.map((p) => (
+              <option value="">
+                {patientsQuery.isLoading
+                  ? "جارٍ تحميل المرضى..."
+                  : availablePatients.length === 0
+                  ? "لا يوجد مرضى مسجلون"
+                  : "-- اختر المريض --"}
+              </option>
+              {availablePatients.map((p: any) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.species} - {p.breed})
+                  {p.name} ({p.species}{p.breed ? ` - ${p.breed}` : ""})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {/* Tag Type */}
@@ -139,7 +173,7 @@ export function LinkPatientDialog({
                 {t.farms.mewaLabels.brandMark}
               </option>
               <option value="شريحة ميكروتشيب تحت الجلد">
-                ميكروتشيب قياسي (ISO 11784)
+                {isAr ? "ميكروتشيب قياسي ISO 11784" : "Standard microchip (ISO 11784)"}
               </option>
             </select>
           </div>

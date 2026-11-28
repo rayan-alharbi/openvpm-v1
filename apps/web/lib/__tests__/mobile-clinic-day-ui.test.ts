@@ -37,7 +37,8 @@ describe("mobile clinic-day UI", () => {
     expect(source).toContain(
       'className="mt-6 hidden overflow-x-auto rounded-lg border border-border sm:block"'
     );
-    expect(source).toContain('className="h-11 pl-9 sm:h-10"');
+    // Logical padding so the search icon side mirrors in Arabic (RTL).
+    expect(source).toContain('className="h-11 ps-9 sm:h-10"');
   });
 
   it("renders patients as full-width phone cards with owner and status context", () => {

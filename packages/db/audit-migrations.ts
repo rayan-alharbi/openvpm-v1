@@ -134,7 +134,9 @@ export function runMigrationAudit(): JournalIntegrityAuditResult {
       throw new Error(`Missing SQL file for journal entry ${entry.tag}`);
     }
 
-    const sqlContent = readFileSync(sqlPath, "utf8");
+    // Hash the committed (LF) bytes so the result is the same on a Windows
+    // checkout that converted line endings and on Linux CI.
+    const sqlContent = readFileSync(sqlPath, "utf8").replace(/\r\n/g, "\n");
     const sqlHash = createHash("sha256").update(sqlContent, "utf8").digest("hex");
     const sqlBytes = Buffer.byteLength(sqlContent, "utf8");
     const sqlLines = sqlContent.split("\n").length;

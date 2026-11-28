@@ -1084,7 +1084,7 @@ export const financialReportInputSchema = z
     startDate: z.string().optional(),
     endDate: z.string().optional(),
     reportDate: z.string().optional(),
-    branchId: z.string().uuid().nullable().optional(),
+    branchId: z.string().guid().nullable().optional(),
     declaredRegisterTotalHalalas: z.number().int().optional(),
     openingFloatHalalas: z.number().int().optional(),
     openingFloatSar: z.union([z.string(), z.number()]).optional(),

@@ -143,7 +143,7 @@ describe("POS UI Frontend Interface", () => {
 
   describe("Offline Mode & Navigation", () => {
     it("displays offline badge and policy warning", () => {
-      expect(pageSource).toContain("وضع غير متصل (Offline)");
+      expect(pageSource).toContain('isAr ? "وضع عدم الاتصال" : "Offline mode"');
       expect(pageSource).toContain("تنبيه سياسة العمل دون اتصال");
       expect(pageSource).toContain("navigator.onLine");
     });

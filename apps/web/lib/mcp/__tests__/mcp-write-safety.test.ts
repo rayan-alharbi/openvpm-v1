@@ -126,6 +126,10 @@ describe("MCP Staged Reschedule: Two-Phase Confirmation & Idempotency", () => {
   const DOCTOR_ID = "doc-faisal-101";
 
   beforeEach(() => {
+    // Fixtures use fixed late-November 2026 slots; pin "now" before them so
+    // notice-period math stays meaningful no matter when the suite runs.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-20T09:00:00+03:00"));
     clearMockAppointments();
     clearProposalStore();
 
@@ -144,6 +148,7 @@ describe("MCP Staged Reschedule: Two-Phase Confirmation & Idempotency", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearMockAppointments();
     clearProposalStore();
   });

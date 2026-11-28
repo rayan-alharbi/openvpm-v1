@@ -35,7 +35,7 @@ import {
 } from "@/lib/inventory";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { addDaysYmd } from "@/lib/inventory/alerts";
-import { ensureDefaultLocation } from "@/server/routers/inventory-ledger";
+import { ensureDefaultLocation } from "@/lib/inventory/location-helpers";
 
 export const dynamic = "force-dynamic";
 

@@ -1,3 +1,4 @@
+import "@openpims/db/env";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

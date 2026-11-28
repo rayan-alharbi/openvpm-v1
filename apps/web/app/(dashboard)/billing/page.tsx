@@ -49,30 +49,18 @@ import { PaymentDialog } from "@/components/billing/payment-dialog";
 import { CreditNoteDialog } from "@/components/billing/credit-note-dialog";
 import { formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
 
-const STATUS_TABS = [
-  { label: "All / الكل", value: undefined, isEstimate: false as const },
-  { label: "Draft / مسودة", value: "draft", isEstimate: false as const },
-  { label: "Issued / صادرة", value: "sent", isEstimate: false as const },
-  { label: "Partially Paid / مدفوع جزئياً", value: "partially_paid", isEstimate: false as const },
-  { label: "Paid / مدفوعة بالكامل", value: "paid", isEstimate: false as const },
-  { label: "Credited / إشعار دائن", value: "credited", isEstimate: false as const },
-  { label: "Overdue / متأخرة", value: "overdue", isEstimate: false as const },
-  { label: "Void / ملغاة", value: "void", isEstimate: false as const },
-  { label: "Estimates / عروض أسعار", value: undefined, isEstimate: true as const },
-] as const;
-
 const STATUS_STYLES: Record<string, string> = {
-  draft: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
-  sent: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  issued: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  paid: "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300",
-  overdue: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
-  void: "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400",
-  partial: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  partially_paid: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  credited: "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300",
-  settled: "bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300",
-  estimate: "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300",
+  draft: "bg-muted text-muted-foreground",
+  sent: "bg-info-subtle text-info",
+  issued: "bg-info-subtle text-info",
+  paid: "bg-success-subtle text-success",
+  overdue: "bg-destructive-subtle text-destructive",
+  void: "bg-muted text-muted-foreground",
+  partial: "bg-warning-subtle text-warning",
+  partially_paid: "bg-warning-subtle text-warning",
+  credited: "bg-primary/10 text-primary",
+  settled: "bg-success-subtle text-success",
+  estimate: "bg-primary/10 text-primary",
 };
 
 const PAYMENT_METHODS = [
@@ -178,7 +166,8 @@ function getDisplayStatus(invoice: {
 export default function BillingPage() {
   const router = useRouter();
   const { data: session } = useSession();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isArabic = locale === "ar";
   const formatCurrency = useCurrencyFormatter();
   const canManageBilling = canManageBillingRole(session?.user?.role);
   const canWaiveDispenseCharges = session?.user?.role === "admin";
@@ -194,16 +183,16 @@ export default function BillingPage() {
   const statusTabs = useMemo(
     () => [
       { label: t.billing.allTab, value: undefined, isEstimate: false as const },
-      { label: `${t.billing.draftTab} (مسودة)`, value: "draft" as const, isEstimate: false as const },
-      { label: `${t.billing.sentTab} (صادرة)`, value: "sent" as const, isEstimate: false as const },
-      { label: "مدفوع جزئياً (Partial)", value: "partially_paid" as const, isEstimate: false as const },
-      { label: `${t.billing.paidTab} (مدفوعة)`, value: "paid" as const, isEstimate: false as const },
-      { label: "إشعار دائن (Credited)", value: "credited" as const, isEstimate: false as const },
+      { label: t.billing.draftTab, value: "draft" as const, isEstimate: false as const },
+      { label: t.billing.sentTab, value: "sent" as const, isEstimate: false as const },
+      { label: isArabic ? "مدفوع جزئياً" : "Partial", value: "partially_paid" as const, isEstimate: false as const },
+      { label: t.billing.paidTab, value: "paid" as const, isEstimate: false as const },
+      { label: isArabic ? "إشعار دائن" : "Credited", value: "credited" as const, isEstimate: false as const },
       { label: t.billing.overdueTab, value: "overdue" as const, isEstimate: false as const },
       { label: t.billing.voidTab, value: "void" as const, isEstimate: false as const },
       { label: t.billing.estimatesTab, value: undefined, isEstimate: true as const },
     ],
-    [t]
+    [t, isArabic]
   );
 
   // Deep link: /billing?expand=<invoiceId> opens that invoice's detail (the
@@ -221,7 +210,7 @@ export default function BillingPage() {
   const billingConfig = trpc.billing.getTaxConfig.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
-  const { data, isLoading, error } = trpc.billing.listInvoices.useQuery({
+  const { data, isLoading, error, refetch } = trpc.billing.listInvoices.useQuery({
     status: statusFilter,
     isEstimate: isEstimateFilter,
     limit,
@@ -360,9 +349,9 @@ export default function BillingPage() {
 
       {/* Accounts receivable at a glance */}
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
           <p className="text-sm text-muted-foreground">{t.billing.balanceDue}</p>
-          <p className="mt-1 font-heading text-2xl font-semibold">
+          <p className="mt-1 font-heading text-2xl font-semibold tabular-data">
             {arSummary.isError ? (
               "—"
             ) : arSummary.data ? (
@@ -372,10 +361,10 @@ export default function BillingPage() {
             )}
           </p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
           <p className="text-sm text-muted-foreground">{t.billing.statusOptions.overdue}</p>
           <p
-            className={`mt-1 font-heading text-2xl font-semibold ${
+            className={`mt-1 font-heading text-2xl font-semibold tabular-data ${
               arSummary.data && Number(arSummary.data.overdue) > 0
                 ? "text-destructive"
                 : ""
@@ -390,9 +379,9 @@ export default function BillingPage() {
             )}
           </p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
+        <div className="rounded-xl border border-border bg-card p-4 shadow-card">
           <p className="text-sm text-muted-foreground">{t.billing.paid}</p>
-          <p className="mt-1 font-heading text-2xl font-semibold">
+          <p className="mt-1 font-heading text-2xl font-semibold tabular-data">
             {arSummary.isError ? (
               "—"
             ) : arSummary.data ? (
@@ -405,15 +394,16 @@ export default function BillingPage() {
       </div>
 
       {/* Status filter tabs */}
-      <div className="mt-6 flex items-center gap-1 border-b border-border">
+      <div className="mt-6 flex items-center gap-1 overflow-x-auto border-b border-border">
         {statusTabs.map((sTab, idx) => (
           <button
             key={sTab.label}
+            type="button"
             onClick={() => {
               setActiveTab(idx);
               setOffset(0);
             }}
-            className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
+            className={`shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
               activeTab === idx
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"
@@ -425,8 +415,22 @@ export default function BillingPage() {
       </div>
 
       {listError || billingListMissing ? (
-        <div className="mt-6 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {listError?.message ?? "Unable to load invoices. Please retry."}
+        <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{listError?.message ?? "Unable to load invoices. Please retry."}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void Promise.all([
+                billingConfig.refetch(),
+                refetch(),
+                arSummary.refetch(),
+              ]);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       ) : isListLoading ? (
         <TableSkeleton rows={8} cols={7} />
@@ -581,6 +585,7 @@ function DispenseChargeQueuePanel({
   onInvoiceCreated: (invoiceId: string) => void;
 }) {
   const router = useRouter();
+  const { locale } = useTranslation();
   const formatCurrency = useCurrencyFormatter();
   const utils = trpc.useUtils();
   const [waiveTargetId, setWaiveTargetId] = useState<string | null>(null);
@@ -687,7 +692,7 @@ function DispenseChargeQueuePanel({
           <div className="flex items-center gap-2">
             <Pill className="h-4 w-4 text-primary" />
             <h3 className="font-heading font-semibold">
-              صرف الأدوية غير المفوتر / Unbilled Dispenses
+              {locale === "ar" ? "صرف الأدوية غير المفوتر" : "Unbilled medication dispenses"}
             </h3>
             {pending.data ? (
               <Badge
@@ -698,7 +703,9 @@ function DispenseChargeQueuePanel({
             ) : null}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            تبقى جميع الأدوية المصروفة من المخزون هنا حتى يتم تضمينها في فاتورة مسودة أو توثيق سبب الإعفاء. تم خصم الكميات من المخزون مسبقاً.
+            {locale === "ar"
+              ? "تبقى جميع الأدوية المصروفة من المخزون هنا حتى يتم تضمينها في فاتورة مسودة أو توثيق سبب الإعفاء. تم خصم الكميات من المخزون مسبقاً."
+              : "Every clinic-stock medication dispense stays here until added to a draft invoice or documented with a no-charge reason. Inventory has already been deducted and will not move again."}
           </p>
         </div>
       </div>
@@ -1055,7 +1062,7 @@ function InvoiceRow({
   canManageBilling: boolean;
   isMutating: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const utils = trpc.useUtils();
   const formatCurrency = useCurrencyFormatter();
   const [viewMode, setViewMode] = useState<"saudi" | "standard">("saudi");
@@ -1070,13 +1077,14 @@ function InvoiceRow({
   const getDisplayStatusLabel = (statusKey: string, isEstimate: boolean) => {
     if (isEstimate) return t.billing.estimatesTab;
     if (statusKey === "settled") return t.billing.paid;
-    if (statusKey === "partial" || statusKey === "partially_paid") return "مدفوع جزئياً (Partial)";
-    if (statusKey === "credited") return "إشعار دائن (Credited)";
-    if (statusKey === "issued" || statusKey === "sent") return "صادرة (Issued)";
-    if (statusKey === "draft") return "مسودة (Draft)";
-    if (statusKey === "paid") return "مدفوعة بالكامل (Paid)";
-    if (statusKey === "overdue") return "متأخرة (Overdue)";
-    if (statusKey === "void") return "ملغاة (Void)";
+    const isAr = locale === "ar";
+    if (statusKey === "partial" || statusKey === "partially_paid") return isAr ? "مدفوع جزئياً" : "Partially paid";
+    if (statusKey === "credited") return isAr ? "إشعار دائن" : "Credited";
+    if (statusKey === "issued" || statusKey === "sent") return isAr ? "صادرة" : "Issued";
+    if (statusKey === "draft") return isAr ? "مسودة" : "Draft";
+    if (statusKey === "paid") return isAr ? "مدفوعة بالكامل" : "Paid";
+    if (statusKey === "overdue") return isAr ? "متأخرة" : "Overdue";
+    if (statusKey === "void") return isAr ? "ملغاة" : "Void";
     return statusKey;
   };
 
@@ -1284,7 +1292,7 @@ function InvoiceRow({
                   <div className="flex items-center justify-between border-b border-border pb-3">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold text-muted-foreground">
-                        طريقة العرض / View Mode:
+                        {locale === "ar" ? "طريقة العرض:" : "View Mode:"}
                       </span>
                       <Button
                         type="button"
@@ -1294,7 +1302,7 @@ function InvoiceRow({
                         onClick={() => setViewMode("saudi")}
                       >
                         <Receipt className="h-3.5 w-3.5" />
-                        الفاتورة الضريبية السعودية (ZATCA)
+                        {locale === "ar" ? "الفاتورة الضريبية السعودية (ZATCA)" : "Saudi Tax Invoice (ZATCA)"}
                       </Button>
                       <Button
                         type="button"
@@ -1303,7 +1311,7 @@ function InvoiceRow({
                         className="h-7 text-xs"
                         onClick={() => setViewMode("standard")}
                       >
-                        العرض المبسط
+                        {locale === "ar" ? "العرض المبسط" : "Standard View"}
                       </Button>
                     </div>
                   </div>
@@ -1496,7 +1504,7 @@ function InvoiceRow({
                           </Button>
                           {canManageBilling &&
                             (invoice.status === "sent" ||
-                              invoice.status === "overdue") && (
+                          invoice.status === "overdue") && (
                             <EmailInvoiceButton invoiceId={invoice.id} />
                           )}
                         </div>

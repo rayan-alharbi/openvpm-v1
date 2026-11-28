@@ -23,9 +23,11 @@ import {
   Ban,
   XCircle,
   Printer,
+  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import {
   Dialog,
   DialogContent,
@@ -60,11 +62,14 @@ import {
 
 import type { CatalogItem } from "@/lib/catalog/types";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 
 export default function PosPage() {
+  const { t, locale, dir } = useTranslation();
+  const isAr = locale === "ar";
   const { data: session } = useSession();
   const userRole = (session?.user as any)?.role || "cashier";
-  const cashierName = session?.user?.name || "كاشير الصيدلية";
+  const cashierName = session?.user?.name || t.pos.cashierPharmacy;
 
   // Item Grid ref for keyboard shortcuts
   const itemGridRef = useRef<ItemGridRef>(null);
@@ -72,7 +77,7 @@ export default function PosPage() {
   // Cart state
   const [cartItems, setCartItems] = useState<CartLineItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer>({
-    name: "عميل نقدي عابر",
+    name: isAr ? "عميل نقدي عابر" : t.pos.customer.walkIn,
     phone: null,
     vatNumber: null,
     isWalkIn: true,
@@ -94,6 +99,7 @@ export default function PosPage() {
   const [shiftOpen, setShiftOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [clearCartOpen, setClearCartOpen] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
 
   // Active Receipt for preview & decoupled reprinting
@@ -133,10 +139,6 @@ export default function PosPage() {
     }
     return defaultFallback;
   }, [registerData]);
-
-  useEffect(() => {
-    console.log("[POS Page] registerData:", registerData, "isLoadingRegisters:", isLoadingRegisters);
-  }, [registerData, isLoadingRegisters]);
 
   // Selected register: prefer one with an open shift, or first available
   const [activeRegisterId, setActiveRegisterId] = useState<string | null>(null);
@@ -277,13 +279,17 @@ export default function PosPage() {
     const handleOnline = () => {
       setIsOnline(true);
       setShowOfflineAlert(false);
-      toast.success("تمت استعادة الاتصال بالإنترنت - نظام المزامنة نشط");
+      toast.success(isAr ? "تمت استعادة الاتصال بالإنترنت - نظام المزامنة نشط" : "Back online - sync is active");
     };
 
     const handleOffline = () => {
       setIsOnline(false);
       setShowOfflineAlert(true);
-      toast.warning("أنت في وضع عدم الاتصال (Offline) - العمليات النقدية واليدوية فقط متاحة");
+      toast.warning(
+        isAr
+          ? "أنت غير متصل بالإنترنت - العمليات النقدية واليدوية فقط متاحة"
+          : "You're offline - only cash and manual payments are available"
+      );
     };
 
     window.addEventListener("online", handleOnline);
@@ -292,19 +298,36 @@ export default function PosPage() {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, []);
+  }, [isAr]);
 
   // Global Keyboard Shortcuts (F1, F2, F4, F8, F9, Esc)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is inside a modal text input or typing
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        Boolean(target) &&
+        (target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.tagName === "SELECT" ||
+          target?.isContentEditable);
+      const anyModalOpen =
+        paymentOpen ||
+        shiftOpen ||
+        receiptOpen ||
+        shortcutsOpen ||
+        showParkedModal ||
+        clearCartOpen;
+
       if (e.key === "F1") {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
       } else if (e.key === "F2") {
+        if (anyModalOpen) return;
         e.preventDefault();
         itemGridRef.current?.focusSearch();
       } else if (e.key === "F4") {
+        if (anyModalOpen && !paymentOpen) return;
         e.preventDefault();
         if (pendingTxKey && pendingResolutionStatus === "unknown") {
           toast.error("لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم.");
@@ -321,6 +344,7 @@ export default function PosPage() {
           toast.error("السلة فارغة. أضف عناصر قبل إتمام الدفع.");
         }
       } else if (e.key === "F8") {
+        if (anyModalOpen || isEditable) return;
         e.preventDefault();
         // Toggle customer walk-in vs search
         setSelectedCustomer((prev) => ({
@@ -329,6 +353,7 @@ export default function PosPage() {
           name: !prev.isWalkIn ? "عميل نقدي عابر" : prev.name,
         }));
       } else if (e.key === "F9") {
+        if (anyModalOpen && !shiftOpen) return;
         e.preventDefault();
         setShiftOpen((prev) => !prev);
       } else if (e.key === "Escape") {
@@ -337,12 +362,24 @@ export default function PosPage() {
         setReceiptOpen(false);
         setShortcutsOpen(false);
         setShowParkedModal(false);
+        setClearCartOpen(false);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [cartItems.length, paymentOpen]);
+  }, [
+    cartItems.length,
+    paymentOpen,
+    shiftOpen,
+    receiptOpen,
+    shortcutsOpen,
+    showParkedModal,
+    clearCartOpen,
+    currentShift,
+    pendingTxKey,
+    pendingResolutionStatus,
+  ]);
 
   // Map cart items for fast lookup by item ID
   const selectedItemIds = React.useMemo(() => {
@@ -444,10 +481,13 @@ export default function PosPage() {
 
   const handleClearCart = () => {
     if (cartItems.length === 0) return;
-    if (window.confirm("هل أنت متأكد من مسح جميع عناصر السلة؟")) {
-      setCartItems([]);
-      toast.info("تم تفريغ السلة");
-    }
+    setClearCartOpen(true);
+  };
+
+  const confirmClearCart = () => {
+    setCartItems([]);
+    setClearCartOpen(false);
+    toast.info("تم تفريغ السلة");
   };
 
   // Park Cart (Hold current invoice)
@@ -759,7 +799,6 @@ export default function PosPage() {
       if (!regId) {
         throw new Error("لا توجد نقطة بيع مسجلة لفتح الوردية");
       }
-      console.log("[handleOpenShift] params:", params, "resolved regId:", regId);
       const opened = await openShiftMutation.mutateAsync({
         registerId: regId,
         openingFloatHalalas: params.openingFloatHalalas,
@@ -782,7 +821,6 @@ export default function PosPage() {
         toast.info("الوردية مفتوحة بالفعل على هذه النقطة");
         return;
       }
-      console.error("[handleOpenShift] ERROR:", err);
       toast.error(err.message || "فشل فتح الوردية على الخادم");
     }
   };
@@ -852,21 +890,21 @@ export default function PosPage() {
   const cartTotals = calculateCartTotals(cartItems);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden bg-background">
+    <div className="flex flex-col min-h-[calc(100vh-64px)] lg:h-[calc(100vh-64px)] lg:overflow-hidden bg-surface">
       {/* ================= TOP OPERATIONAL BAR ================= */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border bg-card/80 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-border bg-card shadow-card shrink-0">
         {/* Left / Start: Title & Shift Status */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-emerald-600 text-white shadow-xs">
+            <div className="p-1.5 rounded-lg bg-primary text-primary-foreground shadow-sm">
               <Store className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold text-foreground leading-none">
-                نقطة البيع (POS)
+              <h1 className="text-base font-bold text-foreground leading-none">
+                {t.pos.title}
               </h1>
-              <span className="text-[11px] text-muted-foreground font-mono">
-                {currentShift?.registerName || "كاشير الصيدلية"}
+              <span className="text-[11px] text-muted-foreground tabular-data">
+                {currentShift?.registerName || t.pos.cashierPharmacy}
               </span>
             </div>
           </div>
@@ -876,56 +914,58 @@ export default function PosPage() {
             <button
               type="button"
               onClick={() => setShiftOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30 hover:bg-emerald-500/25 transition-colors"
-              title="إدارة الوردية الحالية ومطابقة الصندوق"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-success-subtle text-success-subtle-foreground border border-success/25 hover:bg-success/15 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              title={isAr ? "إدارة الوردية الحالية ومطابقة الصندوق" : "Manage current shift & cash drawer"}
             >
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>الوردية مفتوحة: {cashierName}</span>
-              <span className="text-[10px] opacity-75 font-mono">
-                (عهدة: {(currentShift.openingFloatHalalas / 100).toFixed(0)} ر.س)
+              <span className="h-2 w-2 rounded-full bg-success" />
+              <span>{isAr ? `الوردية مفتوحة: ${cashierName}` : `Shift Open: ${cashierName}`}</span>
+              <span className="text-[11px] opacity-80 tabular-data">
+                ({isAr ? "عهدة:" : "Float:"} {(currentShift.openingFloatHalalas / 100).toFixed(0)} {isAr ? "ر.س" : "SAR"})
               </span>
             </button>
           ) : (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 variant="destructive"
-                size="sm"
+                size="xs"
                 onClick={() => setShiftOpen(true)}
-                className="h-7 text-xs font-bold animate-pulse"
+                className="font-semibold"
               >
                 <AlertTriangle className="h-3.5 w-3.5 me-1" />
-                لا توجد وردية مفتوحة - افتح وردية [F9]
+                {isAr ? "لا توجد وردية مفتوحة - افتح وردية [F9]" : "No open shift — Open Shift [F9]"}
               </Button>
               <Button
                 type="button"
-                size="sm"
+                variant="success"
+                size="xs"
                 onClick={() => handleQuickOpenShift()}
                 disabled={openShiftMutation.isPending}
-                className="h-7 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
-                title="فتح الوردية فوراً بعهدة 500 ر.س"
+                className="font-semibold"
+                title={isAr ? "فتح الوردية فوراً بعهدة 500 ر.س" : "Quick-open shift with 500 SAR float"}
               >
-                ⚡ فتح سريع (500 ر.س)
+                <Zap className="h-3.5 w-3.5 me-1" />
+                {isAr ? "فتح سريع (500 ر.س)" : "Quick Open (500 SAR)"}
               </Button>
             </div>
           )}
         </div>
 
         {/* Right / End: Offline Badge, Shortcuts, Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Offline Badge */}
           {!isOnline ? (
             <Badge
               variant="destructive"
-              className="flex items-center gap-1 py-1 px-2.5 text-xs font-bold animate-bounce"
+              className="flex items-center gap-1 py-1 px-2.5 text-xs font-semibold"
             >
               <WifiOff className="h-3.5 w-3.5" />
-              <span>وضع غير متصل (Offline)</span>
+              <span>{isAr ? "وضع عدم الاتصال" : "Offline mode"}</span>
             </Badge>
           ) : (
-            <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium hidden sm:flex">
-              <Wifi className="h-3.5 w-3.5 text-emerald-600" />
-              <span>متصل بالنظام والسحابة</span>
+            <div className="hidden sm:flex items-center gap-1 text-[11px] text-muted-foreground font-medium">
+              <Wifi className="h-3.5 w-3.5 text-success" />
+              <span>{isAr ? "متصل بالنظام والسحابة" : t.pos.onlineStatus}</span>
             </div>
           )}
 
@@ -943,12 +983,20 @@ export default function PosPage() {
                 });
                 setReceiptOpen(true);
               }}
-              className="h-8 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30 hover:bg-emerald-100 font-semibold flex items-center gap-1.5"
-              title="إعادة طباعة آخر إيصال تم إصداره دون تعديل المبيعات أو المخزون [Ctrl+R]"
+              className="h-8 text-xs border-success/40 text-success bg-success-subtle hover:bg-success/15 font-semibold flex items-center gap-1.5"
+              title={
+                isAr
+                  ? "إعادة طباعة آخر إيصال تم إصداره دون تعديل المبيعات أو المخزون [Ctrl+R]"
+                  : "Reprint last receipt without modifying sales or stock [Ctrl+R]"
+              }
             >
-              <Printer className="h-3.5 w-3.5 text-emerald-600" />
-              <span className="hidden sm:inline">إعادة طباعة آخر إيصال ({lastConfirmedReceipt.invoiceNumber})</span>
-              <span className="sm:hidden">إعادة طباعة</span>
+              <Printer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {isAr
+                  ? `إعادة طباعة آخر إيصال (${lastConfirmedReceipt.invoiceNumber})`
+                  : `Reprint Last (${lastConfirmedReceipt.invoiceNumber})`}
+              </span>
+              <span className="sm:hidden">{isAr ? "إعادة طباعة" : "Reprint"}</span>
             </Button>
           )}
 
@@ -959,10 +1007,10 @@ export default function PosPage() {
               variant="outline"
               size="sm"
               onClick={() => setShowParkedModal(true)}
-              className="h-8 text-xs border-amber-400 text-amber-800 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 font-bold"
+              className="h-8 text-xs border-warning/40 text-warning bg-warning-subtle font-bold"
             >
               <PlayCircle className="h-3.5 w-3.5 me-1" />
-              معلقة ({parkedCarts.length})
+              {isAr ? `معلقة (${parkedCarts.length})` : `Parked (${parkedCarts.length})`}
             </Button>
           )}
 
@@ -973,10 +1021,10 @@ export default function PosPage() {
             size="sm"
             onClick={() => setShortcutsOpen(true)}
             className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
-            title="دليل اختصارات لوحة المفاتيح [F1]"
+            title={isAr ? "دليل اختصارات لوحة المفاتيح [F1]" : "Keyboard shortcuts [F1]"}
           >
             <Keyboard className="h-4 w-4 me-1" />
-            <span className="hidden md:inline">الاختصارات [F1]</span>
+            <span className="hidden md:inline">{isAr ? "الاختصارات [F1]" : "Shortcuts [F1]"}</span>
           </Button>
 
           {/* Shift Dialog Button */}
@@ -988,7 +1036,7 @@ export default function PosPage() {
             className="h-8 text-xs font-semibold"
           >
             <Clock className="h-3.5 w-3.5 me-1" />
-            <span>الوردية [F9]</span>
+            <span>{isAr ? "الوردية [F9]" : "Shift [F9]"}</span>
           </Button>
         </div>
       </div>
@@ -996,7 +1044,7 @@ export default function PosPage() {
       {/* ================= PENDING / RETRY ALERT PANEL (IMPECCABLE REFINED) ================= */}
       {(lastPendingError || pendingTxKey) && (
         <div
-          dir="rtl"
+          dir={dir}
           role="alert"
           aria-live="assertive"
           className={`border-b px-4 py-3 text-xs transition-colors duration-200 ${
@@ -1125,20 +1173,28 @@ export default function PosPage() {
 
       {/* ================= OFFLINE POLICY ALERT BANNER ================= */}
       {showOfflineAlert && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200">
+        <div className="bg-warning-subtle border-b border-warning/30 px-4 py-2 flex items-center justify-between text-xs text-warning-subtle-foreground">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
             <span>
-              <strong>تنبيه سياسة العمل دون اتصال:</strong> يتم السماح بالمدفوعات النقدية والبطاقات اليدوية
-              محلياً. سيتم تعليق مزامنة أجهزة نقاط البيع الخارجية ومزامنة المخزون فور عودة الاتصال تلقائياً.
+              {isAr ? (
+                <>
+                  <strong>تنبيه سياسة العمل دون اتصال:</strong> يتم السماح بالمدفوعات النقدية والبطاقات اليدوية
+                  محلياً. سيتم تعليق مزامنة أجهزة نقاط البيع الخارجية ومزامنة المخزون فور عودة الاتصال تلقائياً.
+                </>
+              ) : (
+                <>
+                  <strong>Offline Mode Policy:</strong> Cash and manual card payments remain available locally. External terminals and stock sync resume automatically when connection returns.
+                </>
+              )}
             </span>
           </div>
           <button
             type="button"
             onClick={() => setShowOfflineAlert(false)}
-            className="text-xs text-amber-800 underline font-semibold ms-2"
+            className="text-xs underline font-semibold ms-2"
           >
-            إخفاء
+            {isAr ? "إخفاء" : "Dismiss"}
           </button>
         </div>
       )}
@@ -1147,14 +1203,18 @@ export default function PosPage() {
       <div className="px-3.5 py-2 border-b border-border bg-card/40">
         <BarcodeScannerWedge
           onScan={handleBarcodeScanned}
-          placeholder="امسح الباركود بجهاز القارئ أو أدخل الرمز يدوياً... [Enter]"
+          placeholder={
+            isAr
+              ? "امسح الباركود بجهاز القارئ أو أدخل الرمز يدوياً... [Enter]"
+              : "Scan barcode or enter SKU/code manually... [Enter]"
+          }
         />
       </div>
 
       {/* ================= MAIN SPLIT WORKSPACE ================= */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 overflow-hidden">
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 lg:overflow-hidden">
         {/* Right Area (7 Cols in RTL): Catalog Items & Services Grid */}
-        <div className="lg:col-span-7 xl:col-span-8 flex flex-col h-full overflow-hidden">
+        <div className="lg:col-span-7 xl:col-span-8 flex flex-col lg:h-full lg:overflow-hidden">
           <ItemGrid
             ref={itemGridRef}
             onSelectItem={handleSelectItem}
@@ -1164,7 +1224,7 @@ export default function PosPage() {
         </div>
 
         {/* Left Area (5 Cols in RTL): Customer Selection & Cart View */}
-        <div className="lg:col-span-5 xl:col-span-4 flex flex-col h-full gap-2.5 overflow-hidden">
+        <div className="lg:col-span-5 xl:col-span-4 flex flex-col lg:h-full gap-2.5 lg:overflow-hidden">
           {/* Customer Selector Card */}
           <CustomerSelector
             customer={selectedCustomer}
@@ -1228,11 +1288,27 @@ export default function PosPage() {
         onOpenShift={handleOpenShift}
         onCloseShift={handleCloseShift}
         cashierName={cashierName}
+        isSubmitting={openShiftMutation.isPending || closeShiftMutation.isPending}
         registers={availableRegisters.map((r: any) => ({
           id: r.register.id,
           name: r.register.name,
           code: r.register.code,
         }))}
+      />
+
+      {/* ================= CLEAR CART CONFIRMATION ================= */}
+      <ActionConfirmationDialog
+        open={clearCartOpen}
+        title={isAr ? "تفريغ سلة المبيعات" : "Clear Cart"}
+        description={
+          isAr
+            ? `هل أنت متأكد من مسح جميع عناصر السلة (${cartItems.length} أصناف)؟ يمكنك تعليق الفاتورة بدلاً من ذلك إذا أردت الرجوع إليها لاحقاً.`
+            : `Clear all ${cartItems.length} items from the cart? You can park the cart instead if you want to resume it later.`
+        }
+        confirmLabel={isAr ? "تفريغ السلة" : "Clear Cart"}
+        confirmVariant="destructive"
+        onCancel={() => setClearCartOpen(false)}
+        onConfirm={confirmClearCart}
       />
 
       {/* ================= RECEIPT PREVIEW DIALOG ================= */}
@@ -1247,15 +1323,19 @@ export default function PosPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
-              <PauseCircle className="h-4 w-4 text-amber-500" />
-              <span>الفواتير المعلقة في الوردية ({parkedCarts.length})</span>
+              <PauseCircle className="h-4 w-4 text-warning" />
+              <span>
+                {isAr
+                  ? `الفواتير المعلقة في الوردية (${parkedCarts.length})`
+                  : `Parked Carts (${parkedCarts.length})`}
+              </span>
             </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-2 py-2 max-h-72 overflow-y-auto">
             {parkedCarts.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-4">
-                لا توجد فواتير معلقة حالياً.
+                {isAr ? "لا توجد فواتير معلقة حالياً." : "No parked carts."}
               </p>
             ) : (
               parkedCarts.map((p) => {
@@ -1268,13 +1348,14 @@ export default function PosPage() {
                     <div>
                       <div className="font-bold text-xs text-foreground">{p.customer.name}</div>
                       <div className="text-[11px] text-muted-foreground mt-0.5">
-                        {p.items.length} أصناف • إجمالي:{" "}
+                        {p.items.length} {isAr ? "أصناف • إجمالي:" : "items • Total:"}{" "}
                         <span className="font-bold text-foreground">
-                          {pTotals.grandTotal.toFixed(2)} ر.س
+                          {pTotals.grandTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}
                         </span>
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                        عُلقت في: {new Date(p.savedAt).toLocaleTimeString("ar-SA")}
+                        {isAr ? "عُلقت في:" : "Parked at:"}{" "}
+                        {new Date(p.savedAt).toLocaleTimeString(isAr ? "ar-SA" : "en-SA")}
                       </div>
                     </div>
 
@@ -1282,9 +1363,9 @@ export default function PosPage() {
                       type="button"
                       size="sm"
                       onClick={() => handleRestoreParked(p.id)}
-                      className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                      className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-bold"
                     >
-                      استرجاع للسلة
+                      {isAr ? "استرجاع للسلة" : "Resume"}
                     </Button>
                   </div>
                 );
@@ -1299,45 +1380,49 @@ export default function PosPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <Keyboard className="h-5 w-5 text-emerald-600" />
-              <span>اختصارات لوحة المفاتيح السريعة (POS Shortcuts)</span>
+              <Keyboard className="h-5 w-5 text-primary" />
+              <span>
+                {isAr ? "اختصارات لوحة المفاتيح لنقطة البيع" : "POS keyboard shortcuts"}
+              </span>
             </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-2 py-2 text-xs">
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>التركيز على حقل البحث في الأصناف:</span>
+              <span>{isAr ? "التركيز على حقل البحث في الأصناف:" : "Focus catalog search:"}</span>
               <kbd className="px-2 py-1 bg-background rounded border text-xs font-mono font-bold shadow-xs">
                 [F2]
               </kbd>
             </div>
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>إتمام الدفع وفتح نافذة التحصيل:</span>
+              <span>{isAr ? "إتمام الدفع وفتح نافذة التحصيل:" : "Proceed to checkout:"}</span>
               <kbd className="px-2 py-1 bg-background rounded border text-xs font-mono font-bold shadow-xs">
                 [F4]
               </kbd>
             </div>
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>التبديل بين عميل نقدي وعميل مسجل:</span>
+              <span>{isAr ? "التبديل بين عميل نقدي وعميل مسجل:" : "Toggle walk-in vs registered customer:"}</span>
               <kbd className="px-2 py-1 bg-background rounded border text-xs font-mono font-bold shadow-xs">
                 [F8]
               </kbd>
             </div>
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>إدارة الوردية ومطابقة الصندوق:</span>
+              <span>{isAr ? "إدارة الوردية ومطابقة الصندوق:" : "Manage shift & Z-Report:"}</span>
               <kbd className="px-2 py-1 bg-background rounded border text-xs font-mono font-bold shadow-xs">
                 [F9]
               </kbd>
             </div>
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>إغلاق أية نافذة مفتوحة / إلغاء:</span>
+              <span>{isAr ? "إغلاق أية نافذة مفتوحة / إلغاء:" : "Close open modal / cancel:"}</span>
               <kbd className="px-2 py-1 bg-background rounded border text-xs font-mono font-bold shadow-xs">
                 [Escape]
               </kbd>
             </div>
             <div className="flex justify-between items-center p-2 rounded bg-muted/40 border border-border">
-              <span>مسح الباركود بجهاز القارئ:</span>
-              <span className="text-[11px] text-muted-foreground">تلقائي عند المسح في أي وقت</span>
+              <span>{isAr ? "مسح الباركود بجهاز القارئ:" : "Hardware barcode scan:"}</span>
+              <span className="text-[11px] text-muted-foreground">
+                {isAr ? "تلقائي عند المسح في أي وقت" : "Automatic anytime"}
+              </span>
             </div>
           </div>
         </DialogContent>

@@ -132,15 +132,12 @@ export default function MigrationArchivePage() {
   return (
     <div className="space-y-6">
       <header className="space-y-2">
-        <div className="flex items-center gap-2 text-primary">
-          <Archive className="h-5 w-5" aria-hidden="true" />
-          <span className="text-sm font-semibold uppercase tracking-wide">
-            Imported history
-          </span>
+        <div className="flex items-center gap-2.5">
+          <Archive className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
+          <h2 className="font-heading text-2xl font-semibold tracking-tight">
+            Clinic archive
+          </h2>
         </div>
-        <h2 className="font-heading text-2xl font-semibold tracking-tight">
-          Clinic archive
-        </h2>
         <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
           Source-attributed history from a prior system. These records support
           clinical and business context, but they do not silently create live

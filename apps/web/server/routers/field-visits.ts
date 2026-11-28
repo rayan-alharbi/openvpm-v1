@@ -134,12 +134,12 @@ export const fieldVisitsRouter = createRouter({
           billingStatus: z
             .enum(["pending", "invoiced", "paid", "exempt"])
             .optional(),
-          clientId: z.string().uuid().optional(),
-          herdId: z.string().uuid().optional(),
-          holdingId: z.string().uuid().optional(),
-          patientId: z.string().uuid().optional(),
-          appointmentId: z.string().uuid().optional(),
-          doctorId: z.string().uuid().optional(),
+          clientId: z.string().guid().optional(),
+          herdId: z.string().guid().optional(),
+          holdingId: z.string().guid().optional(),
+          patientId: z.string().guid().optional(),
+          appointmentId: z.string().guid().optional(),
+          doctorId: z.string().guid().optional(),
           from: z.union([z.string(), z.date()]).optional(),
           to: z.union([z.string(), z.date()]).optional(),
           limit: z.number().int().min(1).max(100).default(50),
@@ -227,7 +227,7 @@ export const fieldVisitsRouter = createRouter({
    * Get a single field visit by ID with items, attachments, corrections, and summaries.
    */
   getById: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       try {
         const visitWithDetails = await getFieldVisitById(ctx.db, {
@@ -273,15 +273,15 @@ export const fieldVisitsRouter = createRouter({
   start: operationalProcedure
     .input(
       z.object({
-        visitId: z.string().uuid().optional(),
-        appointmentId: z.string().uuid().optional(),
-        fromAppointmentId: z.string().uuid().optional(),
-        clientId: z.string().uuid().optional(),
-        holdingId: z.string().uuid().nullable().optional(),
-        herdId: z.string().uuid().nullable().optional(),
-        patientId: z.string().uuid().nullable().optional(),
-        doctorId: z.string().uuid().nullable().optional(),
-        locationId: z.string().uuid().nullable().optional(),
+        visitId: z.string().guid().optional(),
+        appointmentId: z.string().guid().optional(),
+        fromAppointmentId: z.string().guid().optional(),
+        clientId: z.string().guid().optional(),
+        holdingId: z.string().guid().nullable().optional(),
+        herdId: z.string().guid().nullable().optional(),
+        patientId: z.string().guid().nullable().optional(),
+        doctorId: z.string().guid().nullable().optional(),
+        locationId: z.string().guid().nullable().optional(),
         locationName: z.string().nullable().optional(),
         scheduledStartTime: z.union([z.string(), z.date()]).nullable().optional(),
         scheduledEndTime: z.union([z.string(), z.date()]).nullable().optional(),
@@ -385,7 +385,7 @@ export const fieldVisitsRouter = createRouter({
   update: operationalProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().guid(),
         version: z.number().int().min(1).optional(),
         expectedVersion: z.number().int().min(1).optional(),
         stageStatus: z
@@ -398,8 +398,8 @@ export const fieldVisitsRouter = createRouter({
           .nullable()
           .optional(),
         individualAnimalIds: z.array(z.string()).nullable().optional(),
-        doctorId: z.string().uuid().nullable().optional(),
-        locationId: z.string().uuid().nullable().optional(),
+        doctorId: z.string().guid().nullable().optional(),
+        locationId: z.string().guid().nullable().optional(),
         locationName: z.string().nullable().optional(),
         actualStartTime: z.union([z.string(), z.date()]).nullable().optional(),
         actualEndTime: z.union([z.string(), z.date()]).nullable().optional(),
@@ -438,19 +438,19 @@ export const fieldVisitsRouter = createRouter({
   addItem: operationalProcedure
     .input(
       z.object({
-        fieldVisitId: z.string().uuid(),
+        fieldVisitId: z.string().guid(),
         itemType: z.enum(["service", "test", "examination", "consumable"]),
         name: z.string().trim().min(1).max(255),
-        serviceId: z.string().uuid().nullable().optional(),
-        catalogItemId: z.string().uuid().nullable().optional(),
-        productId: z.string().uuid().nullable().optional(),
+        serviceId: z.string().guid().nullable().optional(),
+        catalogItemId: z.string().guid().nullable().optional(),
+        productId: z.string().guid().nullable().optional(),
         headCountCovered: z.number().int().min(0).nullable().optional(),
         quantity: z.number().min(0).default(1),
         unitPriceCents: z.number().int().min(0).default(0),
         totalPriceCents: z.number().int().min(0).optional(),
         status: z.enum(["planned", "executed", "cancelled"]).default("planned"),
         notes: z.string().nullable().optional(),
-        locationId: z.string().uuid().nullable().optional(),
+        locationId: z.string().guid().nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -506,8 +506,8 @@ export const fieldVisitsRouter = createRouter({
   updateItem: operationalProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
-        fieldVisitId: z.string().uuid(),
+        id: z.string().guid(),
+        fieldVisitId: z.string().guid(),
         status: z.enum(["planned", "executed", "cancelled"]).optional(),
         quantity: z.number().min(0).optional(),
         unitPriceCents: z.number().int().min(0).optional(),
@@ -515,7 +515,7 @@ export const fieldVisitsRouter = createRouter({
         headCountCovered: z.number().int().min(0).nullable().optional(),
         notes: z.string().nullable().optional(),
         executionProvenance: z.string().nullable().optional(),
-        locationId: z.string().uuid().nullable().optional(),
+        locationId: z.string().guid().nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -569,8 +569,8 @@ export const fieldVisitsRouter = createRouter({
   removeItem: operationalProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
-        fieldVisitId: z.string().uuid(),
+        id: z.string().guid(),
+        fieldVisitId: z.string().guid(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -608,7 +608,7 @@ export const fieldVisitsRouter = createRouter({
   addAttachment: operationalProcedure
     .input(
       z.object({
-        fieldVisitId: z.string().uuid(),
+        fieldVisitId: z.string().guid(),
         fileName: z.string().trim().min(1).max(255),
         fileUrl: z.string().trim().min(1),
         fileType: z.string().trim().max(128).nullable().optional(),
@@ -642,8 +642,8 @@ export const fieldVisitsRouter = createRouter({
   closeClinical: privilegedProcedure
     .input(
       z.object({
-        id: z.string().uuid().optional(),
-        fieldVisitId: z.string().uuid().optional(),
+        id: z.string().guid().optional(),
+        fieldVisitId: z.string().guid().optional(),
         expectedVersion: z.number().int().min(1).optional(),
         expectedRevision: z.number().int().min(1).optional(),
         notes: z.string().nullable().optional(),
@@ -680,12 +680,12 @@ export const fieldVisitsRouter = createRouter({
   closeBilling: privilegedProcedure
     .input(
       z.object({
-        id: z.string().uuid().optional(),
-        fieldVisitId: z.string().uuid().optional(),
+        id: z.string().guid().optional(),
+        fieldVisitId: z.string().guid().optional(),
         expectedRevision: z.number().int().min(1).optional(),
         expectedVersion: z.number().int().min(1).optional(),
         dueDate: z.string().nullable().optional(),
-        inventoryLocationId: z.string().uuid().nullable().optional(),
+        inventoryLocationId: z.string().guid().nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -720,8 +720,8 @@ export const fieldVisitsRouter = createRouter({
   reopen: privilegedProcedure
     .input(
       z.object({
-        id: z.string().uuid().optional(),
-        fieldVisitId: z.string().uuid().optional(),
+        id: z.string().guid().optional(),
+        fieldVisitId: z.string().guid().optional(),
         reason: z
           .string()
           .trim()
@@ -762,8 +762,8 @@ export const fieldVisitsRouter = createRouter({
   amend: privilegedProcedure
     .input(
       z.object({
-        id: z.string().uuid().optional(),
-        fieldVisitId: z.string().uuid().optional(),
+        id: z.string().guid().optional(),
+        fieldVisitId: z.string().guid().optional(),
         reason: z
           .string()
           .trim()
@@ -812,15 +812,15 @@ export const fieldVisitsRouter = createRouter({
   syncOffline: operationalProcedure
     .input(
       z.object({
-        fieldVisitId: z.string().uuid().nullable().optional(),
+        fieldVisitId: z.string().guid().nullable().optional(),
         clientDraftId: z.string().trim().min(1),
         baseVersion: z.number().int().min(1).optional(),
         payload: z.object({
-          clientId: z.string().uuid().optional(),
-          holdingId: z.string().uuid().nullable().optional(),
-          herdId: z.string().uuid().nullable().optional(),
-          patientId: z.string().uuid().nullable().optional(),
-          locationId: z.string().uuid().nullable().optional(),
+          clientId: z.string().guid().optional(),
+          holdingId: z.string().guid().nullable().optional(),
+          herdId: z.string().guid().nullable().optional(),
+          patientId: z.string().guid().nullable().optional(),
+          locationId: z.string().guid().nullable().optional(),
           stageStatus: z
             .enum(["scheduled", "in_progress", "completed", "cancelled"])
             .optional(),
@@ -863,7 +863,7 @@ export const fieldVisitsRouter = createRouter({
     .input(
       z.object({
         conflictId: z.string().min(1),
-        fieldVisitId: z.string().uuid(),
+        fieldVisitId: z.string().guid(),
         resolution: z.enum(["keep_server", "apply_client", "manual_merge"]),
         reason: z
           .string()

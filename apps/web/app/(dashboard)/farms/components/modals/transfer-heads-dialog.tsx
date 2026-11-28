@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Herd } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,7 +48,11 @@ export function TransferHeadsDialog({
   const [quantity, setQuantity] = useState<number>(10);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const utils = trpc.useUtils();
+  const transferHeadsMutation = trpc.herds.transferHeads.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = transferHeadsMutation.isPending;
 
   const destinationHerd = candidateDestinations.find(
     (h) => h.id === destinationHerdId
@@ -56,7 +61,7 @@ export function TransferHeadsDialog({
   const isQuantityTooHigh = quantity > (sourceHerd.currentCount || 0);
   const isInvalid = !destinationHerdId || quantity <= 0 || isQuantityTooHigh;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!destinationHerdId) {
       toast.error("يرجى اختيار قطيع الوجهة");
@@ -69,10 +74,18 @@ export function TransferHeadsDialog({
       return;
     }
 
-    setIsSubmitting(true);
     const idempotencyKey = `idem-xfer-${sourceHerd.id}-${destinationHerdId}-${Date.now()}`;
 
-    setTimeout(() => {
+    try {
+      await transferHeadsMutation.mutateAsync({
+        sourceHerdId: sourceHerd.id,
+        targetHerdId: destinationHerdId,
+        count: quantity,
+        reason: reason.trim() || "مناقلة رؤوس بين القطعان",
+        notes: notes.trim() || null,
+        idempotencyKey,
+      });
+      await utils.herds.invalidate();
       onSuccess({
         sourceHerdId: sourceHerd.id,
         destinationHerdId,
@@ -81,14 +94,15 @@ export function TransferHeadsDialog({
         notes: notes.trim() || undefined,
         idempotencyKey,
       });
-      setIsSubmitting(false);
       toast.success(
         `تم نقل ${quantity} رأس بنجاح إلى "${destinationHerd?.name || "قطيع الوجهة"}" في عملية ذرية موحدة`
       );
       onOpenChange(false);
       setReason("");
       setNotes("");
-    }, 300);
+    } catch {
+      // Handled by transferHeadsMutation.onError
+    }
   };
 
   return (

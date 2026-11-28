@@ -43,6 +43,9 @@ import {
   nonnegativeIntegerColumnInput,
 } from "./storage-bounds";
 import { isInventoryCurrencyAmountInputValid } from "@/lib/inventory/policy";
+import { ensureDefaultLocation } from "@/lib/inventory/location-helpers";
+
+export { ensureDefaultLocation };
 
 export type InventoryContext = {
   db: Database;
@@ -107,31 +110,26 @@ const stockQuantityInput = z
   .max(POSTGRES_INTEGER_MAX)
   .refine(isSupportedQuantity, "Use at most three decimal places.");
 
-/**
- * Ensures at least one default location exists for the practice and returns its id.
- */
-export async function ensureDefaultLocation(db: Database, practiceId: string): Promise<string> {
-  const [existing] = await db
-    .select({ id: inventoryLocations.id })
-    .from(inventoryLocations)
-    .where(and(eq(inventoryLocations.practiceId, practiceId), isNull(inventoryLocations.deletedAt)))
-    .orderBy(desc(inventoryLocations.isDefault), asc(inventoryLocations.createdAt))
-    .limit(1);
+function formatLedgerRefNumber(prefix: string, createdAt: Date | string, id: string): string {
+  const date = createdAt instanceof Date ? createdAt : new Date(createdAt);
+  const year = Number.isNaN(date.getTime()) ? new Date().getUTCFullYear() : date.getUTCFullYear();
+  const month = String(
+    (Number.isNaN(date.getTime()) ? new Date().getUTCMonth() : date.getUTCMonth()) + 1
+  ).padStart(2, "0");
+  return `${prefix}-${year}-${month}-${id.slice(0, 6).toUpperCase()}`;
+}
 
-  if (existing) return existing.id;
-
-  const [created] = await db
-    .insert(inventoryLocations)
-    .values({
-      practiceId,
-      name: "Central Pharmacy (الصيدلية المركزية)",
-      code: "PHARM-MAIN",
-      isDefault: true,
-      address: "Main Clinic Holding Area",
-    })
-    .returning();
-
-  return created!.id;
+async function fetchUserNamesById(
+  db: Database,
+  ids: Array<string | null | undefined>
+): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+  if (uniqueIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(inArray(users.id, uniqueIds));
+  return new Map(rows.map((u) => [u.id, u.name]));
 }
 
 export const inventoryLedgerProcedures = {
@@ -1186,20 +1184,24 @@ export const inventoryLedgerProcedures = {
 
   listTransfers: protectedProcedure
     .input(
-      z.object({
-        limit: z.number().int().min(1).max(100).default(50),
-        offset: listOffsetInput,
-      })
+      z
+        .object({
+          limit: z.number().int().min(1).max(100).default(50),
+          offset: listOffsetInput,
+        })
+        .optional()
     )
     .query(async ({ ctx, input }) => {
       await assertActivePractice(ctx);
+      const limit = input?.limit ?? 50;
+      const offset = input?.offset ?? 0;
 
       const rows = await ctx.db
         .select({
           transfer: inventoryTransfers,
           fromLocationName: sql<string>`fl.name`,
           toLocationName: sql<string>`tl.name`,
-          creatorName: sql<string>`u.name`,
+          creatorName: users.name,
         })
         .from(inventoryTransfers)
         .leftJoin(sql`inventory_locations as fl`, sql`fl.id = ${inventoryTransfers.fromLocationId}`)
@@ -1207,21 +1209,85 @@ export const inventoryLedgerProcedures = {
         .leftJoin(users, eq(inventoryTransfers.createdBy, users.id))
         .where(and(eq(inventoryTransfers.practiceId, ctx.practiceId), isNull(inventoryTransfers.deletedAt)))
         .orderBy(desc(inventoryTransfers.createdAt))
-        .limit(input.limit)
-        .offset(input.offset);
+        .limit(limit)
+        .offset(offset);
 
       const [totalRes] = await ctx.db
         .select({ count: sql<number>`count(*)` })
         .from(inventoryTransfers)
         .where(and(eq(inventoryTransfers.practiceId, ctx.practiceId), isNull(inventoryTransfers.deletedAt)));
 
+      const transferIds = rows.map((r) => r.transfer.id);
+      const itemsByTransferId = new Map<
+        string,
+        Array<{
+          productName: string;
+          batchNumber?: string;
+          quantity: number;
+          unitOfMeasure?: string;
+          unitCost?: number;
+        }>
+      >();
+
+      if (transferIds.length > 0) {
+        const itemRows = await ctx.db
+          .select({
+            transferId: inventoryTransferItems.transferId,
+            productName: products.name,
+            batchNumber: inventoryBatches.batchNumber,
+            quantity: inventoryTransferItems.quantity,
+            unitCost: inventoryTransferItems.unitCost,
+          })
+          .from(inventoryTransferItems)
+          .leftJoin(products, eq(inventoryTransferItems.productId, products.id))
+          .leftJoin(inventoryBatches, eq(inventoryTransferItems.batchId, inventoryBatches.id))
+          .where(
+            and(
+              eq(inventoryTransferItems.practiceId, ctx.practiceId),
+              inArray(inventoryTransferItems.transferId, transferIds)
+            )
+          );
+
+        for (const it of itemRows) {
+          const list = itemsByTransferId.get(it.transferId) ?? [];
+          list.push({
+            productName: it.productName ?? "Unknown Product",
+            batchNumber: it.batchNumber ?? undefined,
+            quantity: Number(it.quantity ?? 0),
+            unitOfMeasure: "units",
+            unitCost: it.unitCost != null ? Number(it.unitCost) : undefined,
+          });
+          itemsByTransferId.set(it.transferId, list);
+        }
+      }
+
       return {
-        items: rows.map((r) => ({
-          ...r.transfer,
-          fromLocationName: r.fromLocationName,
-          toLocationName: r.toLocationName,
-          creatorName: r.creatorName,
-        })),
+        items: rows.map((r) => {
+          const items = itemsByTransferId.get(r.transfer.id) ?? [];
+          const totalQuantity = roundQuantity(
+            items.reduce((sum, it) => sum + Number(it.quantity ?? 0), 0)
+          );
+          const totalValueSar = Number(
+            items
+              .reduce((sum, it) => sum + Number(it.quantity ?? 0) * Number(it.unitCost ?? 0), 0)
+              .toFixed(2)
+          );
+
+          return {
+            ...r.transfer,
+            transferNumber: formatLedgerRefNumber("TRF", r.transfer.createdAt, r.transfer.id),
+            fromLocationName: r.fromLocationName ?? "Unknown Location",
+            toLocationName: r.toLocationName ?? "Unknown Location",
+            creatorName: r.creatorName ?? null,
+            createdBy: r.creatorName ?? r.transfer.createdBy ?? "System",
+            createdById: r.transfer.createdBy,
+            completedAt: r.transfer.status === "completed" ? r.transfer.updatedAt : null,
+            itemCount: items.length,
+            totalQuantity,
+            totalValueSar,
+            items,
+          };
+        }),
         total: Number(totalRes?.count ?? 0),
       };
     }),
@@ -1509,11 +1575,61 @@ export const inventoryLedgerProcedures = {
         .limit(limit)
         .offset(offset);
 
-      return sessions.map((s) => ({
-        ...s.session,
-        locationName: s.locationName,
-        counterName: s.counterName,
-      }));
+      const sessionIds = sessions.map((s) => s.session.id);
+      const approverNameMap = await fetchUserNamesById(
+        ctx.db,
+        sessions.map((s) => s.session.approvedBy)
+      );
+
+      const itemsBySessionId = new Map<
+        string,
+        Array<{ variance: number | null; unitCost: string | null }>
+      >();
+
+      if (sessionIds.length > 0) {
+        const allItems = await ctx.db
+          .select({
+            cycleCountId: inventoryCycleCountItems.cycleCountId,
+            variance: inventoryCycleCountItems.variance,
+            unitCost: inventoryCycleCountItems.unitCost,
+          })
+          .from(inventoryCycleCountItems)
+          .where(
+            and(
+              eq(inventoryCycleCountItems.practiceId, ctx.practiceId),
+              inArray(inventoryCycleCountItems.cycleCountId, sessionIds)
+            )
+          );
+
+        for (const it of allItems) {
+          const list = itemsBySessionId.get(it.cycleCountId) ?? [];
+          list.push({ variance: it.variance, unitCost: it.unitCost });
+          itemsBySessionId.set(it.cycleCountId, list);
+        }
+      }
+
+      return sessions.map((s) => {
+        const items = itemsBySessionId.get(s.session.id) ?? [];
+        const varianceUnits = roundQuantity(
+          items.reduce((sum, it) => sum + Number(it.variance ?? 0), 0)
+        );
+        const varianceValueSar = Number(
+          items
+            .reduce((sum, it) => sum + Number(it.variance ?? 0) * Number(it.unitCost ?? 0), 0)
+            .toFixed(2)
+        );
+
+        return {
+          ...s.session,
+          sessionNumber: formatLedgerRefNumber("CC", s.session.createdAt, s.session.id),
+          locationName: s.locationName ?? "Unknown Location",
+          counterName: s.counterName ?? "Staff",
+          approvedByName: s.session.approvedBy ? (approverNameMap.get(s.session.approvedBy) ?? null) : null,
+          itemCount: items.length,
+          varianceUnits,
+          varianceValueSar,
+        };
+      });
     }),
 
   getCycleCount: protectedProcedure
@@ -1560,10 +1676,30 @@ export const inventoryLedgerProcedures = {
           )
         );
 
+      const approverNameMap = await fetchUserNamesById(ctx.db, [session.session.approvedBy]);
+      const varianceUnits = roundQuantity(
+        items.reduce((sum, it) => sum + Number(it.item.variance ?? 0), 0)
+      );
+      const varianceValueSar = Number(
+        items
+          .reduce(
+            (sum, it) => sum + Number(it.item.variance ?? 0) * Number(it.item.unitCost ?? 0),
+            0
+          )
+          .toFixed(2)
+      );
+
       return {
         ...session.session,
-        locationName: session.locationName,
-        counterName: session.counterName,
+        sessionNumber: formatLedgerRefNumber("CC", session.session.createdAt, session.session.id),
+        locationName: session.locationName ?? "Unknown Location",
+        counterName: session.counterName ?? "Staff",
+        approvedByName: session.session.approvedBy
+          ? (approverNameMap.get(session.session.approvedBy) ?? null)
+          : null,
+        itemCount: items.length,
+        varianceUnits,
+        varianceValueSar,
         items: items.map((it) => ({
           ...it.item,
           productName: it.productName,

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { trpc } from "@/lib/trpc";
-import { cn } from "@/lib/utils";
+import { cn, initials } from "@/lib/utils";
 import {
   ChevronLeft,
   ChevronRight,
@@ -23,7 +23,7 @@ import {
 } from "@/lib/navigation";
 import { useSidebarPins } from "@/lib/use-sidebar-pins";
 import { SidebarTools } from "./sidebar-tools";
-import { PawMark } from "@/components/brand/paw-mark";
+import { BrandBadge } from "@/components/brand/paw-mark";
 import { useTranslation } from "@/lib/i18n";
 
 type SidebarProps = {
@@ -49,9 +49,9 @@ export function Sidebar({
   const canShowNav = status === "authenticated" && role !== undefined;
 
   function getLocalizedNavLabel(href: string, fallback: string): string {
-    const map: Record<string, string> = {
+    const map: Record<string, string | undefined> = {
       "/": t.nav.dashboard,
-      "/pos": (t.nav as any).pos ?? (dir === "rtl" ? "نقطة البيع" : "Point of Sale"),
+      "/pos": t.nav.pos ?? (dir === "rtl" ? "نقطة البيع" : fallback),
       "/patients": t.nav.patients,
       "/clients": t.nav.clients,
       "/farms": t.nav.farms,
@@ -59,7 +59,9 @@ export function Sidebar({
       "/schedule": t.nav.schedule,
       "/records": t.nav.records,
       "/lab-results": t.nav.labInbox,
-      "/lab-reports": t.nav.labInbox,
+      "/lab-orders": t.nav.labOrders,
+      "/lab-reports": t.nav.labReports,
+      "/catalog": t.nav.catalog,
       "/billing": t.nav.billing,
       "/inventory": t.nav.inventory,
       "/inbox": t.nav.inbox,
@@ -70,10 +72,13 @@ export function Sidebar({
       "/agent": t.nav.agent,
       "/controlled-substances": t.nav.controlledSubstances,
       "/reports": t.nav.reports,
+      "/admin": t.nav.admin,
       "/settings": t.nav.settings,
+      "/offline/field.html": t.nav.offlineField,
     };
     return map[href] ?? fallback;
   }
+
   const { data: unreadInbox } = trpc.communications.listConversations.useQuery(
     { inboxFilter: "unread", limit: 1, offset: 0 },
     {
@@ -129,18 +134,25 @@ export function Sidebar({
         aria-current={active ? "page" : undefined}
         onClick={onNavigate}
         className={cn(
-          "flex min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+          "group flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          isCollapsed && "justify-center px-2",
           active
-            ? "bg-primary/10 text-primary"
-            : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+            ? "bg-primary/10 font-semibold text-primary"
+            : "font-medium text-muted-foreground hover:bg-accent/80 hover:text-foreground",
         )}
       >
         <span className="relative shrink-0">
-          <item.icon className="h-4 w-4" aria-hidden="true" />
+          <item.icon
+            className={cn(
+              "h-4 w-4 transition-colors",
+              active ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+            )}
+            aria-hidden="true"
+          />
           {isCollapsed && item.href === "/inbox" && unreadInboxCount > 0 && (
             <span
               aria-label={`${unreadInboxCount} unread inbox conversations`}
-              className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-surface"
+              className="absolute -end-1 -top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-sidebar"
             />
           )}
         </span>
@@ -148,7 +160,7 @@ export function Sidebar({
         {!isCollapsed && item.href === "/inbox" && unreadInboxCount > 0 && (
           <span
             aria-label={`${unreadInboxCount} unread inbox conversations`}
-            className="ms-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground"
+            className="ms-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground tabular-data"
           >
             {unreadInboxLabel}
           </span>
@@ -160,35 +172,50 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "flex h-screen flex-col border-r rtl:border-r-0 rtl:border-l border-border bg-surface transition-all duration-150",
+        "flex h-screen shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-out",
         width === "full" ? "w-full" : isCollapsed ? "w-16" : "w-60",
         className,
       )}
     >
-      {/* Logo */}
-      <div className="flex h-14 items-center border-b border-border px-4">
-        <Link href="/" className="flex items-center gap-2">
+      {/* Brand Lockup */}
+      <div
+        className={cn(
+          "flex h-14 shrink-0 items-center border-b border-sidebar-border px-3.5",
+          isCollapsed && "justify-center px-2",
+        )}
+      >
+        <Link
+          href="/"
+          className="flex min-w-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           {branding?.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={branding.logoUrl}
               alt={branding.name ?? "Practice logo"}
-              className="h-8 w-8 rounded-lg object-cover"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-border"
             />
           ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary">
-              <PawMark className="h-4 w-4 text-primary-foreground" />
-            </div>
+            <BrandBadge className="h-8 w-8 shrink-0 shadow-sm" />
           )}
           {!isCollapsed && (
-            <span className="font-heading text-lg font-semibold">OpenVPM</span>
+            <div className="min-w-0 leading-tight">
+              <span className="block truncate font-heading text-base font-semibold tracking-tight text-foreground">
+                {branding?.name || "OpenVPM"}
+              </span>
+              {branding?.name ? (
+                <span className="block truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  OpenVPM
+                </span>
+              ) : null}
+            </div>
           )}
         </Link>
       </div>
 
       {/* Navigation */}
       <nav
-        className="flex-1 overflow-y-auto px-2 py-2"
+        className="flex-1 overflow-y-auto px-2.5 py-3"
         role="navigation"
         aria-label="Main navigation"
       >
@@ -201,17 +228,17 @@ export function Sidebar({
           ))}
         </ul>
         {canShowNav && (
-          <div className="mt-4 border-t border-border pt-3">
+          <div className="mt-4 border-t border-sidebar-border pt-3">
             {focused && (
               <>
                 {!isCollapsed && (
-                  <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Your tools
                   </p>
                 )}
                 <ul className="space-y-0.5" aria-label="Pinned tools">
                   {pinnedItems.map((item) => (
-                    <li key={item.href} className="flex items-center">
+                    <li key={item.href} className="flex items-center gap-0.5">
                       {navLink(item)}
                       {!isCollapsed && (
                         <button
@@ -219,7 +246,7 @@ export function Sidebar({
                           onClick={() => togglePin(item.href)}
                           aria-label={`Unpin ${item.label}`}
                           title={`Unpin ${item.label}`}
-                          className="shrink-0 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -228,18 +255,18 @@ export function Sidebar({
                   ))}
                 </ul>
                 {!isCollapsed && !pinnedItems.length && (
-                  <p className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground">
+                  <p className="px-2.5 pb-2 text-xs leading-relaxed text-muted-foreground">
                     Keep the tools you use most here.
                   </p>
                 )}
                 {currentTool && (
                   <div className="my-2" aria-label="Current tool">
                     {!isCollapsed && (
-                      <p className="px-3 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <p className="mb-1 px-2.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                         Currently viewing
                       </p>
                     )}
-                    <div className="flex items-center">
+                    <div className="flex items-center gap-0.5">
                       {navLink(currentTool)}
                       {!isCollapsed && (
                         <button
@@ -247,7 +274,7 @@ export function Sidebar({
                           onClick={() => togglePin(currentTool.href)}
                           aria-label={`Pin ${currentTool.label}`}
                           title={`Pin ${currentTool.label}`}
-                          className="rounded-md p-2 text-muted-foreground hover:bg-accent"
+                          className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <Pin className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -271,14 +298,17 @@ export function Sidebar({
                 type="button"
                 aria-label="All tools"
                 title={isCollapsed ? "All tools" : undefined}
-                className="mt-1 flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                className={cn(
+                  "mt-1 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  isCollapsed && "justify-center px-2",
+                )}
               >
                 <Grid2X2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {!isCollapsed && (
                   <>
                     <span>All tools</span>
                     <ChevronRight
-                      className="ml-auto h-3.5 w-3.5"
+                      className="ms-auto h-3.5 w-3.5 rtl:rotate-180"
                       aria-hidden="true"
                     />
                   </>
@@ -290,35 +320,32 @@ export function Sidebar({
       </nav>
 
       {focused && settingsItem && (
-        <div className="border-t border-border px-2 py-2">
+        <div className="border-t border-sidebar-border px-2.5 py-2">
           {navLink(settingsItem)}
         </div>
       )}
 
       {/* User & Collapse */}
-      <div className="border-t border-border p-2">
+      <div className="border-t border-sidebar-border p-2.5">
         {session?.user && !isCollapsed && (
-          <div className="mb-2 flex items-center gap-3 rounded-md px-3 py-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-              {session.user.name
-                ?.split(" ")
-                .map((n) => n[0])
-                .join("")
-                .slice(0, 2)}
+          <div className="mb-1.5 flex items-center gap-2.5 rounded-lg border border-border/70 bg-background/70 px-2.5 py-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary">
+              {initials(session.user.name ?? "U")}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">
+              <p className="truncate text-xs font-semibold text-foreground">
                 {session.user.name}
               </p>
-              <p className="truncate text-xs text-muted-foreground capitalize">
+              <p className="truncate text-[11px] capitalize text-muted-foreground">
                 {session.user.role?.replace("_", " ")}
               </p>
             </div>
             <button
+              type="button"
               onClick={() => signOut({ callbackUrl: "/login" })}
               aria-label={t.nav.logout}
               title={t.nav.logout}
-              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <LogOut className="h-4 w-4 rtl:rotate-180" />
             </button>
@@ -326,14 +353,18 @@ export function Sidebar({
         )}
         {collapsible && (
           <button
+            type="button"
             onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="flex w-full items-center justify-center rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={collapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
+            className="flex w-full items-center justify-center gap-2 rounded-lg p-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {collapsed ? (
               <ChevronRight className="h-4 w-4 rtl:rotate-180" />
             ) : (
-              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+              <>
+                <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+                <span>{t.nav.collapse}</span>
+              </>
             )}
           </button>
         )}

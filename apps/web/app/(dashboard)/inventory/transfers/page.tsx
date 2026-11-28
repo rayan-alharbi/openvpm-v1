@@ -15,11 +15,14 @@ import {
   Package,
   Layers,
   FileText,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TableScroll } from "@/components/common/table-scroll";
 import { EmptyState } from "@/components/common/empty-state";
 import {
@@ -32,7 +35,7 @@ import {
 import { InventoryNav } from "@/components/inventory/inventory-nav";
 import { TransferDialog } from "@/components/inventory/transfer-dialog";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
-import { formatCurrency } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export interface TransferRecord {
@@ -56,60 +59,14 @@ export interface TransferRecord {
   }>;
 }
 
-const SAMPLE_TRANSFERS: TransferRecord[] = [
-  {
-    id: "tx-201",
-    transferNumber: "TRF-2026-11-001",
-    fromLocationName: "Central Pharmacy (الصيدلية المركزية)",
-    toLocationName: "North Branch Clinic (فرع شمال الرياض)",
-    status: "completed",
-    itemCount: 3,
-    totalQuantity: 25,
-    totalValueSar: 1450.0,
-    createdBy: "Dr. Khaled Al-Dosari",
-    createdAt: "2026-11-20T08:30:00Z",
-    completedAt: "2026-11-20T10:15:00Z",
-    items: [
-      { productName: "Amoxicillin 250mg Clavulanate", batchNumber: "AMX-2026-08", quantity: 15, unitOfMeasure: "vials", unitCost: 18.5 },
-      { productName: "Ketamine 100mg/ml 10ml", batchNumber: "KET-2026-11", quantity: 5, unitOfMeasure: "vials", unitCost: 110.0 },
-      { productName: "Rabies Vaccine Inactivated", batchNumber: "RAB-2027-04", quantity: 5, unitOfMeasure: "doses", unitCost: 42.0 },
-    ],
-  },
-  {
-    id: "tx-200",
-    transferNumber: "TRF-2026-11-002",
-    fromLocationName: "East Holding Warehouse (مستودع الشرق)",
-    toLocationName: "Central Pharmacy (الصيدلية المركزية)",
-    status: "in_transit",
-    itemCount: 1,
-    totalQuantity: 50,
-    totalValueSar: 3250.0,
-    createdBy: "Tariq Al-Mansoor",
-    createdAt: "2026-11-20T12:00:00Z",
-    items: [
-      { productName: "Ivermectin 1% Injectable 50ml", batchNumber: "IVM-2027-01", quantity: 50, unitOfMeasure: "bottles", unitCost: 65.0 },
-    ],
-  },
-  {
-    id: "tx-199",
-    transferNumber: "TRF-2026-10-088",
-    fromLocationName: "Central Pharmacy (الصيدلية المركزية)",
-    toLocationName: "Mobile Field Unit (الوحدة البيطرية المتنقلة)",
-    status: "completed",
-    itemCount: 2,
-    totalQuantity: 12,
-    totalValueSar: 680.0,
-    createdBy: "Sara Al-Otaibi",
-    createdAt: "2026-10-28T14:00:00Z",
-    completedAt: "2026-10-28T15:30:00Z",
-    items: [
-      { productName: "Meloxicam 5mg/ml 20ml", batchNumber: "MLX-2026-12", quantity: 4, unitOfMeasure: "bottles", unitCost: 75.0 },
-      { productName: "Amoxicillin 250mg Clavulanate", batchNumber: "AMX-2026-08", quantity: 8, unitOfMeasure: "vials", unitCost: 18.5 },
-    ],
-  },
-];
-
 export default function TransfersPage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const formatSar = (amount: number) =>
+    new Intl.NumberFormat(isAr ? "ar-SA" : "en-SA", {
+      style: "currency",
+      currency: "SAR",
+    }).format(Number.isFinite(amount) ? amount : 0);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const [selectedTransfer, setSelectedTransfer] = useState<TransferRecord | null>(null);
   const [search, setSearch] = useState("");
@@ -118,15 +75,31 @@ export default function TransfersPage() {
   const trpcAny = trpc as any;
   const ledgerApi = trpcAny.inventoryLedger || trpcAny.inventory;
 
-  // tRPC query for transfers if available
-  const transfersQuery = (ledgerApi?.listTransfers || ledgerApi?.getTransfers)?.useQuery?.(undefined, {
-    enabled: Boolean(ledgerApi?.listTransfers || ledgerApi?.getTransfers),
-  });
+  // Live tRPC query for transfers (no sample fallback)
+  const transfersQuery = (ledgerApi?.listTransfers || ledgerApi?.getTransfers)?.useQuery?.(
+    { limit: 50, offset: 0 },
+    {
+      enabled: Boolean(ledgerApi?.listTransfers || ledgerApi?.getTransfers),
+      retry: false,
+    }
+  );
 
   const transfers: TransferRecord[] = useMemo(() => {
-    if (transfersQuery?.data?.items) return transfersQuery.data.items;
-    if (Array.isArray(transfersQuery?.data)) return transfersQuery.data;
-    return SAMPLE_TRANSFERS;
+    const raw = transfersQuery?.data?.items ?? (Array.isArray(transfersQuery?.data) ? transfersQuery.data : []);
+    return raw.map((t: any) => ({
+      id: t.id,
+      transferNumber: t.transferNumber ?? t.id?.slice?.(0, 8) ?? "TRF",
+      fromLocationName: t.fromLocationName ?? "Origin",
+      toLocationName: t.toLocationName ?? "Destination",
+      status: t.status ?? "pending",
+      itemCount: Number(t.itemCount ?? t.items?.length ?? 0),
+      totalQuantity: Number(t.totalQuantity ?? 0),
+      totalValueSar: Number(t.totalValueSar ?? 0),
+      createdBy: t.createdBy ?? t.creatorName ?? "Staff",
+      createdAt: t.createdAt ?? new Date().toISOString(),
+      completedAt: t.completedAt ?? null,
+      items: Array.isArray(t.items) ? t.items : [],
+    }));
   }, [transfersQuery?.data]);
 
   const filteredTransfers = useMemo(() => {
@@ -166,17 +139,13 @@ export default function TransfersPage() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="font-heading text-xl font-bold tracking-tight">
-              Intra-Clinic Stock Transfers
-            </h1>
-            <span className="text-sm font-arabic font-medium text-muted-foreground">
-              (التحويلات بين الفروع والمستودعات)
-            </span>
-          </div>
+          <h1 className="font-heading text-xl font-bold tracking-tight">
+            {isAr ? "التحويلات بين الفروع والمستودعات" : "Intra-Clinic Stock Transfers"}
+          </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Atomic branch-to-branch inventory movements with real-time stock availability
-            verification.
+            {isAr
+              ? "حركات مخزون ذرية بين الفروع مع التحقق الفوري من توفر الكميات."
+              : "Atomic branch-to-branch inventory movements with real-time stock availability verification."}
           </p>
         </div>
 
@@ -187,7 +156,7 @@ export default function TransfersPage() {
           className="text-xs gap-1.5 bg-primary text-primary-foreground font-semibold"
         >
           <Plus className="h-4 w-4" />
-          <span>New Transfer / تحويل جديد</span>
+          <span>{isAr ? "تحويل جديد" : "New Transfer"}</span>
         </Button>
       </div>
 
@@ -198,35 +167,41 @@ export default function TransfersPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>In-Transit Transfers</span>
-            <Truck className="h-4 w-4 text-amber-600" />
+            <span>{isAr ? "تحويلات في الطريق" : "In-Transit Transfers"}</span>
+            <Truck className="h-4 w-4 text-warning" />
           </div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
+          <div className="mt-1 text-xl font-bold tabular-nums text-warning">
             {metrics.inTransitCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Dispatched, pending arrival receipt</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "تم شحنها وبانتظار تأكيد الاستلام" : "Dispatched, pending arrival receipt"}
+          </p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Completed Transfers</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <span>{isAr ? "تحويلات مكتملة" : "Completed Transfers"}</span>
+            <CheckCircle2 className="h-4 w-4 text-success" />
           </div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+          <div className="mt-1 text-xl font-bold tabular-nums text-success">
             {metrics.completedCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Successfully received into destination</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "تم استلامها بنجاح في الفرع الوجهة" : "Successfully received into destination"}
+          </p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Transferred Valuation</span>
+            <span>{isAr ? "قيمة المخزون المحوّل" : "Transferred Valuation"}</span>
             <ArrowRightLeft className="h-4 w-4 text-primary" />
           </div>
           <div className="mt-1 text-xl font-bold tabular-nums text-foreground">
-            {formatCurrency(metrics.totalValueSar, "SAR", "SA")}
+            {formatSar(metrics.totalValueSar)}
           </div>
-          <p className="text-[11px] text-muted-foreground">Cumulative transfer value in Saudi Riyals</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "إجمالي قيمة التحويلات المكتملة" : "Cumulative transfer value in Saudi Riyals"}
+          </p>
         </div>
       </div>
 
@@ -235,7 +210,11 @@ export default function TransfersPage() {
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute start-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
-            placeholder="Search transfer #, source, destination, or author..."
+            placeholder={
+              isAr
+                ? "ابحث برقم التحويل أو الفرع أو المنشئ..."
+                : "Search transfer #, source, destination, or author..."
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ps-8 h-8 text-xs"
@@ -244,10 +223,10 @@ export default function TransfersPage() {
 
         <div className="flex items-center gap-1.5 overflow-x-auto">
           {[
-            { id: "all", label: "All Transfers" },
-            { id: "in_transit", label: "In Transit / في الطريق" },
-            { id: "completed", label: "Completed / مكتمل" },
-            { id: "pending", label: "Pending" },
+            { id: "all", label: isAr ? "الكل" : "All Transfers" },
+            { id: "in_transit", label: isAr ? "في الطريق" : "In Transit" },
+            { id: "completed", label: isAr ? "مكتمل" : "Completed" },
+            { id: "pending", label: isAr ? "قيد الانتظار" : "Pending" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -266,46 +245,68 @@ export default function TransfersPage() {
       </div>
 
       {/* Transfers Table */}
+      {transfersQuery?.isLoading ? (
+        <div className="rounded-lg border border-border bg-card p-4 space-y-2.5">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : transfersQuery?.error ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive-subtle p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-foreground">
+            <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+            <span>{transfersQuery.error.message || "Failed to load stock transfers."}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => transfersQuery.refetch()}
+            className="gap-1.5 text-xs"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </Button>
+        </div>
+      ) : filteredTransfers.length === 0 ? (
+        <EmptyState
+          icon={ArrowRightLeft}
+          title={isAr ? "لا توجد تحويلات" : "No transfers found"}
+          description={
+            isAr
+              ? "لا توجد سجلات تحويل مطابقة للبحث الحالي. ابدأ تحويلاً جديداً لنقل المخزون بين الفروع."
+              : "No branch transfer records match your current filters. Initiate a new transfer to move stock between clinic locations."
+          }
+        />
+      ) : (
       <TableScroll className="rounded-lg border border-border bg-card shadow-xs">
-        <table className="w-full text-left text-xs">
+        <table className="w-full text-start text-xs">
           <thead className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2.5">
-                Transfer # / Manifest
+                {isAr ? "رقم التحويل" : "Transfer #"}
               </th>
               <th scope="col" className="px-3 py-2.5">
-                Route (From → To)
+                {isAr ? "المسار (من ← إلى)" : "Route (From → To)"}
               </th>
               <th scope="col" className="px-3 py-2.5">
-                Date (Asia/Riyadh)
+                {isAr ? "التاريخ (الرياض)" : "Date (Asia/Riyadh)"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Items / Total Units
+                {isAr ? "الأصناف / الوحدات" : "Items / Units"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Valuation (SAR)
+                {isAr ? "القيمة (ر.س)" : "Valuation (SAR)"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-center">
-                Status
+                {isAr ? "الحالة" : "Status"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Actions
+                {isAr ? "الإجراءات" : "Actions"}
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {filteredTransfers.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="py-8">
-                  <EmptyState
-                    icon={ArrowRightLeft}
-                    title="No transfers found"
-                    description="No branch transfer records match your current filters. Initiate a new transfer to move stock between clinic locations."
-                  />
-                </td>
-              </tr>
-            ) : (
-              filteredTransfers.map((t) => (
+            {filteredTransfers.map((t) => (
                 <tr key={t.id} className="transition-colors hover:bg-muted/40">
                   {/* Transfer # */}
                   <td className="px-3 py-3 align-middle font-semibold text-foreground">
@@ -328,8 +329,8 @@ export default function TransfersPage() {
                   <td className="px-3 py-3 align-middle text-muted-foreground">
                     <div>{formatClinicalDate(t.createdAt, "Asia/Riyadh")}</div>
                     {t.completedAt && (
-                      <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                        Received {formatClinicalDate(t.completedAt, "Asia/Riyadh")}
+                      <div className="text-[10px] text-success">
+                        {isAr ? "استُلم" : "Received"} {formatClinicalDate(t.completedAt, "Asia/Riyadh")}
                       </div>
                     )}
                   </td>
@@ -346,7 +347,7 @@ export default function TransfersPage() {
 
                   {/* Valuation SAR */}
                   <td className="px-3 py-3 align-middle text-end tabular-nums font-semibold text-foreground">
-                    {formatCurrency(t.totalValueSar, "SAR", "SA")}
+                    {formatSar(t.totalValueSar)}
                   </td>
 
                   {/* Status */}
@@ -354,20 +355,20 @@ export default function TransfersPage() {
                     {t.status === "completed" ? (
                       <Badge variant="success" className="gap-1 py-0.5 text-[11px]">
                         <CheckCircle2 className="h-3 w-3" />
-                        <span>Completed / مكتمل</span>
+                        <span>{isAr ? "مكتمل" : "Completed"}</span>
                       </Badge>
                     ) : t.status === "in_transit" ? (
                       <Badge variant="warning" className="gap-1 py-0.5 text-[11px]">
                         <Truck className="h-3 w-3" />
-                        <span>In Transit / في الطريق</span>
+                        <span>{isAr ? "في الطريق" : "In Transit"}</span>
                       </Badge>
                     ) : t.status === "cancelled" ? (
                       <Badge variant="destructive" className="gap-1 py-0.5 text-[11px]">
-                        <span>Cancelled / ملغي</span>
+                        <span>{isAr ? "ملغي" : "Cancelled"}</span>
                       </Badge>
                     ) : (
                       <Badge variant="secondary" className="gap-1 py-0.5 text-[11px]">
-                        <span>Pending / قيد الانتظار</span>
+                        <span>{isAr ? "قيد الانتظار" : "Pending"}</span>
                       </Badge>
                     )}
                   </td>
@@ -380,15 +381,15 @@ export default function TransfersPage() {
                       onClick={() => setSelectedTransfer(t)}
                       className="h-7 text-xs px-2"
                     >
-                      View Manifest / التفاصيل
+                      {isAr ? "التفاصيل" : "View Manifest"}
                     </Button>
                   </td>
                 </tr>
-              ))
-            )}
+              ))}
           </tbody>
         </table>
       </TableScroll>
+      )}
 
       {/* Transfer Dialog */}
       <TransferDialog
@@ -436,7 +437,7 @@ export default function TransfersPage() {
                     <span className="text-muted-foreground">{item.unitOfMeasure}</span>
                     {item.unitCost != null && (
                       <div className="text-[10px] text-muted-foreground">
-                        {formatCurrency(item.quantity * item.unitCost, "SAR", "SA")}
+                        {formatSar(item.quantity * item.unitCost)}
                       </div>
                     )}
                   </div>
@@ -448,7 +449,7 @@ export default function TransfersPage() {
               <span className="text-muted-foreground">
                 Total Manifest Value:{" "}
                 <strong className="text-foreground">
-                  {formatCurrency(selectedTransfer.totalValueSar, "SAR", "SA")}
+                  {formatSar(selectedTransfer.totalValueSar)}
                 </strong>
               </span>
               <Button

@@ -31,7 +31,8 @@ export function BreedersList({
   onSelectBreeder,
   onOpenMigration,
 }: BreedersListProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [search, setSearch] = useState("");
   const [selectedRegion, setSelectedRegion] = useState("all");
 
@@ -94,33 +95,33 @@ export function BreedersList({
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
           <span className="text-xs font-medium text-muted-foreground block">
-            إجمالي المربين المسجلين
+            {isAr ? "إجمالي المربين المسجلين" : "Registered Breeders"}
           </span>
-          <span className="text-2xl font-bold text-foreground mt-1 block">
+          <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
             {breeders.length}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
           <span className="text-xs font-medium text-muted-foreground block">
-            الحيازات الزراعية النشطة
+            {isAr ? "الحيازات الزراعية النشطة" : "Active Holdings"}
           </span>
-          <span className="text-2xl font-bold text-foreground mt-1 block">
+          <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
             {breeders.reduce((acc, b) => acc + b.holdingsCount, 0)}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
           <span className="text-xs font-medium text-muted-foreground block">
-            القطعان والمجموعات
+            {isAr ? "القطعان والمجموعات" : "Herds & Flocks"}
           </span>
-          <span className="text-2xl font-bold text-foreground mt-1 block">
+          <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
             {breeders.reduce((acc, b) => acc + b.herdsCount, 0)}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
           <span className="text-xs font-medium text-muted-foreground block">
-            إجمالي رؤوس الماشية
+            {isAr ? "إجمالي رؤوس الماشية" : "Total Livestock Heads"}
           </span>
-          <span className="text-2xl font-bold text-primary mt-1 block">
+          <span className="text-2xl font-bold text-primary mt-1 block tabular-data">
             {totalHeadsAcrossAll} {t.farms.badges.headCount}
           </span>
         </div>
@@ -256,10 +257,10 @@ export function BreedersList({
                     {t.farms.breeders}
                   </th>
                   <th className="px-4 py-3.5 text-start font-semibold text-muted-foreground">
-                    النوع والتوثيق
+                    {isAr ? "النوع والتوثيق" : "Type & Registration"}
                   </th>
                   <th className="px-4 py-3.5 text-start font-semibold text-muted-foreground">
-                    {t.farms.fields.region} والمدينة
+                    {isAr ? `${t.farms.fields.region} والمدينة` : `${t.farms.fields.region} & City`}
                   </th>
                   <th className="px-4 py-3.5 text-center font-semibold text-muted-foreground">
                     {t.farms.holdings}
@@ -268,7 +269,7 @@ export function BreedersList({
                     {t.farms.herds}
                   </th>
                   <th className="px-4 py-3.5 text-center font-semibold text-muted-foreground">
-                    إجمالي الرؤوس
+                    {isAr ? "إجمالي الرؤوس" : "Total Heads"}
                   </th>
                   <th className="px-4 py-3.5 text-end font-semibold text-muted-foreground"></th>
                 </tr>
@@ -315,11 +316,17 @@ export function BreedersList({
                       </div>
                       <div className="text-[11px] text-muted-foreground font-mono mt-1">
                         {breeder.agriculturalRegistryNumber ? (
-                          <span>سجل: {breeder.agriculturalRegistryNumber}</span>
+                          <span>
+                            {isAr ? "سجل:" : "MEWA:"} {breeder.agriculturalRegistryNumber}
+                          </span>
                         ) : breeder.nationalId ? (
-                          <span>هوية: {breeder.nationalId}</span>
+                          <span>
+                            {isAr ? "هوية:" : "ID:"} {breeder.nationalId}
+                          </span>
                         ) : breeder.commercialRegistration ? (
-                          <span>ست: {breeder.commercialRegistration}</span>
+                          <span>
+                            {isAr ? "ست:" : "CR:"} {breeder.commercialRegistration}
+                          </span>
                         ) : null}
                       </div>
                     </td>

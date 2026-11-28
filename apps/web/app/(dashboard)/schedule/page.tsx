@@ -28,6 +28,7 @@ import { Bdi } from "@/lib/i18n/bdi";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import { CalendarSubscribe } from "@/components/schedule/calendar-subscribe";
 import { cn } from "@/lib/utils";
 import { providerDisplayName } from "@/lib/provider-display-name";
@@ -2893,7 +2894,7 @@ function SchedulePageContent() {
     return { startDate: dateKey, endDate: dateKey };
   }, [currentDate, monthDays, view, weekDays]);
 
-  const { data: appointmentsData, isLoading, error } =
+  const { data: appointmentsData, isLoading, error, refetch: refetchAppointments } =
     trpc.appointments.list.useQuery(
       {
         startDate: queryRangeInput.startDate,
@@ -3122,16 +3123,10 @@ function SchedulePageContent() {
     );
   };
 
-  const handleCancelRecurringSeries = (seriesId: string) => {
-    if (
-      !window.confirm(
-        "Cancel future appointments in this recurring series? Past, completed, and in-progress appointments will stay unchanged."
-      )
-    ) {
-      return;
-    }
+  const [pendingCancelSeriesId, setPendingCancelSeriesId] = useState<string | null>(null);
 
-    cancelRecurringSeries.mutate({ seriesId });
+  const handleCancelRecurringSeries = (seriesId: string) => {
+    setPendingCancelSeriesId(seriesId);
   };
 
   const openBookingForm = (date: Date, time?: string) => {
@@ -3318,6 +3313,7 @@ function SchedulePageContent() {
           <div className="relative min-w-0 flex-1 sm:flex-none">
             <Filter className="absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <select
+              aria-label="Filter schedule by doctor"
               value={doctorFilter}
               onChange={(e) => setDoctorFilter(e.target.value)}
               className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background ps-8 pe-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
@@ -3351,13 +3347,31 @@ function SchedulePageContent() {
       {/* Calendar area (the "your day" guide spotlights this region) */}
       <div data-tour="schedule-calendar">
       {scheduleError || scheduleMissing ? (
-        <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {scheduleError?.message ?? "Unable to load schedule. Please retry."}
+        <div className="mt-4 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{scheduleError?.message ?? "Unable to load schedule. Please retry."}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void Promise.all([
+                calendarSettingsQuery.refetch(),
+                scheduleLocationsQuery.refetch(),
+                refetchAppointments(),
+              ]);
+            }}
+          >
+            Retry
+          </Button>
         </div>
       ) : isScheduleLoading ? (
-        <div className="mt-6 flex items-center justify-center gap-2 text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading appointments...
+        <div className="mt-4 space-y-3 animate-pulse" aria-label="Loading schedule">
+          <div className="h-10 rounded-lg border border-border bg-muted/40" />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-7">
+            {Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} className="h-64 rounded-lg border border-border bg-muted/30" />
+            ))}
+          </div>
         </div>
       ) : (
         <>
@@ -3514,6 +3528,22 @@ function SchedulePageContent() {
             timeZone={verifiedCalendarSettings.timezone}
           />
         )}
+
+      <ActionConfirmationDialog
+        open={Boolean(pendingCancelSeriesId)}
+        title="Cancel recurring appointment series"
+        description="Cancel future appointments in this recurring series? Past, completed, and in-progress appointments will stay unchanged."
+        confirmLabel="Cancel future appointments"
+        confirmVariant="destructive"
+        isPending={cancelRecurringSeries.isPending}
+        onCancel={() => setPendingCancelSeriesId(null)}
+        onConfirm={() => {
+          if (!pendingCancelSeriesId) return;
+          const seriesId = pendingCancelSeriesId;
+          setPendingCancelSeriesId(null);
+          cancelRecurringSeries.mutate({ seriesId });
+        }}
+      />
     </div>
   );
 }

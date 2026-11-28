@@ -12,11 +12,14 @@ import {
   X,
   Sparkles,
   Tag,
+  RefreshCw,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import type { CatalogItem, CatalogItemType } from "@/lib/catalog/types";
 
 export interface ItemGridProps {
@@ -31,146 +34,12 @@ export interface ItemGridRef {
   setSearchTerm: (term: string) => void;
 }
 
-// Fallback catalog items for offline or instant demo environments
-const FALLBACK_ITEMS: CatalogItem[] = [
-  {
-    id: "demo-item-1",
-    practiceId: "default",
-    itemType: "product",
-    name: "Ivermectin 1% Injectable 50ml",
-    nameAr: "إيفرمكتين 1% حقن 50 مل",
-    sku: "MED-IVM-050",
-    barcode: "628100100101",
-    category: "أدوية ومضادات",
-    salePrice: 85.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: true,
-    stockQuantity: 42,
-  },
-  {
-    id: "demo-item-2",
-    practiceId: "default",
-    itemType: "product",
-    name: "Oxytetracycline 20% LA 100ml",
-    nameAr: "أوكسي تتراسيكلين 20% طويل المفعول 100 مل",
-    sku: "MED-OTC-100",
-    barcode: "628100100102",
-    category: "مضادات حيوية",
-    salePrice: 65.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: true,
-    stockQuantity: 18,
-  },
-  {
-    id: "demo-item-3",
-    practiceId: "default",
-    itemType: "service",
-    name: "General Veterinary Examination",
-    nameAr: "كشف بيطري عام وسريري",
-    sku: "SRV-EXAM-01",
-    barcode: "628100200001",
-    category: "كشوفات واستشارات",
-    salePrice: 120.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: false,
-  },
-  {
-    id: "demo-item-4",
-    practiceId: "default",
-    itemType: "service",
-    name: "Sheep & Goat Vaccination (Per Head)",
-    nameAr: "تطعيم وتحصين أغنام وماعز (للرأس)",
-    sku: "SRV-VAC-SGP",
-    barcode: "628100200002",
-    category: "تحصينات ووقاية",
-    salePrice: 15.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: false,
-  },
-  {
-    id: "demo-item-5",
-    practiceId: "default",
-    itemType: "package",
-    name: "Herd Annual Health Package (50 Head)",
-    nameAr: "باقة الرعاية السنوية للقطيع (50 رأس)",
-    sku: "PKG-HERD-050",
-    barcode: "628100300050",
-    category: "باقات القطعان",
-    salePrice: 1850.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: false,
-  },
-  {
-    id: "demo-item-6",
-    practiceId: "default",
-    itemType: "product",
-    name: "Mineral & Vitamin Salt Lick Block 5kg",
-    nameAr: "قالب أملاح وفيتامينات معدنية 5 كجم",
-    sku: "FED-SALT-005",
-    barcode: "628100400005",
-    category: "مكملات وأعلاف",
-    salePrice: 28.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: true,
-    stockQuantity: 3,
-  },
-  {
-    id: "demo-item-7",
-    practiceId: "default",
-    itemType: "product",
-    name: "Amoxicillin Trihydrate 15% 100ml",
-    nameAr: "أموكسيسيلين 15% معلق حقن 100 مل",
-    sku: "MED-AMX-100",
-    barcode: "628100100107",
-    category: "مضادات حيوية",
-    salePrice: 52.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: true,
-    stockQuantity: 0,
-  },
-  {
-    id: "demo-item-8",
-    practiceId: "default",
-    itemType: "service",
-    name: "Emergency Ultrasound Examination",
-    nameAr: "فحص تصوير بالموجات فوق الصوتية (سونار)",
-    sku: "SRV-US-01",
-    barcode: "628100200008",
-    category: "تشخيص وأشعة",
-    salePrice: 250.0,
-    taxable: true,
-    taxCategory: "standard_15",
-    status: "active",
-    isTaxInclusive: true,
-    inventoryTracked: false,
-  },
-];
-
 export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid(
   { onSelectItem, selectedItemIds = {}, className = "", initialSearch = "" },
   ref
 ) {
+  const { locale, dir } = useTranslation();
+  const isAr = locale === "ar";
   const [search, setSearch] = useState(initialSearch);
   const [selectedType, setSelectedType] = useState<"all" | CatalogItemType>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
@@ -186,8 +55,13 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
     },
   }));
 
-  // Fetch real catalog items via tRPC
-  const { data: dbItems, isLoading } = trpc.catalog.list.useQuery(
+  // Fetch real catalog items via tRPC (never silently fall back to fake demo items)
+  const {
+    data: dbItems,
+    isLoading,
+    error: catalogError,
+    refetch: refetchCatalog,
+  } = trpc.catalog.list.useQuery(
     {
       search: search.trim() || undefined,
       itemType: selectedType === "all" ? undefined : selectedType,
@@ -199,25 +73,10 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
     }
   );
 
-  // Merge server items with fallback items for resilience
   const allItems: CatalogItem[] = useMemo(() => {
-    if (dbItems && dbItems.length > 0) {
-      return dbItems as unknown as CatalogItem[];
-    }
-    // Filter local fallback items
-    return FALLBACK_ITEMS.filter((item) => {
-      if (selectedType !== "all" && item.itemType !== selectedType) return false;
-      if (!search.trim()) return true;
-      const q = search.toLowerCase().trim();
-      return (
-        item.name.toLowerCase().includes(q) ||
-        (item.nameAr && item.nameAr.includes(q)) ||
-        (item.sku && item.sku.toLowerCase().includes(q)) ||
-        (item.barcode && item.barcode.includes(q)) ||
-        (item.category && item.category.toLowerCase().includes(q))
-      );
-    });
-  }, [dbItems, selectedType, search]);
+    if (!dbItems) return [];
+    return dbItems as unknown as CatalogItem[];
+  }, [dbItems]);
 
   // Extract unique categories
   const categories = useMemo(() => {
@@ -250,26 +109,26 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
       case "service":
         return (
           <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-sky-300 text-sky-700 bg-sky-50 dark:bg-sky-950 dark:text-sky-300">
-            خدمة
+            {isAr ? "خدمة" : "Service"}
           </Badge>
         );
       case "package":
         return (
           <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-purple-300 text-purple-700 bg-purple-50 dark:bg-purple-950 dark:text-purple-300">
-            باقة
+            {isAr ? "باقة" : "Package"}
           </Badge>
         );
       default:
         return (
           <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-emerald-300 text-emerald-700 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-300">
-            صنف
+            {isAr ? "صنف" : "Item"}
           </Badge>
         );
     }
   };
 
   return (
-    <div className={`flex flex-col h-full bg-card rounded-xl border border-border p-3.5 gap-3 shadow-xs ${className}`} dir="rtl">
+    <div className={`flex flex-col h-full bg-card rounded-xl border border-border p-3.5 gap-3 shadow-xs ${className}`} dir={dir}>
       {/* Header with Search and Shortcuts */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
         <div className="relative flex-1">
@@ -279,14 +138,19 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث بالاسم أو الباركود أو الرمز... [F2]"
+            placeholder={
+              isAr
+                ? "بحث بالاسم أو الباركود أو الرمز... [F2]"
+                : "Search by name, barcode, or SKU... [F2]"
+            }
             className="ps-9 pe-9 h-9.5 text-sm font-medium focus-visible:ring-emerald-500"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch("")}
-              className="absolute end-2.5 top-2.5 text-muted-foreground hover:text-foreground p-0.5 rounded-full"
+              aria-label={isAr ? "مسح البحث" : "Clear search"}
+              className="absolute end-2.5 top-2.5 text-muted-foreground hover:text-foreground p-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="h-4 w-4" />
             </button>
@@ -305,7 +169,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             }}
             className="h-8 text-xs px-2.5 font-medium shrink-0"
           >
-            الكل
+            {isAr ? "الكل" : "All"}
           </Button>
           <Button
             type="button"
@@ -318,7 +182,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             className="h-8 text-xs px-2.5 font-medium shrink-0 flex items-center gap-1"
           >
             <Pill className="h-3.5 w-3.5" />
-            منتجات وأدوية
+            {isAr ? "منتجات وأدوية" : "Products & Meds"}
           </Button>
           <Button
             type="button"
@@ -331,7 +195,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             className="h-8 text-xs px-2.5 font-medium shrink-0 flex items-center gap-1"
           >
             <Stethoscope className="h-3.5 w-3.5" />
-            خدمات بيطرية
+            {isAr ? "خدمات بيطرية" : "Services"}
           </Button>
           <Button
             type="button"
@@ -344,7 +208,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             className="h-8 text-xs px-2.5 font-medium shrink-0 flex items-center gap-1"
           >
             <Boxes className="h-3.5 w-3.5" />
-            باقات
+            {isAr ? "باقات" : "Packages"}
           </Button>
         </div>
       </div>
@@ -354,7 +218,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs scrollbar-none">
           <span className="text-muted-foreground text-[11px] font-medium shrink-0 flex items-center gap-1">
             <Tag className="h-3 w-3" />
-            التصنيف:
+            {isAr ? "التصنيف:" : "Category:"}
           </span>
           <button
             type="button"
@@ -385,22 +249,39 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
       )}
 
       {/* Items Grid Area */}
-      <div className="flex-1 overflow-y-auto min-h-[360px] max-h-[calc(100vh-280px)] pe-1">
-        {isLoading && allItems.length === 0 ? (
+      <div className="flex-1 overflow-y-auto min-h-[280px] lg:max-h-[calc(100vh-280px)] pe-1">
+        {isLoading ? (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-28 rounded-lg bg-muted/40 animate-pulse border border-border/50 p-3 flex flex-col justify-between"
-              />
+              <Skeleton key={i} className="h-28 rounded-lg" />
             ))}
+          </div>
+        ) : catalogError ? (
+          <div className="flex flex-col items-center justify-center h-64 text-center p-6 rounded-lg border border-destructive/30 bg-destructive-subtle">
+            <AlertTriangle className="h-10 w-10 text-destructive mb-2" />
+            <p className="font-semibold text-foreground text-sm">تعذر تحميل أصناف نقطة البيع</p>
+            <p className="text-xs text-muted-foreground mt-1 max-w-xs">
+              {catalogError.message}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => refetchCatalog()}
+              className="mt-3 text-xs gap-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              إعادة المحاولة
+            </Button>
           </div>
         ) : displayedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-center text-muted-foreground p-6">
             <Package className="h-12 w-12 stroke-[1.25] text-muted-foreground/40 mb-2" />
             <p className="font-semibold text-foreground text-sm">لم يتم العثور على نتائج</p>
             <p className="text-xs text-muted-foreground mt-1 max-w-xs">
-              لا توجد عناصر مطابقة لبحثك "{search}". جرب البحث باسم آخر أو إزالة المرشحات.
+              {search.trim()
+                ? `لا توجد عناصر مطابقة لبحثك "${search}". جرب البحث باسم آخر أو إزالة المرشحات.`
+                : "لا توجد أصناف نشطة في الكتالوج حالياً."}
             </p>
             {search && (
               <Button
@@ -479,31 +360,37 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
                         isOutOfStock ? (
                           <span className="text-[10px] font-semibold text-destructive flex items-center gap-0.5">
                             <AlertTriangle className="h-3 w-3" />
-                            نفد المخزون
+                            {isAr ? "نفد المخزون" : "Out of stock"}
                           </span>
                         ) : isLowStock ? (
-                          <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                            متبقي: {item.stockQuantity}
+                          <span className="text-[10px] font-medium text-warning">
+                            {isAr ? `متبقي: ${item.stockQuantity}` : `Left: ${item.stockQuantity}`}
                           </span>
                         ) : (
                           <span className="text-[10px] text-muted-foreground">
-                            مخزون: {item.stockQuantity}
+                            {isAr ? `مخزون: ${item.stockQuantity}` : `Stock: ${item.stockQuantity}`}
                           </span>
                         )
                       ) : (
                         <span className="text-[10px] text-muted-foreground">
-                          {item.itemType === "service" ? "خدمة متاحة" : "باقة مجمعة"}
+                          {item.itemType === "service"
+                            ? isAr ? "خدمة متاحة" : "Available"
+                            : isAr ? "باقة مجمعة" : "Bundle"}
                         </span>
                       )}
                     </div>
 
                     <div className="text-end">
-                      <div className="text-xs font-bold text-foreground">
+                      <div className="text-xs font-bold text-foreground tabular-data">
                         {Number(item.salePrice).toFixed(2)}{" "}
-                        <span className="text-[10px] font-normal text-muted-foreground">ر.س</span>
+                        <span className="text-[10px] font-normal text-muted-foreground">
+                          {isAr ? "ر.س" : "SAR"}
+                        </span>
                       </div>
                       <div className="text-[9px] text-muted-foreground">
-                        {item.isTaxInclusive ? "شامل الضريبة" : "+ ضريبة 15%"}
+                        {item.isTaxInclusive
+                          ? isAr ? "شامل الضريبة" : "VAT incl."
+                          : isAr ? "+ ضريبة 15%" : "+15% VAT"}
                       </div>
                     </div>
                   </div>

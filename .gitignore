@@ -57,3 +57,9 @@ package-lock.json
 /supabase/.temp/
 # Generated public-only offline shell; built from apps/web/offline on build/dev.
 apps/web/public/offline/
+
+# Local pilot environments, database dumps and object-store backups. These hold
+# real credentials and patient data and must never be committed.
+.env.pilot-*
+*.dump
+pilot*_minio_backup/

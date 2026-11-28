@@ -15,12 +15,12 @@ import {
 import { fetchWithClientTimeout } from "@/lib/client-fetch";
 
 const statusStyles: Record<string, string> = {
-  draft: "bg-gray-100 text-gray-600",
-  sent: "bg-blue-100 text-blue-700",
-  paid: "bg-green-100 text-green-700",
-  overdue: "bg-red-100 text-red-700",
-  void: "bg-gray-100 text-gray-400",
-  estimate: "bg-purple-100 text-purple-700",
+  draft: "bg-muted text-muted-foreground",
+  sent: "bg-info-subtle text-info-subtle-foreground",
+  paid: "bg-success-subtle text-success-subtle-foreground",
+  overdue: "bg-destructive-subtle text-destructive-subtle-foreground",
+  void: "bg-muted text-muted-foreground/70",
+  estimate: "bg-primary/10 text-primary",
 };
 
 function formatDate(
@@ -73,9 +73,9 @@ function PayButton({ invoiceId }: { invoiceId: string }) {
         <CreditCard className="h-4 w-4" aria-hidden="true" />
         {loading ? "Opening secure checkout..." : "Pay securely online"}
       </button>
-      <span className="text-xs text-gray-500">Powered by Stripe</span>
+      <span className="text-xs text-muted-foreground">Powered by Stripe</span>
       {error && (
-        <span role="alert" className="text-xs text-red-600">
+        <span role="alert" className="text-xs text-destructive">
           {error}
         </span>
       )}
@@ -85,7 +85,7 @@ function PayButton({ invoiceId }: { invoiceId: string }) {
 
 function PaymentUnavailable() {
   return (
-    <p className="text-sm text-gray-600">
+    <p className="text-sm text-muted-foreground">
       Online payment is temporarily unavailable. Please contact the clinic to
       pay.
     </p>
@@ -100,12 +100,14 @@ export default function InvoicesPage() {
     returnedInvoiceId,
   );
 
-  const { data, isLoading, error } = trpc.portal.getInvoices.useQuery({});
+  const { data, isLoading, error, refetch } = trpc.portal.getInvoices.useQuery({});
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <div className="space-y-4 animate-pulse" aria-label="Loading invoices">
+        <div className="h-10 w-40 rounded-lg bg-muted" />
+        <div className="h-28 rounded-xl border border-border bg-card" />
+        <div className="h-28 rounded-xl border border-border bg-card" />
       </div>
     );
   }
@@ -118,6 +120,7 @@ export default function InvoicesPage() {
           icon={AlertCircle}
           title="Unable to load invoices"
           description="Please refresh this page or contact your clinic if the portal link has expired."
+          action={{ label: "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -145,14 +148,14 @@ export default function InvoicesPage() {
         Back to portal
       </Link>
 
-      <h1 className="text-2xl font-bold text-gray-900 mb-8">Invoices</h1>
+      <h1 className="text-2xl font-bold text-foreground mb-8">Invoices</h1>
 
       {paymentBanner && (
         <div
           className={`mb-6 rounded-lg border p-4 text-sm ${
             paymentBanner.kind === "success"
-              ? "border-green-200 bg-green-50 text-green-800"
-              : "border-blue-200 bg-blue-50 text-blue-800"
+              ? "border-success/30 bg-success-subtle text-success-subtle-foreground"
+              : "border-info/30 bg-info-subtle text-info-subtle-foreground"
           }`}
         >
           {paymentBanner.message}
@@ -183,36 +186,36 @@ export default function InvoicesPage() {
               return (
                 <div
                   key={inv.id}
-                  className={`rounded-xl border p-4 ${
+                  className={`rounded-xl border bg-card p-4 ${
                     isReturnedInvoice
                       ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20"
-                      : "border-gray-200"
+                      : "border-border"
                   }`}
                 >
                   <div className="flex items-start justify-between mb-2">
                     <div>
-                      <p className="font-medium text-gray-900">
+                      <p className="font-medium text-foreground tabular-data">
                         {formatCurrency(inv.total, inv.currency, inv.country)}
                       </p>
-                      <p className="text-sm text-gray-500">
+                      <p className="text-sm text-muted-foreground">
                         {formatDate(inv.createdAt, inv.country, inv.timezone)}
                       </p>
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
-                        statusStyles[status] || "bg-gray-100 text-gray-600"
+                        statusStyles[status] || "bg-muted text-muted-foreground"
                       }`}
                     >
                       {status}
                     </span>
                   </div>
                   {inv.patientName && (
-                    <p className="text-sm text-gray-500">
+                    <p className="text-sm text-muted-foreground">
                       Patient: {inv.patientName}
                     </p>
                   )}
-                  <div className="flex justify-between mt-2 text-sm">
-                    <span className="text-gray-400">
+                  <div className="flex justify-between mt-2 text-sm tabular-data">
+                    <span className="text-muted-foreground">
                       Paid:{" "}
                       {formatCurrency(
                         inv.paidAmount,
@@ -221,7 +224,7 @@ export default function InvoicesPage() {
                       )}
                     </span>
                     {adjusted > 0 && (
-                      <span className="text-gray-400">
+                      <span className="text-muted-foreground">
                         Adjusted:{" "}
                         {formatCurrency(
                           inv.adjustedAmount,
@@ -231,14 +234,14 @@ export default function InvoicesPage() {
                       </span>
                     )}
                     {balance > 0 && (
-                      <span className="font-medium text-red-600">
+                      <span className="font-medium text-destructive">
                         Balance:{" "}
                         {formatCurrency(balance, inv.currency, inv.country)}
                       </span>
                     )}
                   </div>
                   {inv.dueDate && (
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Due: {formatDate(inv.dueDate, inv.country, inv.timezone)}
                     </p>
                   )}
@@ -261,18 +264,18 @@ export default function InvoicesPage() {
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-200 text-left text-gray-500">
-                  <th className="pb-2 pr-4 font-medium">Date</th>
-                  <th className="pb-2 pr-4 font-medium">Patient</th>
-                  <th className="pb-2 pr-4 font-medium text-right">Total</th>
-                  <th className="pb-2 pr-4 font-medium text-right">Paid</th>
-                  <th className="pb-2 font-medium text-right">Balance</th>
-                  <th className="pb-2 pl-6 pr-4 font-medium">Status</th>
-                  <th className="pb-2 pr-4 font-medium">Due Date</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th className="pb-2 pe-4 font-medium">Date</th>
+                  <th className="pb-2 pe-4 font-medium">Patient</th>
+                  <th className="pb-2 pe-4 font-medium text-end">Total</th>
+                  <th className="pb-2 pe-4 font-medium text-end">Paid</th>
+                  <th className="pb-2 font-medium text-end">Balance</th>
+                  <th className="pb-2 ps-6 pe-4 font-medium">Status</th>
+                  <th className="pb-2 pe-4 font-medium">Due Date</th>
                   <th className="pb-2 font-medium" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-border">
                 {data.map((inv) => {
                   const balance = Number(inv.balanceDue ?? 0);
                   const adjusted = Number(inv.adjustedAmount ?? 0);
@@ -290,23 +293,23 @@ export default function InvoicesPage() {
                         isReturnedInvoice ? "bg-primary/5" : undefined
                       }
                     >
-                      <td className="py-3 pr-4 text-gray-600">
+                      <td className="py-3 pe-4 text-muted-foreground tabular-data">
                         {formatDate(inv.createdAt, inv.country, inv.timezone)}
                       </td>
-                      <td className="py-3 pr-4 text-gray-900">
+                      <td className="py-3 pe-4 text-foreground">
                         {inv.patientName || "-"}
                       </td>
-                      <td className="py-3 pr-4 text-right font-medium text-gray-900">
+                      <td className="py-3 pe-4 text-end font-medium text-foreground tabular-data">
                         {formatCurrency(inv.total, inv.currency, inv.country)}
                       </td>
-                      <td className="py-3 pr-4 text-right text-gray-600">
+                      <td className="py-3 pe-4 text-end text-muted-foreground tabular-data">
                         {formatCurrency(
                           inv.paidAmount,
                           inv.currency,
                           inv.country,
                         )}
                         {adjusted > 0 && (
-                          <span className="block text-xs text-gray-400">
+                          <span className="block text-xs text-muted-foreground/80">
                             Adj{" "}
                             {formatCurrency(
                               inv.adjustedAmount,
@@ -317,20 +320,20 @@ export default function InvoicesPage() {
                         )}
                       </td>
                       <td
-                        className={`py-3 text-right font-medium ${balance > 0 ? "text-red-600" : "text-green-600"}`}
+                        className={`py-3 text-end font-medium tabular-data ${balance > 0 ? "text-destructive" : "text-success"}`}
                       >
                         {formatCurrency(balance, inv.currency, inv.country)}
                       </td>
-                      <td className="py-3 pl-6 pr-4">
+                      <td className="py-3 ps-6 pe-4">
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${
-                            statusStyles[status] || "bg-gray-100 text-gray-600"
+                            statusStyles[status] || "bg-muted text-muted-foreground"
                           }`}
                         >
                           {status}
                         </span>
                       </td>
-                      <td className="py-3 pr-4 text-gray-500">
+                      <td className="py-3 pe-4 text-muted-foreground tabular-data">
                         {formatDate(inv.dueDate, inv.country, inv.timezone)}
                       </td>
                       <td className="py-3">

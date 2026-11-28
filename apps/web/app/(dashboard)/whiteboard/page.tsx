@@ -250,7 +250,7 @@ function WhiteboardCard({
     <button
       type="button"
       onClick={onClick}
-      className="w-full rounded-lg border border-border bg-card p-3 text-left transition-all hover:shadow-md hover:border-border/80 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
+      className="w-full rounded-lg border border-border bg-card p-3.5 text-start shadow-card transition-all duration-150 hover:shadow-elevated hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
     >
       {/* Patient name + species */}
       <div className="flex items-center gap-2">
@@ -429,14 +429,14 @@ function AppointmentDetailModal({
   const visibleStatusActions = canUpdateStatus ? statusActions : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4">
       <div
         ref={modalRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={dialogTitleId}
         tabIndex={-1}
-        className="w-full max-w-sm rounded-lg border border-border bg-card shadow-lg"
+        className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-xl border border-border bg-card shadow-elevated focus:outline-none"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -594,6 +594,7 @@ export default function WhiteboardPage() {
     data: activeAppointments,
     isLoading,
     error,
+    refetch: refetchAppointments,
   } = trpc.whiteboard.getActive.useQuery(undefined, {
     refetchInterval: 30000,
   });
@@ -686,7 +687,7 @@ export default function WhiteboardPage() {
             Live patient status board
           </p>
         </div>
-        <div className="text-right">
+        <div className="text-end tabular-data">
           <p className="text-sm font-medium">
             {practiceClockReady && currentTime && verifiedPracticeSettings
               ? formatCurrentTime(currentTime, verifiedPracticeSettings.timezone)
@@ -703,13 +704,34 @@ export default function WhiteboardPage() {
       {/* Board area (the "your day" guide spotlights this region) */}
       <div data-tour="whiteboard-board">
       {pageError || pageMissing ? (
-        <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {pageError?.message ?? "Unable to load whiteboard. Please retry."}
+        <div className="mt-4 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{pageError?.message ?? "Unable to load whiteboard. Please retry."}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void refetchAppointments();
+              void settingsQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
         </div>
       ) : isPageLoading ? (
-        <div className="mt-12 flex items-center justify-center gap-2 text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading whiteboard...
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3 animate-pulse" aria-label="Loading whiteboard">
+          {COLUMNS.map((col) => (
+            <div key={col.key} className="rounded-lg border border-border bg-muted/30">
+              <div className={cn("flex items-center justify-between rounded-t-lg px-4 py-3", col.headerBg)}>
+                <div className="h-4 w-24 rounded bg-muted" />
+                <div className="h-5 w-6 rounded-full bg-muted" />
+              </div>
+              <div className="space-y-3 p-3">
+                <div className="h-24 rounded-lg border border-border bg-card/70" />
+                <div className="h-24 rounded-lg border border-border bg-card/70" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : hasWhiteboardPatients ? (
         /* Kanban columns */

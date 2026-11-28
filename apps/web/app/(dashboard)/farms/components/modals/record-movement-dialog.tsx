@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { MovementType, Herd } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,7 +43,11 @@ export function RecordMovementDialog({
   const [quantity, setQuantity] = useState<number>(10);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const utils = trpc.useUtils();
+  const recordMovementMutation = trpc.herds.recordMovement.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = recordMovementMutation.isPending;
 
   // Compute delta based on movement type
   const isNegative =
@@ -51,7 +56,7 @@ export function RecordMovementDialog({
   const calculatedCountAfter = (herd.currentCount || 0) + delta;
   const isInvalidNegative = calculatedCountAfter < 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quantity || quantity <= 0) {
       toast.error(
@@ -71,26 +76,35 @@ export function RecordMovementDialog({
       return;
     }
 
-    setIsSubmitting(true);
     const idempotencyKey = `idem-mv-${herd.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
-    setTimeout(() => {
+    try {
+      const res = await recordMovementMutation.mutateAsync({
+        herdId: herd.id,
+        movementType: movementType as any,
+        delta,
+        reason: reason.trim(),
+        notes: notes.trim() || null,
+        idempotencyKey,
+      });
+      await utils.herds.invalidate();
       onSuccess({
         movementType,
         delta,
-        headCountAfter: calculatedCountAfter,
+        headCountAfter: res.currentCount ?? calculatedCountAfter,
         reason: reason.trim(),
         notes: notes.trim() || undefined,
         idempotencyKey,
       });
-      setIsSubmitting(false);
       toast.success(
-        `تم تسجيل الحركة بنجاح (${delta > 0 ? "+" + delta : delta} رأس). الرصيد الجديد: ${calculatedCountAfter}`
+        `تم تسجيل الحركة بنجاح (${delta > 0 ? "+" + delta : delta} رأس). الرصيد الجديد: ${res.currentCount ?? calculatedCountAfter}`
       );
       onOpenChange(false);
       setReason("");
       setNotes("");
-    }, 250);
+    } catch {
+      // Handled by recordMovementMutation.onError
+    }
   };
 
   return (

@@ -79,8 +79,23 @@ describe("import-row-issues helpers", () => {
 
     it("handles Arabic messages cleanly", () => {
       const res = parseIssueMessage("رقم الهوية: يجب أن يتكون من 10 أرقام");
-      expect(res.field).toBe("National ID (رقم الهوية)");
+      expect(res.field).toBe("National ID");
       expect(res.reason).toBe("يجب أن يتكون من 10 أرقام");
+    });
+
+    it("returns the field label in one language, never both at once", () => {
+      const en = parseIssueMessage("Row 4: nationalId is required.");
+      const ar = parseIssueMessage("Row 4: nationalId is required.", true);
+      expect(en.field).toBe("National ID");
+      expect(ar.field).toBe("رقم الهوية");
+      expect(ar.reason).toBe(en.reason);
+
+      const owner = parseIssueMessage("Row 2: client is missing", true);
+      expect(owner.field).toBe("المربي");
+      expect(parseIssueMessage("Row 2: client is missing").field).toBe("Owner");
+
+      const grouped = groupImportIssues(["Row 1: phone must be 10 digits."], true);
+      expect(grouped.groups[0]?.field).toBe("الجوال");
     });
   });
 

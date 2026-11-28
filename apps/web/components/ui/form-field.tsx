@@ -13,7 +13,7 @@ interface FormFieldProps {
 
 /**
  * Label + control + (description | error) in consistent spacing. Pairs with the
- * `Input` primitive. When `error` is set it replaces the description.
+ * `Input`, `Textarea`, and `Select` primitives. When `error` is set it replaces the description.
  */
 export function FormField({
   label,
@@ -32,7 +32,11 @@ export function FormField({
           className="block text-sm font-medium text-foreground"
         >
           {label}
-          {required ? <span className="ml-0.5 text-destructive">*</span> : null}
+          {required ? (
+            <span className="ms-0.5 text-destructive" aria-hidden="true">
+              *
+            </span>
+          ) : null}
         </label>
       ) : null}
       {children}
@@ -40,7 +44,9 @@ export function FormField({
         <p className="text-xs text-muted-foreground">{description}</p>
       ) : null}
       {error ? (
-        <p className="text-xs font-medium text-destructive">{error}</p>
+        <p role="alert" className="text-xs font-medium text-destructive">
+          {error}
+        </p>
       ) : null}
     </div>
   );

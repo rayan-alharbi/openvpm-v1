@@ -156,7 +156,7 @@ export const webhooksRouter = createRouter({
     }),
 
   toggle: adminProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       // Get current state
       const [existing] = await ctx.db
@@ -202,7 +202,7 @@ export const webhooksRouter = createRouter({
     }),
 
   delete: adminProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       const [deleted] = await ctx.db
         .update(webhooks)
@@ -238,7 +238,7 @@ export const webhooksRouter = createRouter({
     .input(
       z
         .object({
-          webhookId: z.string().uuid().optional(),
+          webhookId: z.string().guid().optional(),
           limit: z.number().int().min(1).max(100).default(50),
         })
         .optional()
@@ -358,7 +358,7 @@ export const webhooksRouter = createRouter({
     }),
 
   rotateSecret: adminProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .mutation(async ({ ctx, input }) => {
       await assertActivePractice(ctx.db, ctx.practiceId);
 
@@ -429,7 +429,7 @@ export const webhooksRouter = createRouter({
     }),
 
   getSecret: adminProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       await assertActivePractice(ctx.db, ctx.practiceId);
 

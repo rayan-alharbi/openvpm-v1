@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Herd } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,13 +37,18 @@ export function RecordVisitDialog({
   herd,
   onSuccess,
 }: RecordVisitDialogProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [servedCount, setServedCount] = useState<number>(40);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const utils = trpc.useUtils();
+  const recordVisitMutation = trpc.herds.recordVisit.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = recordVisitMutation.isPending;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!servedCount || servedCount <= 0) {
       toast.error("يرجى إدخال عدد الرؤوس المشمولة بالزيارة");
@@ -53,10 +59,17 @@ export function RecordVisitDialog({
       return;
     }
 
-    setIsSubmitting(true);
     const idempotencyKey = `idem-visit-${herd.id}-${Date.now()}`;
 
-    setTimeout(() => {
+    try {
+      await recordVisitMutation.mutateAsync({
+        herdId: herd.id,
+        servedCount,
+        reason: reason.trim(),
+        notes: notes.trim() || null,
+        idempotencyKey,
+      });
+      await utils.herds.invalidate();
       onSuccess({
         herdId: herd.id,
         servedCount,
@@ -64,14 +77,15 @@ export function RecordVisitDialog({
         notes: notes.trim() || undefined,
         idempotencyKey,
       });
-      setIsSubmitting(false);
       toast.success(
         `تم توثيق الزيارة الميدانية (${servedCount} رأس مشمول). إجمالي رصيد القطيع ثابت عند ${herd.currentCount} رأس.`
       );
       onOpenChange(false);
       setReason("");
       setNotes("");
-    }, 250);
+    } catch {
+      // Handled by recordVisitMutation.onError
+    }
   };
 
   return (
@@ -124,7 +138,11 @@ export function RecordVisitDialog({
             <Input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="مثال: تحصين ضد طاعون المجترات الصغيرة (PPR)، تجريع طفيليات..."
+              placeholder={
+                isAr
+                  ? "مثال: تحصين ضد طاعون المجترات الصغيرة، تجريع طفيليات..."
+                  : "e.g. PPR vaccination, deworming..."
+              }
               required
             />
           </div>

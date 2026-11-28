@@ -14,17 +14,19 @@ import {
   TrendingDown,
   TrendingUp,
   Search,
+  RefreshCw,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TableScroll } from "@/components/common/table-scroll";
 import { EmptyState } from "@/components/common/empty-state";
 import { InventoryNav } from "@/components/inventory/inventory-nav";
 import { CycleCountModal, CycleCountItemDraft } from "@/components/inventory/cycle-count-modal";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
-import { formatCurrency } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export interface CycleCountSessionRecord {
@@ -43,50 +45,14 @@ export interface CycleCountSessionRecord {
   items?: CycleCountItemDraft[];
 }
 
-const SAMPLE_SESSIONS: CycleCountSessionRecord[] = [
-  {
-    id: "cc-101",
-    sessionNumber: "CC-2026-11-A",
-    locationId: "loc-central",
-    locationName: "Central Pharmacy (الصيدلية المركزية)",
-    status: "pending_approval",
-    itemCount: 14,
-    varianceUnits: -2,
-    varianceValueSar: -130.0,
-    counterName: "Tariq Al-Mansoor (Technician)",
-    createdAt: "2026-11-20T10:30:00Z",
-  },
-  {
-    id: "cc-100",
-    sessionNumber: "CC-2026-10-B",
-    locationId: "loc-central",
-    locationName: "Central Pharmacy (الصيدلية المركزية)",
-    status: "approved",
-    itemCount: 32,
-    varianceUnits: 0,
-    varianceValueSar: 0.0,
-    counterName: "Sara Al-Otaibi",
-    approvedByName: "Dr. Khaled Al-Dosari",
-    createdAt: "2026-10-31T14:15:00Z",
-    approvedAt: "2026-10-31T16:00:00Z",
-  },
-  {
-    id: "cc-099",
-    sessionNumber: "CC-2026-10-A",
-    locationId: "loc-branch-north",
-    locationName: "North Clinic (الفرع الشمالي)",
-    status: "approved",
-    itemCount: 25,
-    varianceUnits: 3,
-    varianceValueSar: 84.0,
-    counterName: "Mona Al-Shehri",
-    approvedByName: "Dr. Khaled Al-Dosari",
-    createdAt: "2026-10-15T09:00:00Z",
-    approvedAt: "2026-10-15T11:20:00Z",
-  },
-];
-
 export default function CycleCountsPage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const formatSar = (amount: number) =>
+    new Intl.NumberFormat(isAr ? "ar-SA" : "en-SA", {
+      style: "currency",
+      currency: "SAR",
+    }).format(Number.isFinite(amount) ? amount : 0);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedSession, setSelectedSession] = useState<CycleCountSessionRecord | null>(null);
   const [search, setSearch] = useState("");
@@ -95,15 +61,34 @@ export default function CycleCountsPage() {
   const trpcAny = trpc as any;
   const ledgerApi = trpcAny.inventoryLedger || trpcAny.inventory;
 
-  // tRPC cycle count query if available
-  const cycleCountsQuery = (ledgerApi?.getCycleCounts)?.useQuery?.(undefined, {
-    enabled: Boolean(ledgerApi?.getCycleCounts),
-  });
+  // Live tRPC cycle count query (no sample fallback)
+  const cycleCountsQuery = (ledgerApi?.getCycleCounts)?.useQuery?.(
+    { limit: 50, offset: 0 },
+    {
+      enabled: Boolean(ledgerApi?.getCycleCounts),
+      retry: false,
+    }
+  );
 
   const sessions: CycleCountSessionRecord[] = useMemo(() => {
-    if (cycleCountsQuery?.data?.items) return cycleCountsQuery.data.items;
-    if (Array.isArray(cycleCountsQuery?.data)) return cycleCountsQuery.data;
-    return SAMPLE_SESSIONS;
+    const raw =
+      cycleCountsQuery?.data?.items ??
+      (Array.isArray(cycleCountsQuery?.data) ? cycleCountsQuery.data : []);
+    return raw.map((s: any) => ({
+      id: s.id,
+      sessionNumber: s.sessionNumber ?? `CC-${String(s.id ?? "").slice(0, 8)}`,
+      locationId: s.locationId ?? "",
+      locationName: s.locationName ?? "Clinic Location",
+      status: s.status ?? "draft",
+      itemCount: Number(s.itemCount ?? 0),
+      varianceUnits: Number(s.varianceUnits ?? 0),
+      varianceValueSar: Number(s.varianceValueSar ?? 0),
+      counterName: s.counterName ?? "Staff",
+      approvedByName: s.approvedByName ?? null,
+      createdAt: s.createdAt ?? new Date().toISOString(),
+      approvedAt: s.approvedAt ?? null,
+      items: Array.isArray(s.items) ? s.items : undefined,
+    }));
   }, [cycleCountsQuery?.data]);
 
   const filteredSessions = useMemo(() => {
@@ -152,17 +137,13 @@ export default function CycleCountsPage() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="font-heading text-xl font-bold tracking-tight">
-              Stocktake & Cycle Counting
-            </h1>
-            <span className="text-sm font-arabic font-medium text-muted-foreground">
-              (جرد المخزون الفعلي وتسوية الفروقات)
-            </span>
-          </div>
+          <h1 className="font-heading text-xl font-bold tracking-tight">
+            {isAr ? "جرد المخزون الفعلي وتسوية الفروقات" : "Stocktake & Cycle Counting"}
+          </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Compare physical stock with ledger records, detect shrinkage or surplus, and post
-            automated reconciliation entries.
+            {isAr
+              ? "مقارنة الرصيد الفعلي بسجلات النظام واكتشاف العجز أو الفائض وترحيل قيود التسوية."
+              : "Compare physical stock with ledger records, detect shrinkage or surplus, and post automated reconciliation entries."}
           </p>
         </div>
 
@@ -173,7 +154,7 @@ export default function CycleCountsPage() {
           className="text-xs gap-1.5 bg-primary text-primary-foreground font-semibold"
         >
           <Plus className="h-4 w-4" />
-          <span>New Cycle Count / بدء جرد جديد</span>
+          <span>{isAr ? "بدء جرد جديد" : "New Cycle Count"}</span>
         </Button>
       </div>
 
@@ -184,10 +165,10 @@ export default function CycleCountsPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Pending Approval</span>
-            <Clock className="h-4 w-4 text-amber-600" />
+            <span>{isAr ? "بانتظار الاعتماد" : "Pending Approval"}</span>
+            <Clock className="h-4 w-4 text-warning" />
           </div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-400">
+          <div className="mt-1 text-xl font-bold tabular-nums text-warning">
             {metrics.pendingApprovalCount}
           </div>
           <p className="text-[11px] text-muted-foreground">Sessions awaiting manager sign-off</p>
@@ -195,37 +176,41 @@ export default function CycleCountsPage() {
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Approved & Reconciled</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <span>{isAr ? "معتمد ومسوى" : "Approved & Reconciled"}</span>
+            <CheckCircle2 className="h-4 w-4 text-success" />
           </div>
-          <div className="mt-1 text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+          <div className="mt-1 text-xl font-bold tabular-nums text-success">
             {metrics.approvedCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Ledger adjustments posted</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "تم ترحيل قيود التسوية" : "Ledger adjustments posted"}
+          </p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Net Variance Impact (SAR)</span>
+            <span>{isAr ? "صافي أثر الفروقات (ر.س)" : "Net Variance Impact (SAR)"}</span>
             {metrics.netVarianceSar >= 0 ? (
-              <TrendingUp className="h-4 w-4 text-blue-600" />
+              <TrendingUp className="h-4 w-4 text-info" />
             ) : (
-              <TrendingDown className="h-4 w-4 text-red-600" />
+              <TrendingDown className="h-4 w-4 text-destructive" />
             )}
           </div>
           <div
             className={cn(
               "mt-1 text-xl font-bold tabular-nums",
               metrics.netVarianceSar < 0
-                ? "text-red-600"
+                ? "text-destructive"
                 : metrics.netVarianceSar > 0
-                ? "text-blue-600"
+                ? "text-info"
                 : "text-foreground"
             )}
           >
-            {formatCurrency(metrics.netVarianceSar, "SAR", "SA")}
+            {formatSar(metrics.netVarianceSar)}
           </div>
-          <p className="text-[11px] text-muted-foreground">Total discrepancy value in Saudi Riyals</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "إجمالي قيمة الفروقات بالريال السعودي" : "Total discrepancy value in Saudi Riyals"}
+          </p>
         </div>
       </div>
 
@@ -265,49 +250,71 @@ export default function CycleCountsPage() {
       </div>
 
       {/* Cycle Count Sessions Table */}
+      {cycleCountsQuery?.isLoading ? (
+        <div className="rounded-lg border border-border bg-card p-4 space-y-2.5">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : cycleCountsQuery?.error ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive-subtle p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-foreground">
+            <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+            <span>{cycleCountsQuery.error.message || "Failed to load cycle count sessions."}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => cycleCountsQuery.refetch()}
+            className="gap-1.5 text-xs"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </Button>
+        </div>
+      ) : filteredSessions.length === 0 ? (
+        <EmptyState
+          icon={ClipboardCheck}
+          title={isAr ? "لا توجد جلسات جرد" : "No stocktake sessions found"}
+          description={
+            isAr
+              ? "لا توجد جلسات جرد مطابقة للفلاتر الحالية. ابدأ جلسة جرد جديدة لمراجعة مخزون العيادة."
+              : "No cycle count records match your filters. Start a new session to audit clinic inventory."
+          }
+        />
+      ) : (
       <TableScroll className="rounded-lg border border-border bg-card shadow-xs">
-        <table className="w-full text-left text-xs">
+        <table className="w-full text-start text-xs">
           <thead className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2.5">
-                Session #
+                {isAr ? "رقم الجلسة" : "Session #"}
               </th>
               <th scope="col" className="px-3 py-2.5">
-                Location
+                {isAr ? "الموقع" : "Location"}
               </th>
               <th scope="col" className="px-3 py-2.5">
-                Date (Asia/Riyadh)
+                {isAr ? "التاريخ (الرياض)" : "Date (Asia/Riyadh)"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Items Counted
+                {isAr ? "الأصناف المعدودة" : "Items Counted"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Variance (Units)
+                {isAr ? "الفارق (وحدات)" : "Variance (Units)"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Variance (SAR)
+                {isAr ? "الفارق (ر.س)" : "Variance (SAR)"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-center">
-                Status
+                {isAr ? "الحالة" : "Status"}
               </th>
               <th scope="col" className="px-3 py-2.5 text-end">
-                Actions
+                {isAr ? "الإجراءات" : "Actions"}
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {filteredSessions.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="py-8">
-                  <EmptyState
-                    icon={ClipboardCheck}
-                    title="No stocktake sessions found"
-                    description="No cycle count records match your filters. Start a new session to audit clinic inventory."
-                  />
-                </td>
-              </tr>
-            ) : (
-              filteredSessions.map((s) => {
+            {filteredSessions.map((s) => {
                 const hasVariance = s.varianceUnits !== 0;
 
                 return (
@@ -332,8 +339,8 @@ export default function CycleCountsPage() {
                     <td className="px-3 py-3 align-middle text-muted-foreground">
                       <div>{formatClinicalDate(s.createdAt, "Asia/Riyadh")}</div>
                       {s.approvedByName && (
-                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                          Approved by {s.approvedByName}
+                        <div className="text-[10px] text-success">
+                          {isAr ? `اعتماد: ${s.approvedByName}` : `Approved by ${s.approvedByName}`}
                         </div>
                       )}
                     </td>
@@ -346,11 +353,11 @@ export default function CycleCountsPage() {
                     {/* Variance Units */}
                     <td className="px-3 py-3 align-middle text-end tabular-nums font-bold">
                       {s.varianceUnits === 0 ? (
-                        <span className="text-emerald-600">0</span>
+                        <span className="text-success">0</span>
                       ) : s.varianceUnits > 0 ? (
-                        <span className="text-blue-600">+{s.varianceUnits}</span>
+                        <span className="text-info">+{s.varianceUnits}</span>
                       ) : (
-                        <span className="text-red-600">{s.varianceUnits}</span>
+                        <span className="text-destructive">{s.varianceUnits}</span>
                       )}
                     </td>
 
@@ -359,13 +366,13 @@ export default function CycleCountsPage() {
                       className={cn(
                         "px-3 py-3 align-middle text-end tabular-nums font-semibold",
                         s.varianceValueSar < 0
-                          ? "text-red-600"
+                          ? "text-destructive"
                           : s.varianceValueSar > 0
-                          ? "text-blue-600"
+                          ? "text-info"
                           : "text-muted-foreground"
                       )}
                     >
-                      {formatCurrency(s.varianceValueSar, "SAR", "SA")}
+                      {formatSar(s.varianceValueSar)}
                     </td>
 
                     {/* Status Badge */}
@@ -373,20 +380,20 @@ export default function CycleCountsPage() {
                       {s.status === "approved" ? (
                         <Badge variant="success" className="gap-1 py-0.5 text-[11px]">
                           <CheckCircle2 className="h-3 w-3" />
-                          <span>Approved / معتمد</span>
+                          <span>{isAr ? "معتمد" : "Approved"}</span>
                         </Badge>
                       ) : s.status === "pending_approval" ? (
                         <Badge variant="warning" className="gap-1 py-0.5 text-[11px]">
                           <Clock className="h-3 w-3" />
-                          <span>Pending Approval / قيد الاعتماد</span>
+                          <span>{isAr ? "قيد الاعتماد" : "Pending Approval"}</span>
                         </Badge>
                       ) : s.status === "rejected" ? (
                         <Badge variant="destructive" className="gap-1 py-0.5 text-[11px]">
-                          <span>Rejected / مرفوض</span>
+                          <span>{isAr ? "مرفوض" : "Rejected"}</span>
                         </Badge>
                       ) : (
                         <Badge variant="secondary" className="gap-1 py-0.5 text-[11px]">
-                          <span>Draft / مسودة</span>
+                          <span>{isAr ? "مسودة" : "Draft"}</span>
                         </Badge>
                       )}
                     </td>
@@ -399,16 +406,22 @@ export default function CycleCountsPage() {
                         onClick={() => handleOpenExisting(s)}
                         className="h-7 text-xs px-2"
                       >
-                        {s.status === "pending_approval" ? "Review & Approve" : "View Details"}
+                        {s.status === "pending_approval"
+                          ? isAr
+                            ? "مراجعة واعتماد"
+                            : "Review & Approve"
+                          : isAr
+                          ? "عرض التفاصيل"
+                          : "View Details"}
                       </Button>
                     </td>
                   </tr>
                 );
-              })
-            )}
+              })}
           </tbody>
         </table>
       </TableScroll>
+      )}
 
       {/* Cycle Count Modal */}
       <CycleCountModal

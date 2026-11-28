@@ -17,10 +17,13 @@ describe("i18n dictionaries schema parity", () => {
       "common",
       "errors",
       "farms",
+      "inventory",
       "nav",
       "onboarding",
       "patients",
       "portal",
+      "pos",
+      "records",
       "search",
       "settings",
     ]);

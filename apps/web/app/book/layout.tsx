@@ -11,14 +11,14 @@ export default function BookingLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-surface text-foreground">
       <main className="mx-auto max-w-2xl px-4 py-8">{children}</main>
-      <footer className="mt-12 border-t border-gray-100 bg-white">
-        <div className="mx-auto max-w-2xl px-4 py-6 text-center text-sm text-gray-400">
+      <footer className="mt-12 border-t border-border bg-card">
+        <div className="mx-auto max-w-2xl px-4 py-6 text-center text-sm text-muted-foreground">
           Powered by{" "}
           <a
             href="https://openvpm.com"
-            className="underline-offset-2 hover:text-gray-600 hover:underline"
+            className="underline-offset-2 hover:text-foreground hover:underline"
           >
             OpenVPM
           </a>
@@ -27,7 +27,7 @@ export default function BookingLayout({
           </span>
           <a
             href="/legal/privacy"
-            className="underline-offset-2 hover:text-gray-600 hover:underline"
+            className="underline-offset-2 hover:text-foreground hover:underline"
           >
             Privacy
           </a>

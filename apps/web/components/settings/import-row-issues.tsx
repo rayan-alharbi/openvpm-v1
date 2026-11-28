@@ -17,6 +17,7 @@ import { parseCsv } from "@/lib/csv/parse";
 import { downloadCsv, rowsToCsv } from "@/lib/csv/serialize";
 import { rowIssuesCsv, summarizeRowIssues } from "@/lib/csv/import";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 
 export interface ImportRowIssuesProps {
   errors: string[];
@@ -31,13 +32,52 @@ export interface DetailedIssueGroup {
   remaining: number;
 }
 
+/** A field label in both languages; callers pick one so the UI never shows both at once. */
+interface FieldLabel {
+  en: string;
+  ar: string;
+}
+
+function pickLabel(label: FieldLabel, isAr: boolean): string {
+  return isAr ? label.ar : label.en;
+}
+
+const GENERAL_FIELD: FieldLabel = { en: "General", ar: "عام" };
+const VALIDATION_FIELD: FieldLabel = { en: "Validation", ar: "التحقق" };
+
+/**
+ * Known import fields, matched against English or Arabic error text. Order
+ * matters: the first pattern that matches wins. `keepWholeMessage` keeps the
+ * full message as the reason instead of splitting on ":" / "-".
+ */
+const DOMAIN_FIELDS: ReadonlyArray<{
+  pattern: RegExp;
+  label: FieldLabel;
+  keepWholeMessage?: boolean;
+}> = [
+  { pattern: /national\s*id|رقم الهوية/i, label: { en: "National ID", ar: "رقم الهوية" } },
+  { pattern: /commercial\s*reg|السجل التجاري/i, label: { en: "Commercial Registration", ar: "السجل التجاري" } },
+  { pattern: /agricultural\s*reg|السجل الزراعي/i, label: { en: "Agricultural Registry", ar: "السجل الزراعي" } },
+  { pattern: /holding\s*number|رقم الحيازة/i, label: { en: "Holding Number", ar: "رقم الحيازة" } },
+  { pattern: /head\s*count|العدد الافتتاحي|العدد/i, label: { en: "Head Count", ar: "العدد" } },
+  { pattern: /first\s*name|last\s*name|الاسم الأول|اسم العائلة/i, label: { en: "Client Name", ar: "اسم العميل" } },
+  { pattern: /species|الفصيلة|النوع/i, label: { en: "Species", ar: "الفصيلة" } },
+  { pattern: /email|البريد/i, label: { en: "Email", ar: "البريد الإلكتروني" } },
+  { pattern: /phone|هاتف|جوال/i, label: { en: "Phone", ar: "الجوال" } },
+  { pattern: /dob|birth|تاريخ الميلاد/i, label: { en: "Date of Birth", ar: "تاريخ الميلاد" } },
+  { pattern: /duplicate|مكرر/i, label: { en: "Duplicate Record", ar: "سجل مكرر" }, keepWholeMessage: true },
+  { pattern: /herd|قطيع/i, label: { en: "Herd", ar: "القطيع" } },
+  { pattern: /client|owner|مربي/i, label: { en: "Owner", ar: "المربي" } },
+  { pattern: /patient|pet|حيوان/i, label: { en: "Patient", ar: "الحيوان" } },
+];
+
 /**
  * Format camelCase or snake_case key to Human Title Case
  */
-function formatFieldLabel(key: string): string {
+function formatFieldLabel(key: string, isAr: boolean): string {
   const trimmed = key.trim();
-  if (!trimmed) return "General (عام)";
-  if (/\s/.test(trimmed) || /[\u0600-\u06FF]/.test(trimmed)) {
+  if (!trimmed) return pickLabel(GENERAL_FIELD, isAr);
+  if (/\s/.test(trimmed) || /[؀-ۿ]/.test(trimmed)) {
     return trimmed;
   }
   return trimmed
@@ -48,86 +88,30 @@ function formatFieldLabel(key: string): string {
 }
 
 /**
- * Extract clean field and reason from error message string
+ * Extract clean field and reason from error message string. The field label
+ * is returned in one language: English by default (matching the English CSV
+ * export headers), Arabic when `isAr` is true.
  */
-export function parseIssueMessage(message: string): { field: string; reason: string } {
+export function parseIssueMessage(
+  message: string,
+  isAr = false
+): { field: string; reason: string } {
   const cleaned = message.replace(/^Row\s+\d+:\s*/i, "").trim();
 
   // Specific domain checks with Arabic & English hints
-  if (/national\s*id|رقم الهوية/i.test(cleaned)) {
+  for (const { pattern, label, keepWholeMessage } of DOMAIN_FIELDS) {
+    if (!pattern.test(cleaned)) continue;
+    if (keepWholeMessage) return { field: pickLabel(label, isAr), reason: cleaned };
     const parts = cleaned.split(/[:\-]/);
     const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "National ID (رقم الهوية)", reason };
-  }
-  if (/commercial\s*reg|السجل التجاري/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Commercial Registration (السجل التجاري)", reason };
-  }
-  if (/agricultural\s*reg|السجل الزراعي/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Agricultural Registry (السجل الزراعي)", reason };
-  }
-  if (/holding\s*number|رقم الحيازة/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Holding Number (رقم الحيازة)", reason };
-  }
-  if (/head\s*count|العدد الافتتاحي|العدد/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Head Count (العدد)", reason };
-  }
-  if (/first\s*name|last\s*name|الاسم الأول|اسم العائلة/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Client Name (اسم العميل)", reason };
-  }
-  if (/species|الفصيلة|النوع/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Species (الفصيلة)", reason };
-  }
-  if (/email|البريد/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Email (البريد)", reason };
-  }
-  if (/phone|هاتف|جوال/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Phone (الجوال)", reason };
-  }
-  if (/dob|birth|تاريخ الميلاد/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Date of Birth (تاريخ الميلاد)", reason };
-  }
-  if (/duplicate|مكرر/i.test(cleaned)) {
-    return { field: "Duplicate Record (سجل مكرر)", reason: cleaned };
-  }
-  if (/herd|قطيع/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Herd (القطيع)", reason };
-  }
-  if (/client|owner|مربي/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Owner / Client (المربي)", reason };
-  }
-  if (/patient|pet|حيوان/i.test(cleaned)) {
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
-    return { field: "Patient / Animal (الحيوان)", reason };
+    return { field: pickLabel(label, isAr), reason };
   }
 
   // Pattern: "Field: Reason"
   const colonMatch = /^([^:]+):\s*(.+)$/s.exec(cleaned);
   if (colonMatch && !colonMatch[1].toLowerCase().startsWith("row") && !colonMatch[1].includes("/")) {
     return {
-      field: formatFieldLabel(colonMatch[1]),
+      field: formatFieldLabel(colonMatch[1], isAr),
       reason: colonMatch[2].trim(),
     };
   }
@@ -136,12 +120,12 @@ export function parseIssueMessage(message: string): { field: string; reason: str
   const dashMatch = /^([^-]+)\s*-\s*(.+)$/s.exec(cleaned);
   if (dashMatch && !dashMatch[1].toLowerCase().startsWith("row")) {
     return {
-      field: formatFieldLabel(dashMatch[1]),
+      field: formatFieldLabel(dashMatch[1], isAr),
       reason: dashMatch[2].trim(),
     };
   }
 
-  return { field: "Validation (التحقق)", reason: cleaned };
+  return { field: pickLabel(VALIDATION_FIELD, isAr), reason: cleaned };
 }
 
 /**
@@ -184,7 +168,7 @@ export function buildErrorsCsv(csvText: string, errors: readonly string[]): stri
 /**
  * Group issues by field and reason, tracking total affected rows and first 20 row numbers
  */
-export function groupImportIssues(errors: readonly string[]): {
+export function groupImportIssues(errors: readonly string[], isAr = false): {
   fileIssues: string[];
   groups: DetailedIssueGroup[];
   totalAffectedRows: number;
@@ -202,7 +186,7 @@ export function groupImportIssues(errors: readonly string[]): {
     }
 
     allRows.add(row);
-    const { field, reason } = parseIssueMessage(match[2]!);
+    const { field, reason } = parseIssueMessage(match[2]!, isAr);
     const key = `${field}:::${reason}`;
 
     const existing = groupMap.get(key) ?? {
@@ -233,6 +217,8 @@ export function groupImportIssues(errors: readonly string[]): {
 }
 
 export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
 
   // Parse CSV client-side to allow row column inspection
@@ -243,11 +229,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
 
   // Summarize issues by file-level vs row-level, and group by field & reason
   const { fileIssues, groups, totalAffectedRows } = useMemo(
-    () => groupImportIssues(errors),
-    [errors]
+    () => groupImportIssues(errors, isAr),
+    [errors, isAr]
   );
-
-  if (!errors.length) return null;
 
   function handleDownload() {
     const report = buildErrorsCsv(csv, errors) || rowIssuesCsv(csv, errors);
@@ -268,8 +252,11 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
         const match = /^Row ([1-9]\d*):/s.exec(err);
         return match && Number(match[1]) === selectedRow;
       })
-      .map((err) => parseIssueMessage(err));
-  }, [selectedRow, errors]);
+      .map((err) => parseIssueMessage(err, isAr));
+  }, [selectedRow, errors, isAr]);
+
+  // Every hook above runs on each render; only then may we bail out.
+  if (!errors.length) return null;
 
   return (
     <>
@@ -385,7 +372,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
               <FileSpreadsheet className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-              Row {selectedRow} Inspection (فحص الصف)
+              {isAr ? `فحص الصف ${selectedRow}` : `Row ${selectedRow} Inspection`}
               <Badge variant="outline" className="font-mono text-xs ms-auto">
                 CSV Line {selectedRow ? selectedRow + 1 : ""}
               </Badge>
@@ -430,7 +417,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
                         {hasValue ? (
                           val
                         ) : (
-                          <span className="text-muted-foreground/50 italic font-sans">(empty / فارغ)</span>
+                          <span className="text-muted-foreground/50 italic font-sans">
+                            {isAr ? "(فارغ)" : "(empty)"}
+                          </span>
                         )}
                       </span>
                     </div>

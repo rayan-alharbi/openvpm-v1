@@ -25,6 +25,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
 import { formatCurrency } from "@/lib/locale/format";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 import {
   BatchItem,
   BatchStatusBadge,
@@ -49,6 +50,8 @@ export function BatchTable({
   onInitiateTransfer,
   className,
 }: BatchTableProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -74,26 +77,26 @@ export function BatchTable({
   // Quarantine mutation
   const quarantineMutation = (ledgerApi?.quarantineBatch)?.useMutation?.({
     onSuccess: () => {
-      toast.success("Batch placed in quarantine / تم وضع الدفعة في الحجر");
+      toast.success(isAr ? "تم وضع الدفعة في الحجر" : "Batch placed in quarantine");
       setQuarantineTarget(null);
       setQuarantineReason("");
       (utils as any).inventoryLedger?.invalidate?.();
       (utils as any).inventory?.invalidate?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to quarantine batch");
+      toast.error(err?.message || (isAr ? "تعذر وضع الدفعة في الحجر" : "Failed to quarantine batch"));
     },
   });
 
   // Release mutation
   const releaseMutation = (ledgerApi?.releaseBatch)?.useMutation?.({
     onSuccess: () => {
-      toast.success("Batch released from quarantine / تم الإفراج عن الدفعة من الحجر");
+      toast.success(isAr ? "تم الإفراج عن الدفعة من الحجر" : "Batch released from quarantine");
       (utils as any).inventoryLedger?.invalidate?.();
       (utils as any).inventory?.invalidate?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to release batch");
+      toast.error(err?.message || (isAr ? "تعذر الإفراج عن الدفعة" : "Failed to release batch"));
     },
   });
 
@@ -196,46 +199,46 @@ export function BatchTable({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Available Stock</span>
+            <span>{isAr ? "المخزون المتاح" : "Available stock"}</span>
             <Package className="h-3.5 w-3.5 text-primary" />
           </div>
           <div className="mt-1 text-lg font-bold tabular-nums">
             {stats.totalUnits.toLocaleString("en-US", { maximumFractionDigits: 1 })}
           </div>
-          <p className="text-[11px] text-muted-foreground">Active batches / وحدات متوفرة</p>
+          <p className="text-[11px] text-muted-foreground">{isAr ? "الدفعات النشطة" : "Active batches"}</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Valuation (SAR)</span>
+            <span>{isAr ? "القيمة (ر.س)" : "Valuation (SAR)"}</span>
             <Coins className="h-3.5 w-3.5 text-emerald-600" />
           </div>
           <div className="mt-1 text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
             {formatCurrency(stats.totalValueSar, "SAR", "SA")}
           </div>
-          <p className="text-[11px] text-muted-foreground">Total batch cost / القيمة الإجمالية</p>
+          <p className="text-[11px] text-muted-foreground">{isAr ? "إجمالي تكلفة الدفعات" : "Total batch cost"}</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Expiring Soon</span>
+            <span>{isAr ? "تنتهي قريباً" : "Expiring soon"}</span>
             <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
           </div>
           <div className="mt-1 text-lg font-bold tabular-nums text-amber-700 dark:text-amber-400">
             {stats.expiringSoonCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Within 30 days / خلال 30 يوم</p>
+          <p className="text-[11px] text-muted-foreground">{isAr ? "خلال 30 يوماً" : "Within 30 days"}</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Quarantined</span>
+            <span>{isAr ? "في الحجر" : "Quarantined"}</span>
             <ShieldAlert className="h-3.5 w-3.5 text-purple-600" />
           </div>
           <div className="mt-1 text-lg font-bold tabular-nums text-purple-700 dark:text-purple-400">
             {stats.quarantinedCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Restricted / معزول للحجر</p>
+          <p className="text-[11px] text-muted-foreground">{isAr ? "موقوفة عن الصرف" : "Restricted"}</p>
         </div>
       </div>
 
@@ -456,7 +459,7 @@ export function BatchTable({
                             size="sm"
                             className="h-7 px-2 text-xs"
                             onClick={() => onInitiateTransfer(batch)}
-                            title="Transfer batch to another branch / نقل الدفعة"
+                            title={isAr ? "نقل الدفعة إلى فرع آخر" : "Transfer batch to another branch"}
                           >
                             <ArrowRightLeft className="h-3 w-3 sm:me-1" />
                             <span className="hidden sm:inline">Transfer</span>
@@ -507,7 +510,7 @@ export function BatchTable({
           <div className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-xl space-y-4">
             <div className="flex items-center gap-2 text-purple-700 dark:text-purple-400">
               <ShieldAlert className="h-5 w-5" />
-              <h3 className="font-semibold text-base">Quarantine Batch / عزل الدفعة للحجر</h3>
+              <h3 className="font-semibold text-base">{isAr ? "عزل الدفعة في الحجر" : "Quarantine batch"}</h3>
             </div>
             <p className="text-xs text-muted-foreground">
               Quarantining batch <strong>#{quarantineTarget.batchNumber}</strong> will immediately
@@ -516,7 +519,7 @@ export function BatchTable({
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-foreground">
-                Reason for Quarantine / سبب الحجر
+                {isAr ? "سبب الحجر" : "Reason for quarantine"}
               </label>
               <Input
                 placeholder="e.g. Temperature excursion, manufacturer recall alert..."

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 interface OfflineSyncIndicatorProps {
@@ -33,6 +34,8 @@ export function OfflineSyncIndicator({
   hasConflict = false,
   onResolveConflict,
 }: OfflineSyncIndicatorProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [syncSuccessToast, setSyncSuccessToast] = useState(false);
 
   const handleSyncClick = async () => {
@@ -52,19 +55,19 @@ export function OfflineSyncIndicator({
         className={cn(
           "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors",
           isOffline
-            ? "bg-amber-50 text-amber-900 border-amber-300"
-            : "bg-emerald-50 text-emerald-900 border-emerald-300"
+            ? "bg-warning-subtle text-warning-subtle-foreground border-warning/30"
+            : "bg-success-subtle text-success-subtle-foreground border-success/30"
         )}
       >
         {isOffline ? (
           <>
-            <WifiOff className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
-            <span>وضع العمل الميداني (أوفلاين)</span>
+            <WifiOff className="h-3.5 w-3.5 text-warning animate-pulse" />
+            <span>{isAr ? "وضع العمل الميداني (أوفلاين)" : "Field Offline Mode"}</span>
           </>
         ) : (
           <>
-            <Wifi className="h-3.5 w-3.5 text-emerald-600" />
-            <span>متصل بالنظام السحابي</span>
+            <Wifi className="h-3.5 w-3.5 text-success" />
+            <span>{isAr ? "متصل بالنظام السحابي" : "Cloud Connected"}</span>
           </>
         )}
       </div>
@@ -73,7 +76,10 @@ export function OfflineSyncIndicator({
       {pendingDraftCount > 0 && (
         <Badge variant="warning" className="text-xs h-7 gap-1 px-2.5">
           <CloudOff className="h-3 w-3" />
-          <span>{pendingDraftCount} مسودة محلية بانتظار المزامنة</span>
+          <span>
+            {pendingDraftCount}{" "}
+            {isAr ? "مسودة محلية بانتظار المزامنة" : "local drafts pending sync"}
+          </span>
         </Badge>
       )}
 
@@ -94,7 +100,11 @@ export function OfflineSyncIndicator({
         <RefreshCw
           className={cn("h-3.5 w-3.5", isSyncing && "animate-spin")}
         />
-        <span>{isSyncing ? "جارٍ المزامنة..." : "مزامنة يدوية"}</span>
+        <span>
+          {isSyncing
+            ? isAr ? "جارٍ المزامنة..." : "Syncing..."
+            : isAr ? "مزامنة يدوية" : "Sync Now"}
+        </span>
       </Button>
 
       {/* Offline simulation toggle */}
@@ -104,7 +114,9 @@ export function OfflineSyncIndicator({
           onClick={onToggleOffline}
           className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2 px-1"
         >
-          {isOffline ? "محاكاة العودة للاتصال" : "محاكاة انقطاع الشبكة"}
+          {isOffline
+            ? isAr ? "محاكاة العودة للاتصال" : "Simulate Online"
+            : isAr ? "محاكاة انقطاع الشبكة" : "Simulate Offline"}
         </button>
       )}
 
@@ -113,18 +125,20 @@ export function OfflineSyncIndicator({
         <button
           type="button"
           onClick={onResolveConflict}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-red-100 text-red-900 text-xs font-bold border border-red-300 hover:bg-red-200"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-destructive-subtle text-destructive text-xs font-bold border border-destructive/30 hover:bg-destructive/15"
         >
-          <AlertTriangle className="h-3.5 w-3.5 text-red-600" />
-          <span>يوجد تعارض في التزامن (انقر للحل)</span>
+          <AlertTriangle className="h-3.5 w-3.5 text-destructive" />
+          <span>
+            {isAr ? "يوجد تعارض في التزامن (انقر للحل)" : "Sync Conflict (Click to resolve)"}
+          </span>
         </button>
       )}
 
       {/* Success Notification */}
       {syncSuccessToast && (
-        <div className="inline-flex items-center gap-1 text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200 animate-in fade-in-50">
+        <div className="inline-flex items-center gap-1 text-xs text-success bg-success-subtle px-2.5 py-1 rounded-md border border-success/30 animate-in fade-in-50">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>تمت المزامنة بنجاح!</span>
+          <span>{isAr ? "تمت المزامنة بنجاح!" : "Synced successfully!"}</span>
         </div>
       )}
     </div>

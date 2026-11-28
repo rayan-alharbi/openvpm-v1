@@ -48,10 +48,12 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/treatment-plan/${token}`)
+    setState({ kind: "loading" });
+    fetch(`/api/treatment-plan/${encodeURIComponent(token)}`)
       .then(async (response) => {
         if (cancelled) return;
         if (response.status === 404) {
@@ -102,12 +104,13 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, reloadNonce]);
 
   if (state.kind === "loading") {
     return (
-      <div className="flex items-center justify-center gap-2 py-20 text-sm text-gray-600">
-        <Loader2 className="h-5 w-5 animate-spin" /> Loading treatment plan…
+      <div className="space-y-4 py-10 animate-pulse" aria-label="Loading treatment plan">
+        <div className="h-20 rounded-xl border border-border bg-card" />
+        <div className="h-44 rounded-xl border border-border bg-card" />
       </div>
     );
   }
@@ -121,6 +124,15 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
             ? "This link is no longer available. Ask the clinic for a new link."
             : state.message}
         </p>
+        {state.kind === "error" ? (
+          <button
+            type="button"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            className="mt-1 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
+          >
+            Try again
+          </button>
+        ) : null}
       </div>
     );
   }

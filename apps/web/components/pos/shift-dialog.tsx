@@ -13,6 +13,7 @@ import {
   Calculator,
   Lock,
   Unlock,
+  Loader2,
 } from "lucide-react";
 import {
   Dialog,
@@ -25,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { useTranslation } from "@/lib/i18n";
 
 export interface PosShiftData {
   id: string;
@@ -81,9 +83,12 @@ export function ShiftDialog({
   onOpenShift,
   onCloseShift,
   registers = DEFAULT_REGISTERS,
-  cashierName = "الكاشير المناوب",
+  cashierName,
   isSubmitting = false,
 }: ShiftDialogProps) {
+  const { locale, dir } = useTranslation();
+  const isAr = locale === "ar";
+  const resolvedCashierName = cashierName || (isAr ? "الكاشير المناوب" : "Duty Cashier");
   const isShiftOpen = Boolean(currentShift && currentShift.status === "open");
 
   // Open Shift Form State
@@ -200,11 +205,19 @@ export function ShiftDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg max-h-[95vh] overflow-y-auto" dir="rtl">
+      <DialogContent className="sm:max-w-lg max-h-[95vh] overflow-y-auto" dir={dir}>
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center gap-2">
-            <Clock className="h-5 w-5 text-emerald-600" />
-            <span>{isShiftOpen ? "إغلاق الوردية ومطابقة الصندوق (Z-Report)" : "فتح وردية بيع جديدة"}</span>
+            <Clock className="h-5 w-5 text-primary" />
+            <span>
+              {isShiftOpen
+                ? isAr
+                  ? "إغلاق الوردية ومطابقة الصندوق (Z-Report)"
+                  : "Close Shift & Cash Reconciliation (Z-Report)"
+                : isAr
+                ? "فتح وردية بيع جديدة"
+                : "Open New Sales Shift"}
+            </span>
           </DialogTitle>
         </DialogHeader>
 
@@ -213,17 +226,21 @@ export function ShiftDialog({
           <div className="space-y-4 py-2">
             <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex items-center justify-between">
               <div>
-                <div className="text-xs text-muted-foreground">الكاشير المسؤول:</div>
-                <div className="text-sm font-bold text-foreground mt-0.5">{cashierName}</div>
+                <div className="text-xs text-muted-foreground">
+                  {isAr ? "الكاشير المسؤول:" : "Assigned Cashier:"}
+                </div>
+                <div className="text-sm font-bold text-foreground mt-0.5">
+                  {resolvedCashierName}
+                </div>
               </div>
-              <Badge variant="outline" className="text-xs bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950">
-                جاهز لفتح الصندوق
+              <Badge variant="success" className="text-xs">
+                {isAr ? "جاهز لفتح الصندوق" : "Ready to Open"}
               </Badge>
             </div>
 
             <div>
               <label className="text-xs font-semibold text-foreground mb-1 block">
-                اختر نقطة البيع / الكاشير:
+                {isAr ? "اختر نقطة البيع / الكاشير:" : "Select POS Register:"}
               </label>
               <select
                 value={selectedRegisterId}
@@ -308,7 +325,11 @@ export function ShiftDialog({
                 disabled={isSubmitting}
                 className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 h-10 flex items-center gap-1.5"
               >
-                <Unlock className="h-4 w-4" />
+                {isSubmitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Unlock className="h-4 w-4" />
+                )}
                 <span>{isSubmitting ? "جاري الفتح..." : "تأكيد وفتح الوردية"}</span>
               </Button>
             </DialogFooter>
@@ -544,7 +565,11 @@ export function ShiftDialog({
                 disabled={isSubmitting}
                 className="text-xs bg-destructive hover:bg-destructive/90 text-destructive-foreground font-bold px-6 h-10 flex items-center gap-1.5"
               >
-                <Lock className="h-4 w-4" />
+                {isSubmitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Lock className="h-4 w-4" />
+                )}
                 <span>{isSubmitting ? "جاري الإغلاق..." : "إغلاق الوردية واعتماد التقرير"}</span>
               </Button>
             </DialogFooter>

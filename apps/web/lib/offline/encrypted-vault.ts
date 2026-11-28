@@ -4,7 +4,7 @@ const STORE = "drafts";
 const recordSchema = z
   .object({
     version: z.literal(1),
-    revision: z.string().uuid(),
+    revision: z.string().guid(),
     salt: z.array(z.number().int().min(0).max(255)).length(16),
     iv: z.array(z.number().int().min(0).max(255)).length(12),
     ciphertext: z

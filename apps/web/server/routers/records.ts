@@ -4913,9 +4913,9 @@ export const recordsRouter = createRouter({
     .use(requireRole("admin", "veterinarian", "technician"))
     .input(
       z.object({
-        patientId: z.string().uuid(),
-        examId: z.string().uuid().optional(),
-        appointmentId: z.string().uuid().optional(),
+        patientId: z.string().guid(),
+        examId: z.string().guid().optional(),
+        appointmentId: z.string().guid().optional(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -4955,7 +4955,7 @@ export const recordsRouter = createRouter({
     .use(requireRole("admin", "veterinarian", "technician"))
     .input(
       z.object({
-        patientId: z.string().uuid(),
+        patientId: z.string().guid(),
       }),
     )
     .query(async ({ ctx, input }) => {

@@ -29,15 +29,16 @@ import {
 } from "@/lib/pos/mada-provider";
 import { OfflinePaymentMethodNotAllowedError } from "@/lib/pos/offline-policy";
 import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
+import { isUuid } from "@/lib/compat/shared/validation";
 
 export const dynamic = "force-dynamic";
 
 const checkoutSchema = z.object({
   idempotencyKey: z.string().min(1).max(160).optional(),
-  registerId: z.string().uuid(),
-  shiftId: z.string().uuid(),
-  clientId: z.string().uuid().optional().nullable(),
-  patientId: z.string().uuid().optional().nullable(),
+  registerId: z.string().guid(),
+  shiftId: z.string().guid(),
+  clientId: z.string().guid().optional().nullable(),
+  patientId: z.string().guid().optional().nullable(),
   items: z
     .array(
       z.object({
@@ -130,7 +131,7 @@ export async function POST(req: Request) {
 
       try {
         const resolvedClientId =
-          input.clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.clientId)
+          input.clientId && isUuid(input.clientId)
             ? input.clientId
             : await resolveOrCreateWalkInClient(practiceId, tx);
 

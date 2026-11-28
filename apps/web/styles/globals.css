@@ -5,49 +5,99 @@
 @layer base {
   :root {
     --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --foreground: 220 35% 11%;
+    --surface: 210 25% 98%;
+    --surface-sunken: 214 20% 95.5%;
+    --sidebar: 210 28% 98.5%;
+    --sidebar-foreground: 220 35% 11%;
+    --sidebar-border: 215 18% 90%;
+
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 220 35% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 166 91% 32%;
+    --popover-foreground: 220 35% 11%;
+
+    --primary: 173 80% 27%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 96%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 220 14% 96%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 220 14% 96%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
+    --secondary: 214 22% 95%;
+    --secondary-foreground: 220 30% 16%;
+    --muted: 214 20% 95.5%;
+    --muted-foreground: 217 16% 42%;
+    --accent: 210 24% 94%;
+    --accent-foreground: 220 35% 12%;
+
+    --destructive: 0 74% 48%;
     --destructive-foreground: 0 0% 98%;
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
-    --ring: 166 91% 32%;
+    --destructive-subtle: 0 85% 95%;
+    --destructive-subtle-foreground: 0 74% 34%;
+
+    --success: 158 68% 30%;
+    --success-foreground: 0 0% 100%;
+    --success-subtle: 154 62% 94%;
+    --success-subtle-foreground: 158 72% 22%;
+
+    --warning: 36 92% 40%;
+    --warning-foreground: 0 0% 100%;
+    --warning-subtle: 42 96% 93%;
+    --warning-subtle-foreground: 32 82% 24%;
+
+    --info: 204 82% 40%;
+    --info-foreground: 0 0% 100%;
+    --info-subtle: 204 88% 94%;
+    --info-subtle-foreground: 206 78% 26%;
+
+    --border: 215 18% 89%;
+    --input: 215 18% 84%;
+    --ring: 173 80% 27%;
     --radius: 0.5rem;
-    --surface: 225 20% 98%;
   }
 
   .dark {
-    --background: 222 47% 11%;
-    --foreground: 210 40% 98%;
-    --card: 217 33% 17%;
-    --card-foreground: 210 40% 98%;
-    --popover: 217 33% 17%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 166 91% 32%;
+    --background: 222 32% 9%;
+    --foreground: 210 32% 96%;
+    --surface: 222 36% 7%;
+    --surface-sunken: 222 40% 5.5%;
+    --sidebar: 222 34% 8%;
+    --sidebar-foreground: 210 32% 96%;
+    --sidebar-border: 220 22% 18%;
+
+    --card: 221 28% 12.5%;
+    --card-foreground: 210 32% 96%;
+    --popover: 221 28% 14%;
+    --popover-foreground: 210 32% 96%;
+
+    --primary: 172 76% 32%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 217 33% 17%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217 33% 17%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217 33% 17%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --secondary: 220 24% 17%;
+    --secondary-foreground: 210 32% 94%;
+    --muted: 220 24% 16%;
+    --muted-foreground: 215 18% 66%;
+    --accent: 220 24% 19%;
+    --accent-foreground: 210 32% 96%;
+
+    --destructive: 0 68% 45%;
     --destructive-foreground: 0 0% 98%;
-    --border: 217 33% 17%;
-    --input: 217 33% 17%;
-    --ring: 166 91% 32%;
-    --surface: 222 47% 11%;
+    --destructive-subtle: 0 46% 18%;
+    --destructive-subtle-foreground: 0 85% 78%;
+
+    --success: 158 64% 36%;
+    --success-foreground: 0 0% 100%;
+    --success-subtle: 158 45% 16%;
+    --success-subtle-foreground: 154 70% 72%;
+
+    --warning: 38 88% 48%;
+    --warning-foreground: 222 40% 8%;
+    --warning-subtle: 36 52% 17%;
+    --warning-subtle-foreground: 42 90% 74%;
+
+    --info: 204 80% 48%;
+    --info-foreground: 0 0% 100%;
+    --info-subtle: 204 48% 17%;
+    --info-subtle-foreground: 204 85% 76%;
+
+    --border: 220 22% 20%;
+    --input: 220 22% 24%;
+    --ring: 172 76% 38%;
   }
 }
 
@@ -55,10 +105,76 @@
   * {
     @apply border-border;
   }
-  body {
-    @apply bg-background text-foreground;
+
+  html {
+    scroll-behavior: smooth;
+    text-underline-offset: 3px;
   }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background-color: hsl(var(--primary) / 0.18);
+    color: hsl(var(--foreground));
+  }
+
+  input,
+  textarea {
+    caret-color: hsl(var(--primary));
+  }
+
   [dir="rtl"] {
     font-family: var(--font-arabic), var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* Subtle themed scrollbars for dense clinical surfaces */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.45);
+  }
+}
+
+@layer utilities {
+  .tabular-data {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }

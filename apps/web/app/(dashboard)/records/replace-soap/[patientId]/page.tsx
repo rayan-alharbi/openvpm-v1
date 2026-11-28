@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/common/empty-state";
+import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -78,6 +79,8 @@ export default function ReplaceSoapNotePage() {
   });
   const [reason, setReason] = useState("");
   const [initialized, setInitialized] = useState(false);
+  const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false);
+  const [pendingLeaveDestination, setPendingLeaveDestination] = useState<string | null>(null);
   const initialFingerprint = useRef("");
   const operationId = useRef<string | null>(null);
 
@@ -116,15 +119,17 @@ export default function ReplaceSoapNotePage() {
       if (
         !initialized ||
         fingerprint(reason, sections) === initialFingerprint.current ||
-        !(event.target instanceof Element) ||
-        !event.target.closest("a[href]")
+        !(event.target instanceof Element)
       ) {
         return;
       }
-      if (!window.confirm("Discard the replacement SOAP changes on this page?")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href");
+      if (!href || href.startsWith("#")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingLeaveDestination(href);
     };
     document.addEventListener("click", guardLinkNavigation, true);
     return () => document.removeEventListener("click", guardLinkNavigation, true);
@@ -154,9 +159,9 @@ export default function ReplaceSoapNotePage() {
   const leaveEditor = () => {
     if (
       initialized &&
-      fingerprint(reason, sections) !== initialFingerprint.current &&
-      !window.confirm("Discard the replacement SOAP changes on this page?")
+      fingerprint(reason, sections) !== initialFingerprint.current
     ) {
+      setPendingLeaveDestination(returnPath);
       return;
     }
     router.push(returnPath);
@@ -309,23 +314,7 @@ export default function ReplaceSoapNotePage() {
         </Button>
         <Button
           disabled={!valid || replace.isPending}
-          onClick={() => {
-            if (
-              !window.confirm(
-                "Finalize this replacement SOAP now? It cannot be edited after signing; later clarification requires an attributed addendum.",
-              )
-            ) {
-              return;
-            }
-            operationId.current ??= crypto.randomUUID();
-            replace.mutate({
-              patientId: params.patientId,
-              sourceNoteId: source.id,
-              operationId: operationId.current,
-              reason: reason.trim(),
-              ...sections,
-            });
-          }}
+          onClick={() => setConfirmFinalizeOpen(true)}
         >
           {replace.isPending ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -335,6 +324,41 @@ export default function ReplaceSoapNotePage() {
           {replace.isPending ? "Finalizing..." : "Finalize replacement"}
         </Button>
       </div>
+
+      <ActionConfirmationDialog
+        open={confirmFinalizeOpen}
+        title="Finalize replacement SOAP note"
+        description="Finalize this replacement SOAP now? It cannot be edited after signing; later clarification requires an attributed addendum."
+        confirmLabel="Finalize replacement"
+        isPending={replace.isPending}
+        onCancel={() => setConfirmFinalizeOpen(false)}
+        onConfirm={() => {
+          setConfirmFinalizeOpen(false);
+          operationId.current ??= crypto.randomUUID();
+          replace.mutate({
+            patientId: params.patientId,
+            sourceNoteId: source.id,
+            operationId: operationId.current,
+            reason: reason.trim(),
+            ...sections,
+          });
+        }}
+      />
+
+      <ActionConfirmationDialog
+        open={Boolean(pendingLeaveDestination)}
+        title="Discard replacement SOAP changes"
+        description="Discard the replacement SOAP changes on this page? This page does not autosave drafts."
+        confirmLabel="Discard changes"
+        confirmVariant="destructive"
+        onCancel={() => setPendingLeaveDestination(null)}
+        onConfirm={() => {
+          const dest = pendingLeaveDestination ?? returnPath;
+          initialFingerprint.current = fingerprint(reason, sections);
+          setPendingLeaveDestination(null);
+          router.push(dest);
+        }}
+      />
     </div>
   );
 }

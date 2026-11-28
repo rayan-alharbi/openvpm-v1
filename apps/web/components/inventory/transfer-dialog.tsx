@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { TableScroll } from "@/components/common/table-scroll";
 import { formatCurrency } from "@/lib/locale/format";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { BatchItem, BatchStatusBadge, resolveBatchStatus } from "./fefo-indicator";
 
@@ -62,6 +63,8 @@ export function TransferDialog({
   locations: propLocations = DEFAULT_LOCATIONS,
   onTransferComplete,
 }: TransferDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const trpcAny = trpc as any;
   const ledgerApi = trpcAny.inventoryLedger || trpcAny.inventory;
@@ -201,7 +204,7 @@ export function TransferDialog({
   const transferMutation = (ledgerApi?.transfer)?.useMutation?.({
     onSuccess: () => {
       toast.success(
-        "Stock transferred successfully! / تم تحويل المخزون بين المواقع وتحديث السجل بنجاح"
+        isAr ? "تم تحويل المخزون بين المواقع وتحديث السجل" : "Stock transferred and ledger updated"
       );
       (utils as any).inventoryLedger?.invalidate?.();
       (utils as any).inventory?.invalidate?.();
@@ -251,7 +254,7 @@ export function TransferDialog({
           <div className="flex items-center gap-2 text-primary">
             <ArrowRightLeft className="h-5 w-5" />
             <DialogTitle className="text-lg font-bold">
-              Intra-Clinic Stock Transfer / نقل مخزون بين الفروع
+              {isAr ? "نقل مخزون بين الفروع" : "Stock transfer between locations"}
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
@@ -266,7 +269,7 @@ export function TransferDialog({
           <div className="rounded-lg border border-border bg-card p-3 space-y-1.5 shadow-xs">
             <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
               <Building2 className="h-3.5 w-3.5 text-primary" />
-              <span>Source Location / من موقع</span>
+              <span>{isAr ? "من موقع" : "Source location"}</span>
             </label>
             <select
               value={fromLocationId}
@@ -286,7 +289,7 @@ export function TransferDialog({
           <div className="rounded-lg border border-border bg-card p-3 space-y-1.5 shadow-xs">
             <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
               <Building2 className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Destination Location / إلى موقع</span>
+              <span>{isAr ? "إلى موقع" : "Destination location"}</span>
             </label>
             <select
               value={toLocationId}
@@ -308,8 +311,9 @@ export function TransferDialog({
           <div className="flex items-center gap-2 rounded-md bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive">
             <XCircle className="h-4 w-4 shrink-0" />
             <span>
-              Source and Destination locations must be different. / يجب اختيار موقعين مختلفين
-              للتحويل.
+              {isAr
+                ? "يجب اختيار موقعين مختلفين للتحويل."
+                : "Source and destination locations must be different."}
             </span>
           </div>
         )}
@@ -317,7 +321,7 @@ export function TransferDialog({
         {/* Items to transfer table */}
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs font-semibold">
-            <span>Items to Transfer / الأصناف المحولة</span>
+            <span>{isAr ? "الأصناف المحولة" : "Items to transfer"}</span>
             <span className="text-muted-foreground font-normal">
               {items.length} {items.length === 1 ? "item" : "items"}
             </span>
@@ -433,7 +437,7 @@ export function TransferDialog({
         {/* Transfer Reason / Notes */}
         <div className="space-y-1">
           <label className="text-xs font-medium text-foreground">
-            Transfer Reason & Notes / سبب النقل والملاحظات
+            {isAr ? "سبب النقل والملاحظات" : "Transfer reason & notes"}
           </label>
           <Input
             placeholder="e.g. Weekly branch replenishment, emergency inventory rebalance..."
@@ -462,7 +466,7 @@ export function TransferDialog({
         {/* Modal Actions */}
         <div className="flex items-center justify-between pt-2 border-t border-border">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Cancel / إلغاء
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
 
           <Button
@@ -475,8 +479,8 @@ export function TransferDialog({
             <ArrowRightLeft className="h-3.5 w-3.5" />
             <span>
               {transferMutation?.isPending
-                ? "Processing Transfer..."
-                : "Execute Transfer / تنفيذ التحويل"}
+                ? isAr ? "جارٍ تنفيذ التحويل..." : "Processing transfer..."
+                : isAr ? "تنفيذ التحويل" : "Execute transfer"}
             </span>
           </Button>
         </div>

@@ -10,8 +10,6 @@ import { trialCalendarDaysLeft } from "@/lib/billing/trial-days";
 /**
  * Trial countdown / read-only indicator in the TopBar. Admin-only and hidden on
  * self-host (billing not enforced) or once a paid subscription is active.
- * During the trial the badge opens the single native billing surface where the
- * clinic can compare monthly and annual billing before entering Stripe.
  */
 export function TrialBadge() {
   const { data: session, status } = useSession();
@@ -42,7 +40,7 @@ export function TrialBadge() {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/25 bg-destructive-subtle px-3 py-1 text-xs font-medium text-destructive-subtle-foreground transition-colors hover:bg-destructive/15"
       >
         <AlertTriangle className="h-3.5 w-3.5" />
         Billing status unavailable
@@ -58,7 +56,7 @@ export function TrialBadge() {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100"
+        className="inline-flex items-center gap-1.5 rounded-full border border-warning/30 bg-warning-subtle px-3 py-1 text-xs font-medium text-warning-subtle-foreground transition-colors hover:opacity-90"
       >
         <CreditCard className="h-3.5 w-3.5" />
         Payment retrying · Review billing
@@ -70,7 +68,7 @@ export function TrialBadge() {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/25 bg-destructive-subtle px-3 py-1 text-xs font-medium text-destructive-subtle-foreground transition-colors hover:bg-destructive/15"
       >
         <CreditCard className="h-3.5 w-3.5" />
         Payment unpaid · Read only
@@ -78,14 +76,11 @@ export function TrialBadge() {
     );
   }
 
-  // A Stripe subscription can legitimately remain `trialing` after Checkout
-  // while the saved card waits for the free trial to end. Never offer another
-  // Checkout in that state; it could create a duplicate subscription.
   if (data.hasSubscription) {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
+        className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
       >
         <CreditCard className="h-3.5 w-3.5" />
         Billing connected · Manage billing
@@ -97,7 +92,7 @@ export function TrialBadge() {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
+        className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium tabular-data text-primary transition-colors hover:bg-primary/15"
       >
         <Clock className="h-3.5 w-3.5" />
         {previewTimeLeftLabel(data.previewEndsAt)} · Start free trial
@@ -109,7 +104,7 @@ export function TrialBadge() {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100"
+        className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
       >
         <CreditCard className="h-3.5 w-3.5" />
         Start trial · Add a card
@@ -126,10 +121,10 @@ export function TrialBadge() {
         href="/settings?tab=billing"
         aria-label="Activate account"
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium tabular-data transition-colors",
           urgent
-            ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-            : "border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100",
+            ? "border-warning/30 bg-warning-subtle text-warning-subtle-foreground hover:opacity-90"
+            : "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15",
         )}
       >
         <Clock className="h-3.5 w-3.5" />
@@ -141,12 +136,11 @@ export function TrialBadge() {
     );
   }
 
-  // Billing enforced, not trialing, no full access → lapsed / read-only.
   if (!data.hasFullAccess) {
     return (
       <Link
         href="/settings?tab=billing"
-        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+        className="inline-flex items-center gap-1.5 rounded-full border border-destructive/25 bg-destructive-subtle px-3 py-1 text-xs font-medium text-destructive-subtle-foreground transition-colors hover:bg-destructive/15"
       >
         <Clock className="h-3.5 w-3.5" />
         Trial ended, read only · Turn it back on

@@ -152,9 +152,9 @@ export const labOrdersRouter = createRouter({
               "cancelled",
             ])
             .optional(),
-          herdId: z.string().uuid().optional(),
-          patientId: z.string().uuid().optional(),
-          holdingId: z.string().uuid().optional(),
+          herdId: z.string().guid().optional(),
+          patientId: z.string().guid().optional(),
+          holdingId: z.string().guid().optional(),
           overdue: z.boolean().optional(),
           search: z.string().optional(),
           limit: z.number().int().min(1).max(100).default(50),
@@ -307,7 +307,7 @@ export const labOrdersRouter = createRouter({
    * attachments, and billing info.
    */
   getById: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       try {
         const [order] = await ctx.db
@@ -571,11 +571,11 @@ export const labOrdersRouter = createRouter({
   create: protectedProcedure
     .input(
       z.object({
-        patientId: z.string().uuid().nullable().optional(),
-        herdId: z.string().uuid().nullable().optional(),
-        holdingId: z.string().uuid().nullable().optional(),
-        appointmentId: z.string().uuid().nullable().optional(),
-        fieldVisitId: z.string().uuid().nullable().optional(),
+        patientId: z.string().guid().nullable().optional(),
+        herdId: z.string().guid().nullable().optional(),
+        holdingId: z.string().guid().nullable().optional(),
+        appointmentId: z.string().guid().nullable().optional(),
+        fieldVisitId: z.string().guid().nullable().optional(),
         priority: z.enum(["routine", "urgent", "stat"]).default("routine"),
         labSource: z.enum(["internal", "external_lab"]).default("internal"),
         externalLabName: z.string().max(255).nullable().optional(),
@@ -603,7 +603,7 @@ export const labOrdersRouter = createRouter({
                 ])
                 .optional(),
               collectedAt: z.union([z.string(), z.date()]).nullable().optional(),
-              collectedBy: z.string().uuid().nullable().optional(),
+              collectedBy: z.string().guid().nullable().optional(),
               rejectionReason: z.string().nullable().optional(),
             }),
           )
@@ -611,8 +611,8 @@ export const labOrdersRouter = createRouter({
         items: z
           .array(
             z.object({
-              serviceId: z.string().uuid().nullable().optional(),
-              catalogItemId: z.string().uuid().nullable().optional(),
+              serviceId: z.string().guid().nullable().optional(),
+              catalogItemId: z.string().guid().nullable().optional(),
               testName: z.string().min(1),
               testCode: z.string().nullable().optional(),
               quantity: z.number().positive().default(1),
@@ -711,9 +711,9 @@ export const labOrdersRouter = createRouter({
   recordResult: protectedProcedure
     .input(
       z.object({
-        labOrderId: z.string().uuid(),
-        specimenId: z.string().uuid().nullable().optional(),
-        labOrderItemId: z.string().uuid().nullable().optional(),
+        labOrderId: z.string().guid(),
+        specimenId: z.string().guid().nullable().optional(),
+        labOrderItemId: z.string().guid().nullable().optional(),
         testName: z.string().min(1),
         resultValue: z.string(),
         unit: z.string().nullable().optional(),
@@ -757,12 +757,12 @@ export const labOrdersRouter = createRouter({
   correctResult: protectedProcedure
     .input(
       z.object({
-        labOrderId: z.string().uuid(),
-        labResultId: z.string().uuid(),
+        labOrderId: z.string().guid(),
+        labResultId: z.string().guid(),
         newValue: z.string(),
         newFlag: z.string().nullable().optional(),
         correctionReason: z.string().min(1, "Correction reason is required"),
-        operationId: z.string().uuid().optional(),
+        operationId: z.string().guid().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -795,8 +795,8 @@ export const labOrdersRouter = createRouter({
     .use(requireRole("veterinarian", "admin"))
     .input(
       z.object({
-        labOrderId: z.string().uuid(),
-        resultIds: z.array(z.string().uuid()).optional(),
+        labOrderId: z.string().guid(),
+        resultIds: z.array(z.string().guid()).optional(),
         interpretation: z.string().nullable().optional(),
       }),
     )
@@ -826,8 +826,8 @@ export const labOrdersRouter = createRouter({
   attachPdf: protectedProcedure
     .input(
       z.object({
-        labOrderId: z.string().uuid(),
-        fileId: z.string().uuid(),
+        labOrderId: z.string().guid(),
+        fileId: z.string().guid(),
         attachmentType: z.string().default("lab_report_pdf"),
         autoApprove: z.boolean().optional(),
       }),
@@ -863,10 +863,10 @@ export const labOrdersRouter = createRouter({
   bill: protectedProcedure
     .input(
       z.object({
-        labOrderId: z.string().uuid(),
-        targetInvoiceId: z.string().uuid().nullable().optional(),
+        labOrderId: z.string().guid(),
+        targetInvoiceId: z.string().guid().nullable().optional(),
         linkToVisitWorkItems: z.boolean().optional(),
-        clientId: z.string().uuid().nullable().optional(),
+        clientId: z.string().guid().nullable().optional(),
         notes: z.string().nullable().optional(),
       }),
     )

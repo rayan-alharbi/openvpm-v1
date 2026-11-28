@@ -20,10 +20,10 @@ export const dynamic = "force-dynamic";
 
 const refundSchema = z.object({
   idempotencyKey: z.string().min(1).max(160).optional(),
-  originalInvoiceId: z.string().uuid(),
-  originalPaymentId: z.string().uuid(),
-  shiftId: z.string().uuid().optional().nullable(),
-  registerId: z.string().uuid().optional().nullable(),
+  originalInvoiceId: z.string().guid(),
+  originalPaymentId: z.string().guid(),
+  shiftId: z.string().guid().optional().nullable(),
+  registerId: z.string().guid().optional().nullable(),
   reasonCode: z
     .enum(["return", "discount", "error_correction", "cancellation"])
     .default("return"),
@@ -43,13 +43,13 @@ const refundSchema = z.object({
   lines: z
     .array(
       z.object({
-        originalInvoiceItemId: z.string().uuid(),
+        originalInvoiceItemId: z.string().guid(),
         quantityCredited: z.number().positive(),
         creditAmountHalalas: z.number().int().positive().optional(),
         creditAmountSar: z.union([z.string(), z.number()]).optional(),
         restock: z.boolean().default(false),
-        batchId: z.string().uuid().optional().nullable(),
-        locationId: z.string().uuid().optional().nullable(),
+        batchId: z.string().guid().optional().nullable(),
+        locationId: z.string().guid().optional().nullable(),
         reasonText: z.string().optional().nullable(),
       })
     )

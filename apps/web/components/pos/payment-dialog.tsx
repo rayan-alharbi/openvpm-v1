@@ -14,7 +14,9 @@ import {
   Receipt,
   ArrowRight,
   ShieldCheck,
+  Loader2,
 } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -65,15 +67,16 @@ export interface PaymentDialogProps {
   sessionIdempotencyKey?: string;
 }
 
-const SAUDI_BANKS = [
-  "مصرف الراجحي (Al Rajhi)",
-  "البنك الأهلي السعودي (SNB)",
-  "مصرف الإنماء (Alinma)",
-  "بنك الرياض (Riyad Bank)",
-  "بنك البلاد (Al Bilad)",
-  "البنك العربي الوطني (ANB)",
-  "بنك الجزيرة (AlJazira)",
-  "البنك السعودي الأول (SAB)",
+// `en` doubles as the stored bankName so recorded payments stay stable across locales.
+const SAUDI_BANKS: ReadonlyArray<{ en: string; ar: string }> = [
+  { en: "Al Rajhi Bank", ar: "مصرف الراجحي" },
+  { en: "Saudi National Bank (SNB)", ar: "البنك الأهلي السعودي" },
+  { en: "Alinma Bank", ar: "مصرف الإنماء" },
+  { en: "Riyad Bank", ar: "بنك الرياض" },
+  { en: "Bank Albilad", ar: "بنك البلاد" },
+  { en: "Arab National Bank (ANB)", ar: "البنك العربي الوطني" },
+  { en: "Bank AlJazira", ar: "بنك الجزيرة" },
+  { en: "Saudi Awwal Bank (SAB)", ar: "البنك السعودي الأول" },
 ];
 
 export function PaymentDialog({
@@ -85,6 +88,8 @@ export function PaymentDialog({
   isSubmitting = false,
   sessionIdempotencyKey,
 }: PaymentDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [activeTab, setActiveTab] = useState<PaymentMethodType>("cash");
 
   // Cash state
@@ -95,7 +100,7 @@ export function PaymentDialog({
   const [cardRef, setCardRef] = useState<string>("");
 
   // Bank Transfer state
-  const [selectedBank, setSelectedBank] = useState<string>(SAUDI_BANKS[0]);
+  const [selectedBank, setSelectedBank] = useState<string>(SAUDI_BANKS[0].en);
   const [transferRef, setTransferRef] = useState<string>("");
 
   // External POS Terminal state («مدفوع عبر جهاز خارجي»)
@@ -241,7 +246,7 @@ export function PaymentDialog({
             <div className="text-xs text-emerald-800 dark:text-emerald-300 font-medium">
               المبلغ الإجمالي المستحق (شامل 15% ضريبة):
             </div>
-            <div className="text-3xl font-extrabold font-mono text-emerald-700 dark:text-emerald-300 mt-1">
+            <div className="text-3xl font-extrabold tabular-data text-emerald-700 dark:text-emerald-300 mt-1">
               {totalAmount.toFixed(2)}{" "}
               <span className="text-sm font-normal text-muted-foreground">ر.س</span>
             </div>
@@ -383,7 +388,7 @@ export function PaymentDialog({
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { id: "mada", label: "مدى (Mada)" },
+                  { id: "mada", label: isAr ? "مدى" : "mada" },
                   { id: "visa", label: "Visa / Mastercard" },
                   { id: "credit", label: "بطاقة ائتمان أخرى" },
                 ].map((s) => (
@@ -423,10 +428,11 @@ export function PaymentDialog({
             <div className="p-3 rounded-lg border border-sky-300 bg-sky-50 dark:bg-sky-950/40 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2">
               <Terminal className="h-4 w-4 mt-0.5 text-sky-600 shrink-0" />
               <div>
-                <span className="font-bold">وضع تسجيل نقاط البيع المستقلة (External POS Terminal):</span>
+                <span className="font-bold">{isAr ? "وضع تسجيل جهاز نقاط البيع الخارجي:" : "External POS terminal mode:"}</span>
                 <p className="mt-0.5 text-[11px] text-sky-800 dark:text-sky-300">
-                  استخدم هذا الوضع عند قيام العميل بالدفع عبر جهاز شبكة بنكي منفصل لتسجيل رمز
-                  الموافقة ورقم المرجع (RRN) لضمان دقة المطابقة البنكية للوردية.
+                  {isAr
+                    ? "استخدم هذا الوضع عند قيام العميل بالدفع عبر جهاز شبكة بنكي منفصل لتسجيل رمز الموافقة ورقم المرجع (RRN) لضمان دقة المطابقة البنكية للوردية."
+                    : "Use this when the client pays on a separate bank terminal. Record the approval code and RRN so the shift reconciles with the bank."}
                 </p>
               </div>
             </div>
@@ -434,7 +440,7 @@ export function PaymentDialog({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-foreground mb-1 block">
-                  رقم المرجع المصرفي (RRN):
+                  {isAr ? "رقم المرجع المصرفي (RRN):" : "Bank reference (RRN):"}
                 </label>
                 <Input
                   type="text"
@@ -447,7 +453,7 @@ export function PaymentDialog({
 
               <div>
                 <label className="text-xs font-semibold text-foreground mb-1 block">
-                  رمز الموافقة (Auth Code):
+                  {isAr ? "رمز الموافقة:" : "Approval code:"}
                 </label>
                 <Input
                   type="text"
@@ -462,7 +468,7 @@ export function PaymentDialog({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-foreground mb-1 block">
-                  معرف جهاز نقطة البيع (TID):
+                  {isAr ? "معرف جهاز نقطة البيع (TID):" : "Terminal ID (TID):"}
                 </label>
                 <Input
                   type="text"
@@ -475,17 +481,17 @@ export function PaymentDialog({
 
               <div>
                 <label className="text-xs font-semibold text-foreground mb-1 block">
-                  نوع البطاقة:
+                  {isAr ? "نوع البطاقة:" : "Card type:"}
                 </label>
                 <select
                   value={extCardScheme}
                   onChange={(e) => setExtCardScheme(e.target.value)}
                   className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
                 >
-                  <option value="mada">مدى (Mada)</option>
-                  <option value="visa">فيزا (Visa)</option>
-                  <option value="mastercard">ماستركارد (Mastercard)</option>
-                  <option value="gccnet">شبكة الخليج (GCC Net)</option>
+                  <option value="mada">{isAr ? "مدى" : "mada"}</option>
+                  <option value="visa">{isAr ? "فيزا" : "Visa"}</option>
+                  <option value="mastercard">{isAr ? "ماستركارد" : "Mastercard"}</option>
+                  <option value="gccnet">{isAr ? "شبكة الخليج" : "GCC Net"}</option>
                 </select>
               </div>
             </div>
@@ -503,8 +509,8 @@ export function PaymentDialog({
                 className="w-full h-10 rounded-md border border-input bg-background px-3 text-xs font-medium"
               >
                 {SAUDI_BANKS.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
+                  <option key={b.en} value={b.en}>
+                    {isAr ? b.ar : b.en}
                   </option>
                 ))}
               </select>
@@ -638,7 +644,11 @@ export function PaymentDialog({
             }
             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 h-10 flex items-center gap-1.5"
           >
-            <ShieldCheck className="h-4 w-4" />
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ShieldCheck className="h-4 w-4" />
+            )}
             <span>{isSubmitting ? "جاري إصدار الفاتورة..." : "تأكيد الدفع وطباعة الفاتورة"}</span>
           </Button>
         </DialogFooter>

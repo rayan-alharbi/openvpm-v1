@@ -34,25 +34,29 @@ export class ErrorBoundary extends Component<Props, State> {
       if (this.props.fallback) return this.props.fallback;
 
       return (
-        <div role="alert" className="flex min-h-[400px] flex-col items-center justify-center gap-4 p-8">
-          <div className="rounded-full bg-destructive/10 p-3">
-            <AlertTriangle className="h-6 w-6 text-destructive" />
-          </div>
-          <div className="text-center">
-            <h3 className="font-heading text-lg font-semibold">
+        <div
+          role="alert"
+          className="flex min-h-[400px] items-center justify-center p-6"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 text-center shadow-card">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-destructive/20 bg-destructive-subtle text-destructive-subtle-foreground">
+              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h3 className="mt-4 font-heading text-lg font-semibold text-foreground">
               Something went wrong
             </h3>
-            <p className="mt-1 max-w-md text-sm text-muted-foreground">
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
               {this.state.error?.message || "An unexpected error occurred."}
             </p>
+            <Button
+              variant="outline"
+              className="mt-5"
+              onClick={() => this.setState({ hasError: false, error: null })}
+            >
+              <RotateCcw className="me-2 h-4 w-4" aria-hidden="true" />
+              Try Again
+            </Button>
           </div>
-          <Button
-            variant="outline"
-            onClick={() => this.setState({ hasError: false, error: null })}
-          >
-            <RotateCcw className="mr-2 h-4 w-4" />
-            Try Again
-          </Button>
         </div>
       );
     }

@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, ilike, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getServerSession } from "next-auth";
 import { randomUUID } from "node:crypto";
-import { authOptions } from "@/lib/auth";
 import { db } from "@openpims/db/client";
 import { invoices, invoiceItems, clients } from "@openpims/db";
 import { verifyApiKey } from "@/lib/api-auth";
@@ -32,7 +30,7 @@ import {
 import {
   generateSequentialInvoiceNumber,
   loadFullSaudiInvoice,
-} from "@/server/routers/saudi-billing";
+} from "@/lib/billing/saudi-invoice-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -47,87 +45,40 @@ export type BillingAuthResult =
   | { ok: false; response: NextResponse };
 
 export async function authBillingRead(req: Request): Promise<BillingAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await verifyApiKey(req, "billing:read");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallback = await verifyApiKey(req, "records:read");
-      if (fallback.ok) auth = fallback;
-    }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: { practiceId: auth.ctx.practiceId },
-      };
-    }
-    return auth;
+  let auth = await verifyApiKey(req, "billing:read");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallback = await verifyApiKey(req, "records:read");
+    if (fallback.ok) auth = fallback;
   }
-
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
+  if (auth.ok) {
     return {
       ok: true,
-      ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-      },
+      ctx: { practiceId: auth.ctx.practiceId },
     };
   }
-
-  return await verifyApiKey(req, "billing:read");
+  return auth;
 }
 
 export async function authBillingWrite(req: Request): Promise<BillingAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await verifyApiKey(req, "billing:write");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallback = await verifyApiKey(req, "records:write");
-      if (fallback.ok) auth = fallback;
-    }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: { practiceId: auth.ctx.practiceId },
-      };
-    }
-    return auth;
+  let auth = await verifyApiKey(req, "billing:write");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallback = await verifyApiKey(req, "records:write");
+    if (fallback.ok) auth = fallback;
   }
-
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
-    if (session.user.role === "viewer") {
-      return {
-        ok: false,
-        response: apiError(
-          "Viewer accounts do not have write access to billing.",
-          403,
-        ),
-      };
-    }
+  if (auth.ok) {
     return {
       ok: true,
-      ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-      },
+      ctx: { practiceId: auth.ctx.practiceId },
     };
   }
-
-  return await verifyApiKey(req, "billing:write");
+  return auth;
 }
 
 const createInvoiceSchema = z.object({
   action: z.enum(["draft", "issue"]).default("draft"),
-  clientId: z.string().uuid(),
-  patientId: z.string().uuid().optional().nullable(),
-  appointmentId: z.string().uuid().optional().nullable(),
+  clientId: z.string().guid(),
+  patientId: z.string().guid().optional().nullable(),
+  appointmentId: z.string().guid().optional().nullable(),
   dueDate: z.string().optional().nullable(),
   currency: z.string().default("SAR"),
   isTaxInclusive: z.boolean().default(false),
@@ -138,7 +89,7 @@ const createInvoiceSchema = z.object({
     .array(
       z.object({
         description: z.string().min(1).max(500),
-        itemId: z.string().uuid().optional().nullable(),
+        itemId: z.string().guid().optional().nullable(),
         itemType: z.enum(["service", "product"]).default("service"),
         quantity: z.number().positive().default(1),
         unitPrice: z.union([z.string(), z.number()]),
@@ -154,7 +105,7 @@ const createInvoiceSchema = z.object({
 
 const issueInvoiceActionSchema = z.object({
   action: z.literal("issue_existing"),
-  invoiceId: z.string().uuid(),
+  invoiceId: z.string().guid(),
 });
 
 /**

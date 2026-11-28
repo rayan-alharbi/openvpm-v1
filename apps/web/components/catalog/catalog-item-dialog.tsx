@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Bdi } from "@/lib/i18n/bdi";
+import { useTranslation } from "@/lib/i18n";
 import {
   Boxes,
   Stethoscope,
@@ -79,6 +80,8 @@ export function CatalogItemDialog({
   onSave,
   availableItems = [],
 }: CatalogItemDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isEditing = Boolean(item?.id);
 
   // Form states
@@ -208,34 +211,34 @@ export function CatalogItemDialog({
     setError(null);
 
     if (!name.trim()) {
-      setError("الاسم بالإنجليزية مطلوب / English name is required.");
+      setError(isAr ? "الاسم بالإنجليزية مطلوب." : "English name is required.");
       setActiveTab("basic");
       return;
     }
 
     if (!nameAr.trim()) {
-      setError("الاسم بالعربية مطلوب / Arabic name is required.");
+      setError(isAr ? "الاسم بالعربية مطلوب." : "Arabic name is required.");
       setActiveTab("basic");
       return;
     }
 
     const priceNum = parseFloat(salePrice);
     if (isNaN(priceNum) || priceNum < 0) {
-      setError("سعر البيع لا يمكن أن يكون سالباً / Sale price cannot be negative.");
+      setError(isAr ? "سعر البيع لا يمكن أن يكون سالباً." : "Sale price cannot be negative.");
       setActiveTab("pricing");
       return;
     }
 
     const costNum = costPrice ? parseFloat(costPrice) : undefined;
     if (costNum !== undefined && (isNaN(costNum) || costNum < 0)) {
-      setError("سعر التكلفة لا يمكن أن يكون سالباً / Cost price cannot be negative.");
+      setError(isAr ? "سعر التكلفة لا يمكن أن يكون سالباً." : "Cost price cannot be negative.");
       setActiveTab("pricing");
       return;
     }
 
     const convFactorNum = parseFloat(conversionFactor);
     if (itemType === "product" && (isNaN(convFactorNum) || convFactorNum <= 0)) {
-      setError("معامل التحويل يجب أن يكون أكبر من صفر / Conversion factor must be greater than zero.");
+      setError(isAr ? "معامل التحويل يجب أن يكون أكبر من صفر." : "Conversion factor must be greater than zero.");
       setActiveTab("specific");
       return;
     }
@@ -278,7 +281,7 @@ export function CatalogItemDialog({
       await onSave(formData);
       onOpenChange(false);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "فشل حفظ العنصر / Failed to save item");
+      setError(err instanceof Error ? err.message : isAr ? "فشل حفظ العنصر" : "Failed to save item");
     } finally {
       setIsSaving(false);
     }
@@ -290,13 +293,15 @@ export function CatalogItemDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">
             {isEditing ? (
-              <span>تعديل عنصر الدليل / Edit Catalog Item</span>
+              <span>{isAr ? "تعديل عنصر الدليل" : "Edit catalog item"}</span>
             ) : (
-              <span>إضافة عنصر جديد للدليل / Add Catalog Item</span>
+              <span>{isAr ? "إضافة عنصر جديد للدليل" : "Add catalog item"}</span>
             )}
           </DialogTitle>
           <DialogDescription>
-            إدارة بيانات العنصر والتسعير بالريال السعودي (SAR) والتوافق الضريبي ووحدات القياس.
+            {isAr
+              ? "إدارة بيانات العنصر والتسعير بالريال السعودي والتوافق الضريبي ووحدات القياس."
+              : "Manage item details, SAR pricing, VAT treatment, and units of measure."}
           </DialogDescription>
         </DialogHeader>
 
@@ -311,7 +316,7 @@ export function CatalogItemDialog({
           {/* Item Type Selector */}
           <div className="space-y-1.5">
             <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              نوع العنصر / Item Type
+              {isAr ? "نوع العنصر" : "Item type"}
             </label>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -325,7 +330,7 @@ export function CatalogItemDialog({
                 } ${isEditing ? "opacity-75 cursor-not-allowed" : ""}`}
               >
                 <Boxes className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>منتج مخزني (Product)</span>
+                <span>{isAr ? "منتج مخزني" : "Product"}</span>
               </button>
 
               <button
@@ -339,7 +344,7 @@ export function CatalogItemDialog({
                 } ${isEditing ? "opacity-75 cursor-not-allowed" : ""}`}
               >
                 <Stethoscope className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                <span>خدمة بيطرية (Service)</span>
+                <span>{isAr ? "خدمة بيطرية" : "Service"}</span>
               </button>
 
               <button
@@ -353,7 +358,7 @@ export function CatalogItemDialog({
                 } ${isEditing ? "opacity-75 cursor-not-allowed" : ""}`}
               >
                 <PackageIcon className="h-4 w-4 text-purple-600 dark:text-purple-400" />
-                <span>باقة علاجية (Package)</span>
+                <span>{isAr ? "باقة علاجية" : "Package"}</span>
               </button>
             </div>
           </div>
@@ -369,7 +374,7 @@ export function CatalogItemDialog({
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              1. البيانات الأساسية (Basic Info)
+              1. {isAr ? "البيانات الأساسية" : "Basic info"}
             </button>
             <button
               type="button"
@@ -380,7 +385,7 @@ export function CatalogItemDialog({
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              2. التسعير والضريبة (Pricing & Tax)
+              2. {isAr ? "التسعير والضريبة" : "Pricing & tax"}
             </button>
             <button
               type="button"
@@ -391,7 +396,14 @@ export function CatalogItemDialog({
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              3. تفاصيل {itemType === "product" ? "المخزون" : itemType === "service" ? "الخدمة" : "الباقة"} (Specifics)
+              3.{" "}
+              {isAr
+                ? `تفاصيل ${itemType === "product" ? "المخزون" : itemType === "service" ? "الخدمة" : "الباقة"}`
+                : itemType === "product"
+                  ? "Inventory details"
+                  : itemType === "service"
+                    ? "Service details"
+                    : "Package details"}
             </button>
           </div>
 
@@ -401,7 +413,7 @@ export function CatalogItemDialog({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground">
-                    الاسم بالإنجليزية (Name EN) <span className="text-destructive">*</span>
+                    {isAr ? "الاسم بالإنجليزية" : "Name (English)"} <span className="text-destructive">*</span>
                   </label>
                   <Input
                     value={name}
@@ -413,7 +425,7 @@ export function CatalogItemDialog({
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground">
-                    الاسم بالعربية (Name AR) <span className="text-destructive">*</span>
+                    {isAr ? "الاسم بالعربية" : "Name (Arabic)"} <span className="text-destructive">*</span>
                   </label>
                   <Input
                     value={nameAr}
@@ -427,7 +439,7 @@ export function CatalogItemDialog({
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">رمز الصنف (SKU)</label>
+                  <label className="text-xs font-medium text-foreground">{isAr ? "رمز الصنف (SKU)" : "SKU"}</label>
                   <Input
                     value={sku}
                     onChange={(e) => setSku(e.target.value)}
@@ -437,7 +449,7 @@ export function CatalogItemDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">الباركود (Barcode)</label>
+                  <label className="text-xs font-medium text-foreground">{isAr ? "الباركود" : "Barcode"}</label>
                   <Input
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
@@ -447,18 +459,18 @@ export function CatalogItemDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">التصنيف (Category)</label>
+                  <label className="text-xs font-medium text-foreground">{isAr ? "التصنيف" : "Category"}</label>
                   <Input
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    placeholder="لقاحات / Vaccines"
+                    placeholder={isAr ? "مثال: لقاحات" : "e.g. Vaccines"}
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">الوصف بالإنجليزية (Description EN)</label>
+                  <label className="text-xs font-medium text-foreground">{isAr ? "الوصف بالإنجليزية" : "Description (English)"}</label>
                   <textarea
                     rows={2}
                     value={description}
@@ -469,7 +481,7 @@ export function CatalogItemDialog({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">الوصف بالعربية (Description AR)</label>
+                  <label className="text-xs font-medium text-foreground">{isAr ? "الوصف بالعربية" : "Description (Arabic)"}</label>
                   <textarea
                     rows={2}
                     value={descriptionAr}
@@ -489,8 +501,8 @@ export function CatalogItemDialog({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground flex items-center justify-between">
-                    <span>سعر البيع (Sale Price SAR) <span className="text-destructive">*</span></span>
-                    <span className="text-[11px] text-muted-foreground">ريال سعودي</span>
+                    <span>{isAr ? "سعر البيع (ر.س)" : "Sale price (SAR)"} <span className="text-destructive">*</span></span>
+                    <span className="text-[11px] text-muted-foreground">{isAr ? "ريال سعودي" : "Saudi riyal"}</span>
                   </label>
                   <Input
                     type="number"
@@ -504,14 +516,16 @@ export function CatalogItemDialog({
                     required
                   />
                   <span className="text-[10px] text-muted-foreground">
-                    الأسعار الصفرية (0.00 ر.س) مسموحة للمتابعات المجانية أو الفحوصات الترويجية.
+                    {isAr
+                      ? "الأسعار الصفرية (0.00 ر.س) مسموحة للمتابعات المجانية أو الفحوصات الترويجية."
+                      : "Zero prices (SAR 0.00) are allowed for free follow-ups or promotional checks."}
                   </span>
                 </div>
 
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground flex items-center justify-between">
-                    <span>سعر التكلفة (Cost Price SAR)</span>
-                    <span className="text-[11px] text-muted-foreground">اختياري</span>
+                    <span>{isAr ? "سعر التكلفة (ر.س)" : "Cost price (SAR)"}</span>
+                    <span className="text-[11px] text-muted-foreground">{isAr ? "اختياري" : "Optional"}</span>
                   </label>
                   <Input
                     type="number"
@@ -529,16 +543,16 @@ export function CatalogItemDialog({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground">
-                    فئة الضريبة (VAT Category)
+                    {isAr ? "فئة الضريبة" : "VAT category"}
                   </label>
                   <select
                     value={taxCategory}
                     onChange={(e) => setTaxCategory(e.target.value as CatalogTaxCategory)}
                     className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <option value="standard_15">ضريبة القيمة المضافة 15% القياسية (Standard 15% VAT)</option>
-                    <option value="zero_rated">نسبة الصفر 0% (Zero-rated)</option>
-                    <option value="exempt">معفى من الضريبة (Exempt)</option>
+                    <option value="standard_15">{isAr ? "ضريبة القيمة المضافة القياسية 15%" : "Standard 15% VAT"}</option>
+                    <option value="zero_rated">{isAr ? "خاضع لنسبة الصفر 0%" : "Zero-rated 0%"}</option>
+                    <option value="exempt">{isAr ? "معفى من الضريبة" : "Exempt"}</option>
                   </select>
                 </div>
 
@@ -550,10 +564,12 @@ export function CatalogItemDialog({
                       onChange={(e) => setIsTaxInclusive(e.target.checked)}
                       className="rounded border-input text-primary focus:ring-primary h-4 w-4"
                     />
-                    <span>السعر شامل ضريبة القيمة المضافة (Tax Inclusive)</span>
+                    <span>{isAr ? "السعر شامل ضريبة القيمة المضافة" : "Price includes VAT"}</span>
                   </label>
                   <span className="text-[10px] text-muted-foreground ps-6">
-                    عند التفعيل، يعتبر سعر البيع شاملاً للضريبة ويتم احتساب صافي القيمة والضريبة تلقائياً.
+                    {isAr
+                      ? "عند التفعيل، يعتبر سعر البيع شاملاً للضريبة ويتم احتساب صافي القيمة والضريبة تلقائياً."
+                      : "When on, the sale price includes VAT and the net amount and tax are worked out automatically."}
                   </span>
                 </div>
               </div>
@@ -568,10 +584,10 @@ export function CatalogItemDialog({
                   <div className="flex items-center justify-between rounded-lg border border-border p-3 bg-muted/30">
                     <div>
                       <span className="text-xs font-medium text-foreground block">
-                        تتبع المخزون (Track Inventory)
+                        {isAr ? "تتبع المخزون" : "Track inventory"}
                       </span>
                       <span className="text-[11px] text-muted-foreground">
-                        خصم الكميات تلقائياً عند البيع وإصدار الفواتير
+                        {isAr ? "خصم الكميات تلقائياً عند البيع وإصدار الفواتير" : "Deduct stock automatically on sales and invoices"}
                       </span>
                     </div>
                     <input
@@ -584,7 +600,7 @@ export function CatalogItemDialog({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">الرصيد الحالي بالمخزن (Stock Quantity)</label>
+                      <label className="text-xs font-medium text-foreground">{isAr ? "الرصيد الحالي بالمخزن" : "Stock on hand"}</label>
                       <Input
                         type="number"
                         step="0.001"
@@ -596,7 +612,7 @@ export function CatalogItemDialog({
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">حد إعادة الطلب (Reorder Point)</label>
+                      <label className="text-xs font-medium text-foreground">{isAr ? "حد إعادة الطلب" : "Reorder point"}</label>
                       <Input
                         type="number"
                         min="0"
@@ -610,24 +626,24 @@ export function CatalogItemDialog({
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">وحدة البيع (Sale Unit)</label>
+                      <label className="text-xs font-medium text-foreground">{isAr ? "وحدة البيع" : "Sale unit"}</label>
                       <Input
                         value={saleUnit}
                         onChange={(e) => setSaleUnit(e.target.value)}
-                        placeholder="علبة / Box"
+                        placeholder={isAr ? "علبة" : "Box"}
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-foreground">وحدة الشراء (Purchase Unit)</label>
+                      <label className="text-xs font-medium text-foreground">{isAr ? "وحدة الشراء" : "Purchase unit"}</label>
                       <Input
                         value={purchaseUnit}
                         onChange={(e) => setPurchaseUnit(e.target.value)}
-                        placeholder="كرتون / Carton"
+                        placeholder={isAr ? "كرتون" : "Carton"}
                       />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                        <span>معامل التحويل (Conversion Factor)</span>
+                        <span>{isAr ? "معامل التحويل" : "Conversion factor"}</span>
                       </label>
                       <Input
                         type="number"
@@ -639,7 +655,7 @@ export function CatalogItemDialog({
                         className="font-mono text-xs"
                       />
                       <span className="text-[10px] text-muted-foreground block">
-                        مثال: 1 علبة تحتوي 10 حبات (معامل = 10.000)
+                        {isAr ? "مثال: 1 علبة تحتوي 10 حبات (معامل = 10.000)" : "e.g. 1 box holds 10 tablets (factor = 10.000)"}
                       </span>
                     </div>
                   </div>
@@ -650,24 +666,24 @@ export function CatalogItemDialog({
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium text-foreground">
-                      طريقة احتساب الخدمة (Billing Type)
+                      {isAr ? "طريقة احتساب الخدمة" : "Billing type"}
                     </label>
                     <select
                       value={billingType}
                       onChange={(e) => setBillingType(e.target.value as ServiceBillingType)}
                       className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <option value="visit">لكل زيارة ميدانية (Per Visit)</option>
-                      <option value="herd">لكل قطيع حيواني (Per Herd)</option>
-                      <option value="head">لكل رأس ماشية (Per Head)</option>
-                      <option value="sample">لكل عينة فحص مخبري (Per Sample)</option>
+                      <option value="visit">{isAr ? "لكل زيارة ميدانية" : "Per visit"}</option>
+                      <option value="herd">{isAr ? "لكل قطيع" : "Per herd"}</option>
+                      <option value="head">{isAr ? "لكل رأس ماشية" : "Per head"}</option>
+                      <option value="sample">{isAr ? "لكل عينة فحص مخبري" : "Per lab sample"}</option>
                     </select>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-foreground">
-                        الحد الأدنى لرسوم الزيارة (Min Fee SAR)
+                        {isAr ? "الحد الأدنى لرسوم الزيارة (ر.س)" : "Minimum visit fee (SAR)"}
                       </label>
                       <Input
                         type="number"
@@ -680,13 +696,13 @@ export function CatalogItemDialog({
                         className="font-mono text-xs"
                       />
                       <span className="text-[10px] text-muted-foreground">
-                        يطبق إذا كان إجمالي حساب الرؤوس أقل من هذا الحد.
+                        {isAr ? "يطبق إذا كان إجمالي حساب الرؤوس أقل من هذا الحد." : "Applied when the per-head total falls below this amount."}
                       </span>
                     </div>
 
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-foreground">
-                        رسوم الانتقال والمشوار (Transport Fee SAR)
+                        {isAr ? "رسوم الانتقال (ر.س)" : "Transport fee (SAR)"}
                       </label>
                       <Input
                         type="number"
@@ -699,7 +715,7 @@ export function CatalogItemDialog({
                         className="font-mono text-xs"
                       />
                       <span className="text-[10px] text-muted-foreground">
-                        رسوم ثابتة تضاف إلى إجمالي الخدمة للمزرعة.
+                        {isAr ? "رسوم ثابتة تضاف إلى إجمالي الخدمة للمزرعة." : "A flat fee added to the farm service total."}
                       </span>
                     </div>
                   </div>
@@ -711,10 +727,10 @@ export function CatalogItemDialog({
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-xs font-medium text-foreground block">
-                        مكونات الباقة (Package Components)
+                        {isAr ? "مكونات الباقة" : "Package components"}
                       </span>
                       <span className="text-[11px] text-muted-foreground">
-                        الأصناف والخدمات المشمولة في هذه الباقة ومضاعفات الكمية
+                        {isAr ? "الأصناف والخدمات المشمولة في هذه الباقة ومضاعفات الكمية" : "Items and services included in this package, with quantity multipliers"}
                       </span>
                     </div>
                     <Button
@@ -725,13 +741,15 @@ export function CatalogItemDialog({
                       className="h-7 text-xs gap-1"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      <span>إضافة مكون</span>
+                      <span>{isAr ? "إضافة مكون" : "Add component"}</span>
                     </Button>
                   </div>
 
                   {packageComponents.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                      لا توجد مكونات مضافة حالياً. انقر على &quot;إضافة مكون&quot; لتحديد المنتجات والخدمات التابعة للباقة.
+                      {isAr
+                        ? "لا توجد مكونات مضافة حالياً. انقر على \"إضافة مكون\" لتحديد المنتجات والخدمات التابعة للباقة."
+                        : "No components yet. Click \"Add component\" to choose the products and services in this package."}
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-48 overflow-y-auto">
@@ -751,7 +769,7 @@ export function CatalogItemDialog({
                               .filter((it) => it.id !== item?.id)
                               .map((it) => (
                                 <option key={it.id} value={it.id}>
-                                  {it.name} ({it.nameAr}) - {it.salePrice} SAR
+                                  {isAr ? it.nameAr || it.name : it.name} - {it.salePrice} SAR
                                 </option>
                               ))}
                           </select>
@@ -799,10 +817,14 @@ export function CatalogItemDialog({
               onClick={() => onOpenChange(false)}
               disabled={isSaving}
             >
-              إلغاء / Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button type="submit" disabled={isSaving} className="gap-1.5">
-              {isSaving ? "جاري الحفظ..." : isEditing ? "حفظ التعديلات" : "إضافة العنصر"}
+              {isSaving
+                ? isAr ? "جاري الحفظ..." : "Saving..."
+                : isEditing
+                  ? isAr ? "حفظ التعديلات" : "Save changes"
+                  : isAr ? "إضافة العنصر" : "Add item"}
             </Button>
           </DialogFooter>
         </form>

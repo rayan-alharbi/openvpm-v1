@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { TableScroll } from "@/components/common/table-scroll";
 import { formatCurrency } from "@/lib/locale/format";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export interface CycleCountItemDraft {
@@ -61,11 +62,15 @@ export function CycleCountModal({
   onOpenChange,
   sessionId,
   locationId = "loc-default",
-  locationName = "Central Clinic Pharmacy (الصيدلية المركزية)",
+  locationName: locationNameProp,
   initialItems,
   isApprover = true,
   onSessionSaved,
 }: CycleCountModalProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const locationName =
+    locationNameProp ?? (isAr ? "الصيدلية المركزية" : "Central Clinic Pharmacy");
   const utils = trpc.useUtils();
   const trpcAny = trpc as any;
   const ledgerApi = trpcAny.inventoryLedger || trpcAny.inventory;
@@ -195,7 +200,7 @@ export function CycleCountModal({
   // Submit mutations
   const submitCycleCountMutation = (ledgerApi?.submitCycleCount)?.useMutation?.({
     onSuccess: () => {
-      toast.success("Cycle count submitted for approval / تم إرسال الجرد للمراجعة والاعتماد");
+      toast.success(isAr ? "تم إرسال الجرد للمراجعة والاعتماد" : "Cycle count submitted for approval");
       (utils as any).inventoryLedger?.invalidate?.();
       (utils as any).inventory?.invalidate?.();
       onOpenChange(false);
@@ -208,7 +213,7 @@ export function CycleCountModal({
 
   const approveCycleCountMutation = (ledgerApi?.approveCycleCount)?.useMutation?.({
     onSuccess: () => {
-      toast.success("Cycle count approved! Ledger reconciled / تم اعتماد الجرد وتسوية سجل الحركات بنجاح");
+      toast.success(isAr ? "تم اعتماد الجرد وتسوية سجل الحركات" : "Cycle count approved and ledger reconciled");
       (utils as any).inventoryLedger?.invalidate?.();
       (utils as any).inventory?.invalidate?.();
       onOpenChange(false);
@@ -246,7 +251,7 @@ export function CycleCountModal({
           <div className="flex items-center gap-2 text-primary">
             <ClipboardCheck className="h-5 w-5" />
             <DialogTitle className="text-lg font-bold">
-              Cycle Count & Stocktake / جرد المخزون الفعلي
+              {isAr ? "جرد المخزون الفعلي" : "Cycle count & stocktake"}
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
@@ -328,12 +333,12 @@ export function CycleCountModal({
             {summary.hasDiscrepancies ? (
               <Badge variant="warning" className="gap-1 py-1 text-xs">
                 <AlertTriangle className="h-3 w-3" />
-                <span>Reconciliation Required / يتطلب تسوية</span>
+                <span>{isAr ? "يتطلب تسوية" : "Reconciliation required"}</span>
               </Badge>
             ) : (
               <Badge variant="success" className="gap-1 py-1 text-xs">
                 <CheckCircle2 className="h-3 w-3" />
-                <span>Perfect Match / المخزون مطابق 100%</span>
+                <span>{isAr ? "المخزون مطابق تماماً" : "Perfect match"}</span>
               </Badge>
             )}
           </div>
@@ -527,7 +532,7 @@ export function CycleCountModal({
         {/* Counter Notes */}
         <div className="space-y-1">
           <label className="text-[11px] font-medium text-muted-foreground">
-            Stocktake Notes / ملاحظات الجرد والتسوية
+            {isAr ? "ملاحظات الجرد والتسوية" : "Stocktake notes"}
           </label>
           <Input
             placeholder="e.g. Annual pharmacy audit, breakage reported in shelf B..."
@@ -540,7 +545,7 @@ export function CycleCountModal({
         {/* Modal Actions */}
         <div className="flex items-center justify-between pt-2 border-t border-border">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            Close / إغلاق
+            {isAr ? "إغلاق" : "Close"}
           </Button>
 
           <div className="flex items-center gap-2">
@@ -550,7 +555,7 @@ export function CycleCountModal({
               onClick={() => handleSaveOrSubmit("submit")}
               disabled={submitCycleCountMutation?.isPending}
             >
-              Save Count / حفظ كمسودة
+              {isAr ? "حفظ الجرد" : "Save count"}
             </Button>
 
             {isApprover && (
@@ -562,8 +567,8 @@ export function CycleCountModal({
                 disabled={approveCycleCountMutation?.isPending}
               >
                 {approveCycleCountMutation?.isPending
-                  ? "Reconciling..."
-                  : "Approve & Reconcile / اعتماد وتسوية السجل"}
+                  ? isAr ? "جارٍ التسوية..." : "Reconciling..."
+                  : isAr ? "اعتماد وتسوية السجل" : "Approve & reconcile"}
               </Button>
             )}
           </div>

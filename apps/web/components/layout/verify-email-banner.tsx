@@ -13,7 +13,7 @@ const DISMISS_KEY = "ovpm_verify_email_dismissed";
  * for the session, with a one-click resend.
  */
 export function VerifyEmailBanner() {
-  const [dismissed, setDismissed] = useState(true); // assume dismissed until we read storage
+  const [dismissed, setDismissed] = useState(true);
   const { data, isLoading, error, refetch } = trpc.auth.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
@@ -32,14 +32,14 @@ export function VerifyEmailBanner() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-sm text-amber-900">
+      <div className="flex items-center gap-3 border-b border-warning/25 bg-warning-subtle px-6 py-2.5 text-sm text-warning-subtle-foreground">
         <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
         <p className="flex-1">Checking email verification status...</p>
         <button
           type="button"
           onClick={dismiss}
           aria-label="Dismiss"
-          className="rounded p-1 text-amber-700 hover:bg-amber-100"
+          className="rounded p-1 hover:bg-black/5"
         >
           <X className="h-4 w-4" />
         </button>
@@ -49,13 +49,13 @@ export function VerifyEmailBanner() {
 
   if (error || !data) {
     return (
-      <div className="flex items-center gap-3 border-b border-destructive/30 bg-destructive/5 px-6 py-2.5 text-sm text-destructive">
+      <div className="flex items-center gap-3 border-b border-destructive/25 bg-destructive-subtle px-6 py-2.5 text-sm text-destructive-subtle-foreground">
         <AlertTriangle className="h-4 w-4 shrink-0" />
         <p className="flex-1">Unable to check email verification status.</p>
         <button
           type="button"
           onClick={() => void refetch()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium hover:bg-destructive/10"
+          className="inline-flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
         >
           Retry
         </button>
@@ -63,7 +63,7 @@ export function VerifyEmailBanner() {
           type="button"
           onClick={dismiss}
           aria-label="Dismiss"
-          className="rounded p-1 hover:bg-destructive/10"
+          className="rounded p-1 hover:bg-black/5"
         >
           <X className="h-4 w-4" />
         </button>
@@ -77,15 +77,14 @@ export function VerifyEmailBanner() {
     !resend.isSuccess ||
     Boolean(
       resend.data &&
-      !resend.data.alreadyVerified &&
-      !resend.data.verificationEmailSent &&
-      !resend.data.verificationEmailPreviewed &&
-      !resend.data.possiblySent,
+        !resend.data.alreadyVerified &&
+        !resend.data.verificationEmailSent &&
+        !resend.data.verificationEmailPreviewed &&
+        !resend.data.possiblySent,
     );
 
   return (
-    // Wraps at phone widths so the resend button never clips off-screen.
-    <div className="flex w-full max-w-full flex-wrap items-center gap-x-3 gap-y-2 overflow-hidden border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900 sm:px-6">
+    <div className="flex w-full max-w-full flex-wrap items-center gap-x-3 gap-y-2 overflow-hidden border-b border-warning/25 bg-warning-subtle px-4 py-2.5 text-sm text-warning-subtle-foreground sm:px-6">
       <Mail className="hidden h-4 w-4 shrink-0 sm:block" />
       <p className="min-w-0 flex-1 basis-48 break-words">
         {resend.isSuccess && resend.data ? (
@@ -115,7 +114,7 @@ export function VerifyEmailBanner() {
           type="button"
           disabled={resend.isPending}
           onClick={() => resend.mutate()}
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-warning/35 bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent disabled:opacity-50"
         >
           {resend.isPending ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -127,7 +126,7 @@ export function VerifyEmailBanner() {
         type="button"
         onClick={dismiss}
         aria-label="Dismiss"
-        className="shrink-0 rounded p-1 text-amber-700 hover:bg-amber-100"
+        className="shrink-0 rounded p-1 hover:bg-black/5"
       >
         <X className="h-4 w-4" />
       </button>

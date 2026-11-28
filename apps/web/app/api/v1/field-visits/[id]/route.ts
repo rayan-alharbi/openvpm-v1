@@ -1,7 +1,5 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
 import { db } from "@openpims/db/client";
 import {
   fieldVisits,
@@ -54,105 +52,53 @@ type ApiAuthResult =
   | { ok: false; response: NextResponse };
 
 async function authFieldVisitsRead(req: Request): Promise<ApiAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await authenticateApiKey(req, "field-visits:read");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallbackAppt = await authenticateApiKey(req, "appointments:read");
-      if (fallbackAppt.ok) auth = fallbackAppt;
+  let auth = await authenticateApiKey(req, "field-visits:read");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallbackAppt = await authenticateApiKey(req, "appointments:read");
+    if (fallbackAppt.ok) auth = fallbackAppt;
+    else {
+      const fallbackRecords = await authenticateApiKey(req, "records:read");
+      if (fallbackRecords.ok) auth = fallbackRecords;
       else {
-        const fallbackRecords = await authenticateApiKey(req, "records:read");
-        if (fallbackRecords.ok) auth = fallbackRecords;
-        else {
-          const fallbackHerds = await authenticateApiKey(req, "herds:read");
-          if (fallbackHerds.ok) auth = fallbackHerds;
-        }
+        const fallbackHerds = await authenticateApiKey(req, "herds:read");
+        if (fallbackHerds.ok) auth = fallbackHerds;
       }
     }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: {
-          practiceId: auth.ctx.practiceId,
-        },
-      };
-    }
-    return auth;
   }
-
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
+  if (auth.ok) {
     return {
       ok: true,
       ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-        isVeterinarian:
-          session.user.isVeterinarian ?? session.user.role === "veterinarian",
+        practiceId: auth.ctx.practiceId,
       },
     };
   }
-
-  return await authenticateApiKey(req, "field-visits:read");
+  return auth;
 }
 
 async function authFieldVisitsWrite(req: Request): Promise<ApiAuthResult> {
-  const authHeader =
-    req.headers.get("authorization") || req.headers.get("x-api-key");
-
-  if (authHeader) {
-    let auth = await authenticateApiKey(req, "field-visits:write");
-    if (!auth.ok && auth.response.status === 403) {
-      const fallbackAppt = await authenticateApiKey(req, "appointments:write");
-      if (fallbackAppt.ok) auth = fallbackAppt;
+  let auth = await authenticateApiKey(req, "field-visits:write");
+  if (!auth.ok && auth.response.status === 403) {
+    const fallbackAppt = await authenticateApiKey(req, "appointments:write");
+    if (fallbackAppt.ok) auth = fallbackAppt;
+    else {
+      const fallbackRecords = await authenticateApiKey(req, "records:write");
+      if (fallbackRecords.ok) auth = fallbackRecords;
       else {
-        const fallbackRecords = await authenticateApiKey(req, "records:write");
-        if (fallbackRecords.ok) auth = fallbackRecords;
-        else {
-          const fallbackHerds = await authenticateApiKey(req, "herds:write");
-          if (fallbackHerds.ok) auth = fallbackHerds;
-        }
+        const fallbackHerds = await authenticateApiKey(req, "herds:write");
+        if (fallbackHerds.ok) auth = fallbackHerds;
       }
     }
-    if (auth.ok) {
-      return {
-        ok: true,
-        ctx: {
-          practiceId: auth.ctx.practiceId,
-        },
-      };
-    }
-    return auth;
   }
-
-  const session = (await getServerSession(authOptions)) as any;
-  if (session?.user?.practiceId) {
-    const role = session.user.role;
-    if (role === "front_desk" || role === "viewer") {
-      return {
-        ok: false,
-        response: apiError(
-          `Role '${role}' is not authorized to create or modify field visits.`,
-          403,
-        ),
-      };
-    }
+  if (auth.ok) {
     return {
       ok: true,
       ctx: {
-        practiceId: session.user.practiceId,
-        userId: session.user.id,
-        userRole: session.user.role,
-        isVeterinarian:
-          session.user.isVeterinarian ?? session.user.role === "veterinarian",
+        practiceId: auth.ctx.practiceId,
       },
     };
   }
-
-  return await authenticateApiKey(req, "field-visits:write");
+  return auth;
 }
 
 // GET /api/v1/field-visits/:id — fetch single field visit details

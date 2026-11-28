@@ -21,10 +21,16 @@ import {
   AlertCircle,
   Syringe,
   FlaskConical,
-  BellRing,
   Archive,
   Tractor,
   Building2,
+  BellRing,
+  Store,
+  Stethoscope,
+  ClipboardCheck,
+  FileSpreadsheet,
+  Tag,
+  ShieldCheck,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
@@ -57,12 +63,19 @@ const allRoles: UserRole[] = [
 
 const navigationItems: CommandItemConfig[] = [
   { label: "Dashboard", href: "/", Icon: BarChart3, roles: allRoles },
+  { label: "Point of Sale", href: "/pos", Icon: Store, roles: allRoles },
   { label: "Patients", href: "/patients", Icon: PawPrint, roles: allRoles },
   { label: "Clients", href: "/clients", Icon: Users, roles: allRoles },
   {
     label: "Livestock & Herds",
     href: "/farms",
     Icon: Tractor,
+    roles: allRoles,
+  },
+  {
+    label: "Field Visits",
+    href: "/field-visits",
+    Icon: Stethoscope,
     roles: allRoles,
   },
   { label: "Schedule", href: "/schedule", Icon: Calendar, roles: allRoles },
@@ -79,7 +92,25 @@ const navigationItems: CommandItemConfig[] = [
     Icon: FlaskConical,
     roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
   },
+  {
+    label: "Lab Orders",
+    href: "/lab-orders",
+    Icon: ClipboardCheck,
+    roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
+  },
+  {
+    label: "Lab Reports",
+    href: "/lab-reports",
+    Icon: FileSpreadsheet,
+    roles: ["admin", "veterinarian", "technician", "front_desk", "viewer"],
+  },
   { label: "Billing", href: "/billing", Icon: DollarSign, roles: allRoles },
+  {
+    label: "Service Catalog",
+    href: "/catalog",
+    Icon: Tag,
+    roles: ["admin", "veterinarian", "front_desk", "viewer"],
+  },
   { label: "Inventory", href: "/inventory", Icon: Package, roles: allRoles },
   { label: "Inbox", href: "/inbox", Icon: Mail, roles: allRoles },
   {
@@ -99,6 +130,12 @@ const navigationItems: CommandItemConfig[] = [
     href: "/migration-archive",
     Icon: Archive,
     roles: allRoles,
+  },
+  {
+    label: "Practice Admin",
+    href: "/admin",
+    Icon: ShieldCheck,
+    roles: ["admin"],
   },
   { label: "Settings", href: "/settings", Icon: Settings, roles: ["admin"] },
 ];
@@ -147,7 +184,7 @@ export function CommandSearch({
   open: boolean;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const router = useRouter();
   const { data: session, status } = useSession();
   const role = isUserRole(session?.user?.role) ? session.user.role : undefined;
@@ -159,19 +196,25 @@ export function CommandSearch({
 
   const navLabelMap: Record<string, string> = {
     "/": t.nav.dashboard,
+    "/pos": t.nav.pos ?? (dir === "rtl" ? "نقطة البيع" : "Point of Sale"),
     "/patients": t.nav.patients,
     "/clients": t.nav.clients,
     "/farms": t.nav.farms,
+    "/field-visits": t.nav.fieldVisits ?? "Field Visits",
     "/schedule": t.nav.schedule,
     "/whiteboard": t.nav.whiteboard,
     "/records": t.nav.records,
     "/lab-results": t.nav.labInbox,
+    "/lab-orders": t.nav.labOrders ?? "Lab Orders",
+    "/lab-reports": t.nav.labReports ?? "Lab Reports",
     "/billing": t.nav.billing,
+    "/catalog": t.nav.catalog ?? "Service Catalog",
     "/inventory": t.nav.inventory,
     "/inbox": t.nav.inbox,
     "/recalls": t.nav.recalls,
     "/care-reminders": t.nav.careReminders,
     "/migration-archive": t.nav.importedHistory,
+    "/admin": t.nav.admin ?? "Practice Admin",
     "/settings": t.nav.settings,
   };
 
@@ -254,29 +297,34 @@ export function CommandSearch({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[20vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] sm:pt-[18vh]"
       role="dialog"
       aria-label={t.search.searchModalTitle}
       aria-modal="true"
     >
-      <div className="fixed inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative mx-4 w-full max-w-2xl rounded-lg border border-border bg-background shadow-elevated">
+      <div
+        className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
+        onClick={onClose}
+      />
+      <div className="relative mx-4 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-popover shadow-popover animate-in fade-in-0 zoom-in-95 duration-150">
         <Command className="flex flex-col" shouldFilter={!hasQuery}>
-          <div className="flex items-center border-b border-border px-3">
+          <div className="flex items-center border-b border-border px-3.5">
             {isSearching ? (
-              <Loader2 className="me-2 h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+              <Loader2 className="me-2.5 h-4 w-4 shrink-0 animate-spin text-primary" />
             ) : (
-              <Search className="me-2 h-4 w-4 shrink-0 text-muted-foreground" />
+              <Search className="me-2.5 h-4 w-4 shrink-0 text-muted-foreground" />
             )}
             <Command.Input
               value={search}
               onValueChange={setSearch}
               placeholder={t.search.searchPlaceholderExtended}
-              className="flex h-11 w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
+              className="flex h-12 w-full bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
             />
             <button
+              type="button"
               onClick={onClose}
-              className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+              aria-label={t.search.closeSearch}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="h-4 w-4" />
             </button>
@@ -290,7 +338,7 @@ export function CommandSearch({
                   {t.search.unableToLoadResults}
                 </p>
                 <p className="mt-1">
-                  Retry before deciding this client or patient is missing.
+                  {t.search.retryBeforeMissing}
                 </p>
                 <button
                   type="button"
@@ -299,7 +347,7 @@ export function CommandSearch({
                     void clients.refetch();
                     void herdsSearch.refetch();
                   }}
-                  className="mt-3 rounded-md border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                  className="mt-3 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
                 >
                   {t.search.retrySearch}
                 </button>
@@ -313,7 +361,7 @@ export function CommandSearch({
                   {t.search.unableToConfirmAccess}
                 </p>
                 <p className="mt-1">
-                  Close and reopen search after your session is ready.
+                  {t.search.reopenAfterSession}
                 </p>
               </div>
             )}
@@ -323,7 +371,7 @@ export function CommandSearch({
               !searchAccessUnavailable &&
               !searchUnavailable &&
               !hasResults && (
-                <Command.Empty className="px-3 py-6 text-center text-sm text-muted-foreground">
+                <Command.Empty className="px-3 py-8 text-center text-sm text-muted-foreground">
                   {t.search.noResults}
                 </Command.Empty>
               )}
@@ -332,27 +380,29 @@ export function CommandSearch({
             {hasQuery && !searchUnavailable && patientResults.length > 0 && (
               <Command.Group
                 heading={t.search.patientsHeading}
-                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {patientResults.map((patient) => (
                   <Command.Item
                     key={patient.id}
                     value={`patient-${patient.id}`}
                     onSelect={() => navigate(`/patients/${patient.id}`)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
                     <span className="text-base">
                       {speciesEmoji[patient.species ?? "other"] ??
                         "\uD83D\uDC3E"}
                     </span>
-                    <span className="font-medium">{patient.name}</span>
+                    <span className="font-medium text-foreground">
+                      {patient.name}
+                    </span>
                     {patient.breed && (
-                      <span className="text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {patient.breed}
                       </span>
                     )}
                     {(patient.clientFirstName || patient.clientLastName) && (
-                      <span className="text-muted-foreground">
+                      <span className="ms-auto truncate text-xs text-muted-foreground">
                         {t.search.ownerLabel}{" "}
                         {[patient.clientFirstName, patient.clientLastName]
                           .filter(Boolean)
@@ -368,21 +418,21 @@ export function CommandSearch({
             {hasQuery && !searchUnavailable && clientResults.length > 0 && (
               <Command.Group
                 heading={t.search.clientsHeading}
-                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {clientResults.map((client) => (
                   <Command.Item
                     key={client.id}
                     value={`client-${client.id}`}
                     onSelect={() => navigate(`/clients/${client.id}`)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
-                    <Users className="h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium">
+                    <Users className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span className="font-medium text-foreground">
                       {client.firstName} {client.lastName}
                     </span>
                     {client.email && (
-                      <span className="text-muted-foreground">
+                      <span className="ms-auto truncate text-xs text-muted-foreground">
                         {client.email}
                       </span>
                     )}
@@ -395,7 +445,7 @@ export function CommandSearch({
             {hasQuery && !searchUnavailable && holdingResults.length > 0 && (
               <Command.Group
                 heading={t.search.holdingsHeading}
-                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {holdingResults.map((holding) => (
                   <Command.Item
@@ -406,23 +456,23 @@ export function CommandSearch({
                         `/farms?holdingId=${holding.id}&breederId=${holding.clientId}`,
                       )
                     }
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
-                    <Building2 className="h-4 w-4 text-primary shrink-0" />
-                    <div className="flex flex-col min-w-0">
+                    <Building2 className="h-4 w-4 shrink-0 text-primary" />
+                    <div className="flex min-w-0 flex-col">
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-foreground">
                           {holding.name}
                         </span>
                         <Badge
                           variant="outline"
-                          className="font-mono text-[10px] px-1.5 py-0"
+                          className="px-1.5 py-0 font-mono text-[10px]"
                         >
                           <Bdi>{holding.holdingNumber}</Bdi>
                         </Badge>
                       </div>
-                      <span className="text-xs text-muted-foreground truncate">
-                        {holding.city}، {holding.region}
+                      <span className="truncate text-xs text-muted-foreground">
+                        {holding.city}, {holding.region}
                         {holding.clientFirstName
                           ? ` • ${holding.clientFirstName} ${holding.clientLastName}`
                           : ""}
@@ -437,7 +487,7 @@ export function CommandSearch({
             {hasQuery && !searchUnavailable && herdResults.length > 0 && (
               <Command.Group
                 heading={t.search.herdsHeading}
-                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {herdResults.map((herd) => (
                   <Command.Item
@@ -448,22 +498,22 @@ export function CommandSearch({
                         `/farms?herdId=${herd.id}&holdingId=${herd.holdingId}&breederId=${herd.clientId}`,
                       )
                     }
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-accent"
                   >
-                    <Tractor className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <div className="flex flex-col min-w-0">
+                    <Tractor className="h-4 w-4 shrink-0 text-success" />
+                    <div className="flex min-w-0 flex-col">
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-foreground">
                           {herd.name}
                         </span>
                         <Badge
                           variant="secondary"
-                          className="text-[10px] px-1.5 py-0"
+                          className="px-1.5 py-0 text-[10px]"
                         >
                           {herd.currentCount ?? 0} {t.farms.badges.headCount}
                         </Badge>
                       </div>
-                      <span className="text-xs text-muted-foreground truncate">
+                      <span className="truncate text-xs text-muted-foreground">
                         {herd.holdingName ? `${herd.holdingName} • ` : ""}
                         {herd.clientFirstName
                           ? `${herd.clientFirstName} ${herd.clientLastName}`
@@ -479,16 +529,16 @@ export function CommandSearch({
             {!hasQuery && visibleNavigationItems.length > 0 && (
               <Command.Group
                 heading={t.search.navigation}
-                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {visibleNavigationItems.map(({ label, href, Icon }) => (
                   <Command.Item
                     key={href}
                     onSelect={() => navigate(href)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-foreground aria-selected:bg-accent"
                   >
-                    <Icon className="h-4 w-4" />
-                    {navLabelMap[href] ?? label}
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span>{navLabelMap[href] ?? label}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
@@ -497,21 +547,44 @@ export function CommandSearch({
             {!hasQuery && visibleQuickActionItems.length > 0 && (
               <Command.Group
                 heading={t.search.quickActions}
-                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
+                className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground"
               >
                 {visibleQuickActionItems.map(({ label, href, Icon }) => (
                   <Command.Item
                     key={href}
                     onSelect={() => navigate(href)}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm aria-selected:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-foreground aria-selected:bg-accent"
                   >
-                    <Icon className="h-4 w-4" />
-                    {quickActionLabelMap[href] ?? label}
+                    <Icon className="h-4 w-4 shrink-0 text-primary" />
+                    <span>{quickActionLabelMap[href] ?? label}</span>
                   </Command.Item>
                 ))}
               </Command.Group>
             )}
           </Command.List>
+
+          <div className="hidden items-center justify-between border-t border-border bg-surface/60 px-3.5 py-2 text-[11px] text-muted-foreground sm:flex">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px]">
+                  ↑↓
+                </kbd>
+                <span>{t.search.hintNavigate}</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px]">
+                  ↵
+                </kbd>
+                <span>{t.search.hintOpen}</span>
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px]">
+                Esc
+              </kbd>
+              <span>{t.search.hintClose}</span>
+            </span>
+          </div>
         </Command>
       </div>
     </div>

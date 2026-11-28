@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(
   new URL("../routers/patients.ts", import.meta.url),
   "utf8",
-);
-const trpcSource = readFileSync(new URL("../trpc.ts", import.meta.url), "utf8");
+).replace(/\r\n/g, "\n");
+const trpcSource = readFileSync(new URL("../trpc.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 describe("patients query scoping", () => {
   it("keeps patient owner display joins tenant scoped and active", () => {

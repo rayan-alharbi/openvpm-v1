@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const FILE_REPLICATION_SOURCE = readFileSync(
   fileURLToPath(new URL("../file-replication.ts", import.meta.url)),
   "utf8",
-);
+).replace(/\r\n/g, "\n");
 
 const mocks = vi.hoisted(() => {
   const executeResults: unknown[] = [];

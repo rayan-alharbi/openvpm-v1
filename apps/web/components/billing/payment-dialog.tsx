@@ -16,6 +16,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 import {
   Dialog,
@@ -78,7 +79,7 @@ const PAYMENT_METHODS_CONFIG: Array<{
     labelAr: "بطاقة مدى",
     labelEn: "Mada Debit",
     icon: CreditCard,
-    descriptionAr: "شبكة المدفوعات السعودية مدى (POS)",
+    descriptionAr: "شبكة مدى للمدفوعات عبر أجهزة نقاط البيع",
   },
   {
     id: "credit_card",
@@ -96,7 +97,7 @@ const PAYMENT_METHODS_CONFIG: Array<{
   },
   {
     id: "electronic_provider",
-    labelAr: "دفع إلكتروني / STC Pay",
+    labelAr: "محفظة STC Pay",
     labelEn: "STC Pay / E-Wallet",
     icon: Smartphone,
     descriptionAr: "محفظة رقمية أو بوابة دفع إلكترونية",
@@ -126,6 +127,8 @@ export function PaymentDialog({
   invoice,
   onPaymentSuccess,
 }: PaymentDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const numericBalanceDue = useMemo(() => {
     const b = Number(invoice.balanceDue ?? 0);
@@ -408,7 +411,7 @@ export function PaymentDialog({
               </div>
               <div>
                 <DialogTitle className="text-xl font-bold font-heading">
-                  تسجيل دفعة جديدة / Record Payment
+                  {isAr ? "تسجيل دفعة جديدة" : "Record payment"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
                   تحصيل وإيداع مدفوعات الفواتير مع دعم الدفع المجزأ وحماية عدم التكرار
@@ -483,7 +486,7 @@ export function PaymentDialog({
                 onClick={() => setIsSplit(true)}
               >
                 <Split className="h-3 w-3" />
-                دفع مجزأ (Split)
+                {isAr ? "دفع مجزأ" : "Split payment"}
               </Button>
             </div>
           </div>
@@ -526,7 +529,7 @@ export function PaymentDialog({
               {/* Method Selector Cards */}
               <div>
                 <label className="text-xs font-medium text-foreground block mb-2">
-                  وسيلة الدفع / Payment Method
+                  {isAr ? "وسيلة الدفع" : "Payment method"}
                 </label>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {PAYMENT_METHODS_CONFIG.map((method) => {
@@ -550,10 +553,7 @@ export function PaymentDialog({
                           )}
                         </div>
                         <span className="mt-1 font-semibold text-xs leading-none">
-                          {method.labelAr}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          {method.labelEn}
+                          {isAr ? method.labelAr : method.labelEn}
                         </span>
                       </button>
                     );
@@ -565,7 +565,7 @@ export function PaymentDialog({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="text-xs font-medium text-foreground block mb-1">
-                    المبلغ بالريال السعودي (SAR) *
+                    {isAr ? "المبلغ بالريال السعودي *" : "Amount (SAR) *"}
                   </label>
                   <div className="relative">
                     <Input
@@ -616,7 +616,7 @@ export function PaymentDialog({
             <div className="space-y-3 rounded-lg border border-border p-4 bg-background">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">
-                  توزيع أجزاء الدفعة / Payment Splits
+                  {isAr ? "توزيع أجزاء الدفعة" : "Payment splits"}
                 </span>
                 <Button
                   type="button"
@@ -650,7 +650,7 @@ export function PaymentDialog({
                       >
                         {PAYMENT_METHODS_CONFIG.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.labelAr} ({m.labelEn})
+                            {isAr ? m.labelAr : m.labelEn}
                           </option>
                         ))}
                       </select>
@@ -737,7 +737,7 @@ export function PaymentDialog({
           <div className="flex items-center justify-between text-[11px] text-muted-foreground border-t border-border pt-2">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              <span>محمي برقم معاملة فريد ضد التكرار (Idempotency Safe)</span>
+              <span>{isAr ? "محمي برقم معاملة فريد ضد التكرار" : "Protected against duplicate submission"}</span>
             </div>
             <span className="font-mono text-[10px] text-muted-foreground/80">
               {idempotencyKey.slice(0, 18)}...

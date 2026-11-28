@@ -19,14 +19,19 @@ export const zatcaRouter = createRouter({
     .input(
       z
         .object({
-          practiceId: z.string().uuid().optional(),
+          practiceId: z.string().guid().optional(),
         })
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const practiceId = input?.practiceId || ctx.practiceId;
+      if (input?.practiceId && input.practiceId !== ctx.practiceId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Cross-tenant practice access is forbidden.",
+        });
+      }
       return getEgsUnitsList({
-        practiceId,
+        practiceId: ctx.practiceId,
         db: ctx.db,
       });
     }),
@@ -40,7 +45,7 @@ export const zatcaRouter = createRouter({
       z.object({
         unitIdentifier: z.string().min(1),
         otp: z.string().min(6),
-        branchId: z.string().uuid().optional(),
+        branchId: z.string().guid().optional(),
         vatNumber: z.string().optional(),
         environment: z.enum(["local", "simulation", "production"]).default("simulation"),
         solutionName: z.string().optional(),
@@ -72,7 +77,7 @@ export const zatcaRouter = createRouter({
   getInvoiceZatcaStatus: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
       })
     )
     .query(async ({ ctx, input }) => {
@@ -127,7 +132,7 @@ export const zatcaRouter = createRouter({
   reconcileInvoice: protectedProcedure
     .input(
       z.object({
-        invoiceId: z.string().uuid(),
+        invoiceId: z.string().guid(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -152,8 +157,8 @@ export const zatcaRouter = createRouter({
   issueInvoice: protectedProcedure
     .input(
       z.object({
-        egsUnitId: z.string().uuid(),
-        invoiceId: z.string().uuid(),
+        egsUnitId: z.string().guid(),
+        invoiceId: z.string().guid(),
         documentType: z.enum(["standard", "simplified", "credit_note", "debit_note"]),
         subtype: z.string().optional(),
         uuid: z.string().uuid().optional(),

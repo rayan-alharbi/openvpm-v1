@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Herd, Holding, LivestockSpecies, LivestockPurpose } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,36 +41,61 @@ export function AddHerdDialog({
     `MEWA-HRD-${Math.floor(10000 + Math.random() * 90000)}`
   );
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const utils = trpc.useUtils();
+  const createHerdMutation = trpc.herds.createHerd.useMutation({
+    onError: (err) => toast.error(err.message),
+  });
+  const isSubmitting = createHerdMutation.isPending;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || currentCount < 0) {
       toast.error(t.errors.required);
       return;
     }
 
-    setIsSubmitting(true);
-    const newHerdId = `herd-${Date.now()}`;
-
-    setTimeout(() => {
-      const newHerd: Herd = {
-        id: newHerdId,
-        holdingId: holding.id,
+    try {
+      const created = await createHerdMutation.mutateAsync({
         clientId: holding.clientId,
+        holdingId: holding.id,
         name: name.trim(),
         species,
         purpose,
-        ageGroup: ageGroup.trim() || undefined,
+        ageGroup: ageGroup.trim() || null,
+        initialCount: currentCount || 0,
         currentCount: currentCount || 0,
-        status: "active",
-        notes: notes.trim() || undefined,
-        createdAt: new Date().toISOString(),
+        notes: notes.trim() || null,
         identifiers: mewaHerdTag.trim()
           ? [
               {
-                id: `id-${Date.now()}`,
-                herdId: newHerdId,
+                identifierType: "mewa_herd_id",
+                identifierValue: mewaHerdTag.trim(),
+                source: "وزارة البيئة والمياه والزراعة",
+              },
+            ]
+          : undefined,
+      });
+
+      const newHerd: Herd = {
+        id: created.id,
+        holdingId: created.holdingId || holding.id,
+        clientId: created.clientId,
+        name: created.name,
+        species: created.species as LivestockSpecies,
+        purpose: created.purpose as LivestockPurpose,
+        ageGroup: created.ageGroup || undefined,
+        currentCount: created.currentCount ?? 0,
+        status: (created.status as Herd["status"]) || "active",
+        notes: created.notes || undefined,
+        createdAt:
+          created.createdAt instanceof Date
+            ? created.createdAt.toISOString()
+            : String(created.createdAt ?? new Date().toISOString()),
+        identifiers: mewaHerdTag.trim()
+          ? [
+              {
+                id: `id-${created.id}`,
+                herdId: created.id,
                 identifierType: "mewa_herd_id",
                 identifierValue: mewaHerdTag.trim(),
                 source: "وزارة البيئة والمياه والزراعة",
@@ -78,8 +104,8 @@ export function AddHerdDialog({
             ]
           : [],
       };
+      await utils.herds.invalidate();
       onSuccess(newHerd);
-      setIsSubmitting(false);
       toast.success(
         `تم تسجيل القطيع "${newHerd.name}" بنجاح (${newHerd.currentCount} رأس)`
       );
@@ -87,7 +113,9 @@ export function AddHerdDialog({
       setName("");
       setAgeGroup("");
       setNotes("");
-    }, 250);
+    } catch {
+      // Handled by createHerdMutation.onError
+    }
   };
 
   return (

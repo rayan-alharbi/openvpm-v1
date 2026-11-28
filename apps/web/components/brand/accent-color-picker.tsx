@@ -105,7 +105,7 @@ export function AccentColorPicker({
         </button>
 
         {open ? (
-          <div className="absolute left-0 top-11 z-30 w-56 rounded-lg border border-border bg-popover p-3 shadow-lg">
+          <div className="absolute start-0 top-11 z-30 w-56 rounded-xl border border-border bg-popover p-3 shadow-popover animate-in fade-in-0 zoom-in-95 duration-150">
             <p className="mb-2 text-xs font-medium text-foreground">
               Your brand color
             </p>

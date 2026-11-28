@@ -96,7 +96,7 @@ vi.mock("@/lib/compat/shared/active-practice", () => ({
   assertActivePractice: vi.fn(async () => ({ ok: true })),
 }));
 
-vi.mock("@/server/routers/inventory-ledger", () => ({
+vi.mock("@/lib/inventory/location-helpers", () => ({
   ensureDefaultLocation: vi.fn(async () => mocks.LOCATION_ID),
 }));
 

@@ -407,7 +407,7 @@ function SettingsPageInner() {
     return (
       <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        {t.common.loading}
+        {t.common.loading ?? "Checking settings access..."}
       </div>
     );
   }
@@ -418,7 +418,7 @@ function SettingsPageInner() {
         <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" />
         <h2 className="font-heading text-xl font-semibold">Access Denied</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          {t.errors.unauthorized}
+          {t.errors.unauthorized ?? "Only administrators can access practice settings."}
         </p>
       </div>
     );
@@ -6081,6 +6081,16 @@ function TemplatesTab() {
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label={
+                      template.isActive !== false
+                        ? `Deactivate ${template.name}`
+                        : `Activate ${template.name}`
+                    }
+                    title={
+                      template.isActive !== false
+                        ? "Deactivate template"
+                        : "Activate template"
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
                       updateMutation.mutate({

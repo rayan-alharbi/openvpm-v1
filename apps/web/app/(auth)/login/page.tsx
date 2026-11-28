@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { Eye, EyeOff } from "lucide-react";
 import {
   AUTH_EMAIL_MAX_LENGTH,
   isAuthEmailLengthValid,
@@ -44,6 +45,7 @@ function PracticeLogin() {
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const passwordMeetsPolicy =
@@ -82,7 +84,7 @@ function PracticeLogin() {
       id="main-content"
       className="flex min-h-screen items-center justify-center bg-surface p-4"
     >
-      <div className="w-full max-w-md rounded-lg border border-border bg-card p-8">
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-8 shadow-elevated">
         <div className="flex justify-end mb-2">
           <LanguageSwitcher variant="minimal" />
         </div>
@@ -142,17 +144,31 @@ function PracticeLogin() {
             >
               {t.auth.password}
             </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              maxLength={AUTH_PASSWORD_MAX_LENGTH}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              placeholder={t.auth.passwordPlaceholder}
-              autoComplete="current-password"
-            />
+            <div className="relative">
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                maxLength={AUTH_PASSWORD_MAX_LENGTH}
+                className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 pe-10 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                placeholder={t.auth.passwordPlaceholder}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
           <button
             type="submit"

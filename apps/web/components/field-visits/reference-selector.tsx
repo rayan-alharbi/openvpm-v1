@@ -11,14 +11,47 @@ import {
   Info,
 } from "lucide-react";
 import { ReferenceMode } from "./types";
-import {
-  MOCK_BREEDERS,
-  MOCK_HOLDINGS,
-  MOCK_HERDS,
-  MOCK_PATIENTS,
-} from "./mock-data";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
+
+export interface ReferenceClientOption {
+  id: string;
+  name: string;
+  phone?: string | null;
+  city?: string | null;
+  region?: string | null;
+}
+
+export interface ReferenceHoldingOption {
+  id: string;
+  clientId: string;
+  name: string;
+  holdingNumber?: string | null;
+  city?: string | null;
+  region?: string | null;
+}
+
+export interface ReferenceHerdOption {
+  id: string;
+  holdingId?: string | null;
+  clientId: string;
+  name: string;
+  species: string;
+  speciesAr?: string;
+  currentCount: number;
+}
+
+export interface ReferencePatientOption {
+  id: string;
+  clientId: string;
+  name: string;
+  species?: string | null;
+  breed?: string | null;
+  age?: string | null;
+  microchip?: string | null;
+  tagNumber?: string | null;
+}
 
 interface ReferenceSelectorProps {
   mode: ReferenceMode;
@@ -34,6 +67,10 @@ interface ReferenceSelectorProps {
   individualAnimalIds?: string[];
   onAddAnimalId?: (idStr: string) => void;
   onRemoveAnimalId?: (idStr: string) => void;
+  clients?: ReferenceClientOption[];
+  holdings?: ReferenceHoldingOption[];
+  herds?: ReferenceHerdOption[];
+  patients?: ReferencePatientOption[];
   readOnly?: boolean;
 }
 
@@ -51,29 +88,33 @@ export function ReferenceSelector({
   individualAnimalIds = [],
   onAddAnimalId,
   onRemoveAnimalId,
+  clients = [],
+  holdings = [],
+  herds = [],
+  patients = [],
   readOnly = false,
 }: ReferenceSelectorProps) {
   const [newTagInput, setNewTagInput] = React.useState("");
 
-  const filteredHoldings = MOCK_HOLDINGS.filter(
+  const filteredHoldings = holdings.filter(
     (h) => h.clientId === clientId
   );
 
-  const selectedHolding = MOCK_HOLDINGS.find((h) => h.id === holdingId);
+  const selectedHolding = holdings.find((h) => h.id === holdingId);
 
-  const filteredHerds = MOCK_HERDS.filter(
+  const filteredHerds = herds.filter(
     (herd) =>
       herd.clientId === clientId &&
       (!holdingId || herd.holdingId === holdingId)
   );
 
-  const selectedHerd = MOCK_HERDS.find((h) => h.id === herdId);
+  const selectedHerd = herds.find((h) => h.id === herdId);
 
-  const filteredPatients = MOCK_PATIENTS.filter(
+  const filteredPatients = patients.filter(
     (p) => p.clientId === clientId
   );
 
-  const selectedPatient = MOCK_PATIENTS.find((p) => p.id === patientId);
+  const selectedPatient = patients.find((p) => p.id === patientId);
 
   const handleAddTag = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,7 +151,7 @@ export function ReferenceSelector({
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
-            <Tractor className="h-3.5 w-3.5 text-emerald-600" />
+            <Tractor className="h-3.5 w-3.5 text-success" />
             <span>قطيع / حيازة زراعية</span>
           </button>
 
@@ -125,7 +166,7 @@ export function ReferenceSelector({
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
-            <PawPrint className="h-3.5 w-3.5 text-blue-600" />
+            <PawPrint className="h-3.5 w-3.5 text-info" />
             <span>حيوان فردي (كشف خاص)</span>
           </button>
         </div>
@@ -137,18 +178,21 @@ export function ReferenceSelector({
           <label className="block text-xs font-semibold text-foreground mb-1.5">
             المربي / العميل صاحب المنشأة *
           </label>
-          <select
+          <Select
             disabled={readOnly}
             value={clientId}
             onChange={(e) => onClientChange(e.target.value)}
-            className="w-full h-10 px-3 text-sm rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none"
           >
-            {MOCK_BREEDERS.map((b) => (
+            <option value="">-- اختر المربي / العميل --</option>
+            {clients.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name} ({b.city} - {b.phone})
+                {b.name}
+                {b.city || b.phone
+                  ? ` (${[b.city, b.phone].filter(Boolean).join(" - ")})`
+                  : ""}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {mode === "herd" ? (
@@ -156,38 +200,39 @@ export function ReferenceSelector({
             <label className="block text-xs font-semibold text-foreground mb-1.5">
               الحيازة الزراعية / المزرعة (MEWA) *
             </label>
-            <select
+            <Select
               disabled={readOnly}
               value={holdingId ?? ""}
               onChange={(e) => onHoldingChange(e.target.value)}
-              className="w-full h-10 px-3 text-sm rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none"
             >
               <option value="">-- اختر الحيازة الميدانية --</option>
               {filteredHoldings.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.name} [{h.holdingNumber}]
+                  {h.name}
+                  {h.holdingNumber ? ` [${h.holdingNumber}]` : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         ) : (
           <div>
             <label className="block text-xs font-semibold text-foreground mb-1.5">
               الحيوان الفردي (ملف المريض) *
             </label>
-            <select
+            <Select
               disabled={readOnly}
               value={patientId ?? ""}
               onChange={(e) => onPatientChange(e.target.value)}
-              className="w-full h-10 px-3 text-sm rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none"
             >
               <option value="">-- اختر الحيوان المستهدف --</option>
               {filteredPatients.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} - {p.breed} ({p.tagNumber})
+                  {p.name}
+                  {p.breed ? ` - ${p.breed}` : ""}
+                  {p.tagNumber ? ` (${p.tagNumber})` : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
       </div>
@@ -200,11 +245,10 @@ export function ReferenceSelector({
               <label className="block text-xs font-semibold text-foreground mb-1.5">
                 القطيع / الدفعة المشمولة بالزيارة *
               </label>
-              <select
+              <Select
                 disabled={readOnly}
                 value={herdId ?? ""}
                 onChange={(e) => onHerdChange(e.target.value)}
-                className="w-full h-10 px-3 text-sm rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none"
               >
                 <option value="">-- اختر القطيع --</option>
                 {filteredHerds.map((herd) => (
@@ -212,7 +256,7 @@ export function ReferenceSelector({
                     {herd.name} (حجم القطيع: {herd.currentCount} رأس)
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {/* Holding and Herd Quick Info Preview */}
@@ -222,29 +266,35 @@ export function ReferenceSelector({
                   <div className="flex items-center gap-1.5 text-muted-foreground">
                     <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
                     <span>
-                      {selectedHolding.city}، {selectedHolding.region}
+                      {[selectedHolding.city, selectedHolding.region]
+                        .filter(Boolean)
+                        .join("، ") || "—"}
                     </span>
                   </div>
-                  <Badge variant="outline" className="font-mono text-[11px]">
-                    {selectedHolding.holdingNumber}
-                  </Badge>
+                  {selectedHolding.holdingNumber && (
+                    <Badge variant="outline" className="font-mono text-[11px]">
+                      {selectedHolding.holdingNumber}
+                    </Badge>
+                  )}
                 </div>
               )}
             </div>
           </div>
 
           {selectedHerd && (
-            <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-200/60 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950">
+            <div className="p-3 rounded-lg bg-success-subtle border border-success/25 flex flex-wrap items-center justify-between gap-3 text-xs text-success-subtle-foreground">
               <div className="flex items-center gap-2">
-                <Tractor className="h-4 w-4 text-emerald-600" />
+                <Tractor className="h-4 w-4 text-success" />
                 <span className="font-semibold">{selectedHerd.name}</span>
-                <span className="text-emerald-700">({selectedHerd.speciesAr})</span>
+                {selectedHerd.speciesAr && (
+                  <span className="opacity-80">({selectedHerd.speciesAr})</span>
+                )}
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-emerald-800">
+                <span className="opacity-80">
                   إجمالي حجم القطيع المسجل:
                 </span>
-                <span className="font-bold text-sm text-emerald-900 font-mono">
+                <span className="font-bold text-sm font-mono tabular-data">
                   {selectedHerd.currentCount} رأس
                 </span>
               </div>
@@ -257,21 +307,31 @@ export function ReferenceSelector({
       {mode === "individual" && (
         <div className="space-y-4 pt-2">
           {selectedPatient && (
-            <div className="p-3.5 rounded-lg bg-blue-50/50 border border-blue-200/60 flex flex-wrap items-center justify-between gap-3 text-xs text-blue-950">
+            <div className="p-3.5 rounded-lg bg-info-subtle border border-info/25 flex flex-wrap items-center justify-between gap-3 text-xs text-info-subtle-foreground">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <PawPrint className="h-4 w-4 text-blue-600" />
-                  <span className="font-bold text-sm text-blue-900">
+                  <PawPrint className="h-4 w-4 text-info" />
+                  <span className="font-bold text-sm">
                     {selectedPatient.name}
                   </span>
-                  <Badge variant="outline" className="bg-white text-blue-800">
-                    {selectedPatient.breed} ({selectedPatient.age})
-                  </Badge>
+                  {(selectedPatient.breed || selectedPatient.age) && (
+                    <Badge variant="outline" className="bg-card text-foreground">
+                      {[selectedPatient.breed, selectedPatient.age]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Badge>
+                  )}
                 </div>
-                <div className="flex items-center gap-3 text-blue-700 font-mono text-[11px]">
-                  <span>رقم الشريحة: {selectedPatient.microchip}</span>
-                  <span>رقم التعريف: {selectedPatient.tagNumber}</span>
-                </div>
+                {(selectedPatient.microchip || selectedPatient.tagNumber) && (
+                  <div className="flex items-center gap-3 opacity-85 font-mono text-[11px]">
+                    {selectedPatient.microchip && (
+                      <span>رقم الشريحة: {selectedPatient.microchip}</span>
+                    )}
+                    {selectedPatient.tagNumber && (
+                      <span>رقم التعريف: {selectedPatient.tagNumber}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="text-end">

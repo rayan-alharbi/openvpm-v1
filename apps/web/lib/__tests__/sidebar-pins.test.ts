@@ -18,10 +18,16 @@ describe("personal sidebar tools", () => {
       "/",
       "/patients",
       "/clients",
+      "/farms",
+      "/field-visits",
       "/schedule",
       "/records",
       "/lab-results",
+      "/lab-orders",
+      "/lab-reports",
+      "/pos",
       "/billing",
+      "/catalog",
       "/inventory",
       "/inbox",
       "/recalls",
@@ -31,6 +37,7 @@ describe("personal sidebar tools", () => {
       "/agent",
       "/controlled-substances",
       "/reports",
+      "/admin",
       "/settings",
     ]);
   });
@@ -58,6 +65,7 @@ describe("personal sidebar tools", () => {
   it("keeps the core workflow small and field visits optional", () => {
     expect(CORE_PATHS).toEqual([
       "/",
+      "/pos",
       "/schedule",
       "/patients",
       "/clients",
@@ -129,7 +137,8 @@ describe("personal sidebar tools", () => {
   });
 
   it("identifies nested tools without matching unrelated route prefixes", () => {
-    expect(isNavigationActive("/lab-results", "/lab-reports/123")).toBe(true);
+    expect(isNavigationActive("/lab-reports", "/lab-reports/123")).toBe(true);
+    expect(isNavigationActive("/lab-results", "/lab-reports/123")).toBe(false);
     expect(isNavigationActive("/records", "/records/new-soap/123")).toBe(true);
     expect(isNavigationActive("/records", "/records-other")).toBe(false);
     expect(isNavigationActive("/", "/patients")).toBe(false);

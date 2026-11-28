@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+  "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tabular-data transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
   {
     variants: {
       variant: {
@@ -12,16 +12,22 @@ const badgeVariants = cva(
           "border-transparent bg-secondary text-secondary-foreground",
         destructive:
           "border-transparent bg-destructive text-destructive-foreground",
-        outline: "text-foreground",
-        success: "border-transparent bg-emerald-100 text-emerald-800",
-        warning: "border-transparent bg-amber-100 text-amber-800",
-        info: "border-transparent bg-teal-100 text-teal-800",
+        "destructive-subtle":
+          "border-destructive/20 bg-destructive-subtle text-destructive-subtle-foreground",
+        outline: "border-border text-foreground",
+        success:
+          "border-success/20 bg-success-subtle text-success-subtle-foreground",
+        warning:
+          "border-warning/25 bg-warning-subtle text-warning-subtle-foreground",
+        info: "border-info/20 bg-info-subtle text-info-subtle-foreground",
+        neutral:
+          "border-border/80 bg-muted text-muted-foreground",
       },
     },
     defaultVariants: {
       variant: "default",
     },
-  }
+  },
 );
 
 export interface BadgeProps

@@ -29,6 +29,7 @@ import {
 } from "./utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 interface ItemsTableProps {
@@ -48,6 +49,8 @@ export function ItemsTable({
   readOnly = false,
   defaultHeadCount,
 }: ItemsTableProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [itemType, setItemType] = useState<FieldVisitItemType>("service");
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>("");
@@ -131,10 +134,14 @@ export function ItemsTable({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
         <div>
           <h3 className="text-base font-semibold text-foreground">
-            جدول الخدمات والفحوصات والمستهلكات المنفذة
+            {isAr
+              ? "جدول الخدمات والفحوصات والمستهلكات المنفذة"
+              : "Services, Procedures & Consumables"}
           </h3>
           <p className="text-xs text-muted-foreground">
-            تسجيل كل إجراء سريري أو فحص أو مستهلك مع عدد الرؤوس الخاص به وحالة خصم المخزون
+            {isAr
+              ? "تسجيل كل إجراء سريري أو فحص أو مستهلك مع عدد الرؤوس الخاص به وحالة خصم المخزون"
+              : "Log each clinical procedure, test, or consumable with head count coverage and inventory status"}
           </p>
         </div>
 
@@ -145,7 +152,7 @@ export function ItemsTable({
             className="h-9 px-3.5 gap-1.5 self-start sm:self-auto"
           >
             <Plus className="h-4 w-4" />
-            <span>إضافة خدمة أو مستهلك</span>
+            <span>{isAr ? "إضافة خدمة أو مستهلك" : "Add Service or Item"}</span>
           </Button>
         )}
       </div>
@@ -159,21 +166,21 @@ export function ItemsTable({
           <div className="flex items-center justify-between pb-2 border-b border-primary/20">
             <h4 className="text-sm font-bold text-primary flex items-center gap-1.5">
               <Plus className="h-4 w-4" />
-              <span>إدراج بند جديد في الزيارة</span>
+              <span>{isAr ? "إدراج بند جديد في الزيارة" : "Add Line Item to Visit"}</span>
             </h4>
             <button
               type="button"
               onClick={() => setIsAddOpen(false)}
               className="text-muted-foreground hover:text-foreground text-xs"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1">
-                نوع البند *
+                {isAr ? "نوع البند *" : "Item Type *"}
               </label>
               <select
                 value={itemType}
@@ -182,16 +189,16 @@ export function ItemsTable({
                 }
                 className="w-full h-9 px-2 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
               >
-                <option value="service">خدمة بيطرية</option>
-                <option value="examination">فحص سريري</option>
-                <option value="test">فحص مخبري / عينات</option>
-                <option value="consumable">مستهلكات ومستلزمات</option>
+                <option value="service">{isAr ? "خدمة بيطرية" : "Veterinary Service"}</option>
+                <option value="examination">{isAr ? "فحص سريري" : "Clinical Exam"}</option>
+                <option value="test">{isAr ? "فحص مخبري / عينات" : "Lab Test / Sample"}</option>
+                <option value="consumable">{isAr ? "مستهلكات ومستلزمات" : "Consumable / Meds"}</option>
               </select>
             </div>
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-foreground mb-1">
-                اختر من الدليل أو اكتب اسماً مخصصاً *
+                {isAr ? "اختر من الدليل أو اكتب اسماً مخصصاً *" : "Select from Catalog or Enter Name *"}
               </label>
               <div className="flex gap-2">
                 <select
@@ -199,7 +206,9 @@ export function ItemsTable({
                   onChange={(e) => handleSelectCatalog(e.target.value)}
                   className="w-1/2 h-9 px-2 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
                 >
-                  <option value="">-- اختر من دليل الخدمات --</option>
+                  <option value="">
+                    {isAr ? "-- اختر من دليل الخدمات --" : "-- Select from Service Catalog --"}
+                  </option>
                   {MOCK_CATALOG_ITEMS.map((c) => (
                     <option key={c.id} value={c.id}>
                       [{getItemTypeLabel(c.type)}] {c.name}
@@ -210,7 +219,7 @@ export function ItemsTable({
                 <input
                   type="text"
                   required
-                  placeholder="اسم الخدمة أو المستهلك..."
+                  placeholder={isAr ? "اسم الخدمة أو المستهلك..." : "Service or item name..."}
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
                   className="w-1/2 h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
@@ -222,12 +231,12 @@ export function ItemsTable({
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-semibold text-foreground mb-1">
-                عدد الرؤوس للبند
+                {isAr ? "عدد الرؤوس للبند" : "Heads Covered"}
               </label>
               <input
                 type="number"
                 min="0"
-                placeholder="اتركه فارغاً لغير المحدد"
+                placeholder={isAr ? "اتركه فارغاً لغير المحدد" : "Leave blank if N/A"}
                 value={itemHeadCount}
                 onChange={(e) => setItemHeadCount(e.target.value)}
                 className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"

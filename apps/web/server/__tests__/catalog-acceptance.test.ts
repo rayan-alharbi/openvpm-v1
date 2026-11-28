@@ -1,3 +1,4 @@
+import "@openpims/db/env";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import postgres from "postgres";
@@ -300,7 +301,7 @@ describe("Saudi Unified Catalog Acceptance Criteria (Against Real PostgreSQL)", 
         id: invoiceId,
         practiceId: PRACTICE_ID,
         clientId: CLIENT_ID,
-        status: "paid",
+        status: "draft",
         subtotal: "100.00",
         tax: "15.00",
         total: "115.00",
@@ -318,6 +319,11 @@ describe("Saudi Unified Catalog Acceptance Criteria (Against Real PostgreSQL)", 
         itemType: "service",
         itemId: item.id,
       });
+
+      await db
+        .update(schema.invoices)
+        .set({ status: "paid" })
+        .where(eq(schema.invoices.id, invoiceId));
 
       // 3. Update catalog item price to 150 SAR
       const updated = await adminCaller.update({

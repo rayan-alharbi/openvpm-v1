@@ -204,7 +204,7 @@ export const catalogRouter = createRouter({
    * If the item is a package, also retrieves the component items.
    */
   getById: protectedProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .input(z.object({ id: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       const [item] = await ctx.db
         .select()
@@ -317,7 +317,7 @@ export const catalogRouter = createRouter({
           .default("standard_15"),
         isTaxInclusive: z.boolean().default(false),
         status: z.enum(["active", "inactive", "archived"]).default("active"),
-        locationId: z.string().uuid().optional().nullable(),
+        locationId: z.string().guid().optional().nullable(),
         // Product specific
         inventoryTracked: z.boolean().default(false),
         stockQuantity: z.number().min(0, "Quantity cannot be negative").default(0),
@@ -342,7 +342,7 @@ export const catalogRouter = createRouter({
         packageComponents: z
           .array(
             z.object({
-              componentItemId: z.string().uuid(),
+              componentItemId: z.string().guid(),
               quantityMultiplier: z.number().positive().default(1),
             })
           )
@@ -350,7 +350,7 @@ export const catalogRouter = createRouter({
         components: z
           .array(
             z.object({
-              componentItemId: z.string().uuid(),
+              componentItemId: z.string().guid(),
               quantityMultiplier: z.number().positive().default(1),
             })
           )
@@ -443,7 +443,7 @@ export const catalogRouter = createRouter({
   update: catalogAdminProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().guid(),
         expectedPrice: z.union([z.number(), z.string()]).optional(),
         changeReason: z.string().optional(),
         name: z.string().trim().min(1).optional(),
@@ -474,7 +474,7 @@ export const catalogRouter = createRouter({
         taxCategory: z.enum(["standard_15", "zero_rated", "exempt"]).optional(),
         isTaxInclusive: z.boolean().optional(),
         status: z.enum(["active", "inactive", "archived"]).optional(),
-        locationId: z.string().uuid().optional().nullable(),
+        locationId: z.string().guid().optional().nullable(),
         inventoryTracked: z.boolean().optional(),
         stockQuantity: z.number().min(0, "Quantity cannot be negative").optional(),
         reorderPoint: z.number().int().min(0).optional(),
@@ -487,7 +487,7 @@ export const catalogRouter = createRouter({
         packageComponents: z
           .array(
             z.object({
-              componentItemId: z.string().uuid(),
+              componentItemId: z.string().guid(),
               quantityMultiplier: z.number().positive().default(1),
             })
           )
@@ -495,7 +495,7 @@ export const catalogRouter = createRouter({
         components: z
           .array(
             z.object({
-              componentItemId: z.string().uuid(),
+              componentItemId: z.string().guid(),
               quantityMultiplier: z.number().positive().default(1),
             })
           )
@@ -662,7 +662,7 @@ export const catalogRouter = createRouter({
   archive: catalogAdminProcedure
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().guid(),
         reason: z.string().optional(),
       })
     )
@@ -714,7 +714,7 @@ export const catalogRouter = createRouter({
   calculateCharge: protectedProcedure
     .input(
       z.object({
-        itemId: z.string().uuid(),
+        itemId: z.string().guid(),
         quantity: z.number().min(0, "Quantity cannot be negative").optional(),
         headCount: z.number().min(0, "Head count cannot be negative").optional(),
         sampleCount: z.number().min(0, "Sample count cannot be negative").optional(),
@@ -821,9 +821,9 @@ export const catalogRouter = createRouter({
   calculateHerdWithSample: protectedProcedure
     .input(
       z.object({
-        headItemId: z.string().uuid(),
+        headItemId: z.string().guid(),
         headCount: z.number().min(0, "Head count cannot be negative"),
-        sampleItemId: z.string().uuid(),
+        sampleItemId: z.string().guid(),
         sampleCount: z.number().min(0, "Sample count cannot be negative"),
       })
     )
@@ -896,7 +896,7 @@ export const catalogRouter = createRouter({
    * Retrieve price change history for a catalog item.
    */
   priceHistory: protectedProcedure
-    .input(z.object({ catalogItemId: z.string().uuid() }))
+    .input(z.object({ catalogItemId: z.string().guid() }))
     .query(async ({ ctx, input }) => {
       const history = await ctx.db
         .select({

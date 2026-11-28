@@ -26,6 +26,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { useTranslation } from "@/lib/i18n";
 import type { CatalogItem } from "@/lib/catalog/types";
 
 export interface CartLineItem {
@@ -138,6 +139,8 @@ export function CartView({
   className = "",
   userRole = "cashier",
 }: CartViewProps) {
+  const { t, locale, dir } = useTranslation();
+  const isAr = locale === "ar";
   const totals = calculateCartTotals(items);
 
   // Discount modal state for line item
@@ -157,15 +160,22 @@ export function CartView({
     if (!editingDiscountLine) return;
     const pct = parseFloat(discountInput) || 0;
     if (pct < 0 || pct > 100) {
-      setPinError("نسبة الخصم يجب أن تكون بين 0% و 100%");
+      setPinError(
+        isAr ? "نسبة الخصم يجب أن تكون بين 0% و 100%" : "Discount must be between 0% and 100%"
+      );
       return;
     }
 
-    // Permission check: discounts > 15% require supervisor authorization
-    const isSupervisorOrAdmin = userRole === "admin" || userRole === "supervisor";
+    // Permission check: discounts > 15% require supervisor/manager authorization (verified server-side on checkout)
+    const isSupervisorOrAdmin =
+      userRole === "admin" || userRole === "manager" || userRole === "supervisor";
     if (pct > 15 && !isSupervisorOrAdmin) {
-      if (!supervisorPin || supervisorPin.trim() !== "1234") { // Mock supervisor PIN 1234 for authorization
-        setPinError("رمز المشرف غير صحيح. يتطلب الخصم الأكبر من 15% موافقة المشرف.");
+      if (!supervisorPin || supervisorPin.trim().length < 4) {
+        setPinError(
+          isAr
+            ? "يتطلب الخصم الأكبر من 15% إدخال رمز المشرف (4 أرقام على الأقل)."
+            : "Discounts over 15% require a supervisor PIN (at least 4 digits)."
+        );
         return;
       }
     }
@@ -177,18 +187,20 @@ export function CartView({
   return (
     <div
       className={`flex flex-col h-full bg-card rounded-xl border border-border shadow-xs overflow-hidden ${className}`}
-      dir="rtl"
+      dir={dir}
     >
       {/* Header */}
       <div className="flex items-center justify-between p-3.5 border-b border-border bg-muted/30">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-emerald-600 text-white">
+          <div className="p-1.5 rounded-lg bg-primary text-primary-foreground">
             <ShoppingCart className="h-4 w-4" />
           </div>
           <div>
-            <span className="font-bold text-sm text-foreground">سلة المبيعات</span>
+            <span className="font-bold text-sm text-foreground">
+              {isAr ? "سلة المبيعات" : t.pos.cart.title}
+            </span>
             <span className="text-xs text-muted-foreground ms-2">
-              ({items.length} {items.length === 1 ? "بند" : "بنود"})
+              ({items.length} {isAr ? (items.length === 1 ? "بند" : "بنود") : items.length === 1 ? "item" : "items"})
             </span>
           </div>
         </div>
@@ -200,11 +212,11 @@ export function CartView({
               variant="outline"
               size="sm"
               onClick={onParkCart}
-              title="تعليق الفاتورة مؤقتاً للعودة إليها لاحقاً"
+              title={isAr ? "تعليق الفاتورة مؤقتاً للعودة إليها لاحقاً" : "Park cart to resume later"}
               className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
-              <PauseCircle className="h-4 w-4 me-1 text-amber-500" />
-              تعليق
+              <PauseCircle className="h-4 w-4 me-1 text-warning" />
+              {isAr ? "تعليق" : "Park"}
             </Button>
           )}
 
@@ -214,11 +226,11 @@ export function CartView({
               variant="outline"
               size="sm"
               onClick={onRestoreParked}
-              title="استرجاع الفواتير المعلقة"
-              className="h-8 px-2.5 text-xs border-amber-300 text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 font-semibold"
+              title={isAr ? "استرجاع الفواتير المعلقة" : "Restore parked carts"}
+              className="h-8 px-2.5 text-xs border-warning/40 text-warning bg-warning-subtle font-semibold"
             >
               <PlayCircle className="h-4 w-4 me-1" />
-              المعلقة
+              {isAr ? "المعلقة" : "Parked"}
             </Button>
           )}
 
@@ -229,7 +241,7 @@ export function CartView({
               size="sm"
               onClick={onClearCart}
               className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10"
-              title="مسح كامل السلة"
+              title={isAr ? "مسح كامل السلة" : "Clear cart"}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -244,9 +256,13 @@ export function CartView({
             <div className="p-3 rounded-full bg-muted/60 mb-2">
               <ShoppingCart className="h-8 w-8 stroke-[1.5] text-muted-foreground/60" />
             </div>
-            <p className="font-semibold text-foreground text-sm">السلة فارغة</p>
+            <p className="font-semibold text-foreground text-sm">
+              {isAr ? "السلة فارغة" : "Cart is empty"}
+            </p>
             <p className="text-xs text-muted-foreground mt-1 max-w-[200px]">
-              امسح الباركود بجهاز القارئ أو انقر على الأصناف لإضافتها إلى السلة.
+              {isAr
+                ? "امسح الباركود بجهاز القارئ أو انقر على الأصناف لإضافتها إلى السلة."
+                : "Scan a barcode or click catalog items to add them to the cart."}
             </p>
           </div>
         ) : (
@@ -308,12 +324,13 @@ export function CartView({
                       <input
                         type="number"
                         min="1"
+                        aria-label={`كمية ${item.nameAr || item.name}`}
                         value={item.quantity}
                         onChange={(e) => {
                           const val = parseInt(e.target.value) || 1;
                           onUpdateQuantity(item.id, Math.max(1, val));
                         }}
-                        className="w-10 h-9 text-center text-xs font-bold bg-transparent border-0 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="w-10 h-9 text-center text-xs font-bold tabular-data bg-transparent border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                       <button
                         type="button"
@@ -363,29 +380,29 @@ export function CartView({
       <div className="p-3.5 bg-muted/20 border-t border-border space-y-2">
         <div className="space-y-1.5 text-xs">
           <div className="flex justify-between text-muted-foreground">
-            <span>المجموع الخاضع للضريبة:</span>
-            <span className="font-mono">{totals.taxableSubtotal.toFixed(2)} ر.س</span>
+            <span>{isAr ? "المجموع الخاضع للضريبة:" : "Taxable Subtotal:"}</span>
+            <span className="font-mono">{totals.taxableSubtotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
           </div>
 
           {totals.discountTotal > 0 && (
-            <div className="flex justify-between text-red-600 dark:text-red-400 font-medium">
-              <span>إجمالي الخصومات:</span>
-              <span className="font-mono">-{totals.discountTotal.toFixed(2)} ر.س</span>
+            <div className="flex justify-between text-destructive font-medium">
+              <span>{isAr ? "إجمالي الخصومات:" : "Discounts:"}</span>
+              <span className="font-mono">-{totals.discountTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
             </div>
           )}
 
           <div className="flex justify-between text-muted-foreground">
-            <span>ضريبة القيمة المضافة (15%):</span>
-            <span className="font-mono">{totals.vatTotal.toFixed(2)} ر.س</span>
+            <span>{isAr ? "ضريبة القيمة المضافة (15%):" : "VAT (15%):"}</span>
+            <span className="font-mono">{totals.vatTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
           </div>
 
           <div className="flex justify-between items-baseline pt-2 border-t border-border/80 font-bold text-base text-foreground">
-            <span>المبلغ الإجمالي:</span>
+            <span>{isAr ? "المبلغ الإجمالي:" : "Grand Total:"}</span>
             <div className="text-end">
-              <span className="text-xl text-emerald-600 dark:text-emerald-400 font-mono tracking-tight">
+              <span className="text-xl text-primary font-mono tracking-tight">
                 {totals.grandTotal.toFixed(2)}
               </span>
-              <span className="text-xs font-normal text-muted-foreground ms-1">ر.س</span>
+              <span className="text-xs font-normal text-muted-foreground ms-1">{isAr ? "ر.س" : "SAR"}</span>
             </div>
           </div>
         </div>
@@ -395,33 +412,33 @@ export function CartView({
           type="button"
           onClick={onCheckout}
           disabled={items.length === 0}
-          className="w-full h-12 text-base font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md active:scale-[0.99] transition-all flex items-center justify-between px-4 mt-2"
+          className="w-full h-12 text-base font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-md active:scale-[0.99] transition-all flex items-center justify-between px-4 mt-2"
         >
           <div className="flex items-center gap-1.5">
             <Receipt className="h-5 w-5" />
-            <span>إتمام الدفع</span>
+            <span>{isAr ? "إتمام الدفع" : t.pos.cart.checkout}</span>
             <span className="text-[11px] font-normal opacity-80 px-1.5 py-0.5 rounded bg-black/20 font-mono">
               [F4]
             </span>
           </div>
-          <span className="font-mono text-lg">{totals.grandTotal.toFixed(2)} ر.س</span>
+          <span className="font-mono text-lg">{totals.grandTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
         </Button>
       </div>
 
       {/* Line Discount Permission Dialog */}
       <Dialog open={Boolean(editingDiscountLine)} onOpenChange={(open) => !open && setEditingDiscountLine(null)}>
-        <DialogContent className="sm:max-w-md" dir="rtl">
+        <DialogContent className="sm:max-w-md" dir={dir}>
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
-              <Percent className="h-4 w-4 text-emerald-600" />
-              تطبيق خصم على البند: {editingDiscountLine?.nameAr || editingDiscountLine?.name}
+              <Percent className="h-4 w-4 text-primary" />
+              {isAr ? "تطبيق خصم على البند:" : "Apply line discount:"} {editingDiscountLine?.nameAr || editingDiscountLine?.name}
             </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div>
               <label className="text-xs font-semibold text-foreground mb-1 block">
-                نسبة الخصم المئوية (%)
+                {isAr ? "نسبة الخصم المئوية (%)" : "Discount percentage (%)"}
               </label>
               <div className="flex items-center gap-2">
                 <Input
@@ -453,19 +470,21 @@ export function CartView({
               </div>
             </div>
 
-            {/* Supervisor PIN required if discount > 15% and user is cashier */}
-            {(parseFloat(discountInput) || 0) > 15 && userRole !== "admin" && (
-              <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 space-y-2 animate-in fade-in">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
-                  <ShieldAlert className="h-4 w-4" />
-                  يتطلب موافقة المشرف (الخصم يتجاوز 15%)
+            {/* Supervisor PIN required if discount > 15% and user is not admin/manager */}
+            {(parseFloat(discountInput) || 0) > 15 &&
+              userRole !== "admin" &&
+              userRole !== "manager" && (
+              <div className="p-3 rounded-lg border border-warning/30 bg-warning-subtle space-y-2 animate-in fade-in">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-warning-subtle-foreground">
+                  <ShieldAlert className="h-4 w-4 text-warning" />
+                  {isAr ? "يتطلب موافقة المشرف (الخصم يتجاوز 15%)" : "Supervisor approval required (discount > 15%)"}
                 </div>
-                <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                  أدخل رمز المرور الإشرافي لاعتماد الخصم التجاري لهذا البند:
+                <p className="text-[11px] text-warning-subtle-foreground/90">
+                  {isAr ? "أدخل رمز المرور الإشرافي لاعتماد الخصم التجاري لهذا البند:" : "Enter supervisor PIN to authorize this line discount:"}
                 </p>
                 <Input
                   type="password"
-                  placeholder="رمز المشرف (PIN)... (افتراضي: 1234)"
+                  placeholder={isAr ? "أدخل الرمز السري للمشرف..." : "Enter supervisor PIN..."}
                   value={supervisorPin}
                   onChange={(e) => {
                     setSupervisorPin(e.target.value);

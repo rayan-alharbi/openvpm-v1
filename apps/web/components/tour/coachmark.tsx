@@ -152,7 +152,7 @@ export function Coachmark({
         role="dialog"
         aria-label={step.title}
         className={cn(
-          "fixed z-[70] w-80 rounded-lg border border-border bg-popover p-4 text-popover-foreground shadow-xl transition-[left,top] duration-200",
+          "fixed z-[70] w-80 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popover transition-[left,top] duration-200",
           isCentered && "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
         )}
         style={cardStyle}
@@ -161,12 +161,12 @@ export function Coachmark({
           type="button"
           onClick={onSkip}
           aria-label="Skip tour"
-          className="absolute right-3 top-3 text-muted-foreground transition-colors hover:text-foreground"
+          className="absolute end-3 top-3 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <h3 className="pr-6 font-heading text-base font-semibold">{step.title}</h3>
+        <h3 className="pe-6 font-heading text-base font-semibold">{step.title}</h3>
         <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
           {step.body}
         </p>

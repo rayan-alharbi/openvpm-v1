@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Package, Layers, ClipboardCheck, ArrowRightLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 
 export const INVENTORY_NAV_ITEMS = [
   {
@@ -36,6 +37,7 @@ export const INVENTORY_NAV_ITEMS = [
 
 export function InventoryNav() {
   const pathname = usePathname();
+  const { locale } = useTranslation();
 
   return (
     <div className="flex gap-1 border-b border-border overflow-x-auto pb-px">
@@ -58,8 +60,7 @@ export function InventoryNav() {
             )}
           >
             <Icon className="h-4 w-4 shrink-0" />
-            <span>{item.label}</span>
-            <span className="text-xs opacity-75">({item.labelAr})</span>
+            <span>{locale === "ar" ? item.labelAr : item.label}</span>
           </Link>
         );
       })}

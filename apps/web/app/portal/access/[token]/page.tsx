@@ -39,14 +39,14 @@ export default function PortalAccessPage() {
   }
 
   return (
-    <section className="mx-auto max-w-md rounded-2xl border border-gray-200 bg-white p-7 text-center shadow-sm">
+    <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-7 text-center shadow-card">
       <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
         <LockKeyhole className="h-6 w-6" aria-hidden="true" />
       </span>
-      <h1 className="mt-4 text-xl font-semibold text-gray-900">
+      <h1 className="mt-4 text-xl font-semibold text-foreground">
         Open your secure pet portal
       </h1>
-      <p className="mt-2 text-sm leading-6 text-gray-600">
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">
         This private link can be used once and expires shortly. Continuing
         creates a secure session on this device and removes the link from your
         address bar.
@@ -62,9 +62,9 @@ export default function PortalAccessPage() {
       {error ? (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-left text-sm text-red-700"
+          className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/20 bg-destructive-subtle p-3 text-start text-sm text-destructive-subtle-foreground"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
           <span>{error}</span>
         </div>
       ) : null}

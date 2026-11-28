@@ -1,43 +1,35 @@
 "use client";
 
-import React, { useState, useMemo, useTransition } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import {
   FlaskConical,
   Search,
-  Filter,
   Plus,
-  Clock,
-  CheckCircle2,
   AlertTriangle,
   FileText,
   Printer,
-  ChevronRight,
   Eye,
-  Check,
-  Building2,
   DollarSign,
   Pipette,
   History,
   ShieldCheck,
-  UserCheck,
-  FileCheck,
   Download,
-  Calendar,
   Layers,
-  ArrowUpDown,
-  Tag,
   Copy,
-  CheckCheck,
-  Sparkles,
-  Zap,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { formatCurrency, formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
+import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
+import { formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/common/empty-state";
 import {
   Dialog,
   DialogContent,
@@ -60,10 +52,7 @@ import {
   OverdueAlertBanner,
   type OverdueOrderSummary,
 } from "@/components/labs/overdue-alert-banner";
-import {
-  PrintableRequisition,
-  type PrintableRequisitionData,
-} from "@/components/labs/printable-requisition";
+import { PrintableRequisition } from "@/components/labs/printable-requisition";
 
 export interface LabResultItem {
   id: string;
@@ -166,487 +155,199 @@ export interface LabOrderItem {
   }>;
 }
 
-// Initial realistic orders covering Saudi equine, avian/falcon, bovine, and ovine herds
-const INITIAL_ORDERS: LabOrderItem[] = [
-  {
-    id: "ord-101",
-    orderNumber: "LAB-20261120-0001",
-    accessionNumber: "ACC-20261120-00042",
-    orderedAt: "2026-11-20T08:30:00Z",
-    status: "overdue",
-    priority: "stat",
-    labSource: "internal",
-    expectedTurnaroundHours: 4,
-    overdueAt: "2026-11-20T12:30:00Z",
-    orderedByName: "Dr. Tariq Al-Mansoor, DVM",
-    specialInstructions: "Suspected acute septicemia in dairy heifers. Immediate Gram stain & PCR required.",
-    clinicalNotes: "Acute drop in milk yield, pyrexia 41.2°C across multiple heifers in Barn 3.",
-    billed: true,
-    billedAt: "2026-11-20T08:35:00Z",
-    targetType: "herd",
-    herd: {
-      id: "herd-alkharj-12",
-      name: "Al-Kharj Dairy Herd A-12 (قطيع الخرج أ-١٢)",
-      holdingCode: "HOLD-SA-84920",
-      species: "Bovine / Dairy Cattle (أبقار)",
-      headCountCovered: 150,
-      breederName: "Al-Watania Agriculture Co.",
-      breederPhone: "+966 50 234 5678",
-    },
-    specimens: [
-      {
-        id: "spec-01",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-90812-BLD",
-        specimenType: "Whole Blood (EDTA)",
-        collectionMethod: "Jugular Venipuncture",
-        sampleCount: 6,
-        storageCondition: "Chilled (2-8°C)",
-        status: "received_at_lab",
-        collectedAt: "2026-11-20T09:00:00Z",
-        collectedBy: "Tech. Ahmad Al-Zahrani",
-      },
-      {
-        id: "spec-02",
-        specimenNumber: "SPEC-002",
-        barcode: "BAR-90813-MLK",
-        specimenType: "Raw Milk (Quarter Samples)",
-        collectionMethod: "Aseptic Composite Fore-milk",
-        sampleCount: 12,
-        storageCondition: "Chilled (2-8°C)",
-        status: "received_at_lab",
-        collectedAt: "2026-11-20T09:15:00Z",
-        collectedBy: "Tech. Ahmad Al-Zahrani",
-      },
-      {
-        id: "spec-03",
-        specimenNumber: "SPEC-003",
-        barcode: "BAR-90814-SWB",
-        specimenType: "Nasal Swab",
-        collectionMethod: "Deep Nasopharyngeal",
-        sampleCount: 4,
-        storageCondition: "Chilled (2-8°C)",
-        status: "received_at_lab",
-        collectedAt: "2026-11-20T09:25:00Z",
-        collectedBy: "Tech. Ahmad Al-Zahrani",
-      },
-    ],
-    items: [
-      {
-        id: "itm-1",
-        testName: "Bovine Blood Panel & Complete Blood Count",
-        testCode: "LAB-BOV-CBC",
-        quantity: 6,
-        unitPrice: 120,
-      },
-      {
-        id: "itm-2",
-        testName: "Bulk & Composite Milk Bacterial Culture & PCR",
-        testCode: "LAB-MIC-PCR",
-        quantity: 1,
-        unitPrice: 450,
-      },
-    ],
-    results: [
-      {
-        id: "res-01",
-        testName: "Leukocyte Count (WBC)",
-        specimenNumber: "SPEC-001",
-        resultValue: "26.4",
-        unit: "10^9/L",
-        referenceRange: "4.0 - 12.0",
-        resultFlag: "critical",
-        status: "preliminary",
-        recordedBy: "Tech. Sarah Al-Ghamdi",
-        recordedAt: "2026-11-20T10:45:00Z",
-        correction: null,
-      },
-      {
-        id: "res-02",
-        testName: "Band Neutrophils (Left Shift)",
-        specimenNumber: "SPEC-001",
-        resultValue: "18",
-        unit: "%",
-        referenceRange: "0 - 2",
-        resultFlag: "critical",
-        status: "preliminary",
-        recordedBy: "Tech. Sarah Al-Ghamdi",
-        recordedAt: "2026-11-20T10:45:00Z",
-        correction: null,
-      },
-    ],
-    attachments: [],
-  },
-  {
-    id: "ord-102",
-    orderNumber: "LAB-20261120-0002",
-    accessionNumber: "ACC-20261120-00043",
-    orderedAt: "2026-11-20T09:15:00Z",
-    status: "corrected",
-    priority: "routine",
-    labSource: "internal",
-    expectedTurnaroundHours: 24,
-    overdueAt: "2026-11-21T09:15:00Z",
-    orderedByName: "Dr. Sarah Chen, DVM",
-    specialInstructions: "Pre-hunting season health clearance for championship falcon.",
-    clinicalNotes: "Mild lethargy, crop stasis evaluated.",
-    billed: true,
-    billedAt: "2026-11-20T09:20:00Z",
-    targetType: "patient",
-    patient: {
-      id: "pat-falcon-01",
-      name: "Shaheen (شاهين)",
-      species: "Avian / Falcon (صقر)",
-      breed: "Saker Falcon (صقر حر)",
-      sex: "Male",
-      ageOrDob: "3 years",
-      microchipId: "985141002341992",
-      ownerName: "Saud Al-Otaibi",
-      ownerPhone: "+966 55 123 4567",
-    },
-    specimens: [
-      {
-        id: "spec-04",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-77123-AVN",
-        specimenType: "Whole Blood (Heparin microtainer)",
-        collectionMethod: "Brachial Venipuncture",
-        sampleCount: 2,
-        storageCondition: "Ambient (20-24°C)",
-        status: "processed",
-        collectedAt: "2026-11-20T09:30:00Z",
-        collectedBy: "Dr. Sarah Chen, DVM",
-      },
-    ],
-    items: [
-      {
-        id: "itm-3",
-        testName: "Avian CBC & Chemistry Profile (Falcon)",
-        testCode: "LAB-AVN-PRO",
-        quantity: 1,
-        unitPrice: 380,
-      },
-    ],
-    results: [
-      {
-        id: "res-03",
-        testName: "Aspartate Aminotransferase (AST)",
-        specimenNumber: "SPEC-001",
-        resultValue: "285",
-        unit: "U/L",
-        referenceRange: "80 - 240",
-        resultFlag: "abnormal",
-        status: "corrected",
-        recordedBy: "Tech. Reem Al-Dosari",
-        recordedAt: "2026-11-20T11:00:00Z",
-        correction: {
-          previousValue: "135",
-          previousFlag: "normal",
-          newValue: "285",
-          newFlag: "abnormal",
-          correctionReason:
-            "Re-analyzed after recalibration of chemistry disk; initial value diluted due to hemolyzed micro-sample.",
-          correctedBy: "Dr. Sarah Chen, DVM (Licensed Veterinarian)",
-          correctedAt: "2026-11-20T13:40:00Z",
-        },
-      },
-      {
-        id: "res-04",
-        testName: "Uric Acid",
-        specimenNumber: "SPEC-001",
-        resultValue: "6.2",
-        unit: "mg/dL",
-        referenceRange: "2.0 - 10.0",
-        resultFlag: "normal",
-        status: "released",
-        recordedBy: "Tech. Reem Al-Dosari",
-        recordedAt: "2026-11-20T11:00:00Z",
-        correction: null,
-      },
-    ],
-    attachments: [
-      {
-        id: "att-01",
-        fileName: "Shaheen_Avian_Biochemistry_Panel.pdf",
-        fileSize: "320 KB",
-        category: "lab-results",
-        uploadedAt: "2026-11-20T14:00:00Z",
-        approvedBy: "Dr. Sarah Chen, DVM",
-        approvedAt: "2026-11-20T14:10:00Z",
-      },
-    ],
-  },
-  {
-    id: "ord-103",
-    orderNumber: "LAB-20261120-0003",
-    accessionNumber: "ACC-20261120-00044",
-    orderedAt: "2026-11-19T14:00:00Z",
-    status: "released",
-    priority: "urgent",
-    labSource: "external_lab",
-    externalLabName: "Al-Khaldiah Equine Diagnostics",
-    externalLabReferenceNumber: "AK-EQ-2026-881",
-    expectedTurnaroundHours: 12,
-    overdueAt: "2026-11-20T02:00:00Z",
-    orderedByName: "Dr. Faisal Al-Harbi, DVM",
-    specialInstructions: "High performance endurance stallion - evaluate muscle enzyme markers.",
-    clinicalNotes: "Post-exercise stiffness, brown tinted urine (suspected rhabdomyolysis / tying-up).",
-    billed: true,
-    billedAt: "2026-11-19T14:10:00Z",
-    targetType: "patient",
-    patient: {
-      id: "pat-horse-01",
-      name: "Najm (نجم)",
-      species: "Equine (خيل)",
-      breed: "Purebred Arabian Horse (أصيل)",
-      sex: "Stallion",
-      ageOrDob: "6 years",
-      microchipId: "985141009827611",
-      ownerName: "Sheikh Abdulaziz Al-Muqrin",
-      ownerPhone: "+966 54 888 9911",
-    },
-    specimens: [
-      {
-        id: "spec-05",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-EQ-10029",
-        specimenType: "Serum Separator (SST)",
-        collectionMethod: "Jugular Aseptic",
-        sampleCount: 2,
-        storageCondition: "Refrigerated (2-8°C)",
-        status: "processed",
-        collectedAt: "2026-11-19T14:20:00Z",
-        collectedBy: "Tech. Khalid Al-Otaibi",
-      },
-    ],
-    items: [
-      {
-        id: "itm-4",
-        testName: "Equine Creatine Kinase (CK) & AST Profile",
-        testCode: "LAB-EQ-CK",
-        quantity: 1,
-        unitPrice: 520,
-      },
-    ],
-    results: [
-      {
-        id: "res-05",
-        testName: "Creatine Kinase (CK)",
-        specimenNumber: "SPEC-001",
-        resultValue: "8450",
-        unit: "U/L",
-        referenceRange: "150 - 450",
-        resultFlag: "critical",
-        status: "released",
-        recordedBy: "Ext Lab Ref: AK-EQ-2026-881",
-        recordedAt: "2026-11-19T18:30:00Z",
-        correction: null,
-      },
-      {
-        id: "res-06",
-        testName: "Serum Myoglobin",
-        specimenNumber: "SPEC-001",
-        resultValue: "Elevated / Positive",
-        unit: "ng/mL",
-        referenceRange: "Negative (<50)",
-        resultFlag: "critical",
-        status: "released",
-        recordedBy: "Ext Lab Ref: AK-EQ-2026-881",
-        recordedAt: "2026-11-19T18:30:00Z",
-        correction: null,
-      },
-    ],
-    attachments: [
-      {
-        id: "att-02",
-        fileName: "AlKhaldiah_Ref_AK-EQ-2026-881_FullReport.pdf",
-        fileSize: "780 KB",
-        category: "lab-results",
-        uploadedAt: "2026-11-19T19:00:00Z",
-        approvedBy: "Dr. Faisal Al-Harbi, DVM",
-        approvedAt: "2026-11-19T19:15:00Z",
-      },
-    ],
-  },
-  {
-    id: "ord-104",
-    orderNumber: "LAB-20261120-0004",
-    accessionNumber: "ACC-20261120-00045",
-    orderedAt: "2026-11-19T10:00:00Z",
-    status: "overdue",
-    priority: "urgent",
-    labSource: "internal",
-    expectedTurnaroundHours: 18,
-    overdueAt: "2026-11-20T04:00:00Z",
-    orderedByName: "Dr. Tariq Al-Mansoor, DVM",
-    specialInstructions: "Brucellosis screening for pastoral sheep export.",
-    clinicalNotes: "Export quarantine clearance requirement.",
-    billed: false,
-    targetType: "herd",
-    herd: {
-      id: "herd-najd-99",
-      name: "Najd Sheep Farm (مزرعة أغنام نجد)",
-      holdingCode: "HOLD-SA-12944",
-      species: "Ovine / Awassi Sheep (ضأن نعيمي)",
-      headCountCovered: 320,
-      breederName: "Ibrahim Al-Najdi",
-      breederPhone: "+966 56 333 7744",
-    },
-    specimens: [
-      {
-        id: "spec-06",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-SHP-88121",
-        specimenType: "Serum (Plain Tube)",
-        collectionMethod: "Jugular Venipuncture",
-        sampleCount: 20,
-        storageCondition: "Refrigerated (2-8°C)",
-        status: "received_at_lab",
-        collectedAt: "2026-11-19T11:00:00Z",
-        collectedBy: "Tech. Ahmad Al-Zahrani",
-      },
-    ],
-    items: [
-      {
-        id: "itm-5",
-        testName: "Brucellosis Rose Bengal Antigen Test (20 Samples Pool)",
-        testCode: "LAB-BRUC-RB",
-        quantity: 20,
-        unitPrice: 45,
-      },
-    ],
-    results: [],
-    attachments: [],
-  },
-  {
-    id: "ord-105",
-    orderNumber: "LAB-20261120-0005",
-    accessionNumber: "ACC-20261120-00046",
-    orderedAt: "2026-11-20T11:00:00Z",
-    status: "sample_collected",
-    priority: "routine",
-    labSource: "internal",
-    expectedTurnaroundHours: 24,
-    overdueAt: "2026-11-21T11:00:00Z",
-    orderedByName: "Dr. Sarah Chen, DVM",
-    specialInstructions: "Camel mineral panel & trace elements.",
-    clinicalNotes: "Evaluate copper and selenium deficiency in racing dromedary.",
-    billed: false,
-    targetType: "patient",
-    patient: {
-      id: "pat-camel-02",
-      name: "Maha (مها)",
-      species: "Camelus dromedarius (إبل)",
-      breed: "Majaheem (مجاهيم)",
-      sex: "Female",
-      ageOrDob: "4 years",
-      microchipId: "985141005541003",
-      ownerName: "Nasser Al-Hajri",
-      ownerPhone: "+966 50 777 2233",
-    },
-    specimens: [
-      {
-        id: "spec-07",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-CML-44012",
-        specimenType: "Serum & Whole Blood",
-        collectionMethod: "Jugular Venipuncture",
-        sampleCount: 3,
-        storageCondition: "Chilled (2-8°C)",
-        status: "collected",
-        collectedAt: "2026-11-20T11:30:00Z",
-        collectedBy: "Tech. Ahmad Al-Zahrani",
-      },
-    ],
-    items: [
-      {
-        id: "itm-6",
-        testName: "Dromedary Comprehensive Mineral & Trace Elements",
-        testCode: "LAB-CML-MIN",
-        quantity: 1,
-        unitPrice: 420,
-      },
-    ],
-    results: [],
-    attachments: [],
-  },
-  {
-    id: "ord-106",
-    orderNumber: "LAB-20261120-0006",
-    accessionNumber: "ACC-20261120-00047",
-    orderedAt: "2026-11-20T12:00:00Z",
-    status: "ordered",
-    priority: "routine",
-    labSource: "internal",
-    expectedTurnaroundHours: 24,
-    overdueAt: "2026-11-21T12:00:00Z",
-    orderedByName: "Dr. Faisal Al-Harbi, DVM",
-    specialInstructions: "Pre-anesthetic wellness panel for domestic cat dental procedure.",
-    clinicalNotes: "Healthy routine screening.",
-    billed: false,
-    targetType: "patient",
-    patient: {
-      id: "pat-cat-03",
-      name: "Luna",
-      species: "Feline (قطط)",
-      breed: "Domestic Shorthair",
-      sex: "Female / Spayed",
-      ageOrDob: "2 years",
-      microchipId: "985141008819022",
-      ownerName: "Mona Al-Saleh",
-      ownerPhone: "+966 53 444 8899",
-    },
-    specimens: [
-      {
-        id: "spec-08",
-        specimenNumber: "SPEC-001",
-        barcode: "BAR-FEL-10041",
-        specimenType: "Whole Blood (EDTA)",
-        collectionMethod: "Cephalic Venipuncture",
-        sampleCount: 1,
-        storageCondition: "Ambient (20-24°C)",
-        status: "pending_collection",
-        collectedAt: null,
-        collectedBy: null,
-      },
-    ],
-    items: [
-      {
-        id: "itm-7",
-        testName: "Pre-Anesthetic Chemistry Profile & CBC",
-        testCode: "LAB-FEL-PRE",
-        quantity: 1,
-        unitPrice: 260,
-      },
-    ],
-    results: [],
-    attachments: [],
-  },
-];
+function toIso(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (val instanceof Date) return val.toISOString();
+  return String(val);
+}
+
+function mapServerLabOrder(row: any): LabOrderItem {
+  const targetType: "patient" | "herd" =
+    row.targetType === "herd" || (row.herdId && !row.patientId)
+      ? "herd"
+      : "patient";
+
+  const correctionsByResultId = new Map<string, any>();
+  for (const corr of row.corrections ?? []) {
+    correctionsByResultId.set(corr.labResultId, corr);
+  }
+
+  return {
+    id: row.id,
+    orderNumber: row.orderNumber ?? row.id.slice(0, 8),
+    accessionNumber: row.accessionNumber ?? row.orderNumber ?? row.id.slice(0, 8),
+    orderedAt: toIso(row.orderedAt ?? row.createdAt),
+    status: (row.isOverdue &&
+    row.status !== "released" &&
+    row.status !== "corrected" &&
+    row.status !== "cancelled"
+      ? "overdue"
+      : row.status) as LabOrderStatus,
+    priority: (row.priority ?? "routine") as LabOrderPriority,
+    labSource: (row.labSource ?? "internal") as LabSource,
+    externalLabName: row.externalLabName ?? null,
+    externalLabReferenceNumber: row.externalLabReferenceNumber ?? null,
+    expectedTurnaroundHours: Number(row.expectedTurnaroundHours ?? 24),
+    overdueAt: toIso(row.overdueAt ?? row.orderedAt ?? row.createdAt),
+    orderedByName:
+      row.orderedByName ??
+      row.orderedByUser?.name ??
+      row.orderedByUser?.email ??
+      "Attending Veterinarian",
+    specialInstructions: row.specialInstructions ?? null,
+    clinicalNotes: row.clinicalNotes ?? null,
+    billed: Boolean(row.billed),
+    billedAt: row.billedAt ? toIso(row.billedAt) : null,
+    targetType,
+    patient: row.patient
+      ? {
+          id: row.patient.id,
+          name: row.patient.name ?? "Patient",
+          species: row.patient.species ?? "",
+          breed: row.patient.breed ?? null,
+          microchipId: row.patient.microchipNumber ?? null,
+          ownerName: row.patient.ownerName ?? "Owner",
+          ownerPhone: row.patient.ownerPhone ?? null,
+        }
+      : null,
+    herd: row.herd
+      ? {
+          id: row.herd.id,
+          name: row.herd.name ?? "Herd",
+          holdingCode: row.holding?.holdingNumber ?? null,
+          species: row.herd.species ?? "",
+          headCountCovered: row.herd.currentCount ?? null,
+          breederName: row.herd.breederName ?? "Breeder",
+          breederPhone: row.herd.breederPhone ?? null,
+        }
+      : null,
+    specimens: (row.specimens ?? []).map((s: any) => ({
+      id: s.id,
+      specimenNumber: s.specimenNumber ?? "SPEC-001",
+      barcode: s.barcode ?? "—",
+      specimenType: s.specimenType ?? "Sample",
+      collectionMethod: s.collectionMethod ?? null,
+      sampleCount: Number(s.sampleCount ?? 1),
+      storageCondition: s.storageCondition ?? "Chilled (2-8°C)",
+      status: s.status ?? "pending_collection",
+      collectedAt: s.collectedAt ? toIso(s.collectedAt) : null,
+      collectedBy: s.collectedBy ?? null,
+    })),
+    items: (row.items ?? []).map((it: any) => ({
+      id: it.id,
+      testName: it.testName ?? "Diagnostic Test",
+      testCode: it.testCode ?? null,
+      quantity: Number(it.quantity ?? 1),
+      unitPrice: Number(it.unitPrice ?? 0),
+    })),
+    results: (row.results ?? []).map((r: any) => {
+      const corr = correctionsByResultId.get(r.id);
+      const refRange =
+        r.referenceRangeLow || r.referenceRangeHigh
+          ? `${r.referenceRangeLow ?? ""} - ${r.referenceRangeHigh ?? ""}`.trim()
+          : r.referenceRange ?? "—";
+      return {
+        id: r.id,
+        testName: r.testName ?? "Test",
+        specimenNumber: r.specimenNumber ?? "SPEC-001",
+        resultValue: String(r.resultValue ?? ""),
+        unit: r.unit ?? "",
+        referenceRange: refRange,
+        resultFlag: (r.resultFlag ?? "normal") as LabResultItem["resultFlag"],
+        status: (r.status ?? "preliminary") as LabResultItem["status"],
+        recordedBy: r.recordedByName ?? r.recordedBy ?? "Lab Tech",
+        recordedAt: toIso(r.recordedAt ?? r.createdAt),
+        correction: corr
+          ? {
+              previousValue: String(corr.previousValue ?? ""),
+              previousFlag: (corr.previousFlag ?? "unknown") as LabResultItem["resultFlag"],
+              newValue: String(corr.newValue ?? ""),
+              newFlag: (corr.newFlag ?? "unknown") as LabResultItem["resultFlag"],
+              correctionReason: corr.correctionReason ?? corr.reason ?? "",
+              correctedBy: corr.correctedByName ?? corr.correctedBy ?? "Lab Tech",
+              correctedAt: toIso(corr.correctedAt),
+            }
+          : null,
+      };
+    }),
+    attachments: (row.attachments ?? []).map((att: any) => ({
+      id: att.id,
+      fileName: att.fileName ?? "lab-report.pdf",
+      fileSize: att.fileSizeBytes
+        ? `${Math.max(1, Math.round(Number(att.fileSizeBytes) / 1024))} KB`
+        : "PDF",
+      category: att.attachmentType ?? "lab_report_pdf",
+      uploadedAt: toIso(att.importedAt ?? att.createdAt),
+      approvedBy: att.approvedById ?? null,
+      approvedAt: att.approvedAt ? toIso(att.approvedAt) : null,
+    })),
+  };
+}
 
 type FilterType = "all" | "preliminary" | "needs_review" | "overdue" | "herds" | "patients";
 
 export default function LabOrdersPage() {
-  const [orders, setOrders] = useState<LabOrderItem[]>(INITIAL_ORDERS);
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const utils = trpc.useUtils();
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
 
   // Selection for Detail Modal & Printable Requisition
-  const [selectedOrder, setSelectedOrder] = useState<LabOrderItem | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
-  const [printableOrder, setPrintableOrder] = useState<LabOrderItem | null>(null);
+  const [printableOrderId, setPrintableOrderId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+
+  // Live tRPC Queries
+  const ordersQuery = trpc.labOrders.list.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false }
+  );
+
+  const activeDetailId = isDetailOpen ? selectedOrderId : printableOrderId;
+
+  const detailQuery = trpc.labOrders.getById.useQuery(
+    { id: activeDetailId ?? "" },
+    { enabled: Boolean(activeDetailId), retry: false }
+  );
+
+  const patientsQuery = trpc.patients.list.useQuery(
+    { limit: 100, offset: 0 },
+    { enabled: isCreateOpen, retry: false }
+  );
+  const herdsQuery = trpc.herds.listHerds.useQuery(
+    { limit: 100, offset: 0 },
+    { enabled: isCreateOpen, retry: false }
+  );
+
+  const orders: LabOrderItem[] = useMemo(() => {
+    return (ordersQuery.data?.items ?? []).map(mapServerLabOrder);
+  }, [ordersQuery.data?.items]);
+
+  const selectedOrder: LabOrderItem | null = useMemo(() => {
+    if (!selectedOrderId) return null;
+    if (detailQuery.data && detailQuery.data.id === selectedOrderId) {
+      return mapServerLabOrder(detailQuery.data);
+    }
+    return orders.find((o) => o.id === selectedOrderId) ?? null;
+  }, [selectedOrderId, detailQuery.data, orders]);
+
+  const printableOrder: LabOrderItem | null = useMemo(() => {
+    if (!printableOrderId) return null;
+    if (detailQuery.data && detailQuery.data.id === printableOrderId) {
+      return mapServerLabOrder(detailQuery.data);
+    }
+    return orders.find((o) => o.id === printableOrderId) ?? null;
+  }, [printableOrderId, detailQuery.data, orders]);
 
   // New Order Form State
   const [newOrderForm, setNewOrderForm] = useState({
     targetType: "patient" as "patient" | "herd",
-    name: "",
-    species: "Bovine / Dairy Cattle",
-    holdingOrMicrochip: "",
-    ownerOrBreeder: "",
-    phone: "",
+    patientId: "",
+    herdId: "",
     priority: "routine" as LabOrderPriority,
     labSource: "internal" as LabSource,
     externalLabName: "",
@@ -658,6 +359,46 @@ export default function LabOrdersPage() {
     notes: "",
   });
 
+  // tRPC Mutations
+  const reviewAndReleaseMutation = trpc.labOrders.reviewAndRelease.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.labOrders.list.invalidate(),
+        utils.labOrders.getById.invalidate(),
+      ]);
+      toast.success(
+        "Order signed off & released · تم اعتماد وإصدار نتائج التحليل بنجاح"
+      );
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const billMutation = trpc.labOrders.bill.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.labOrders.list.invalidate(),
+        utils.labOrders.getById.invalidate(),
+      ]);
+      toast.success("Order successfully billed · تمت فوترة الطلب بنجاح", {
+        description: "Charges linked idempotently to client ledger.",
+      });
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const createOrderMutation = trpc.labOrders.create.useMutation({
+    onSuccess: async (created: any) => {
+      await utils.labOrders.list.invalidate();
+      setIsCreateOpen(false);
+      toast.success("Lab Order Created · تم إنشاء طلب التحليل بنجاح", {
+        description: created?.accessionNumber
+          ? `Accession number ${created.accessionNumber} issued.`
+          : undefined,
+      });
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
   // Calculate Overdue Orders
   const overdueOrdersSummary: OverdueOrderSummary[] = useMemo(() => {
     return orders
@@ -665,7 +406,6 @@ export default function LabOrdersPage() {
       .map((o) => {
         const target =
           o.targetType === "herd" && o.herd ? o.herd.name : o.patient?.name || "Unknown";
-        // Calculate rough hours overdue from current mock time
         const hoursOverdue = Math.max(
           Math.round((Date.now() - new Date(o.overdueAt).getTime()) / (1000 * 60 * 60)),
           2
@@ -685,7 +425,6 @@ export default function LabOrdersPage() {
   // Filtered orders list
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
-      // Filter tab
       if (activeFilter === "preliminary" && order.status !== "preliminary") return false;
       if (
         activeFilter === "needs_review" &&
@@ -697,13 +436,9 @@ export default function LabOrdersPage() {
       if (activeFilter === "herds" && order.targetType !== "herd") return false;
       if (activeFilter === "patients" && order.targetType !== "patient") return false;
 
-      // Priority filter
       if (priorityFilter !== "all" && order.priority !== priorityFilter) return false;
-
-      // Lab Source filter
       if (sourceFilter !== "all" && order.labSource !== sourceFilter) return false;
 
-      // Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesAccession = order.accessionNumber.toLowerCase().includes(q);
@@ -727,147 +462,67 @@ export default function LabOrdersPage() {
 
   // Handle Review & Sign-Off
   const handleReviewAndRelease = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id === orderId) {
-          return {
-            ...o,
-            status: "released",
-            results: o.results.map((r) => ({ ...r, status: "released" })),
-          };
-        }
-        return o;
-      })
-    );
-
-    if (selectedOrder?.id === orderId) {
-      setSelectedOrder((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: "released",
-              results: prev.results.map((r) => ({ ...r, status: "released" })),
-            }
-          : null
-      );
-    }
-
-    toast.success("Order signed off & released · تم اعتماد وإصدار نتائج التحليل بنجاح", {
-      description: "Signed off by Dr. Sarah Chen, DVM. Diagnostic report is now available.",
-    });
+    reviewAndReleaseMutation.mutate({ labOrderId: orderId });
   };
 
   // Handle Idempotent Billing
   const handleBillOrder = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id === orderId) {
-          return {
-            ...o,
-            billed: true,
-            billedAt: new Date().toISOString(),
-          };
-        }
-        return o;
-      })
-    );
-
-    if (selectedOrder?.id === orderId) {
-      setSelectedOrder((prev) =>
-        prev
-          ? {
-              ...prev,
-              billed: true,
-              billedAt: new Date().toISOString(),
-            }
-          : null
-      );
-    }
-
-    toast.success("Order successfully billed · تمت فوترة الطلب بنجاح", {
-      description: "Charges linked idempotently to client ledger.",
-    });
+    billMutation.mutate({ labOrderId: orderId });
   };
 
   // Handle Create Order
-  const handleCreateOrder = (e: React.FormEvent) => {
+  const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const newOrderNumber = `LAB-${dateStr}-${randomSuffix}`;
-    const newAccessionNumber = `ACC-${dateStr}-00${Math.floor(10 + Math.random() * 89)}`;
+    const patientId =
+      newOrderForm.targetType === "patient" ? newOrderForm.patientId || null : null;
+    const herdId =
+      newOrderForm.targetType === "herd" ? newOrderForm.herdId || null : null;
 
-    const newOrder: LabOrderItem = {
-      id: `ord-${Date.now()}`,
-      orderNumber: newOrderNumber,
-      accessionNumber: newAccessionNumber,
-      orderedAt: new Date().toISOString(),
-      status: "ordered",
+    if (!patientId && !herdId) {
+      toast.error(
+        newOrderForm.targetType === "herd"
+          ? "Please select a herd / livestock group."
+          : "Please select a patient."
+      );
+      return;
+    }
+
+    const selectedHerd = (herdsQuery.data?.items ?? []).find(
+      (h: any) => h.id === herdId
+    );
+
+    await createOrderMutation.mutateAsync({
+      patientId,
+      herdId,
+      holdingId: selectedHerd?.holdingId ?? null,
       priority: newOrderForm.priority,
       labSource: newOrderForm.labSource,
       externalLabName:
-        newOrderForm.labSource === "external_lab" ? newOrderForm.externalLabName : null,
+        newOrderForm.labSource === "external_lab"
+          ? newOrderForm.externalLabName.trim() || null
+          : null,
       expectedTurnaroundHours:
-        newOrderForm.priority === "stat" ? 4 : newOrderForm.priority === "urgent" ? 12 : 24,
-      overdueAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-      orderedByName: "Dr. Sarah Chen, DVM",
-      specialInstructions: newOrderForm.notes,
-      clinicalNotes: newOrderForm.notes,
-      billed: false,
-      targetType: newOrderForm.targetType,
-      patient:
-        newOrderForm.targetType === "patient"
-          ? {
-              id: `pat-${Date.now()}`,
-              name: newOrderForm.name || "Unnamed Patient",
-              species: newOrderForm.species,
-              microchipId: newOrderForm.holdingOrMicrochip,
-              ownerName: newOrderForm.ownerOrBreeder || "Individual Owner",
-              ownerPhone: newOrderForm.phone,
-            }
-          : null,
-      herd:
-        newOrderForm.targetType === "herd"
-          ? {
-              id: `herd-${Date.now()}`,
-              name: newOrderForm.name || "Livestock Herd",
-              holdingCode: newOrderForm.holdingOrMicrochip || "HOLD-SA-0000",
-              species: newOrderForm.species,
-              headCountCovered: 50,
-              breederName: newOrderForm.ownerOrBreeder || "Livestock Breeder",
-              breederPhone: newOrderForm.phone,
-            }
-          : null,
+        newOrderForm.priority === "stat"
+          ? 4
+          : newOrderForm.priority === "urgent"
+          ? 12
+          : 24,
+      clinicalNotes: newOrderForm.notes.trim() || null,
+      specialInstructions: newOrderForm.notes.trim() || null,
       specimens: [
         {
-          id: `spec-${Date.now()}`,
-          specimenNumber: "SPEC-001",
-          barcode: `BAR-${Math.floor(10000 + Math.random() * 90000)}`,
           specimenType: newOrderForm.specimenType,
           sampleCount: newOrderForm.sampleCount,
           storageCondition: newOrderForm.storageCondition,
-          status: "pending_collection",
-          collectedAt: null,
-          collectedBy: null,
         },
       ],
       items: [
         {
-          id: `itm-${Date.now()}`,
-          testName: newOrderForm.testName,
-          testCode: "LAB-REQ-01",
+          testName: newOrderForm.testName.trim() || "Diagnostic Panel",
           quantity: 1,
-          unitPrice: Number(newOrderForm.testPrice) || 250,
+          unitPrice: Number(newOrderForm.testPrice) || 0,
         },
       ],
-      results: [],
-      attachments: [],
-    };
-
-    setOrders((prev) => [newOrder, ...prev]);
-    setIsCreateOpen(false);
-    toast.success("Lab Order Created · تم إنشاء طلب التحليل بنجاح", {
-      description: `Accession number ${newAccessionNumber} issued. Ready for specimen intake.`,
     });
   };
 
@@ -886,10 +541,10 @@ export default function LabOrdersPage() {
         <div className="flex items-center gap-2">
           <Button
             onClick={() => setIsCreateOpen(true)}
-            className="gap-2 bg-slate-900 text-white hover:bg-slate-800 shadow-sm"
+            className="gap-2 shadow-sm"
           >
             <Plus className="h-4 w-4" />
-            <span>New Lab Order · طلب فحص جديد</span>
+            <span>{isAr ? "طلب فحص جديد" : "New Lab Order"}</span>
           </Button>
         </div>
       </div>
@@ -899,24 +554,27 @@ export default function LabOrdersPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
             <FlaskConical className="h-6 w-6 text-primary" />
-            <span>Saudi Lab Orders &amp; Diagnostics</span>
-            <span className="text-base font-normal text-muted-foreground font-arabic">
-              إدارة طلبات الفحوصات المخبرية
+            <span>
+              {isAr ? "إدارة طلبات الفحوصات المخبرية" : "Saudi Lab Orders & Diagnostics"}
             </span>
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Tracking accession barcodes, multi-specimen herds &amp; patients, attributed result corrections, and Riyadh SLA turnaround.
+            {isAr
+              ? "متابعة أرقام العينات والقطعان والمرضى وتعديلات النتائج ومهل الإنجاز بتوقيت الرياض."
+              : "Tracking accession barcodes, multi-specimen herds & patients, attributed result corrections, and Riyadh SLA turnaround."}
           </p>
         </div>
 
         <div className="flex items-center gap-4 text-xs font-medium text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span>Riyadh Time (AST UTC+3)</span>
+            <span className="h-2 w-2 rounded-full bg-success" />
+            <span>{isAr ? "توقيت الرياض (AST UTC+3)" : "Riyadh Time (AST UTC+3)"}</span>
           </div>
           <div className="flex items-center gap-1.5 tabular-nums">
             <Layers className="h-3.5 w-3.5" />
-            <span>{orders.length} Active Orders</span>
+            <span>
+              {orders.length} {isAr ? "طلب نشط" : "Active Orders"}
+            </span>
           </div>
         </div>
       </div>
@@ -941,7 +599,7 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("all")}
             className="text-xs h-8"
           >
-            All Orders ({orders.length})
+            {isAr ? `جميع الطلبات (${orders.length})` : `All Orders (${orders.length})`}
           </Button>
           <Button
             variant={activeFilter === "preliminary" ? "default" : "outline"}
@@ -949,8 +607,8 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("preliminary")}
             className="text-xs h-8 gap-1.5"
           >
-            <FlaskConical className="h-3 w-3 text-amber-500" />
-            Preliminary · نتائج أولية
+            <FlaskConical className="h-3 w-3 text-warning" />
+            {isAr ? "نتائج أولية" : "Preliminary"}
             <span className="tabular-nums ms-1 opacity-75">
               ({orders.filter((o) => o.status === "preliminary").length})
             </span>
@@ -961,8 +619,8 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("needs_review")}
             className="text-xs h-8 gap-1.5"
           >
-            <ShieldCheck className="h-3 w-3 text-indigo-500" />
-            Needs Review · بانتظار الاعتماد
+            <ShieldCheck className="h-3 w-3 text-info" />
+            {isAr ? "بانتظار الاعتماد" : "Needs Review"}
             <span className="tabular-nums ms-1 opacity-75">
               ({orders.filter((o) => o.status === "preliminary" || o.status === "reviewed").length})
             </span>
@@ -973,11 +631,11 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("overdue")}
             className={cn(
               "text-xs h-8 gap-1.5",
-              overdueOrdersSummary.length > 0 && activeFilter !== "overdue" && "border-rose-400 text-rose-700"
+              overdueOrdersSummary.length > 0 && activeFilter !== "overdue" && "border-destructive/50 text-destructive"
             )}
           >
-            <AlertTriangle className="h-3 w-3 text-rose-500" />
-            Overdue · متأخرة
+            <AlertTriangle className="h-3 w-3 text-destructive" />
+            {isAr ? "متأخرة" : "Overdue"}
             <span className="tabular-nums ms-1 font-bold">
               ({overdueOrdersSummary.length})
             </span>
@@ -988,7 +646,7 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("herds")}
             className="text-xs h-8"
           >
-            Herds &amp; Flocks · القطعان
+            {isAr ? "القطعان" : "Herds & Flocks"}
             <span className="tabular-nums ms-1 opacity-75">
               ({orders.filter((o) => o.targetType === "herd").length})
             </span>
@@ -999,7 +657,7 @@ export default function LabOrdersPage() {
             onClick={() => setActiveFilter("patients")}
             className="text-xs h-8"
           >
-            Patients · المرضى
+            {isAr ? "المرضى" : "Patients"}
             <span className="tabular-nums ms-1 opacity-75">
               ({orders.filter((o) => o.targetType === "patient").length})
             </span>
@@ -1020,35 +678,76 @@ export default function LabOrdersPage() {
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
             {/* Priority Filter */}
-            <select
+            <Select
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value)}
-              className="h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              className="h-9 text-xs"
               aria-label="Filter by priority"
             >
               <option value="all">All Priorities</option>
               <option value="stat">STAT only (فوري)</option>
               <option value="urgent">Urgent (عاجل)</option>
               <option value="routine">Routine (عادي)</option>
-            </select>
+            </Select>
 
             {/* Source Filter */}
-            <select
+            <Select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              className="h-9 text-xs"
               aria-label="Filter by source"
             >
               <option value="all">All Lab Sources</option>
               <option value="internal">Internal Lab (داخلي)</option>
               <option value="external_lab">External Lab (خارجي)</option>
-            </select>
+            </Select>
           </div>
         </div>
       </div>
 
       {/* Main Lab Orders Table */}
-      <div className="rounded-xl border bg-card text-card-foreground shadow-sm overflow-hidden">
+      {ordersQuery.isLoading ? (
+        <div className="rounded-xl border bg-card p-4 space-y-3">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : ordersQuery.error ? (
+        <div className="rounded-xl border border-destructive/30 bg-destructive-subtle p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Failed to load lab orders
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {ordersQuery.error.message}
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => ordersQuery.refetch()}
+            className="gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </Button>
+        </div>
+      ) : orders.length === 0 ? (
+        <EmptyState
+          icon={FlaskConical}
+          title="No lab orders yet"
+          description="Create a diagnostic lab order for a patient or livestock herd to track specimens, results, and SLA turnaround."
+          action={{
+            label: isAr ? "طلب فحص جديد" : "New Lab Order",
+            onClick: () => setIsCreateOpen(true),
+          }}
+        />
+      ) : (
+      <div className="rounded-xl border bg-card text-card-foreground shadow-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-start text-xs border-collapse">
             <thead>
@@ -1081,15 +780,15 @@ export default function LabOrdersPage() {
                     ? order.herd?.name || "Herd"
                     : order.patient?.name || "Patient";
                   const targetSub = isHerd
-                    ? `${order.herd?.species} · ${order.herd?.holdingCode || "Holding"} · ${order.herd?.headCountCovered || ""} head`
-                    : `${order.patient?.species} ${order.patient?.breed ? `· ${order.patient?.breed}` : ""} · Owner: ${order.patient?.ownerName}`;
+                    ? `${order.herd?.species} · ${order.herd?.holdingCode || "Holding"}${order.herd?.headCountCovered ? ` · ${order.herd.headCountCovered} head` : ""}`
+                    : `${order.patient?.species}${order.patient?.breed ? ` · ${order.patient.breed}` : ""} · ${order.patient?.ownerName || "Owner"}`;
 
                   return (
                     <tr
                       key={order.id}
                       className={cn(
                         "hover:bg-muted/30 transition-colors group",
-                        order.status === "overdue" && "bg-rose-50/30 dark:bg-rose-950/10"
+                        order.status === "overdue" && "bg-destructive-subtle/40"
                       )}
                     >
                       {/* Accession & Priority */}
@@ -1100,7 +799,9 @@ export default function LabOrdersPage() {
                               {order.accessionNumber}
                             </span>
                             <button
+                              type="button"
                               onClick={() => copyAccession(order.accessionNumber)}
+                              aria-label="Copy accession number"
                               className="text-muted-foreground hover:text-foreground p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
                               title="Copy Accession Number"
                             >
@@ -1128,13 +829,8 @@ export default function LabOrdersPage() {
                               {targetName}
                             </span>
                             <Badge
-                              variant="outline"
-                              className={cn(
-                                "text-[10px] px-1.5 py-0 font-normal",
-                                isHerd
-                                  ? "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300"
-                                  : "bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300"
-                              )}
+                              variant={isHerd ? "warning" : "info"}
+                              className="text-[10px] px-1.5 py-0 font-normal"
                             >
                               {isHerd ? "Herd · قطيع" : "Patient · فردي"}
                             </Badge>
@@ -1145,7 +841,7 @@ export default function LabOrdersPage() {
 
                       {/* Order Date (Asia/Riyadh) */}
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
-                        <div className="space-y-0.5 tabular-nums">
+                        <div className="space-y-0.5 tabular-data">
                           <span className="font-medium text-foreground block">
                             {formatRiyadhDate(order.orderedAt, "en-US")}
                           </span>
@@ -1172,11 +868,13 @@ export default function LabOrdersPage() {
                       {/* Specimens */}
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
                         <div className="space-y-0.5">
-                          <span className="font-medium text-foreground block">
-                            {order.specimens.length} Specimen{order.specimens.length > 1 ? "s" : ""}
+                          <span className="font-medium text-foreground block tabular-data">
+                            {order.specimens.length} Specimen{order.specimens.length === 1 ? "" : "s"}
                           </span>
                           <span className="text-[11px] text-muted-foreground block truncate max-w-[140px]">
-                            {order.specimens.map((s) => s.specimenType.split(" ")[0]).join(", ")}
+                            {order.specimens.length > 0
+                              ? order.specimens.map((s) => s.specimenType.split(" ")[0]).join(", ")
+                              : "View details"}
                           </span>
                         </div>
                       </td>
@@ -1193,7 +891,7 @@ export default function LabOrdersPage() {
                             variant="ghost"
                             size="sm"
                             onClick={() => {
-                              setSelectedOrder(order);
+                              setSelectedOrderId(order.id);
                               setIsDetailOpen(true);
                             }}
                             className="h-8 gap-1 text-xs"
@@ -1205,7 +903,7 @@ export default function LabOrdersPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setPrintableOrder(order)}
+                            onClick={() => setPrintableOrderId(order.id)}
                             className="h-8 gap-1 text-xs"
                             title="Print Requisition & Chain of Custody"
                           >
@@ -1215,10 +913,11 @@ export default function LabOrdersPage() {
 
                           {(order.status === "preliminary" || order.status === "reviewed") && (
                             <Button
-                              variant="default"
+                              variant="success"
                               size="sm"
+                              disabled={reviewAndReleaseMutation.isPending}
                               onClick={() => handleReviewAndRelease(order.id)}
-                              className="h-8 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                              className="h-8 gap-1 text-xs"
                               title="Sign off and release results"
                             >
                               <ShieldCheck className="h-3.5 w-3.5" />
@@ -1235,6 +934,7 @@ export default function LabOrdersPage() {
           </table>
         </div>
       </div>
+      )}
 
       {/* Order Detail Modal / Drawer */}
       {selectedOrder && (
@@ -1610,7 +1310,7 @@ export default function LabOrdersPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    setPrintableOrder(selectedOrder);
+                    setPrintableOrderId(selectedOrder.id);
                     setIsDetailOpen(false);
                   }}
                   className="gap-1.5 text-xs"
@@ -1623,11 +1323,12 @@ export default function LabOrdersPage() {
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={billMutation.isPending}
                     onClick={() => handleBillOrder(selectedOrder.id)}
-                    className="gap-1.5 text-xs border-amber-300 text-amber-900 hover:bg-amber-50"
+                    className="gap-1.5 text-xs border-warning/40 text-warning-subtle-foreground hover:bg-warning-subtle"
                   >
                     <DollarSign className="h-3.5 w-3.5" />
-                    <span>Bill Order · فوترة الطلب</span>
+                    <span>{billMutation.isPending ? "Billing..." : "Bill Order · فوترة الطلب"}</span>
                   </Button>
                 )}
               </div>
@@ -1637,12 +1338,18 @@ export default function LabOrdersPage() {
                   selectedOrder.status === "reviewed" ||
                   selectedOrder.status === "corrected") && (
                   <Button
+                    variant="success"
                     size="sm"
+                    disabled={reviewAndReleaseMutation.isPending}
                     onClick={() => handleReviewAndRelease(selectedOrder.id)}
-                    className="gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+                    className="gap-1.5 text-xs font-medium"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Sign-off &amp; Release · اعتماد وإصدار النتائج</span>
+                    <span>
+                      {reviewAndReleaseMutation.isPending
+                        ? "Releasing..."
+                        : "Sign-off & Release · اعتماد وإصدار النتائج"}
+                    </span>
                   </Button>
                 )}
                 <Button
@@ -1663,12 +1370,12 @@ export default function LabOrdersPage() {
       {printableOrder && (
         <Dialog
           open={Boolean(printableOrder)}
-          onOpenChange={(open) => !open && setPrintableOrder(null)}
+          onOpenChange={(open) => !open && setPrintableOrderId(null)}
         >
           <DialogContent className="max-w-5xl max-h-[95vh] overflow-y-auto p-4 sm:p-6 print:p-0 print:border-none print:shadow-none">
             <PrintableRequisition
               data={printableOrder}
-              onClose={() => setPrintableOrder(null)}
+              onClose={() => setPrintableOrderId(null)}
             />
           </DialogContent>
         </Dialog>
@@ -1693,7 +1400,9 @@ export default function LabOrdersPage() {
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setNewOrderForm((f) => ({ ...f, targetType: "patient" }))}
+                  onClick={() =>
+                    setNewOrderForm((f) => ({ ...f, targetType: "patient", herdId: "" }))
+                  }
                   className={cn(
                     "p-3 rounded-lg border text-start transition-all",
                     newOrderForm.targetType === "patient"
@@ -1709,7 +1418,9 @@ export default function LabOrdersPage() {
 
                 <button
                   type="button"
-                  onClick={() => setNewOrderForm((f) => ({ ...f, targetType: "herd" }))}
+                  onClick={() =>
+                    setNewOrderForm((f) => ({ ...f, targetType: "herd", patientId: "" }))
+                  }
                   className={cn(
                     "p-3 rounded-lg border text-start transition-all",
                     newOrderForm.targetType === "herd"
@@ -1725,100 +1436,92 @@ export default function LabOrdersPage() {
               </div>
             </div>
 
-            {/* Target Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Target Record Picker */}
+            {newOrderForm.targetType === "patient" ? (
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">
-                  {newOrderForm.targetType === "herd" ? "Herd / Farm Name" : "Patient Name"}
+                  Select Patient *
                 </label>
-                <Input
-                  required
-                  placeholder={
-                    newOrderForm.targetType === "herd"
-                      ? "e.g. Al-Kharj Dairy Herd B"
-                      : "e.g. Shaheen / Najm"
-                  }
-                  value={newOrderForm.name}
-                  onChange={(e) => setNewOrderForm((f) => ({ ...f, name: e.target.value }))}
-                  className="h-8 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  Species / Animal Category
-                </label>
-                <Input
-                  required
-                  placeholder="e.g. Camelus dromedarius / Equine / Bovine"
-                  value={newOrderForm.species}
-                  onChange={(e) => setNewOrderForm((f) => ({ ...f, species: e.target.value }))}
-                  className="h-8 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  {newOrderForm.targetType === "herd"
-                    ? "National Holding Code"
-                    : "Microchip ID / Tag"}
-                </label>
-                <Input
-                  placeholder={
-                    newOrderForm.targetType === "herd" ? "e.g. HOLD-SA-84920" : "e.g. 985141002341992"
-                  }
-                  value={newOrderForm.holdingOrMicrochip}
+                <Select
+                  value={newOrderForm.patientId}
                   onChange={(e) =>
-                    setNewOrderForm((f) => ({ ...f, holdingOrMicrochip: e.target.value }))
+                    setNewOrderForm((f) => ({ ...f, patientId: e.target.value }))
                   }
-                  className="h-8 text-xs font-mono"
-                />
+                  disabled={patientsQuery.isLoading}
+                  required
+                >
+                  <option value="">
+                    {patientsQuery.isLoading
+                      ? "Loading patients..."
+                      : (patientsQuery.data?.items?.length ?? 0) === 0
+                      ? "No patients available — create one in Patients first"
+                      : "-- Select Patient --"}
+                  </option>
+                  {(patientsQuery.data?.items ?? []).map((p: any) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.species}{p.breed ? ` · ${p.breed}` : ""})
+                    </option>
+                  ))}
+                </Select>
               </div>
-
+            ) : (
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">
-                  {newOrderForm.targetType === "herd" ? "Breeder / Owner Name" : "Client / Owner Name"}
+                  Select Herd / Livestock Group *
                 </label>
-                <Input
-                  placeholder="e.g. Saud Al-Otaibi"
-                  value={newOrderForm.ownerOrBreeder}
+                <Select
+                  value={newOrderForm.herdId}
                   onChange={(e) =>
-                    setNewOrderForm((f) => ({ ...f, ownerOrBreeder: e.target.value }))
+                    setNewOrderForm((f) => ({ ...f, herdId: e.target.value }))
                   }
-                  className="h-8 text-xs"
-                />
+                  disabled={herdsQuery.isLoading}
+                  required
+                >
+                  <option value="">
+                    {herdsQuery.isLoading
+                      ? "Loading herds..."
+                      : (herdsQuery.data?.items?.length ?? 0) === 0
+                      ? "No herds available — create one in Farms & Herds first"
+                      : "-- Select Herd --"}
+                  </option>
+                  {(herdsQuery.data?.items ?? []).map((h: any) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name} ({h.species} · {h.currentCount ?? 0} head)
+                    </option>
+                  ))}
+                </Select>
               </div>
-            </div>
+            )}
 
             {/* Priority & Lab Source */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t">
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Order Priority</label>
-                <select
+                <Select
                   value={newOrderForm.priority}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, priority: e.target.value as LabOrderPriority }))
                   }
-                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-sm"
+                  className="h-9 text-xs"
                 >
                   <option value="routine">Routine (عادي) · 24h SLA</option>
                   <option value="urgent">Urgent (عاجل) · 12h SLA</option>
                   <option value="stat">STAT (طارئ فوري) · 4h SLA</option>
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Lab Source</label>
-                <select
+                <Select
                   value={newOrderForm.labSource}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, labSource: e.target.value as LabSource }))
                   }
-                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-sm"
+                  className="h-9 text-xs"
                 >
                   <option value="internal">Internal Practice Laboratory</option>
                   <option value="external_lab">External Reference Laboratory</option>
-                </select>
+                </Select>
               </div>
             </div>
 
@@ -1841,15 +1544,15 @@ export default function LabOrdersPage() {
             {/* Specimen Setup */}
             <div className="space-y-2 pt-1 border-t">
               <label className="font-semibold text-foreground block">Specimen Details</label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-[11px] text-muted-foreground block mb-0.5">Specimen Type</label>
-                  <select
+                  <Select
                     value={newOrderForm.specimenType}
                     onChange={(e) =>
                       setNewOrderForm((f) => ({ ...f, specimenType: e.target.value }))
                     }
-                    className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+                    className="h-9 text-xs"
                   >
                     <option value="Whole Blood (EDTA)">Whole Blood (EDTA)</option>
                     <option value="Serum Separator (SST)">Serum (SST)</option>
@@ -1857,7 +1560,7 @@ export default function LabOrdersPage() {
                     <option value="Nasal / Tracheal Swab">Nasal / Swab</option>
                     <option value="Tissue Biopsy">Tissue Biopsy</option>
                     <option value="Feces / Coprology">Feces / Coprology</option>
-                  </select>
+                  </Select>
                 </div>
 
                 <div>
@@ -1870,35 +1573,35 @@ export default function LabOrdersPage() {
                     onChange={(e) =>
                       setNewOrderForm((f) => ({ ...f, sampleCount: Number(e.target.value) || 1 }))
                     }
-                    className="h-8 text-xs"
+                    className="h-9 text-xs tabular-data"
                   />
                 </div>
 
                 <div>
                   <label className="text-[11px] text-muted-foreground block mb-0.5">Storage Condition</label>
-                  <select
+                  <Select
                     value={newOrderForm.storageCondition}
                     onChange={(e) =>
                       setNewOrderForm((f) => ({ ...f, storageCondition: e.target.value }))
                     }
-                    className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+                    className="h-9 text-xs"
                   >
                     <option value="Chilled (2-8°C)">Chilled (2-8°C)</option>
                     <option value="Ambient (20-24°C)">Ambient (20-24°C)</option>
                     <option value="Frozen (-20°C)">Frozen (-20°C)</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
             </div>
 
             {/* Test & Price */}
-            <div className="grid grid-cols-2 gap-2 pt-1 border-t">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t">
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Requested Test</label>
                 <Input
                   value={newOrderForm.testName}
                   onChange={(e) => setNewOrderForm((f) => ({ ...f, testName: e.target.value }))}
-                  className="h-8 text-xs"
+                  className="h-9 text-xs"
                 />
               </div>
 
@@ -1908,11 +1611,12 @@ export default function LabOrdersPage() {
                 </label>
                 <Input
                   type="number"
+                  min={0}
                   value={newOrderForm.testPrice}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, testPrice: Number(e.target.value) || 0 }))
                   }
-                  className="h-8 text-xs"
+                  className="h-9 text-xs tabular-data"
                 />
               </div>
             </div>
@@ -1943,9 +1647,16 @@ export default function LabOrdersPage() {
               <Button
                 type="submit"
                 size="sm"
-                className="bg-slate-900 text-white hover:bg-slate-800"
+                disabled={
+                  createOrderMutation.isPending ||
+                  (newOrderForm.targetType === "patient"
+                    ? !newOrderForm.patientId
+                    : !newOrderForm.herdId)
+                }
               >
-                Create Lab Order · إنشاء الطلب
+                {createOrderMutation.isPending
+                  ? "Creating..."
+                  : "Create Lab Order · إنشاء الطلب"}
               </Button>
             </DialogFooter>
           </form>

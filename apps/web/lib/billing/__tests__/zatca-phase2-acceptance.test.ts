@@ -308,7 +308,8 @@ describe("Saudi ZATCA Phase 2 Fatoora - Comprehensive Acceptance Test Suite", ()
       const invoiceNumber = "S-INV-2026-0099";
       const icv = 5;
       const pih = "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjAzZTk4Yzg4NTc5NjVmMg==";
-      const issueDate = new Date("2026-11-21T14:00:00+03:00");
+      const now = Date.now();
+      const issueDate = new Date(now - 4 * 60 * 60 * 1000);
 
       // 1. Generate Simplified Tax Invoice UBL 2.1 XML
       const ublInput: GenerateZatcaUblInput = {
@@ -367,7 +368,7 @@ describe("Saudi ZATCA Phase 2 Fatoora - Comprehensive Acceptance Test Suite", ()
       expect(customerReceiptPrinted).toBe(true);
 
       // 4. Reporting API Pipeline within 24-hour statutory deadline
-      const deadlineCheck = verifyReportingDeadline(issueDate, new Date("2026-11-21T18:00:00+03:00"));
+      const deadlineCheck = verifyReportingDeadline(issueDate, new Date(now));
       expect(deadlineCheck.isExpired).toBe(false);
       expect(deadlineCheck.elapsedHours).toBeLessThan(24);
 

@@ -438,9 +438,12 @@ function formatClinicDate(value: string): string {
 
 function EncounterLoading() {
   return (
-    <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-12 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" />
-      Loading visit workspace...
+    <div className="space-y-4 animate-pulse" aria-label="Loading visit workspace">
+      <div className="h-24 rounded-xl border border-border bg-card/80 p-5" />
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="h-64 rounded-xl border border-border bg-card/70 lg:col-span-2" />
+        <div className="h-64 rounded-xl border border-border bg-card/70" />
+      </div>
     </div>
   );
 }
@@ -4421,7 +4424,7 @@ function ChargeCapture({
             )}
 
             {items.length > 0 ? (
-              <div className="flex flex-col gap-1 rounded-md bg-muted/30 p-4 text-sm">
+              <div className="flex flex-col gap-1 rounded-md bg-muted/30 p-4 text-sm tabular-data">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Subtotal</span>
                   <span>{fmt(subtotal)}</span>

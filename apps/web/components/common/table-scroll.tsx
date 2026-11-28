@@ -4,9 +4,9 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Horizontal-scroll wrapper for wide tables. Shows a right-edge fade while
- * more columns sit off-screen so narrow viewports (tablet) discover that the
- * table scrolls instead of assuming the trailing columns don't exist.
+ * Horizontal-scroll wrapper for wide tables. Shows a trailing-edge fade while
+ * more columns sit off-screen so narrow viewports discover that the table
+ * scrolls horizontally. Works in both LTR and RTL layouts.
  */
 export function TableScroll({
   className,
@@ -16,13 +16,15 @@ export function TableScroll({
   children: React.ReactNode;
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
-  const [moreRight, setMoreRight] = React.useState(false);
+  const [moreTrailing, setMoreTrailing] = React.useState(false);
 
   React.useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const update = () => {
-      setMoreRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+      const remaining =
+        el.scrollWidth - el.clientWidth - Math.abs(el.scrollLeft);
+      setMoreTrailing(remaining > 1);
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
@@ -39,10 +41,10 @@ export function TableScroll({
       <div ref={scrollRef} className="overflow-x-auto">
         {children}
       </div>
-      {moreRight ? (
+      {moreTrailing ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-card to-transparent"
+          className="pointer-events-none absolute inset-y-0 end-0 w-10 ltr:bg-gradient-to-l rtl:bg-gradient-to-r from-card to-transparent"
         />
       ) : null}
     </div>

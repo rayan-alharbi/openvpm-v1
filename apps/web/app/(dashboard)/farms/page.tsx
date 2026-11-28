@@ -1,14 +1,7 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import {
-  INITIAL_BREEDERS,
-  INITIAL_HOLDINGS,
-  INITIAL_HERDS,
-  INITIAL_LEDGER_ENTRIES,
-  INITIAL_PATIENT_LINKS,
-} from "@/lib/farms/mock-data";
 import {
   BreederSummary,
   Holding,
@@ -18,27 +11,27 @@ import {
   MigrationPreviewItem,
 } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
+import { toast } from "sonner";
 import { BreedersList } from "./components/breeders-list";
 import { BreederHoldingsView } from "./components/breeder-holdings-view";
 import { HoldingHerdsView } from "./components/holding-herds-view";
 import { HerdCardView } from "./components/herd-card-view";
 import { MigrationPreviewDialog } from "./components/modals/migration-preview-dialog";
-import { ChevronLeft, ChevronRight, Home, Tractor } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, Tractor } from "lucide-react";
+
+function toIso(val: unknown): string {
+  if (!val) return new Date().toISOString();
+  if (val instanceof Date) return val.toISOString();
+  return String(val);
+}
 
 function FarmsPageContent() {
   const { t, dir } = useTranslation();
   const searchParams = useSearchParams();
-
-  // Primary state
-  const [breeders, setBreeders] = useState<BreederSummary[]>(INITIAL_BREEDERS);
-  const [holdings, setHoldings] = useState<Holding[]>(INITIAL_HOLDINGS);
-  const [herds, setHerds] = useState<Herd[]>(INITIAL_HERDS);
-  const [ledgerEntries, setLedgerEntries] = useState<HeadCountLedgerEntry[]>(
-    INITIAL_LEDGER_ENTRIES
-  );
-  const [patientLinks, setPatientLinks] = useState<HerdPatientLink[]>(
-    INITIAL_PATIENT_LINKS
-  );
+  const utils = trpc.useUtils();
 
   // Drilldown selection state
   const [selectedBreederId, setSelectedBreederId] = useState<string | null>(
@@ -51,6 +44,170 @@ function FarmsPageContent() {
 
   // Migration Preview Dialog
   const [migrationOpen, setMigrationOpen] = useState(false);
+
+  // Live tRPC queries
+  const breedersQuery = trpc.herds.listBreeders.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false }
+  );
+  const holdingsQuery = trpc.herds.listHoldings.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false }
+  );
+  const herdsQuery = trpc.herds.listHerds.useQuery(
+    { limit: 100, offset: 0 },
+    { retry: false }
+  );
+  const selectedHerdQuery = trpc.herds.getHerd.useQuery(
+    { id: selectedHerdId ?? "" },
+    { enabled: Boolean(selectedHerdId), retry: false }
+  );
+  const ledgerQuery = trpc.herds.getLedger.useQuery(
+    { herdId: selectedHerdId ?? "", limit: 100, offset: 0 },
+    { enabled: Boolean(selectedHerdId), retry: false }
+  );
+
+  // Mutations for Herd Card actions (archive, unarchive, unlink)
+  const archiveHerdMutation = trpc.herds.archiveHerd.useMutation({
+    onSuccess: () => utils.herds.invalidate(),
+    onError: (err) => toast.error(err.message),
+  });
+  const unarchiveHerdMutation = trpc.herds.unarchiveHerd.useMutation({
+    onSuccess: () => utils.herds.invalidate(),
+    onError: (err) => toast.error(err.message),
+  });
+  const unlinkPatientMutation = trpc.herds.unlinkPatient.useMutation({
+    onSuccess: () => {
+      utils.herds.invalidate();
+      toast.success("تم فك ربط الحيوان بالقطيع بنجاح.");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  // Map DB rows to UI domain types
+  const breeders: BreederSummary[] = useMemo(() => {
+    const rows = breedersQuery.data?.items ?? [];
+    return rows.map((row: any) => ({
+      id: row.profile?.id ?? row.client.id,
+      clientId: row.client.id,
+      name: `${row.client.firstName ?? ""} ${row.client.lastName ?? ""}`.trim() || row.client.email || row.client.phone || row.client.id,
+      phone: row.client.phone ?? "",
+      email: row.client.email ?? undefined,
+      city: row.client.city ?? "",
+      region: row.client.state ?? "",
+      breederType: row.profile?.breederType ?? "individual",
+      nationalId: row.profile?.nationalId ?? undefined,
+      commercialRegistration: row.profile?.commercialRegistration ?? undefined,
+      agriculturalRegistryNumber:
+        row.profile?.agriculturalRegistryNumber ?? undefined,
+      notes: row.profile?.notes ?? undefined,
+      holdingsCount: row.holdingsCount ?? 0,
+      herdsCount: row.herdsCount ?? 0,
+      totalHeads: row.totalHeads ?? 0,
+      createdAt: toIso(row.client.createdAt),
+    }));
+  }, [breedersQuery.data?.items]);
+
+  const rawHerds = herdsQuery.data?.items ?? [];
+
+  const holdings: Holding[] = useMemo(() => {
+    const rows = holdingsQuery.data?.items ?? [];
+    return rows.map((row: any) => {
+      const childHerds = rawHerds.filter((h: any) => h.holdingId === row.id);
+      const totalHeads = childHerds.reduce(
+        (sum: number, h: any) => sum + Number(h.currentCount ?? 0),
+        0
+      );
+      return {
+        id: row.id,
+        clientId: row.clientId,
+        name: row.name,
+        holdingNumber: row.holdingNumber ?? "",
+        region: row.region ?? "",
+        city: row.city ?? "",
+        address: row.address ?? "",
+        latitude: row.latitude ? Number(row.latitude) : null,
+        longitude: row.longitude ? Number(row.longitude) : null,
+        contactName:
+          row.contactName ||
+          `${row.clientFirstName ?? ""} ${row.clientLastName ?? ""}`.trim(),
+        contactPhone: row.contactPhone || row.clientPhone || "",
+        isPrimary: Boolean(row.isPrimary),
+        notes: row.notes ?? undefined,
+        herdsCount: childHerds.length,
+        totalHeads,
+        createdAt: toIso(row.createdAt),
+      };
+    });
+  }, [holdingsQuery.data?.items, rawHerds]);
+
+  const herds: Herd[] = useMemo(() => {
+    return rawHerds.map((row: any) => {
+      const isSelected = selectedHerdQuery.data?.id === row.id;
+      const identifiers = isSelected
+        ? (selectedHerdQuery.data?.identifiers ?? []).map((idRow: any) => ({
+            id: idRow.id,
+            herdId: idRow.herdId,
+            identifierType: idRow.identifierType,
+            identifierValue: idRow.identifierValue,
+            source: idRow.source ?? undefined,
+            issuedAt: idRow.issuedAt ? toIso(idRow.issuedAt) : undefined,
+          }))
+        : [];
+
+      return {
+        id: row.id,
+        practiceId: row.practiceId,
+        holdingId: row.holdingId ?? "",
+        clientId: row.clientId,
+        name: row.name,
+        species: row.species,
+        purpose: row.purpose,
+        ageGroup: row.ageGroup ?? undefined,
+        currentCount: Number(row.currentCount ?? 0),
+        status: row.status,
+        notes: row.notes ?? undefined,
+        createdAt: toIso(row.createdAt),
+        archivedAt: row.archivedAt ? toIso(row.archivedAt) : null,
+        identifiers,
+      };
+    });
+  }, [rawHerds, selectedHerdQuery.data]);
+
+  const currentHerdLedger: HeadCountLedgerEntry[] = useMemo(() => {
+    const rows =
+      ledgerQuery.data?.items ?? selectedHerdQuery.data?.recentLedger ?? [];
+    return rows.map((row: any) => ({
+      id: row.id,
+      herdId: row.herdId,
+      movementType: row.movementType,
+      delta: Number(row.delta ?? 0),
+      headCountAfter: Number(row.headCountAfter ?? 0),
+      servedCount: row.servedCount ?? null,
+      reason: row.reason ?? "",
+      notes: row.notes ?? undefined,
+      referenceType: row.referenceType ?? undefined,
+      referenceId: row.referenceId ?? undefined,
+      idempotencyKey: row.idempotencyKey ?? "",
+      recordedBy: row.recordedByName ?? row.recordedBy ?? "النظام",
+      createdAt: toIso(row.createdAt),
+    }));
+  }, [ledgerQuery.data?.items, selectedHerdQuery.data?.recentLedger]);
+
+  const currentHerdPatientLinks: HerdPatientLink[] = useMemo(() => {
+    const rows = selectedHerdQuery.data?.patientLinks ?? [];
+    return rows.map((row: any) => ({
+      id: row.linkId ?? row.id,
+      herdId: selectedHerdId ?? "",
+      patientId: row.patientId,
+      patientName: row.patientName ?? "",
+      tagNumber: row.tagNumber ?? "",
+      tagType: row.tagType ?? "",
+      linkedAt: toIso(row.linkedAt),
+      status: row.status ?? "active",
+      notes: row.notes ?? undefined,
+    }));
+  }, [selectedHerdQuery.data?.patientLinks, selectedHerdId]);
 
   // Sync search parameters from URL (e.g. from command-search or direct links)
   useEffect(() => {
@@ -109,14 +266,6 @@ function FarmsPageContent() {
     ? herds.filter((h) => h.holdingId === selectedHolding.id)
     : [];
 
-  const currentHerdLedger = selectedHerd
-    ? ledgerEntries.filter((l) => l.herdId === selectedHerd.id)
-    : [];
-
-  const currentHerdPatientLinks = selectedHerd
-    ? patientLinks.filter((p) => p.herdId === selectedHerd.id)
-    : [];
-
   // Handlers
   const handleSelectBreeder = (breeder: BreederSummary) => {
     setSelectedBreederId(breeder.id);
@@ -133,206 +282,93 @@ function FarmsPageContent() {
     setSelectedHerdId(herd.id);
   };
 
-  const handleAddHoldingSuccess = (newHolding: Holding) => {
-    setHoldings((prev) => [newHolding, ...prev]);
-    if (selectedBreeder) {
-      setBreeders((prev) =>
-        prev.map((b) =>
-          b.id === selectedBreeder.id
-            ? { ...b, holdingsCount: b.holdingsCount + 1 }
-            : b
-        )
-      );
-    }
+  const handleAddHoldingSuccess = () => {
+    utils.herds.invalidate();
   };
 
-  const handleAddHerdSuccess = (newHerd: Herd) => {
-    setHerds((prev) => [newHerd, ...prev]);
-    // Create opening ledger entry
-    const openingLedger: HeadCountLedgerEntry = {
-      id: `ledger-open-${newHerd.id}`,
-      herdId: newHerd.id,
-      movementType: "opening",
-      delta: newHerd.currentCount,
-      headCountAfter: newHerd.currentCount,
-      reason: "رصيد افتتاحي مسجل عند إنشاء القطيع",
-      idempotencyKey: `idem-open-${newHerd.id}`,
-      recordedBy: "طبيب بيطري",
-      createdAt: new Date().toISOString(),
-    };
-    setLedgerEntries((prev) => [openingLedger, ...prev]);
-
-    // Update holding counters
-    setHoldings((prev) =>
-      prev.map((h) =>
-        h.id === newHerd.holdingId
-          ? {
-              ...h,
-              herdsCount: h.herdsCount + 1,
-              totalHeads: h.totalHeads + newHerd.currentCount,
-            }
-          : h
-      )
-    );
-
-    // Update breeder counters
-    if (selectedBreeder) {
-      setBreeders((prev) =>
-        prev.map((b) =>
-          b.id === selectedBreeder.id
-            ? {
-                ...b,
-                herdsCount: b.herdsCount + 1,
-                totalHeads: b.totalHeads + newHerd.currentCount,
-              }
-            : b
-        )
-      );
-    }
+  const handleAddHerdSuccess = () => {
+    utils.herds.invalidate();
   };
 
   const handleUpdateHerd = (updatedHerd: Herd) => {
-    setHerds((prev) =>
-      prev.map((h) => (h.id === updatedHerd.id ? updatedHerd : h))
-    );
+    if (updatedHerd.status === "archived") {
+      archiveHerdMutation.mutate({ id: updatedHerd.id });
+    } else if (updatedHerd.status === "active") {
+      unarchiveHerdMutation.mutate({ id: updatedHerd.id });
+    }
   };
 
-  const handleAddLedgerEntry = (entry: HeadCountLedgerEntry) => {
-    setLedgerEntries((prev) => [entry, ...prev]);
+  const handleAddLedgerEntry = () => {
+    utils.herds.invalidate();
   };
 
-  const handleTransferSuccess = (data: {
-    sourceHerdId: string;
-    destinationHerdId: string;
-    quantity: number;
-    reason: string;
-    notes?: string;
-    idempotencyKey: string;
-  }) => {
-    const source = herds.find((h) => h.id === data.sourceHerdId);
-    const dest = herds.find((h) => h.id === data.destinationHerdId);
-    if (!source || !dest) return;
-
-    const sourceAfter = source.currentCount - data.quantity;
-    const destAfter = dest.currentCount + data.quantity;
-
-    // Update herds
-    setHerds((prev) =>
-      prev.map((h) => {
-        if (h.id === source.id) return { ...h, currentCount: sourceAfter };
-        if (h.id === dest.id) return { ...h, currentCount: destAfter };
-        return h;
-      })
-    );
-
-    // Ledger for source
-    const outEntry: HeadCountLedgerEntry = {
-      id: `ledger-out-${Date.now()}`,
-      herdId: source.id,
-      movementType: "transfer_out",
-      delta: -data.quantity,
-      headCountAfter: sourceAfter,
-      reason: `مناقلة صادرة إلى "${dest.name}": ${data.reason}`,
-      notes: data.notes,
-      idempotencyKey: `${data.idempotencyKey}-out`,
-      recordedBy: "طبيب بيطري",
-      createdAt: new Date().toISOString(),
-    };
-
-    // Ledger for destination
-    const inEntry: HeadCountLedgerEntry = {
-      id: `ledger-in-${Date.now()}`,
-      herdId: dest.id,
-      movementType: "transfer_in",
-      delta: data.quantity,
-      headCountAfter: destAfter,
-      reason: `مناقلة واردة من "${source.name}": ${data.reason}`,
-      notes: data.notes,
-      idempotencyKey: `${data.idempotencyKey}-in`,
-      recordedBy: "طبيب بيطري",
-      createdAt: new Date().toISOString(),
-    };
-
-    setLedgerEntries((prev) => [outEntry, inEntry, ...prev]);
+  const handleTransferSuccess = () => {
+    utils.herds.invalidate();
   };
 
-  const handleAddPatientLink = (link: HerdPatientLink) => {
-    setPatientLinks((prev) => [link, ...prev]);
+  const handleAddPatientLink = () => {
+    utils.herds.invalidate();
   };
 
   const handleUnlinkPatient = (linkId: string) => {
-    setPatientLinks((prev) => prev.filter((p) => p.id !== linkId));
+    unlinkPatientMutation.mutate({ linkId });
   };
 
-  const handleCommitMigration = (sampleItems: MigrationPreviewItem[]) => {
-    // Generate new breeders, holdings, herds from migration
-    const newBreeders: BreederSummary[] = [];
-    const newHoldings: Holding[] = [];
-    const newHerds: Herd[] = [];
+  const executeMigrationMutation = trpc.herds.executeMigration.useMutation({
+    onSuccess: () => utils.herds.invalidate(),
+    onError: (err) => toast.error(err.message),
+  });
 
-    sampleItems.forEach((item, index) => {
-      const clientId = `client-mig-${index + 1}`;
-      const holdingId = `holding-mig-${index + 1}`;
-      const herdId = `herd-mig-${index + 1}`;
-
-      newBreeders.push({
-        id: `breeder-mig-${index + 1}`,
-        clientId,
-        name: item.breederName,
-        phone: `+96650${Math.floor(1000000 + Math.random() * 9000000)}`,
-        city: item.city,
-        region: item.region,
-        breederType: item.breederType,
-        holdingsCount: 1,
-        herdsCount: 1,
-        totalHeads: item.headCount,
-        createdAt: new Date().toISOString(),
-      });
-
-      newHoldings.push({
-        id: holdingId,
-        clientId,
-        name: item.holdingName,
-        holdingNumber: item.mewaHoldingNumber,
-        region: item.region,
-        city: item.city,
-        address: `${item.city}، ${item.region}`,
-        contactName: item.breederName,
-        contactPhone: "+966501122334",
-        isPrimary: true,
-        herdsCount: 1,
-        totalHeads: item.headCount,
-        createdAt: new Date().toISOString(),
-      });
-
-      newHerds.push({
-        id: herdId,
-        holdingId,
-        clientId,
-        name: item.herdName,
-        species: item.species,
-        purpose: item.purpose,
-        currentCount: item.headCount,
-        status: "active",
-        createdAt: new Date().toISOString(),
-        identifiers: [
-          {
-            id: `id-mig-${index + 1}`,
-            herdId,
-            identifierType: "mewa_herd_id",
-            identifierValue: item.mewaHerdCode,
-            source: "MEWA Import",
-          },
-        ],
-      });
-    });
-
-    setBreeders((prev) => [...prev, ...newBreeders]);
-    setHoldings((prev) => [...prev, ...newHoldings]);
-    setHerds((prev) => [...prev, ...newHerds]);
+  const handleCommitMigration = (_sampleItems: MigrationPreviewItem[]) => {
+    executeMigrationMutation.mutate(undefined);
   };
 
   const ChevronIcon = dir === "rtl" ? ChevronLeft : ChevronRight;
+
+  if (breedersQuery.isLoading) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-10 w-full rounded-lg" />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+        </div>
+        <Skeleton className="h-72 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  if (breedersQuery.error) {
+    return (
+      <div className="rounded-xl border border-destructive/30 bg-destructive-subtle p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              {t.errors.generic}
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {breedersQuery.error.message}
+            </p>
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            breedersQuery.refetch();
+            holdingsQuery.refetch();
+            herdsQuery.refetch();
+          }}
+          className="gap-1.5"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>{t.errors.tryAgain}</span>
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -458,8 +494,9 @@ export default function FarmsPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex items-center justify-center p-12 text-sm text-muted-foreground">
-          جارٍ التحميل...
+        <div className="space-y-6">
+          <Skeleton className="h-10 w-full rounded-lg" />
+          <Skeleton className="h-72 w-full rounded-xl" />
         </div>
       }
     >

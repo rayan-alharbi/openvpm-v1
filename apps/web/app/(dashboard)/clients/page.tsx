@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -24,17 +25,19 @@ function canManageClientsRole(role?: string | null): boolean {
 
 export default function ClientsPage() {
   const router = useRouter();
-  const { t, tPlural } = useTranslation();
+  const { t, tPlural, locale } = useTranslation();
   const { data: session } = useSession();
   const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const limit = 25;
   const trimmedSearch = search.trim();
   const hasSearch = trimmedSearch.length > 0;
   const canManageClients = canManageClientsRole(session?.user?.role);
 
-  const { data, isLoading, error } = trpc.clients.list.useQuery({
+  const { data, isLoading, error, refetch } = trpc.clients.list.useQuery({
     search: hasSearch ? trimmedSearch : undefined,
-    limit: 25,
-    offset: 0,
+    limit,
+    offset,
   });
   const clientsMissing = !isLoading && !error && !data;
   const verifiedClientList = error || clientsMissing || !data ? null : data;
@@ -69,20 +72,26 @@ export default function ClientsPage() {
             placeholder={t.clients.searchClients}
             value={search}
             maxLength={CLIENT_SEARCH_MAX_LENGTH}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setOffset(0);
+            }}
             className="h-11 ps-9 sm:h-10"
           />
         </div>
         {verifiedClientList && (
-          <p className="text-sm text-muted-foreground sm:shrink-0">
+          <p className="text-sm text-muted-foreground tabular-data sm:shrink-0">
             {tPlural(verifiedClientList.total, t.clients.pluralCount)}
           </p>
         )}
       </div>
 
       {error || clientsMissing ? (
-        <div className="mt-6 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {error?.message ?? "Unable to load clients. Please retry."}
+        <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{error?.message ?? "Unable to load clients. Please retry."}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            Retry
+          </Button>
         </div>
       ) : isLoading ? (
         <TableSkeleton rows={8} cols={5} />
@@ -162,7 +171,13 @@ export default function ClientsPage() {
                   className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                 >
                   <td className="px-4 py-3 font-medium">
-                    {client.firstName} {client.lastName}
+                    <Link
+                      href={`/clients/${client.id}`}
+                      onClick={(event) => event.stopPropagation()}
+                      className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                    >
+                      {client.firstName} {client.lastName}
+                    </Link>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {client.email || "\u2014"}
@@ -185,6 +200,34 @@ export default function ClientsPage() {
             </tbody>
           </table>
           </div>
+
+          {verifiedClientList.total > limit && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground tabular-data">
+              <span>
+                {offset + 1}–{Math.min(offset + verifiedClientList.items.length, verifiedClientList.total)} / {verifiedClientList.total}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={offset === 0}
+                  onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
+                >
+                  {t.common.previous}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={offset + verifiedClientList.items.length >= verifiedClientList.total}
+                  onClick={() => setOffset((prev) => prev + limit)}
+                >
+                  {t.common.next}
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       ) : (
         <EmptyState

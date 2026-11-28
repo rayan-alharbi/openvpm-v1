@@ -34,10 +34,12 @@ function canManagePatientsRole(role?: string | null): boolean {
 
 export default function PatientsPage() {
   const router = useRouter();
-  const { t, tPlural } = useTranslation();
+  const { t, tPlural, locale } = useTranslation();
   const { data: session } = useSession();
   const [search, setSearch] = useState("");
   const [species, setSpecies] = useState<SpeciesFilter>("");
+  const [offset, setOffset] = useState(0);
+  const limit = 25;
   const trimmedSearch = search.trim();
   const hasSearch = trimmedSearch.length > 0;
   const hasFilters = hasSearch || Boolean(species);
@@ -63,11 +65,11 @@ export default function PatientsPage() {
   }, [t.patients]);
   const canReviewDuplicates = session?.user?.role === "admin";
 
-  const { data, isLoading, error } = trpc.patients.list.useQuery({
+  const { data, isLoading, error, refetch } = trpc.patients.list.useQuery({
     search: hasSearch ? trimmedSearch : undefined,
     species: species || undefined,
-    limit: 25,
-    offset: 0,
+    limit,
+    offset,
   });
   const patientsMissing = !isLoading && !error && !data;
 
@@ -110,32 +112,41 @@ export default function PatientsPage() {
             placeholder={t.patients.searchPatients}
             value={search}
             maxLength={PATIENT_SEARCH_MAX_LENGTH}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setOffset(0);
+            }}
             className="h-11 ps-9 sm:h-10"
           />
         </div>
         <select
+          aria-label={t.patients.allSpecies}
           value={species}
-          onChange={(e) => setSpecies(e.target.value as SpeciesFilter)}
+          onChange={(e) => {
+            setSpecies(e.target.value as SpeciesFilter);
+            setOffset(0);
+          }}
           className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10 sm:w-auto"
         >
-          <option value="">{t.patients.allSpecies}</option>
-          {PATIENT_SPECIES_OPTIONS.map((opt) => (
+          {speciesOptions.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}
         </select>
         {data && (
-          <p className="text-sm text-muted-foreground sm:shrink-0">
+          <p className="text-sm text-muted-foreground tabular-data sm:shrink-0">
             {tPlural(data.total, t.patients.pluralCount)}
           </p>
         )}
       </div>
 
       {error || patientsMissing ? (
-        <div className="mt-6 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {error?.message ?? "Unable to load patients. Please retry."}
+        <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
+          <span>{error?.message ?? "Unable to load patients. Please retry."}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            Retry
+          </Button>
         </div>
       ) : isLoading ? (
         <TableSkeleton rows={8} cols={5} />
@@ -265,6 +276,34 @@ export default function PatientsPage() {
               </tbody>
             </table>
           </div>
+
+          {data.total > limit && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground tabular-data">
+              <span>
+                {offset + 1}–{Math.min(offset + data.items.length, data.total)} / {data.total}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={offset === 0}
+                  onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
+                >
+                  {t.common.previous}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={offset + data.items.length >= data.total}
+                  onClick={() => setOffset((prev) => prev + limit)}
+                >
+                  {t.common.next}
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       ) : (
         <EmptyState

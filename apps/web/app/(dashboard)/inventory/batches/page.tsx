@@ -27,8 +27,11 @@ import { BatchTable } from "@/components/inventory/batch-table";
 import { FefoIndicator, BatchItem, getRiyadhTodayString } from "@/components/inventory/fefo-indicator";
 import { TransferDialog } from "@/components/inventory/transfer-dialog";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 
 export default function BatchesPage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const trpcAny = trpc as any;
   const ledgerApi = trpcAny.inventoryLedger || trpcAny.inventory;
@@ -55,6 +58,19 @@ export default function BatchesPage() {
   // Query locations
   const locationsQuery = (ledgerApi?.getLocations)?.useQuery?.();
 
+  // Query batches for FEFO summary panel (shared cache with BatchTable)
+  const batchesQuery = (ledgerApi?.getBatches)?.useQuery?.(
+    {},
+    { enabled: showFefoSummary && Boolean(ledgerApi?.getBatches) }
+  );
+
+  const fefoBatches: BatchItem[] = React.useMemo(() => {
+    if (batchesQuery?.data?.items) return batchesQuery.data.items;
+    if (batchesQuery?.data?.batches) return batchesQuery.data.batches;
+    if (Array.isArray(batchesQuery?.data)) return batchesQuery.data;
+    return [];
+  }, [batchesQuery?.data]);
+
   // Query products for dropdown
   const productsQuery = trpc.inventory.list.useQuery({
     limit: 100,
@@ -63,7 +79,7 @@ export default function BatchesPage() {
   // Create batch mutation
   const createBatchMutation = (ledgerApi?.createBatch)?.useMutation?.({
     onSuccess: () => {
-      toast.success("Batch receipt recorded in ledger / تم تسجيل استلام الدفعة في سجل الحركات");
+      toast.success(isAr ? "تم تسجيل استلام الدفعة في سجل الحركات" : "Batch receipt recorded in the ledger");
       setShowAddBatch(false);
       setNewBatch({
         productId: "",
@@ -154,7 +170,7 @@ export default function BatchesPage() {
             className="text-xs gap-1.5 bg-primary text-primary-foreground font-semibold"
           >
             <Plus className="h-4 w-4" />
-            <span>New Batch Receipt / استلام دفعة</span>
+            <span>{isAr ? "استلام دفعة" : "New batch receipt"}</span>
           </Button>
         </div>
       </div>
@@ -165,7 +181,7 @@ export default function BatchesPage() {
       {/* Optional FEFO Priority Drawer/Panel */}
       {showFefoSummary && (
         <FefoIndicator
-          batches={[]}
+          batches={fefoBatches}
           className="animate-in fade-in-50 duration-200"
         />
       )}
@@ -189,7 +205,7 @@ export default function BatchesPage() {
             <div className="flex items-center gap-2 text-primary">
               <Layers className="h-5 w-5" />
               <DialogTitle className="text-lg font-bold">
-                Register New Batch Receipt / استلام دفعة جديدة
+                {isAr ? "استلام دفعة جديدة" : "Register new batch receipt"}
               </DialogTitle>
             </div>
             <DialogDescription className="text-xs text-muted-foreground">
@@ -202,7 +218,7 @@ export default function BatchesPage() {
             {/* Product Selector */}
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">
-                Product Item * / المنتج
+                {isAr ? "المنتج *" : "Product *"}
               </label>
               <select
                 value={newBatch.productId}
@@ -210,7 +226,7 @@ export default function BatchesPage() {
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs focus:ring-1 focus:ring-primary"
                 required
               >
-                <option value="">Select a product / اختر الصنف...</option>
+                <option value="">{isAr ? "اختر الصنف..." : "Select a product..."}</option>
                 {productsQuery.data?.items?.map((p: any) => (
                   <option key={p.id} value={p.id}>
                     {p.name} {p.sku ? `(${p.sku})` : ""}
@@ -223,7 +239,7 @@ export default function BatchesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Batch / Lot Number * / رقم الدفعة
+                  {isAr ? "رقم الدفعة *" : "Batch / lot number *"}
                 </label>
                 <Input
                   placeholder="e.g. LOT-2026-99"
@@ -236,7 +252,7 @@ export default function BatchesPage() {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Expiration Date * (Asia/Riyadh) / تاريخ الصلاحية
+                  {isAr ? "تاريخ الصلاحية * (توقيت الرياض)" : "Expiration date * (Riyadh time)"}
                 </label>
                 <Input
                   type="date"
@@ -253,7 +269,7 @@ export default function BatchesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Received Qty * / الكمية
+                  {isAr ? "الكمية المستلمة *" : "Received qty *"}
                 </label>
                 <Input
                   type="number"
@@ -269,7 +285,7 @@ export default function BatchesPage() {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Unit of Measure / الوحدة
+                  {isAr ? "وحدة القياس" : "Unit of measure"}
                 </label>
                 <Input
                   placeholder="vials, boxes..."
@@ -281,7 +297,7 @@ export default function BatchesPage() {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Cost Price (SAR) / سعر التكلفة
+                  {isAr ? "سعر التكلفة (ر.س)" : "Cost price (SAR)"}
                 </label>
                 <Input
                   type="number"
@@ -299,23 +315,23 @@ export default function BatchesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Initial Location / الموقع المستلم
+                  {isAr ? "موقع الاستلام" : "Initial location"}
                 </label>
                 <select
                   value={newBatch.locationId}
                   onChange={(e) => setNewBatch({ ...newBatch, locationId: e.target.value })}
                   className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
                 >
-                  <option value="">Default Location / الموقع الافتراضي</option>
+                  <option value="">{isAr ? "الموقع الافتراضي" : "Default location"}</option>
                   {locationsQuery?.data?.map((loc: any) => (
                     <option key={loc.id} value={loc.id}>
                       {loc.name} {loc.code ? `(${loc.code})` : ""}
                     </option>
                   )) || (
                     <>
-                      <option value="loc-central">Central Pharmacy (الصيدلية المركزية)</option>
-                      <option value="loc-branch-north">North Clinic (الفرع الشمالي)</option>
-                      <option value="loc-branch-east">East Warehouse (مستودع الشرق)</option>
+                      <option value="loc-central">{isAr ? "الصيدلية المركزية" : "Central Pharmacy"}</option>
+                      <option value="loc-branch-north">{isAr ? "الفرع الشمالي" : "North Clinic"}</option>
+                      <option value="loc-branch-east">{isAr ? "مستودع الشرق" : "East Warehouse"}</option>
                     </>
                   )}
                 </select>
@@ -323,7 +339,7 @@ export default function BatchesPage() {
 
               <div className="space-y-1">
                 <label className="text-xs font-medium text-foreground">
-                  Conversion Factor / معامل التحويل
+                  {isAr ? "معامل التحويل" : "Conversion factor"}
                 </label>
                 <Input
                   type="number"
@@ -342,7 +358,7 @@ export default function BatchesPage() {
             {/* Notes */}
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">
-                Notes & Reference / ملاحظات
+                {isAr ? "ملاحظات ومرجع" : "Notes & reference"}
               </label>
               <Input
                 placeholder="Purchase invoice #, delivery note reference..."
@@ -359,7 +375,7 @@ export default function BatchesPage() {
                 size="sm"
                 onClick={() => setShowAddBatch(false)}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="submit"
@@ -368,7 +384,9 @@ export default function BatchesPage() {
                 className="bg-primary text-primary-foreground font-semibold"
                 disabled={createBatchMutation?.isPending}
               >
-                {createBatchMutation?.isPending ? "Saving..." : "Record Batch / حفظ الدفعة"}
+                {createBatchMutation?.isPending
+                  ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                  : isAr ? "حفظ الدفعة" : "Record batch"}
               </Button>
             </div>
           </form>
