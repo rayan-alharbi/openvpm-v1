@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { compare } from "bcryptjs";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
@@ -14,6 +15,7 @@ import {
   saudiPaymentLedger,
   products,
   auditLog,
+  users,
 } from "@openpims/db";
 import {
   executeDirectPrintJob,
@@ -68,10 +70,18 @@ import {
   POS_APPROVER_ROLES,
   verifySupervisorApproval,
 } from "@/lib/pos/supervisor-approval";
+import { rateLimit } from "@/lib/rate-limit";
 
 /** Segregation of duties: Cashier discount limits */
-export const MAX_CASHIER_DISCOUNT_PERCENT = 10;
-export const MAX_CASHIER_DISCOUNT_HALALAS = 10000; // 100.00 SAR max cashier discount
+export {
+  MAX_CASHIER_DISCOUNT_PERCENT,
+  MAX_CASHIER_DISCOUNT_HALALAS,
+} from "@/lib/pos/discount-policy";
+import {
+  MAX_CASHIER_DISCOUNT_PERCENT,
+  MAX_CASHIER_DISCOUNT_HALALAS,
+  SUPERVISOR_PIN_PATTERN,
+} from "@/lib/pos/discount-policy";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -102,7 +112,141 @@ function requirePosActorId(ctx: {
   });
 }
 
+const posApproverProcedure = protectedProcedure.use(
+  requireRole("admin", "manager")
+);
+
 export const posRouter = createRouter({
+  /**
+   * Supervisors who can approve over-limit discounts and refunds, with
+   * whether they have enrolled a PIN. Never returns PIN hashes.
+   */
+  listApprovers: posRefundProcedure.query(async ({ ctx }) => {
+    const [practice] = await ctx.db
+      .select({ settings: practices.settings })
+      .from(practices)
+      .where(eq(practices.id, ctx.practiceId))
+      .limit(1);
+    const pins = ((practice?.settings as Record<string, unknown> | null)
+      ?.supervisorPins ?? {}) as Record<string, unknown>;
+    const rows = await ctx.db
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        isSuspended: users.isSuspended,
+      })
+      .from(users)
+      .where(eq(users.practiceId, ctx.practiceId));
+    return rows
+      .filter((u) => !u.isSuspended && SUPERVISOR_ROLES.has(u.role))
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        hasPin: typeof pins[u.id] === "string",
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }),
+
+  /**
+   * Checks a supervisor's PIN at the counter so the cashier gets an answer
+   * before payment. Checkout verifies the PIN again; this grants nothing.
+   */
+  verifyApproval: posRefundProcedure
+    .input(
+      z.object({
+        supervisorId: z.string().guid(),
+        supervisorPin: z.string().regex(SUPERVISOR_PIN_PATTERN),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const approval = await verifySupervisorApproval(ctx.db, {
+        practiceId: ctx.practiceId,
+        actorId: requirePosActorId(ctx),
+        supervisorId: input.supervisorId,
+        supervisorPin: input.supervisorPin,
+      });
+      return { supervisorId: approval.supervisorId, approved: true as const };
+    }),
+
+  /**
+   * An admin or manager sets their own approval PIN. Their account
+   * password is required so an unattended session cannot change it.
+   */
+  setMySupervisorPin: posApproverProcedure
+    .input(
+      z.object({
+        currentPassword: z.string().min(1).max(256),
+        pin: z.string().regex(SUPERVISOR_PIN_PATTERN, "PIN must be 4–8 digits."),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = requirePosActorId(ctx);
+      const attempt = await rateLimit({
+        key: `pos-pin-enroll:${ctx.practiceId}:${userId}`,
+        limit: 5,
+        windowMs: 15 * 60 * 1000,
+      });
+      if (!attempt.success) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many attempts. Wait a few minutes and try again.",
+        });
+      }
+      const [account] = await ctx.db
+        .select({ passwordHash: users.passwordHash })
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.practiceId, ctx.practiceId)))
+        .limit(1);
+      if (!account || !(await compare(input.currentPassword, account.passwordHash))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Your password is incorrect.",
+        });
+      }
+      const pinHash = hashSupervisorPin(input.pin);
+      // One atomic jsonb update so concurrent enrollments never drop a PIN.
+      await ctx.db
+        .update(practices)
+        .set({
+          settings: sql`coalesce(${practices.settings}, '{}'::jsonb) || jsonb_build_object('supervisorPins', coalesce(${practices.settings}->'supervisorPins', '{}'::jsonb) || jsonb_build_object(${userId}::text, ${pinHash}::text))`,
+        })
+        .where(eq(practices.id, ctx.practiceId));
+      await ctx.db.insert(auditLog).values({
+        practiceId: ctx.practiceId,
+        userId,
+        action: "pos.supervisor_pin.set",
+        entityType: "user",
+        entityId: userId,
+        changes: {},
+      });
+      return { ok: true as const };
+    }),
+
+  /** Admins revoke a supervisor's PIN (staff leaving, PIN shared). */
+  clearSupervisorPin: protectedProcedure
+    .use(requireRole("admin"))
+    .input(z.object({ userId: z.string().guid() }))
+    .mutation(async ({ ctx, input }) => {
+      const actorId = requirePosActorId(ctx);
+      await ctx.db
+        .update(practices)
+        .set({
+          settings: sql`jsonb_set(coalesce(${practices.settings}, '{}'::jsonb), '{supervisorPins}', coalesce(${practices.settings}->'supervisorPins', '{}'::jsonb) - ${input.userId}::text)`,
+        })
+        .where(eq(practices.id, ctx.practiceId));
+      await ctx.db.insert(auditLog).values({
+        practiceId: ctx.practiceId,
+        userId: actorId,
+        action: "pos.supervisor_pin.cleared",
+        entityType: "user",
+        entityId: input.userId,
+        changes: {},
+      });
+      return { ok: true as const };
+    }),
+
   /**
    * Get register status and its current open shift (if any).
    * If registerId or registerCode is passed, returns that register's status.

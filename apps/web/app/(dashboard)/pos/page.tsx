@@ -9,6 +9,7 @@ import {
   WifiOff,
   Clock,
   Keyboard,
+  KeyRound,
   Receipt,
   PauseCircle,
   PlayCircle,
@@ -42,7 +43,14 @@ import {
   CartView,
   type CartLineItem,
   calculateCartTotals,
+  type SupervisorApproval,
 } from "@/components/pos/cart-view";
+import {
+  exceedsCashierDiscountLimit,
+  isPosApproverRole,
+  lineDiscountHalalasForPercent,
+} from "@/lib/pos/discount-policy";
+import { SupervisorPinDialog } from "@/components/pos/supervisor-pin-dialog";
 import {
   CustomerSelector,
   type SelectedCustomer,
@@ -76,6 +84,12 @@ export default function PosPage() {
 
   // Cart state
   const [cartItems, setCartItems] = useState<CartLineItem[]>([]);
+  // A supervisor's verified approval covers the current sale only.
+  const [supervisorApproval, setSupervisorApproval] =
+    useState<SupervisorApproval | null>(null);
+  useEffect(() => {
+    if (cartItems.length === 0) setSupervisorApproval(null);
+  }, [cartItems.length]);
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer>({
     name: isAr ? "عميل نقدي عابر" : t.pos.customer.walkIn,
     phone: null,
@@ -99,6 +113,7 @@ export default function PosPage() {
   const [shiftOpen, setShiftOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [clearCartOpen, setClearCartOpen] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
 
@@ -463,15 +478,16 @@ export default function PosPage() {
   const handleUpdateDiscount = (
     lineId: string,
     discountPercent: number,
-    supervisorPin?: string
+    approval?: SupervisorApproval
   ) => {
+    if (approval) setSupervisorApproval(approval);
     setCartItems((prev) =>
       prev.map((item) =>
         item.id === lineId
           ? {
               ...item,
               discountPercent,
-              supervisorApproved: Boolean(supervisorPin),
+              supervisorApproved: Boolean(approval ?? supervisorApproval),
             }
           : item
       )
@@ -669,9 +685,11 @@ export default function PosPage() {
           unitPriceHalalas: Math.round(item.unitPrice * 100),
           taxCategory: "standard_15",
           isTaxInclusive: Boolean(item.isTaxInclusive),
-          lineDiscountHalalas: item.discountPercent
-            ? Math.round((item.unitPrice * 100 * item.quantity * item.discountPercent) / 100)
-            : 0,
+          lineDiscountHalalas: lineDiscountHalalasForPercent(
+            Math.round(item.unitPrice * 100),
+            item.quantity,
+            item.discountPercent
+          ),
           inventoryTracked: item.itemType === "product" && item.inventoryTracked !== false,
           sku: item.sku || undefined,
           barcode: item.barcode || undefined,
@@ -686,6 +704,12 @@ export default function PosPage() {
           transactionRef: p.reference,
         })),
         isOnline,
+        supervisorOverride: supervisorApproval
+          ? {
+              supervisorId: supervisorApproval.supervisorId,
+              supervisorPin: supervisorApproval.supervisorPin,
+            }
+          : undefined,
       });
 
       // Build printable receipt data from confirmed server response
@@ -1014,6 +1038,21 @@ export default function PosPage() {
             </Button>
           )}
 
+          {/* Supervisor approval PINs (admins and managers) */}
+          {isPosApproverRole(userRole) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setPinDialogOpen(true)}
+              className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <KeyRound className="h-4 w-4 me-1" />
+              <span className="hidden md:inline">{isAr ? "رموز الاعتماد" : "Approval PINs"}</span>
+              <span className="sr-only md:hidden">{isAr ? "رموز الاعتماد" : "Approval PINs"}</span>
+            </Button>
+          )}
+
           {/* Keyboard Shortcuts Helper */}
           <Button
             type="button"
@@ -1240,6 +1279,31 @@ export default function PosPage() {
             onUpdateDiscount={handleUpdateDiscount}
             onClearCart={handleClearCart}
             onCheckout={() => {
+              if (
+                !supervisorApproval &&
+                !isPosApproverRole(userRole) &&
+                exceedsCashierDiscountLimit(
+                  cartItems.map((item) => {
+                    const unitPriceHalalas = Math.round(item.unitPrice * 100);
+                    return {
+                      unitPriceHalalas,
+                      quantity: item.quantity,
+                      lineDiscountHalalas: lineDiscountHalalasForPercent(
+                        unitPriceHalalas,
+                        item.quantity,
+                        item.discountPercent
+                      ),
+                    };
+                  })
+                )
+              ) {
+                toast.error(
+                  isAr
+                    ? "الخصومات في هذه السلة تتجاوز حد الكاشير. افتح خصم أحد البنود واطلب اعتماد المشرف."
+                    : "Discounts in this cart are over the cashier limit. Open a line discount and ask a supervisor to approve."
+                );
+                return;
+              }
               if (pendingTxKey && pendingResolutionStatus === "unknown") {
                 toast.error(
                   "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
@@ -1264,10 +1328,18 @@ export default function PosPage() {
             onRestoreParked={() => setShowParkedModal(true)}
             hasParkedCarts={parkedCarts.length > 0}
             userRole={userRole}
+            approval={supervisorApproval}
             className="flex-1"
           />
         </div>
       </div>
+
+      <SupervisorPinDialog
+        open={pinDialogOpen}
+        onOpenChange={setPinDialogOpen}
+        isAdmin={userRole === "admin"}
+        currentUserId={session?.user?.id}
+      />
 
       {/* ================= PAYMENT DIALOG ================= */}
       <PaymentDialog

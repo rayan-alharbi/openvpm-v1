@@ -3,15 +3,15 @@ import { and, eq } from "drizzle-orm";
 import { practices, users } from "@openpims/db";
 import { rateLimit } from "@/lib/rate-limit";
 import { verifySupervisorPin } from "@/lib/pos/security-guards";
+import { POS_APPROVER_ROLE_LIST } from "@/lib/pos/discount-policy";
 
 /**
  * Roles that may approve over-limit POS discounts, refunds and credit notes.
  * The role is always read from the database, never from the request.
  */
-export const POS_APPROVER_ROLES: ReadonlySet<string> = new Set([
-  "admin",
-  "manager",
-]);
+export const POS_APPROVER_ROLES: ReadonlySet<string> = new Set(
+  POS_APPROVER_ROLE_LIST,
+);
 
 /** Failed-or-not PIN attempts allowed per cashier per window. */
 export const SUPERVISOR_PIN_ATTEMPT_LIMIT = 5;

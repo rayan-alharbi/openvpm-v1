@@ -27,6 +27,15 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useTranslation } from "@/lib/i18n";
+import { trpc } from "@/lib/trpc";
+import {
+  exceedsCashierDiscountLimit,
+  isPosApproverRole,
+  lineDiscountHalalasForPercent,
+  MAX_CASHIER_DISCOUNT_HALALAS,
+  MAX_CASHIER_DISCOUNT_PERCENT,
+  SUPERVISOR_PIN_PATTERN,
+} from "@/lib/pos/discount-policy";
 import type { CatalogItem } from "@/lib/catalog/types";
 
 export interface CartLineItem {
@@ -48,6 +57,13 @@ export interface CartLineItem {
   supervisorApproved?: boolean;
 }
 
+/** A supervisor's PIN approval, verified by the server, for the current sale. */
+export interface SupervisorApproval {
+  supervisorId: string;
+  supervisorName: string;
+  supervisorPin: string;
+}
+
 export interface CartTotals {
   itemCount: number;
   subtotal: number; // before discount & tax
@@ -61,7 +77,13 @@ export interface CartViewProps {
   items: CartLineItem[];
   onUpdateQuantity: (lineId: string, quantity: number) => void;
   onRemoveItem: (lineId: string) => void;
-  onUpdateDiscount: (lineId: string, discountPercent: number, supervisorPin?: string) => void;
+  onUpdateDiscount: (
+    lineId: string,
+    discountPercent: number,
+    approval?: SupervisorApproval,
+  ) => void;
+  /** Supervisor approval already granted for this sale, if any. */
+  approval?: SupervisorApproval | null;
   onClearCart: () => void;
   onCheckout: () => void;
   onParkCart?: () => void;
@@ -138,6 +160,7 @@ export function CartView({
   hasParkedCarts = false,
   className = "",
   userRole = "cashier",
+  approval = null,
 }: CartViewProps) {
   const { t, locale, dir } = useTranslation();
   const isAr = locale === "ar";
@@ -146,19 +169,47 @@ export function CartView({
   // Discount modal state for line item
   const [editingDiscountLine, setEditingDiscountLine] = useState<CartLineItem | null>(null);
   const [discountInput, setDiscountInput] = useState<string>("0");
+  const [supervisorId, setSupervisorId] = useState<string>("");
   const [supervisorPin, setSupervisorPin] = useState<string>("");
   const [pinError, setPinError] = useState<string | null>(null);
+
+  const discountPct = parseFloat(discountInput) || 0;
+  // Would the whole sale, with this line's new discount, exceed the cashier
+  // limit? Same rule the server applies at checkout.
+  const needsApproval =
+    Boolean(editingDiscountLine) &&
+    !isPosApproverRole(userRole) &&
+    !approval &&
+    exceedsCashierDiscountLimit(
+      items.map((line) => {
+        const pct = line.id === editingDiscountLine?.id ? discountPct : line.discountPercent;
+        const unitPriceHalalas = Math.round(line.unitPrice * 100);
+        return {
+          unitPriceHalalas,
+          quantity: line.quantity,
+          lineDiscountHalalas: lineDiscountHalalasForPercent(unitPriceHalalas, line.quantity, pct),
+        };
+      }),
+    );
+
+  const approversQuery = trpc.pos.listApprovers.useQuery(undefined, {
+    enabled: needsApproval,
+    staleTime: 60_000,
+  });
+  const approvers = (approversQuery.data ?? []).filter((a) => a.hasPin);
+  const verifyApproval = trpc.pos.verifyApproval.useMutation();
 
   const openDiscountDialog = (line: CartLineItem) => {
     setEditingDiscountLine(line);
     setDiscountInput(String(line.discountPercent || 0));
+    setSupervisorId("");
     setSupervisorPin("");
     setPinError(null);
   };
 
-  const handleApplyDiscount = () => {
+  const handleApplyDiscount = async () => {
     if (!editingDiscountLine) return;
-    const pct = parseFloat(discountInput) || 0;
+    const pct = discountPct;
     if (pct < 0 || pct > 100) {
       setPinError(
         isAr ? "نسبة الخصم يجب أن تكون بين 0% و 100%" : "Discount must be between 0% and 100%"
@@ -166,21 +217,44 @@ export function CartView({
       return;
     }
 
-    // Permission check: discounts > 15% require supervisor/manager authorization (verified server-side on checkout)
-    const isSupervisorOrAdmin =
-      userRole === "admin" || userRole === "manager" || userRole === "supervisor";
-    if (pct > 15 && !isSupervisorOrAdmin) {
-      if (!supervisorPin || supervisorPin.trim().length < 4) {
-        setPinError(
-          isAr
-            ? "يتطلب الخصم الأكبر من 15% إدخال رمز المشرف (4 أرقام على الأقل)."
-            : "Discounts over 15% require a supervisor PIN (at least 4 digits)."
-        );
-        return;
-      }
+    if (!needsApproval) {
+      onUpdateDiscount(editingDiscountLine.id, pct);
+      setEditingDiscountLine(null);
+      return;
     }
 
-    onUpdateDiscount(editingDiscountLine.id, pct, supervisorPin);
+    const supervisor = approvers.find((a) => a.id === supervisorId);
+    if (!supervisor) {
+      setPinError(isAr ? "اختر المشرف الذي سيعتمد الخصم." : "Choose the supervisor approving this discount.");
+      return;
+    }
+    if (!SUPERVISOR_PIN_PATTERN.test(supervisorPin)) {
+      setPinError(isAr ? "رمز المشرف من 4 إلى 8 أرقام." : "The supervisor PIN is 4 to 8 digits.");
+      return;
+    }
+
+    try {
+      await verifyApproval.mutateAsync({ supervisorId: supervisor.id, supervisorPin });
+    } catch (err) {
+      const code = (err as { data?: { code?: string } })?.data?.code;
+      setSupervisorPin("");
+      setPinError(
+        code === "TOO_MANY_REQUESTS"
+          ? isAr
+            ? "محاولات كثيرة. انتظر بضع دقائق ثم أعد المحاولة."
+            : "Too many attempts. Wait a few minutes and try again."
+          : isAr
+            ? "لم تُقبل الموافقة. تحقق من المشرف والرمز."
+            : "Approval was not accepted. Check the supervisor and PIN."
+      );
+      return;
+    }
+
+    onUpdateDiscount(editingDiscountLine.id, pct, {
+      supervisorId: supervisor.id,
+      supervisorName: supervisor.name,
+      supervisorPin,
+    });
     setEditingDiscountLine(null);
   };
 
@@ -470,28 +544,85 @@ export function CartView({
               </div>
             </div>
 
-            {/* Supervisor PIN required if discount > 15% and user is not admin/manager */}
-            {(parseFloat(discountInput) || 0) > 15 &&
-              userRole !== "admin" &&
-              userRole !== "manager" && (
-              <div className="p-3 rounded-lg border border-warning/30 bg-warning-subtle space-y-2 animate-in fade-in">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-warning-subtle-foreground">
-                  <ShieldAlert className="h-4 w-4 text-warning" />
-                  {isAr ? "يتطلب موافقة المشرف (الخصم يتجاوز 15%)" : "Supervisor approval required (discount > 15%)"}
+            {approval && !isPosApproverRole(userRole) && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Unlock className="h-3.5 w-3.5 text-success" />
+                {isAr
+                  ? `هذه العملية معتمدة من ${approval.supervisorName}`
+                  : `This sale is approved by ${approval.supervisorName}`}
+              </p>
+            )}
+
+            {/* Over the cashier limit: a supervisor approves with their own PIN */}
+            {needsApproval && (
+              <div className="space-y-3 rounded-lg border border-warning/30 bg-warning-subtle p-3">
+                <div className="flex items-start gap-1.5 text-xs font-bold text-warning-subtle-foreground">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                  {isAr
+                    ? `يتجاوز الخصم حد الكاشير (${MAX_CASHIER_DISCOUNT_PERCENT}% أو ${MAX_CASHIER_DISCOUNT_HALALAS / 100} ر.س). يلزم اعتماد مشرف.`
+                    : `This discount is over the cashier limit (${MAX_CASHIER_DISCOUNT_PERCENT}% or ${MAX_CASHIER_DISCOUNT_HALALAS / 100} SAR). A supervisor must approve it.`}
                 </div>
-                <p className="text-[11px] text-warning-subtle-foreground/90">
-                  {isAr ? "أدخل رمز المرور الإشرافي لاعتماد الخصم التجاري لهذا البند:" : "Enter supervisor PIN to authorize this line discount:"}
-                </p>
-                <Input
-                  type="password"
-                  placeholder={isAr ? "أدخل الرمز السري للمشرف..." : "Enter supervisor PIN..."}
-                  value={supervisorPin}
-                  onChange={(e) => {
-                    setSupervisorPin(e.target.value);
-                    setPinError(null);
-                  }}
-                  className="h-9 text-center font-mono text-sm"
-                />
+
+                {approversQuery.isLoading ? (
+                  <p className="text-xs text-muted-foreground">
+                    {isAr ? "جارٍ تحميل المشرفين..." : "Loading supervisors..."}
+                  </p>
+                ) : approversQuery.error ? (
+                  <p className="text-xs text-destructive">
+                    {isAr ? "تعذر تحميل قائمة المشرفين." : "Could not load supervisors."}
+                  </p>
+                ) : approvers.length === 0 ? (
+                  <p className="text-xs text-warning-subtle-foreground">
+                    {isAr
+                      ? "لم يضبط أي مشرف رمز اعتماد بعد. يمكن للمدير ضبطه من زر «رموز الاعتماد» في شاشة نقطة البيع."
+                      : "No supervisor has set an approval PIN yet. An admin or manager can set one from Approval PINs on the POS screen."}
+                  </p>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="pos-approver" className="mb-1 block text-xs font-semibold text-foreground">
+                        {isAr ? "المشرف" : "Supervisor"}
+                      </label>
+                      <select
+                        id="pos-approver"
+                        value={supervisorId}
+                        onChange={(e) => {
+                          setSupervisorId(e.target.value);
+                          setPinError(null);
+                        }}
+                        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="">{isAr ? "اختر المشرف" : "Choose supervisor"}</option>
+                        {approvers.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="pos-approver-pin" className="mb-1 block text-xs font-semibold text-foreground">
+                        {isAr ? "رمز المشرف" : "Supervisor PIN"}
+                      </label>
+                      <Input
+                        id="pos-approver-pin"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={8}
+                        value={supervisorPin}
+                        onChange={(e) => {
+                          setSupervisorPin(e.target.value.replace(/\D/g, ""));
+                          setPinError(null);
+                        }}
+                        className="h-10 text-center font-mono text-base tracking-widest"
+                      />
+                      <p className="mt-1 text-[11px] text-warning-subtle-foreground/90">
+                        {isAr ? "يُدخله المشرف بنفسه." : "The supervisor enters it themselves."}
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -510,14 +641,25 @@ export function CartView({
               onClick={() => setEditingDiscountLine(null)}
               className="text-xs"
             >
-              إلغاء
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button
               type="button"
-              onClick={handleApplyDiscount}
-              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+              onClick={() => void handleApplyDiscount()}
+              disabled={verifyApproval.isPending || (needsApproval && approvers.length === 0)}
+              className="text-xs"
             >
-              تطبيق الخصم
+              {verifyApproval.isPending
+                ? isAr
+                  ? "جارٍ التحقق..."
+                  : "Checking..."
+                : needsApproval
+                  ? isAr
+                    ? "اعتماد وتطبيق الخصم"
+                    : "Approve and apply"
+                  : isAr
+                    ? "تطبيق الخصم"
+                    : "Apply discount"}
             </Button>
           </DialogFooter>
         </DialogContent>
