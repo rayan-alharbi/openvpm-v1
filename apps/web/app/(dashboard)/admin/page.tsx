@@ -12,7 +12,10 @@ import {
   MessageSquare,
   RefreshCw,
 } from "lucide-react";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageLoading } from "@/components/common/loading";
 import { SmsRecoveryConsole } from "@/components/admin/sms-recovery-console";
@@ -60,12 +63,6 @@ function formatAgeMinutes(minutes: number | null) {
   return `${Math.round(minutes / (24 * 60))}d`;
 }
 
-function formatDateTime(value: Date | string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
-}
-
 const statusStyles: Record<string, string> = {
   active: "bg-green-100 text-green-700",
   trialing: "bg-blue-100 text-blue-700",
@@ -95,6 +92,9 @@ function recoveryLabel(value: string) {
 
 export default function AdminPage() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const [messagingHistorySelection, setMessagingHistorySelection] = useState<{
     practiceId: string;
     practiceName: string;
@@ -121,6 +121,12 @@ export default function AdminPage() {
   );
   const setDemoLeadPaused = trpc.admin.setDemoLeadPaused.useMutation({
     onSuccess: () => utils.admin.demoLeads.invalidate(),
+    onError: (err) =>
+      toast.error(
+        isAr
+          ? `تعذّر تحديث متابعة العميل المحتمل: ${err.message}`
+          : `Could not update demo lead follow-up: ${err.message}`,
+      ),
   });
   const { data: journey, error: journeyError } =
     trpc.admin.journeyFunnel.useQuery({ days: 30 }, { retry: false });
@@ -460,7 +466,7 @@ export default function AdminPage() {
               Carrier {smsOperations.counts.carrier} · Profile{" "}
               {smsOperations.counts.profile} · Provider audit failures{" "}
               {smsOperations.counts.providerAuditFailures} · Generated{" "}
-              {new Date(smsOperations.generatedAt).toLocaleString()}
+              {formatDateTime(smsOperations.generatedAt, locale)}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               Provider events: {smsOperations.counts.providerEventsPending}{" "}
@@ -1083,13 +1089,26 @@ export default function AdminPage() {
                               type="button"
                               disabled={busy || anyMutationPending}
                               className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
-                              onClick={() => {
+                              onClick={async () => {
                                 if (
-                                  window.confirm(
-                                    registration.lastError
-                                      ? `Retry ${registration.practiceName}'s brand only after confirming in the Telnyx portal that no brand was created. This can incur another non-refundable charge. Continue?`
-                                      : `Submit ${registration.practiceName}'s legal brand to Telnyx? This incurs a non-refundable provider charge.`,
-                                  )
+                                  await confirm({
+                                    title: registration.lastError
+                                      ? isAr
+                                        ? "إعادة إرسال العلامة التجارية؟"
+                                        : "Retry brand submission?"
+                                      : isAr
+                                        ? "إرسال العلامة التجارية إلى Telnyx؟"
+                                        : "Submit brand to Telnyx?",
+                                    description: registration.lastError
+                                      ? isAr
+                                        ? `أعد إرسال العلامة التجارية لـ ${registration.practiceName} فقط بعد التأكد من بوابة Telnyx أنه لم يتم إنشاء علامة. قد يترتب على ذلك رسوم أخرى غير مستردة.`
+                                        : `Retry ${registration.practiceName}'s brand only after confirming in the Telnyx portal that no brand was created. This can incur another non-refundable charge. Continue?`
+                                      : isAr
+                                        ? `سيتم إرسال العلامة التجارية القانونية لـ ${registration.practiceName} إلى Telnyx، ويترتب على ذلك رسوم غير مستردة لدى المزوّد.`
+                                        : `Submit ${registration.practiceName}'s legal brand to Telnyx? This incurs a non-refundable provider charge.`,
+                                    confirmLabel: isAr ? "إرسال" : "Submit",
+                                    destructive: true,
+                                  })
                                 ) {
                                   submitMessagingBrand.mutate({
                                     practiceId: registration.practiceId,
@@ -1112,13 +1131,26 @@ export default function AdminPage() {
                               type="button"
                               disabled={busy || anyMutationPending}
                               className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
-                              onClick={() => {
+                              onClick={async () => {
                                 if (
-                                  window.confirm(
-                                    registration.lastError
-                                      ? `Retry ${registration.practiceName}'s campaign only after confirming in the Telnyx portal that no matching campaign exists. This can incur another non-refundable charge. Continue?`
-                                      : `Submit ${registration.practiceName}'s campaign to Telnyx? This incurs non-refundable provider charges.`,
-                                  )
+                                  await confirm({
+                                    title: registration.lastError
+                                      ? isAr
+                                        ? "إعادة إرسال الحملة؟"
+                                        : "Retry campaign submission?"
+                                      : isAr
+                                        ? "إرسال الحملة إلى Telnyx؟"
+                                        : "Submit campaign to Telnyx?",
+                                    description: registration.lastError
+                                      ? isAr
+                                        ? `أعد إرسال حملة ${registration.practiceName} فقط بعد التأكد من بوابة Telnyx أنه لا توجد حملة مطابقة. قد يترتب على ذلك رسوم أخرى غير مستردة.`
+                                        : `Retry ${registration.practiceName}'s campaign only after confirming in the Telnyx portal that no matching campaign exists. This can incur another non-refundable charge. Continue?`
+                                      : isAr
+                                        ? `سيتم إرسال حملة ${registration.practiceName} إلى Telnyx، ويترتب على ذلك رسوم غير مستردة لدى المزوّد.`
+                                        : `Submit ${registration.practiceName}'s campaign to Telnyx? This incurs non-refundable provider charges.`,
+                                    confirmLabel: isAr ? "إرسال" : "Submit",
+                                    destructive: true,
+                                  })
                                 ) {
                                   submitMessagingCampaign.mutate({
                                     practiceId: registration.practiceId,
@@ -1140,11 +1172,17 @@ export default function AdminPage() {
                               type="button"
                               disabled={busy || anyMutationPending}
                               className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
-                              onClick={() => {
+                              onClick={async () => {
                                 if (
-                                  window.confirm(
-                                    `Assign ${registration.practiceName}'s texting numbers to its approved campaign? Sending will remain disabled.`,
-                                  )
+                                  await confirm({
+                                    title: isAr
+                                      ? "ربط أرقام الرسائل بالحملة؟"
+                                      : "Assign texting numbers?",
+                                    description: isAr
+                                      ? `سيتم ربط أرقام الرسائل الخاصة بـ ${registration.practiceName} بحملتها المعتمدة. يبقى الإرسال معطّلاً.`
+                                      : `Assign ${registration.practiceName}'s texting numbers to its approved campaign? Sending will remain disabled.`,
+                                    confirmLabel: isAr ? "ربط الأرقام" : "Assign numbers",
+                                  })
                                 ) {
                                   assignMessagingNumbers.mutate({
                                     practiceId: registration.practiceId,
@@ -1182,11 +1220,17 @@ export default function AdminPage() {
                                     type="button"
                                     disabled={anyMutationPending}
                                     className="rounded border border-green-300 bg-green-50 px-2 py-1 text-xs font-medium text-green-900 hover:bg-green-100 disabled:opacity-50"
-                                    onClick={() => {
+                                    onClick={async () => {
                                       if (
-                                        window.confirm(
-                                          `Install ${registration.practiceName}'s exact clinic-branded START, STOP, and HELP rules, then enable its Telnyx profile only after OpenVPM verifies the webhook, US-only destination list, $10 daily cap, active campaign, and assigned number? Clinic sending will remain off.`,
-                                        )
+                                        await confirm({
+                                          title: isAr
+                                            ? "تفعيل ملف المزوّد؟"
+                                            : "Enable provider profile?",
+                                          description: isAr
+                                            ? `سيتم تثبيت قواعد START وSTOP وHELP الخاصة بـ ${registration.practiceName}، ثم تفعيل ملف Telnyx فقط بعد أن يتحقق OpenVPM من الـ webhook وقائمة الوجهات الأمريكية فقط وسقف 10 دولارات يوميًا والحملة النشطة والرقم المخصّص. يبقى إرسال العيادة متوقفًا.`
+                                            : `Install ${registration.practiceName}'s exact clinic-branded START, STOP, and HELP rules, then enable its Telnyx profile only after OpenVPM verifies the webhook, US-only destination list, $10 daily cap, active campaign, and assigned number? Clinic sending will remain off.`,
+                                          confirmLabel: isAr ? "تفعيل" : "Enable",
+                                        })
                                       ) {
                                         setMessagingProfileEnabled.mutate({
                                           practiceId: registration.practiceId,
@@ -1204,11 +1248,18 @@ export default function AdminPage() {
                                   type="button"
                                   disabled={anyMutationPending}
                                   className="rounded border border-destructive/40 px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive/5 disabled:opacity-50"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     if (
-                                      window.confirm(
-                                        `Disable ${registration.practiceName}'s Telnyx profile and keep clinic sending off?`,
-                                      )
+                                      await confirm({
+                                        title: isAr
+                                          ? "تعطيل ملف المزوّد؟"
+                                          : "Disable provider profile?",
+                                        description: isAr
+                                          ? `سيتم تعطيل ملف Telnyx الخاص بـ ${registration.practiceName} مع إبقاء إرسال العيادة متوقفًا.`
+                                          : `Disable ${registration.practiceName}'s Telnyx profile and keep clinic sending off?`,
+                                        confirmLabel: isAr ? "تعطيل" : "Disable",
+                                        destructive: true,
+                                      })
                                     ) {
                                       setMessagingProfileEnabled.mutate({
                                         practiceId: registration.practiceId,
@@ -1273,15 +1324,22 @@ export default function AdminPage() {
                                     : "Available after the 15-minute safety window"
                                 }
                                 className="rounded border border-destructive/40 px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive/5 disabled:opacity-50"
-                                onClick={() => {
+                                onClick={async () => {
                                   const providerObject =
                                     registration.providerBrandId
                                       ? "campaign"
                                       : "brand";
                                   if (
-                                    window.confirm(
-                                      `I reviewed the Telnyx portal and confirmed NO matching ${providerObject} exists. Clear the stale lock and keep all sending disabled?`,
-                                    )
+                                    await confirm({
+                                      title: isAr
+                                        ? "مسح القفل المعلّق؟"
+                                        : "Clear stale lock?",
+                                      description: isAr
+                                        ? `أؤكد أنني راجعت بوابة Telnyx وتأكدت من عدم وجود ${providerObject === "campaign" ? "حملة" : "علامة تجارية"} مطابقة. سيتم مسح القفل المعلّق مع إبقاء كل الإرسال معطّلاً.`
+                                        : `I reviewed the Telnyx portal and confirmed NO matching ${providerObject} exists. Clear the stale lock and keep all sending disabled?`,
+                                      confirmLabel: isAr ? "مسح القفل" : "Clear lock",
+                                      destructive: true,
+                                    })
                                   ) {
                                     clearStaleMessagingSubmissionLock.mutate({
                                       practiceId: registration.practiceId,
@@ -1365,7 +1423,7 @@ export default function AdminPage() {
                     {messagingHistory.events.map((event) => (
                       <tr key={event.id} className="align-top">
                         <td className="px-3 py-2">
-                          {formatDateTime(event.createdAt)}
+                          {formatDateTime(event.createdAt, locale)}
                         </td>
                         <td className="px-3 py-2 capitalize">
                           <p>{recoveryLabel(event.eventType)}</p>

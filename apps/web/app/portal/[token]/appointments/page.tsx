@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { splitPortalAppointments } from "@/lib/portal/appointments";
 import { formatPortalDateTime } from "@/lib/portal/date";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
+import { useTranslation } from "@/lib/i18n";
 
 const statusStyles: Record<string, string> = {
   scheduled: "bg-info-subtle text-info-subtle-foreground",
@@ -43,14 +44,38 @@ function formatStatusLabel(status: string, isClientRequest: boolean): string {
   return status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const AR_STATUS_LABELS: Record<string, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم تسجيل الحضور",
+  in_exam: "قيد الفحص",
+  checked_out: "مكتمل",
+  no_show: "لم يحضر",
+  cancelled: "ملغى",
+};
+
+function localizedStatusLabel(
+  status: string,
+  isClientRequest: boolean,
+  isAr: boolean,
+): string {
+  if (!isAr) return formatStatusLabel(status, isClientRequest);
+  if (status === "scheduled" && isClientRequest) {
+    return "طلب — بانتظار التأكيد";
+  }
+  return AR_STATUS_LABELS[status] ?? formatStatusLabel(status, isClientRequest);
+}
+
 export default function AppointmentsPage() {
   const router = useRouter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   const { data, isLoading, error, refetch } = trpc.portal.getAppointments.useQuery({});
 
   if (isLoading) {
     return (
-      <div className="space-y-4 animate-pulse" aria-label="Loading appointments">
+      <div className="space-y-4 animate-pulse" role="status" aria-label={isAr ? "جارٍ تحميل المواعيد" : "Loading appointments"}>
         <div className="h-10 w-48 rounded-lg bg-muted" />
         <div className="h-24 rounded-xl border border-border bg-card" />
         <div className="h-24 rounded-xl border border-border bg-card" />
@@ -64,9 +89,13 @@ export default function AppointmentsPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Unable to load appointments"
-          description="Please refresh this page or contact your clinic if the portal link has expired."
-          action={{ label: "Retry", onClick: () => void refetch() }}
+          title={isAr ? "تعذّر تحميل المواعيد" : "Unable to load appointments"}
+          description={
+            isAr
+              ? "حدّث الصفحة أو تواصل مع عيادتك إذا انتهت صلاحية رابط البوابة."
+              : "Please refresh this page or contact your clinic if the portal link has expired."
+          }
+          action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -81,7 +110,8 @@ export default function AppointmentsPage() {
         className="mb-6 inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80"
       >
         <svg
-          className="h-4 w-4"
+          className="h-4 w-4 rtl:rotate-180"
+          aria-hidden="true"
           fill="none"
           viewBox="0 0 24 24"
           strokeWidth={1.5}
@@ -93,17 +123,20 @@ export default function AppointmentsPage() {
             d="M15.75 19.5L8.25 12l7.5-7.5"
           />
         </svg>
-        Back to portal
+        {isAr ? "العودة إلى البوابة" : "Back to portal"}
       </Link>
 
       <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-foreground">Appointments</h1>
+        <h1 className="text-2xl font-bold text-foreground">
+          {isAr ? "المواعيد" : "Appointments"}
+        </h1>
         <Link
           href="/portal/book"
           className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
         >
           <svg
             className="h-4 w-4"
+            aria-hidden="true"
             fill="none"
             viewBox="0 0 24 24"
             strokeWidth={2}
@@ -115,23 +148,27 @@ export default function AppointmentsPage() {
               d="M12 4.5v15m7.5-7.5h-15"
             />
           </svg>
-          Request appointment
+          {isAr ? "طلب موعد" : "Request appointment"}
         </Link>
       </div>
 
       {/* Upcoming and active */}
       <section className="mb-10">
         <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-primary" />
-          Upcoming and requests
+          <span className="h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
+          {isAr ? "القادمة والطلبات" : "Upcoming and requests"}
         </h2>
         {upcoming.length === 0 ? (
           <EmptyState
             className="py-10"
             icon={CalendarClock}
-            title="No upcoming appointments or requests"
+            title={
+              isAr
+                ? "لا توجد مواعيد أو طلبات قادمة"
+                : "No upcoming appointments or requests"
+            }
             action={{
-              label: "Request appointment",
+              label: isAr ? "طلب موعد" : "Request appointment",
               onClick: () => router.push("/portal/book"),
               icon: CalendarPlus,
             }}
@@ -154,7 +191,7 @@ export default function AppointmentsPage() {
                           {speciesEmoji[appt.patientSpecies] || "🐾"}
                         </span>
                       )}
-                      {appt.patientName || "No patient"}
+                      {appt.patientName || (isAr ? "بدون حيوان" : "No patient")}
                       {appt.typeName && (
                         <span className="text-muted-foreground/80">
                           {" "}
@@ -164,12 +201,12 @@ export default function AppointmentsPage() {
                     </p>
                     {appt.doctorName && (
                       <p className="text-sm text-muted-foreground mt-0.5">
-                        with {appt.doctorName}
+                        {isAr ? `مع ${appt.doctorName}` : `with ${appt.doctorName}`}
                       </p>
                     )}
                     {appt.locationName && (
                       <p className="mt-0.5 flex items-center gap-1 text-sm text-muted-foreground">
-                        <MapPin className="h-3.5 w-3.5" />
+                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
                         {appt.locationName}
                       </p>
                     )}
@@ -179,7 +216,7 @@ export default function AppointmentsPage() {
                       statusStyles[appt.status] || "bg-muted text-muted-foreground"
                     }`}
                   >
-                    {formatStatusLabel(appt.status, appt.isClientRequest)}
+                    {localizedStatusLabel(appt.status, appt.isClientRequest, isAr)}
                   </span>
                 </div>
               </div>
@@ -191,14 +228,14 @@ export default function AppointmentsPage() {
       {/* Past */}
       <section>
         <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-muted-foreground" />
-          Past
+          <span className="h-2 w-2 rounded-full bg-muted-foreground" aria-hidden="true" />
+          {isAr ? "السابقة" : "Past"}
         </h2>
         {past.length === 0 ? (
           <EmptyState
             className="py-10"
             icon={History}
-            title="No past appointments"
+            title={isAr ? "لا توجد مواعيد سابقة" : "No past appointments"}
           />
         ) : (
           <div className="space-y-3">
@@ -218,7 +255,7 @@ export default function AppointmentsPage() {
                           {speciesEmoji[appt.patientSpecies] || "🐾"}
                         </span>
                       )}
-                      {appt.patientName || "No patient"}
+                      {appt.patientName || (isAr ? "بدون حيوان" : "No patient")}
                       {appt.typeName && (
                         <span className="text-muted-foreground/80">
                           {" "}
@@ -228,12 +265,12 @@ export default function AppointmentsPage() {
                     </p>
                     {appt.doctorName && (
                       <p className="text-sm text-muted-foreground mt-0.5">
-                        with {appt.doctorName}
+                        {isAr ? `مع ${appt.doctorName}` : `with ${appt.doctorName}`}
                       </p>
                     )}
                     {appt.locationName && (
                       <p className="mt-0.5 flex items-center gap-1 text-sm text-muted-foreground">
-                        <MapPin className="h-3.5 w-3.5" />
+                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
                         {appt.locationName}
                       </p>
                     )}
@@ -243,7 +280,7 @@ export default function AppointmentsPage() {
                       statusStyles[appt.status] || "bg-muted text-muted-foreground"
                     }`}
                   >
-                    {formatStatusLabel(appt.status, appt.isClientRequest)}
+                    {localizedStatusLabel(appt.status, appt.isClientRequest, isAr)}
                   </span>
                 </div>
               </div>

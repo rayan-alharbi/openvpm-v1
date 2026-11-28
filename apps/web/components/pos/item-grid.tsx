@@ -51,6 +51,8 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
       searchInputRef.current?.select();
     },
     setSearchTerm: (term: string) => {
+      // A scanned barcode must not be hidden by a category pill picked earlier.
+      setSelectedCategory("all");
       setSearch(term);
     },
   }));
@@ -88,10 +90,13 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
   }, [allItems]);
 
   // Filtered items by category
+  // A category that is no longer in the results (new search/type) falls back to all.
+  const activeCategory =
+    selectedCategory !== "all" && categories.includes(selectedCategory) ? selectedCategory : "all";
   const displayedItems = useMemo(() => {
-    if (selectedCategory === "all") return allItems;
-    return allItems.filter((i) => i.category === selectedCategory);
-  }, [allItems, selectedCategory]);
+    if (activeCategory === "all") return allItems;
+    return allItems.filter((i) => i.category === activeCategory);
+  }, [allItems, activeCategory]);
 
   const getItemTypeIcon = (type: CatalogItemType) => {
     switch (type) {
@@ -138,6 +143,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label={isAr ? "بحث في الأصناف والخدمات" : "Search items and services"}
             placeholder={
               isAr
                 ? "بحث بالاسم أو الباركود أو الرمز... [F2]"
@@ -224,12 +230,12 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="button"
             onClick={() => setSelectedCategory("all")}
             className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
-              selectedCategory === "all"
+              activeCategory === "all"
                 ? "bg-primary/15 text-primary font-bold border border-primary/30"
                 : "bg-muted text-muted-foreground hover:bg-muted/80"
             }`}
           >
-            الجميع ({allItems.length})
+            {isAr ? "الجميع" : "All"} ({allItems.length})
           </button>
           {categories.map((cat) => (
             <button
@@ -237,7 +243,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
               type="button"
               onClick={() => setSelectedCategory(cat)}
               className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
-                selectedCategory === cat
+                activeCategory === cat
                   ? "bg-primary/15 text-primary font-bold border border-primary/30"
                   : "bg-muted text-muted-foreground hover:bg-muted/80"
               }`}
@@ -259,7 +265,9 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
         ) : catalogError ? (
           <div className="flex flex-col items-center justify-center h-64 text-center p-6 rounded-lg border border-destructive/30 bg-destructive-subtle">
             <AlertTriangle className="h-10 w-10 text-destructive mb-2" />
-            <p className="font-semibold text-foreground text-sm">تعذر تحميل أصناف نقطة البيع</p>
+            <p className="font-semibold text-foreground text-sm">
+              {isAr ? "تعذر تحميل أصناف نقطة البيع" : "Couldn't load POS items"}
+            </p>
             <p className="text-xs text-muted-foreground mt-1 max-w-xs">
               {catalogError.message}
             </p>
@@ -271,17 +279,23 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
               className="mt-3 text-xs gap-1.5"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              إعادة المحاولة
+              {isAr ? "إعادة المحاولة" : "Retry"}
             </Button>
           </div>
         ) : displayedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-center text-muted-foreground p-6">
             <Package className="h-12 w-12 stroke-[1.25] text-muted-foreground/40 mb-2" />
-            <p className="font-semibold text-foreground text-sm">لم يتم العثور على نتائج</p>
+            <p className="font-semibold text-foreground text-sm">
+              {isAr ? "لم يتم العثور على نتائج" : "No results found"}
+            </p>
             <p className="text-xs text-muted-foreground mt-1 max-w-xs">
               {search.trim()
-                ? `لا توجد عناصر مطابقة لبحثك "${search}". جرب البحث باسم آخر أو إزالة المرشحات.`
-                : "لا توجد أصناف نشطة في الكتالوج حالياً."}
+                ? isAr
+                  ? `لا توجد عناصر مطابقة لبحثك "${search}". جرب البحث باسم آخر أو إزالة المرشحات.`
+                  : `Nothing matches "${search}". Try another name or clear the filters.`
+                : isAr
+                  ? "لا توجد أصناف نشطة في الكتالوج حالياً."
+                  : "There are no active catalog items yet."}
             </p>
             {search && (
               <Button
@@ -291,7 +305,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
                 onClick={() => setSearch("")}
                 className="mt-3 text-xs"
               >
-                مسح البحث
+                {isAr ? "مسح البحث" : "Clear search"}
               </Button>
             )}
           </div>
@@ -344,11 +358,11 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
 
                     {/* Name: Arabic preferred, English secondary */}
                     <div className="font-semibold text-xs leading-snug text-foreground line-clamp-2 min-h-[32px]">
-                      {item.nameAr || item.name}
+                      {isAr ? item.nameAr || item.name : item.name || item.nameAr}
                     </div>
                     {item.nameAr && item.name !== item.nameAr && (
                       <div className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
-                        {item.name}
+                        {isAr ? item.name : item.nameAr}
                       </div>
                     )}
                   </div>

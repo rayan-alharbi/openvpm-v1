@@ -6,6 +6,7 @@ import { CheckCircle2, FileSignature, Loader2, RefreshCw, X } from "lucide-react
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 import {
   CONSENT_BODY_MAX_LENGTH,
   CONSENT_TITLE_MAX_LENGTH,
@@ -27,7 +28,10 @@ export function ConsentSign({
   patientId: string;
   appointmentId?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [open, setOpen] = useState(false);
+  const [qrFailed, setQrFailed] = useState(false);
   const [formId, setFormId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [bodyText, setBodyText] = useState("");
@@ -73,6 +77,7 @@ export function ConsentSign({
 
   useEffect(() => {
     let cancelled = false;
+    setQrFailed(false);
     if (!request?.url) {
       setQrDataUrl(null);
       return;
@@ -82,7 +87,10 @@ export function ConsentSign({
         if (!cancelled) setQrDataUrl(dataUrl);
       })
       .catch(() => {
-        if (!cancelled) setQrDataUrl(null);
+        if (!cancelled) {
+          setQrDataUrl(null);
+          setQrFailed(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -98,6 +106,17 @@ export function ConsentSign({
     setBodyText("");
   }
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // handleClose only resets local state; re-binding on open is enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   const activeConsent = request
     ? consents.data?.find((row) => row.id === request.id)
     : undefined;
@@ -106,8 +125,8 @@ export function ConsentSign({
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        <FileSignature className="mr-2 h-4 w-4" />
-        Get signature
+        <FileSignature className="me-2 h-4 w-4" />
+        {isAr ? "طلب توقيع" : "Get signature"}
       </Button>
 
       {open && (
@@ -115,25 +134,29 @@ export function ConsentSign({
           className="fixed inset-0 z-[90] overflow-y-auto bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Get signature"
+          aria-label={isAr ? "طلب توقيع" : "Get signature"}
         >
           <div className="flex min-h-full items-center justify-center">
             <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h3 className="font-heading text-base font-semibold">
-                    Get signature
+                    {isAr ? "طلب توقيع" : "Get signature"}
                   </h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {request
-                      ? "Scan with any phone. The code works for 60 minutes."
-                      : "Check the consent text, then make the code."}
+                      ? isAr
+                        ? "امسح الرمز بأي جوال. الرمز صالح لمدة 60 دقيقة."
+                        : "Scan with any phone. The code works for 60 minutes."
+                      : isAr
+                        ? "راجع نص الموافقة، ثم أنشئ الرمز."
+                        : "Check the consent text, then make the code."}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleClose}
-                  aria-label="Close"
+                  aria-label={isAr ? "إغلاق" : "Close"}
                   className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <X className="h-5 w-5" />
@@ -147,12 +170,32 @@ export function ConsentSign({
                       htmlFor="consent-form"
                       className="mb-1 block text-sm font-medium"
                     >
-                      Form
+                      {isAr ? "النموذج" : "Form"}
                     </label>
-                    {forms.isLoading || !forms.data ? (
+                    {forms.isError ? (
+                      <div
+                        role="alert"
+                        className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                      >
+                        <span>
+                          {isAr
+                            ? "تعذّر تحميل نماذج الموافقة."
+                            : "Consent forms could not be loaded."}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={forms.isFetching}
+                          onClick={() => void forms.refetch()}
+                        >
+                          {isAr ? "إعادة المحاولة" : "Retry"}
+                        </Button>
+                      </div>
+                    ) : forms.isLoading || !forms.data ? (
                       <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm text-muted-foreground">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Loading forms...
+                        {isAr ? "جارٍ تحميل النماذج..." : "Loading forms..."}
                       </div>
                     ) : (
                       <select
@@ -169,8 +212,9 @@ export function ConsentSign({
                       </select>
                     )}
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Starter templates. Have your attorney look them over,
-                      and fill in any blanks before you send.
+                      {isAr
+                        ? "نماذج مبدئية. اطلب من مستشارك القانوني مراجعتها، وأكمل أي فراغات قبل الإرسال."
+                        : "Starter templates. Have your attorney look them over, and fill in any blanks before you send."}
                     </p>
                   </div>
                   <div>
@@ -178,7 +222,7 @@ export function ConsentSign({
                       htmlFor="consent-title"
                       className="mb-1 block text-sm font-medium"
                     >
-                      Title
+                      {isAr ? "العنوان" : "Title"}
                     </label>
                     <input
                       id="consent-title"
@@ -194,7 +238,7 @@ export function ConsentSign({
                       htmlFor="consent-body"
                       className="mb-1 block text-sm font-medium"
                     >
-                      Consent text
+                      {isAr ? "نص الموافقة" : "Consent text"}
                     </label>
                     <textarea
                       id="consent-body"
@@ -225,11 +269,11 @@ export function ConsentSign({
                       }
                     >
                       {createRequest.isPending ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="me-2 h-4 w-4 animate-spin" />
                       ) : (
-                        <FileSignature className="mr-2 h-4 w-4" />
+                        <FileSignature className="me-2 h-4 w-4" />
                       )}
-                      Make the code
+                      {isAr ? "إنشاء الرمز" : "Make the code"}
                     </Button>
                   </div>
                   {createRequest.isError && (
@@ -237,7 +281,12 @@ export function ConsentSign({
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={!formId}
+                        disabled={
+                          createRequest.isPending ||
+                          !formId ||
+                          title.trim().length === 0 ||
+                          bodyText.trim().length === 0
+                        }
                         onClick={() =>
                           createRequest.mutate({
                             patientId,
@@ -248,8 +297,8 @@ export function ConsentSign({
                           })
                         }
                       >
-                        <RefreshCw className="mr-2 h-4 w-4" />
-                        Try again
+                        <RefreshCw className="me-2 h-4 w-4" />
+                        {isAr ? "إعادة المحاولة" : "Try again"}
                       </Button>
                     </div>
                   )}
@@ -260,20 +309,22 @@ export function ConsentSign({
                     <div className="flex w-full flex-col items-center gap-3 rounded-lg border border-border bg-muted/30 p-6 text-center">
                       <CheckCircle2 className="h-10 w-10 text-primary" />
                       <p className="text-sm font-medium">
-                        Signed by {activeConsent?.signerName}
+                        {isAr ? "وقّع بواسطة" : "Signed by"} {activeConsent?.signerName}
                       </p>
                       {activeConsent?.fileUrl && (
                         <a
                           href={activeConsent.fileUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="text-sm font-medium text-primary underline underline-offset-4"
                         >
-                          Open the signed PDF
+                          {isAr ? "فتح ملف PDF الموقّع" : "Open the signed PDF"}
                         </a>
                       )}
                       <p className="text-xs text-muted-foreground">
-                        Saved on this patient under Documents.
+                        {isAr
+                          ? "حُفظ في مستندات هذا المريض."
+                          : "Saved on this patient under Documents."}
                       </p>
                     </div>
                   ) : (
@@ -282,9 +333,18 @@ export function ConsentSign({
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={qrDataUrl}
-                          alt="QR code for the consent signing link"
+                          alt={isAr ? "رمز QR لرابط توقيع الموافقة" : "QR code for the consent signing link"}
                           className="h-60 w-60 rounded-lg border border-border bg-white p-2"
                         />
+                      ) : qrFailed ? (
+                        <div
+                          role="alert"
+                          className="flex h-60 w-60 items-center justify-center rounded-lg border border-border bg-muted/30 p-4 text-center text-sm text-muted-foreground"
+                        >
+                          {isAr
+                            ? "تعذّر إنشاء رمز QR. شارك الرابط أدناه بدلاً منه."
+                            : "The QR code could not be drawn. Share the link below instead."}
+                        </div>
                       ) : (
                         <div className="flex h-60 w-60 items-center justify-center rounded-lg border border-border bg-muted/30">
                           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -294,7 +354,7 @@ export function ConsentSign({
                         {request.url}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        Waiting for a signature…
+                        {isAr ? "بانتظار التوقيع…" : "Waiting for a signature…"}
                       </p>
                     </>
                   )}
@@ -303,7 +363,7 @@ export function ConsentSign({
 
               <div className="mt-5 flex justify-end">
                 <Button variant="outline" size="sm" onClick={handleClose}>
-                  Done
+                  {isAr ? "تم" : "Done"}
                 </Button>
               </div>
             </div>

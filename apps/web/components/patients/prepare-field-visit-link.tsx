@@ -5,6 +5,7 @@ import { WifiOff } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fieldVisitHref } from "@/lib/offline/field-navigation";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 
 export function PrepareFieldVisitLink({
   patientId,
@@ -16,6 +17,7 @@ export function PrepareFieldVisitLink({
   doctorId?: string | null;
 }) {
   const { data: session } = useSession();
+  const { locale } = useTranslation();
   const eligible =
     session?.user?.role === "admin" &&
     (!appointmentId || doctorId === session.user.id);
@@ -28,8 +30,8 @@ export function PrepareFieldVisitLink({
   return (
     <Button size="sm" variant="outline" asChild>
       <a href={fieldVisitHref(patientId, appointmentId)}>
-        <WifiOff className="mr-1.5 h-4 w-4" aria-hidden="true" />
-        Prepare for field visit
+        <WifiOff className="me-1.5 h-4 w-4" aria-hidden="true" />
+        {locale === "ar" ? "التحضير لزيارة ميدانية" : "Prepare for field visit"}
       </a>
     </Button>
   );

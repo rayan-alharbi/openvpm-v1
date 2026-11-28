@@ -5,6 +5,7 @@ import { ScanBarcode, Keyboard, Volume2, VolumeX, CheckCircle2, AlertCircle } fr
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useTranslation } from "@/lib/i18n";
 
 export interface BarcodeScannerWedgeProps {
   onScan: (barcode: string) => void;
@@ -26,10 +27,17 @@ export function BarcodeScannerWedge({
   onScan,
   autoFocus = true,
   disabled = false,
-  placeholder = "امسح الباركود بجهاز القارئ أو أدخل الرمز يدوياً... [Enter]",
+  placeholder,
   className = "",
   enableAudioFeedback = true,
 }: BarcodeScannerWedgeProps) {
+  const { locale, dir } = useTranslation();
+  const isAr = locale === "ar";
+  const resolvedPlaceholder =
+    placeholder ??
+    (isAr
+      ? "امسح الباركود بجهاز القارئ أو أدخل الرمز يدوياً... [Enter]"
+      : "Scan a barcode or type the code... [Enter]");
   const [manualInput, setManualInput] = useState("");
   const [lastScanned, setLastScanned] = useState<string | null>(null);
   const [scanStatus, setScanStatus] = useState<"idle" | "success" | "error">("idle");
@@ -62,6 +70,11 @@ export function BarcodeScannerWedge({
 
       osc.connect(gain);
       gain.connect(ctx.destination);
+      // Release the context after the beep: browsers cap live AudioContexts,
+      // so leaking one per scan silenced the beep after a few dozen scans.
+      osc.onended = () => {
+        void ctx.close().catch(() => undefined);
+      };
       osc.start();
       osc.stop(ctx.currentTime + (success ? 0.1 : 0.22));
     } catch {
@@ -103,6 +116,13 @@ export function BarcodeScannerWedge({
 
       // Scanner keystroke timing: Hardware scanners output characters with ~5ms - 45ms gap.
       // If typing speed is fast (< 55ms) or buffer is already rolling, capture into wedge buffer.
+      // Fast typing in another field (walk-in name, cash tendered, supervisor PIN)
+      // must not be hijacked as a scan, nor have its Enter swallowed.
+      if (isInsideOtherInput) {
+        bufferRef.current = "";
+        return;
+      }
+
       if (e.key === "Enter") {
         if (bufferRef.current.length >= 3) {
           // Trigger scanned barcode
@@ -167,7 +187,7 @@ export function BarcodeScannerWedge({
           ? "border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/20"
           : "border-border"
       } ${className}`}
-      dir="rtl"
+      dir={dir}
     >
       <div className="flex items-center gap-2 text-muted-foreground shrink-0">
         <div
@@ -176,12 +196,12 @@ export function BarcodeScannerWedge({
               ? "bg-emerald-600 text-white"
               : "bg-muted text-foreground"
           }`}
-          title="ماسح الباركود متصل وجاهز"
+          title={isAr ? "ماسح الباركود متصل وجاهز" : "Barcode scanner ready"}
         >
           <ScanBarcode className="h-5 w-5" />
         </div>
         <span className="text-xs font-medium hidden md:inline-block">
-          القارئ الآلي
+          {isAr ? "القارئ الآلي" : "Scanner"}
         </span>
       </div>
 
@@ -193,7 +213,8 @@ export function BarcodeScannerWedge({
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
             disabled={disabled}
-            placeholder={placeholder}
+            placeholder={resolvedPlaceholder}
+            aria-label={isAr ? "الباركود أو رمز الصنف" : "Barcode or item code"}
             className="pe-9 ps-3 h-9 text-sm font-mono tracking-wide placeholder:font-sans placeholder:tracking-normal focus-visible:ring-emerald-500"
             autoComplete="off"
             spellCheck="false"
@@ -208,7 +229,7 @@ export function BarcodeScannerWedge({
           disabled={disabled || !manualInput.trim()}
           className="h-9 px-3 text-xs shrink-0"
         >
-          إضافة
+          {isAr ? "إضافة" : "Add"}
         </Button>
       </form>
 
@@ -229,7 +250,25 @@ export function BarcodeScannerWedge({
           variant="ghost"
           className="h-8 w-8 text-muted-foreground hover:text-foreground"
           onClick={() => setSoundEnabled((prev) => !prev)}
-          title={soundEnabled ? "كتم صوت التنبيه" : "تفعيل صوت المسح"}
+          title={
+            soundEnabled
+              ? isAr
+                ? "كتم صوت التنبيه"
+                : "Mute scan beep"
+              : isAr
+                ? "تفعيل صوت المسح"
+                : "Turn on scan beep"
+          }
+          aria-label={
+            soundEnabled
+              ? isAr
+                ? "كتم صوت التنبيه"
+                : "Mute scan beep"
+              : isAr
+                ? "تفعيل صوت المسح"
+                : "Turn on scan beep"
+          }
+          aria-pressed={soundEnabled}
         >
           {soundEnabled ? (
             <Volume2 className="h-4 w-4" />

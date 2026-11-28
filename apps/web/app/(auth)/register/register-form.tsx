@@ -482,7 +482,7 @@ function RegisterPageInner({
               className="h-11 rounded-xl px-6 text-sm font-semibold shadow-[0_12px_28px_-16px_rgba(5,150,105,0.8)]"
             >
               Show my workflows
-              <ArrowRight className="ml-2 h-4 w-4" />
+              <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
             </Button>
           </footer>
         </div>
@@ -543,7 +543,7 @@ function RegisterPageInner({
                   </p>
 
                   {error ? (
-                    <div className="mt-4 rounded-md border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">
+                    <div role="alert" className="mt-4 rounded-md border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">
                       {error}
                     </div>
                   ) : null}
@@ -596,7 +596,7 @@ function RegisterPageInner({
               }}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-primary"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               Back
             </button>
             <Button
@@ -605,7 +605,7 @@ function RegisterPageInner({
               className="h-11 rounded-xl px-6 text-sm font-semibold shadow-sm"
             >
               See my first day
-              <ArrowRight className="ml-2 h-4 w-4" />
+              <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
             </Button>
           </footer>
         </div>
@@ -659,7 +659,7 @@ function RegisterPageInner({
               onClick={() => showStage("workflow")}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-primary"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               Back
             </button>
             <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-4">
@@ -672,7 +672,7 @@ function RegisterPageInner({
                 className="h-11 rounded-xl px-6 text-sm font-semibold shadow-sm"
               >
                 Secure my workspace
-                <ArrowRight className="ml-2 h-4 w-4" />
+                <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               </Button>
             </div>
           </footer>
@@ -720,7 +720,7 @@ function RegisterPageInner({
 
           <form onSubmit={handleSubmit} className="mt-8 grid min-w-0 gap-4">
             {error ? (
-              <div className="rounded-md border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">
+              <div role="alert" className="rounded-md border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">
                 {error}
               </div>
             ) : null}
@@ -836,13 +836,13 @@ function RegisterPageInner({
             >
               {loading ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                   Creating your workspace
                 </>
               ) : (
                 <>
                   {previewFirst ? "Build my workspace" : cardFirst ? "Continue to secure checkout" : hostedBilling ? "Start my free trial" : "Create my workspace"}
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                 </>
               )}
             </Button>
@@ -867,7 +867,7 @@ function RegisterPageInner({
               onClick={() => showStage("preview")}
               className="mx-auto inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition hover:text-primary"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
               Back to my first day
             </button>
 

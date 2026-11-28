@@ -63,7 +63,8 @@ import {
 } from "@/components/templates/catalog-picker";
 import { useWelcome } from "@/components/welcome/welcome-provider";
 import { cn, isValidEmail } from "@/lib/utils";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import { regionDefaults } from "@/lib/locale/format";
 import {
@@ -281,6 +282,12 @@ function requireSettingsExportData<T>(
   }
 
   return result.data;
+}
+
+/** Screen-reader name for icon-only buttons, in the active language. */
+function SrLabel({ en, ar }: { en: string; ar: string }) {
+  const { locale } = useTranslation();
+  return <span className="sr-only">{locale === "ar" ? ar : en}</span>;
 }
 
 function SettingsLoadError({
@@ -1357,14 +1364,16 @@ function LocationsTab() {
                             }
                             onClick={() => saveLocation(location.id)}
                           >
-                            <Check className="h-4 w-4" />
+                            <Check className="h-4 w-4" aria-hidden="true" />
+                            <SrLabel en="Save location" ar="حفظ الموقع" />
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
                             onClick={() => setEditingId(null)}
                           >
-                            <X className="h-4 w-4" />
+                            <X className="h-4 w-4" aria-hidden="true" />
+                            <SrLabel en="Cancel editing" ar="إلغاء التعديل" />
                           </Button>
                         </>
                       ) : (
@@ -1378,7 +1387,8 @@ function LocationsTab() {
                                 setPrimaryMutation.mutate({ id: location.id })
                               }
                             >
-                              <Star className="h-4 w-4" />
+                              <Star className="h-4 w-4" aria-hidden="true" />
+                              <SrLabel en="Make primary location" ar="تعيين كموقع رئيسي" />
                             </Button>
                           ) : null}
                           <Button
@@ -1386,7 +1396,8 @@ function LocationsTab() {
                             variant="ghost"
                             onClick={() => startEditing(location)}
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <SrLabel en="Edit location" ar="تعديل الموقع" />
                           </Button>
                           {isConfirmingDelete ? (
                             <Button
@@ -1400,7 +1411,8 @@ function LocationsTab() {
                                 deleteMutation.mutate({ id: location.id })
                               }
                             >
-                              <Check className="h-4 w-4 text-destructive" />
+                              <Check className="h-4 w-4 text-destructive" aria-hidden="true" />
+                              <SrLabel en="Confirm delete location" ar="تأكيد حذف الموقع" />
                             </Button>
                           ) : (
                             <Button
@@ -1409,7 +1421,8 @@ function LocationsTab() {
                               disabled={activeLocationCount <= 1}
                               onClick={() => setConfirmDelete(location.id)}
                             >
-                              <Trash2 className="h-4 w-4 text-destructive" />
+                              <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                              <SrLabel en="Delete location" ar="حذف الموقع" />
                             </Button>
                           )}
                         </>
@@ -1473,6 +1486,7 @@ function redirectToClientPaymentUrl(url: unknown) {
 
 function BillingTab() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
   const searchParams = useSearchParams();
   const [selectedCadence, setSelectedCadence] = useState<BillingCadence>(() =>
     billingCadenceFromQuery(searchParams.get("plan")),
@@ -1779,11 +1793,11 @@ function BillingTab() {
           {(currentPlan?.includedSmsPerMonth != null ||
             currentPlan?.includedAiRunsPerMonth != null) && (
             <p className="mt-5 border-t border-border pt-4 text-xs text-muted-foreground">
-              This month: {data.usage.sms} of{" "}
-              {currentPlan?.includedSmsPerMonth?.toLocaleString()} included
-              texts · {data.usage.aiRuns} of{" "}
-              {currentPlan?.includedAiRunsPerMonth?.toLocaleString()} included
-              AI actions
+              This month: {formatNumber(data.usage.sms, locale)} of{" "}
+              {formatNumber(currentPlan?.includedSmsPerMonth, locale)} included
+              texts · {formatNumber(data.usage.aiRuns, locale)} of{" "}
+              {formatNumber(currentPlan?.includedAiRunsPerMonth, locale)}{" "}
+              included AI actions
             </p>
           )}
 
@@ -2031,6 +2045,7 @@ function PlanGrid({
   onChoose: (tier: "cloud") => void;
   busyTier: string | null;
 }) {
+  const { locale } = useTranslation();
   return (
     <div className="grid gap-4 sm:grid-cols-3">
       {plans.map((p) => {
@@ -2080,7 +2095,7 @@ function PlanGrid({
               </li>
               {p.includedSmsPerMonth ? (
                 <li>
-                  {p.includedSmsPerMonth.toLocaleString()} SMS/mo included
+                  {formatNumber(p.includedSmsPerMonth, locale)} SMS/mo included
                   {p.smsOveragePriceUsd
                     ? `, then $${p.smsOveragePriceUsd}/SMS`
                     : ""}
@@ -2088,7 +2103,7 @@ function PlanGrid({
               ) : null}
               {p.includedAiRunsPerMonth ? (
                 <li>
-                  {p.includedAiRunsPerMonth.toLocaleString()} AI actions/mo
+                  {formatNumber(p.includedAiRunsPerMonth, locale)} AI actions/mo
                   included
                   {p.aiOveragePriceUsd
                     ? `, then $${p.aiOveragePriceUsd}/action`
@@ -2686,14 +2701,16 @@ function StaffTab() {
                             })
                           }
                         >
-                          <Save className="h-4 w-4" />
+                          <Save className="h-4 w-4" aria-hidden="true" />
+                          <SrLabel en="Save staff member" ar="حفظ بيانات الموظف" />
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => setEditingId(null)}
                         >
-                          <X className="h-4 w-4" />
+                          <X className="h-4 w-4" aria-hidden="true" />
+                          <SrLabel en="Cancel editing" ar="إلغاء التعديل" />
                         </Button>
                       </div>
                     </td>
@@ -2785,14 +2802,16 @@ function StaffTab() {
                               });
                             }}
                           >
-                            <Pencil className="h-4 w-4" />
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <SrLabel en="Edit staff member" ar="تعديل بيانات الموظف" />
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
                             onClick={() => setConfirmDeactivate(user.id)}
                           >
-                            <Trash2 className="h-4 w-4 text-destructive" />
+                            <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                            <SrLabel en="Deactivate staff member" ar="إيقاف حساب الموظف" />
                           </Button>
                         </div>
                       )}
@@ -2824,6 +2843,9 @@ function StaffTab() {
 // ── Appointment Types ───────────────────────────────────────
 function AppointmentTypesTab() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const {
     data: types,
     isLoading,
@@ -3105,14 +3127,16 @@ function AppointmentTypesTab() {
                             })
                           }
                         >
-                          <Save className="h-4 w-4" />
+                          <Save className="h-4 w-4" aria-hidden="true" />
+                          <SrLabel en="Save appointment type" ar="حفظ نوع الموعد" />
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => setEditingId(null)}
                         >
-                          <X className="h-4 w-4" />
+                          <X className="h-4 w-4" aria-hidden="true" />
+                          <SrLabel en="Cancel editing" ar="إلغاء التعديل" />
                         </Button>
                       </div>
                     </td>
@@ -3148,14 +3172,33 @@ function AppointmentTypesTab() {
                             });
                           }}
                         >
-                          <Pencil className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                          <SrLabel en="Edit appointment type" ar="تعديل نوع الموعد" />
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => deleteMutation.mutate({ id: type.id })}
+                          disabled={deleteMutation.isPending}
+                          onClick={async () => {
+                            if (
+                              !(await confirm({
+                                title: isAr
+                                  ? `حذف نوع الموعد "${type.name}"؟`
+                                  : `Delete appointment type "${type.name}"?`,
+                                description: isAr
+                                  ? "لن يظهر هذا النوع عند حجز مواعيد جديدة."
+                                  : "It will no longer be available when booking new appointments.",
+                                confirmLabel: isAr ? "حذف" : "Delete",
+                                destructive: true,
+                              }))
+                            ) {
+                              return;
+                            }
+                            deleteMutation.mutate({ id: type.id });
+                          }}
                         >
-                          <Trash2 className="h-4 w-4 text-destructive" />
+                          <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                          <SrLabel en="Delete appointment type" ar="حذف نوع الموعد" />
                         </Button>
                       </div>
                     </td>
@@ -3309,6 +3352,9 @@ function importPreviewRequestKey(
 }
 // ── Data Tab ─────────────────────────────────────────────────
 function DataTab() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const [exportingType, setExportingType] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<ImportMode | null>(null);
   const [selectedLocationId, setSelectedLocationId] = useState<string>("");
@@ -4177,9 +4223,21 @@ function DataTab() {
         </p>
         <Button
           variant="outline"
-          onClick={() => {
+          onClick={async () => {
             if (!verifiedOnboardingStatus) return;
             if (hasDemo) {
+              if (
+                !(await confirm({
+                  title: isAr ? "حذف البيانات التجريبية؟" : "Remove sample data?",
+                  description: isAr
+                    ? "سيتم حذف العملاء والحيوانات والمواعيد التجريبية. لن تتأثر بيانات عيادتك الحقيقية."
+                    : "The made-up clients, pets, and appointments will be deleted. Your real clinic records are not affected.",
+                  confirmLabel: isAr ? "حذف البيانات التجريبية" : "Remove sample data",
+                  destructive: true,
+                }))
+              ) {
+                return;
+              }
               clearDemo.mutate();
             } else {
               reseedDemo.mutate();
@@ -4355,7 +4413,7 @@ function DataTab() {
                           : "Verified"}
                     </Badge>
                     <span className="text-muted-foreground">
-                      {backupSummary.totalRows.toLocaleString()} rows detected
+                      {formatNumber(backupSummary.totalRows, locale)} rows detected
                     </span>
                   </div>
 
@@ -4383,7 +4441,7 @@ function DataTab() {
                               {section}
                             </p>
                             <p className="text-sm font-semibold">
-                              {count.toLocaleString()}
+                              {formatNumber(count, locale)}
                             </p>
                           </div>
                         ))}
@@ -4396,7 +4454,7 @@ function DataTab() {
                 <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-100">
                   <div className="flex items-center gap-2 font-medium">
                     <Check className="h-4 w-4" />
-                    Restored {restoreResult.totalRows.toLocaleString()} rows
+                    Restored {formatNumber(restoreResult.totalRows, locale)} rows
                   </div>
                 </div>
               )}
@@ -5016,10 +5074,11 @@ function DataTab() {
 }
 
 function ImportStat({ label, value }: { label: string; value: number }) {
+  const { locale } = useTranslation();
   return (
     <div className="rounded-md bg-muted/60 px-3 py-2">
       <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p className="text-lg font-semibold">{value.toLocaleString()}</p>
+      <p className="text-lg font-semibold">{formatNumber(value, locale)}</p>
     </div>
   );
 }
@@ -5027,6 +5086,9 @@ function ImportStat({ label, value }: { label: string; value: number }) {
 // ── Rooms ───────────────────────────────────────────────────
 function RoomsTab() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const locationsQuery = trpc.settings.listLocations.useQuery();
   const {
     data: roomList,
@@ -5207,9 +5269,27 @@ function RoomsTab() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => deleteMutation.mutate({ id: room.id })}
+                    disabled={deleteMutation.isPending}
+                    onClick={async () => {
+                      if (
+                        !(await confirm({
+                          title: isAr
+                            ? `حذف الغرفة "${room.name}"؟`
+                            : `Delete room "${room.name}"?`,
+                          description: isAr
+                            ? "لن تتمكن المواعيد الجديدة من حجز هذه الغرفة."
+                            : "New appointments will no longer be able to reserve this room.",
+                          confirmLabel: isAr ? "حذف" : "Delete",
+                          destructive: true,
+                        }))
+                      ) {
+                        return;
+                      }
+                      deleteMutation.mutate({ id: room.id });
+                    }}
                   >
-                    <Trash2 className="h-4 w-4 text-destructive" />
+                    <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
+                    <SrLabel en="Delete room" ar="حذف الغرفة" />
                   </Button>
                 </td>
               </tr>

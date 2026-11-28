@@ -28,6 +28,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { LabNavigation } from "@/components/labs/lab-navigation";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 
 type InboxFilter =
   | "action_required"
@@ -51,13 +52,13 @@ type CompletionForm = {
   resultFlag: "unknown" | "normal" | "abnormal" | "critical";
 };
 
-const FILTERS: Array<{ value: InboxFilter; label: string }> = [
-  { value: "action_required", label: "Action required" },
-  { value: "awaiting_results", label: "Awaiting values" },
-  { value: "awaiting_review", label: "Awaiting review" },
-  { value: "critical", label: "Critical" },
-  { value: "follow_up", label: "Follow-up" },
-  { value: "all", label: "All" },
+const FILTERS: Array<{ value: InboxFilter; label: string; labelAr: string }> = [
+  { value: "action_required", label: "Action required", labelAr: "بحاجة لإجراء" },
+  { value: "awaiting_results", label: "Awaiting values", labelAr: "بانتظار القيم" },
+  { value: "awaiting_review", label: "Awaiting review", labelAr: "بانتظار المراجعة" },
+  { value: "critical", label: "Critical", labelAr: "حرجة" },
+  { value: "follow_up", label: "Follow-up", labelAr: "متابعة" },
+  { value: "all", label: "All", labelAr: "الكل" },
 ];
 const INBOX_FILTER_VALUES = new Set<InboxFilter>(
   FILTERS.map((item) => item.value),
@@ -76,12 +77,14 @@ const EMPTY_COMPLETION: CompletionForm = {
 function formatEvidenceTime(
   value: Date | string | null | undefined,
   timeZone?: string | null,
+  locale?: string,
 ): string {
-  if (!value) return "Not recorded";
+  const notRecorded = locale === "ar" ? "غير مسجّل" : "Not recorded";
+  if (!value) return notRecorded;
   const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "Not recorded";
+  if (Number.isNaN(date.getTime())) return notRecorded;
   try {
-    return date.toLocaleString("en-US", {
+    return date.toLocaleString(intlLocale(locale), {
       month: "short",
       day: "numeric",
       year: "numeric",
@@ -90,7 +93,7 @@ function formatEvidenceTime(
       timeZone: timeZone ?? undefined,
     });
   } catch {
-    return date.toLocaleString("en-US");
+    return date.toLocaleString(intlLocale(locale));
   }
 }
 
@@ -119,6 +122,8 @@ function LabResultHistory({
   resultId: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [expanded, setExpanded] = useState(false);
   const history = trpc.records.listLabResultHistory.useQuery(
     { id: resultId },
@@ -134,17 +139,31 @@ function LabResultHistory({
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
       >
-        <History className="mr-1.5 h-4 w-4" aria-hidden="true" />
-        {expanded ? "Hide evidence history" : "Show evidence history"}
+        <History className="me-1.5 h-4 w-4" aria-hidden="true" />
+        {expanded
+          ? isAr ? "إخفاء سجل الأدلة" : "Hide evidence history"
+          : isAr ? "عرض سجل الأدلة" : "Show evidence history"}
       </Button>
       {expanded ? (
         <div className="mt-3 space-y-2" aria-live="polite">
           {history.isLoading ? (
             <p className="text-sm text-muted-foreground">Loading evidence…</p>
           ) : history.error ? (
-            <p role="alert" className="text-sm text-destructive">
-              Evidence history could not be loaded. {history.error.message}
-            </p>
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+              <span>
+                {isAr ? "تعذّر تحميل سجل الأدلة." : "Evidence history could not be loaded."}{" "}
+                {history.error.message}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={history.isFetching}
+                onClick={() => void history.refetch()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            </div>
           ) : history.data?.length ? (
             <ol className="space-y-2">
               {history.data.map((event) => (
@@ -154,7 +173,7 @@ function LabResultHistory({
                       {event.eventType.replaceAll("_", " ")}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {formatEvidenceTime(event.createdAt, timeZone)} · {event.actorName}
+                      {formatEvidenceTime(event.createdAt, timeZone, locale)} · {event.actorName}
                     </span>
                   </div>
                   <p className="mt-1 text-muted-foreground">
@@ -184,6 +203,8 @@ function LabResultHistory({
 function LabResultsInboxContent() {
   const searchParams = useSearchParams();
   const { data: session } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const [filter, setFilter] = useState<InboxFilter>("action_required");
   const [actionPanel, setActionPanel] = useState<ActionPanel>(null);
@@ -293,15 +314,23 @@ function LabResultsInboxContent() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="font-heading text-2xl font-semibold">Lab Inbox</h1>
+          <h1 className="font-heading text-2xl font-semibold">
+            {isAr ? "صندوق نتائج المختبر" : "Lab Inbox"}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {isFrontDesk
-              ? "Your assigned lab follow-up, with instructions from the clinical team."
-              : "One clinic-wide queue for pending values, clinical review, and owned follow-up."}
+              ? isAr
+                ? "متابعات المختبر المسندة إليك، مع تعليمات الفريق السريري."
+                : "Your assigned lab follow-up, with instructions from the clinical team."
+              : isAr
+                ? "قائمة موحّدة للعيادة للقيم المعلّقة والمراجعة السريرية والمتابعات المسندة."
+                : "One clinic-wide queue for pending values, clinical review, and owned follow-up."}
           </p>
         </div>
         <Badge variant={actionCount > 0 ? "destructive" : "secondary"} className="w-fit">
-          {actionCount} action {actionCount === 1 ? "item" : "items"} shown
+          {isAr
+            ? `${actionCount} ${actionCount === 1 ? "عنصر" : "عناصر"} بحاجة لإجراء`
+            : `${actionCount} action ${actionCount === 1 ? "item" : "items"} shown`}
         </Badge>
       </div>
 
@@ -310,9 +339,11 @@ function LabResultsInboxContent() {
       ) : null}
       {selectedResultId ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
-          <span className="font-medium">Showing selected result</span>
+          <span className="font-medium">
+            {isAr ? "عرض النتيجة المحددة" : "Showing selected result"}
+          </span>
           <Button asChild variant="outline" size="sm">
-            <Link href="/lab-results">Return to queue</Link>
+            <Link href="/lab-results">{isAr ? "العودة إلى القائمة" : "Return to queue"}</Link>
           </Button>
         </div>
       ) : null}
@@ -321,7 +352,7 @@ function LabResultsInboxContent() {
         <div
           className="flex gap-2 overflow-x-auto pb-1"
           role="group"
-          aria-label="Filter lab results"
+          aria-label={isAr ? "تصفية نتائج المختبر" : "Filter lab results"}
         >
           {FILTERS.map((item) => (
             <Button
@@ -333,15 +364,27 @@ function LabResultsInboxContent() {
               onClick={() => setFilter(item.value)}
               className="shrink-0"
             >
-              {item.label}
+              {isAr ? item.labelAr : item.label}
             </Button>
           ))}
         </div>
       ) : null}
 
       {inbox.error ? (
-        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-5 text-sm text-destructive">
-          Unable to load the lab inbox. {inbox.error.message}
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-5 text-sm text-destructive">
+          <span>
+            {isAr ? "تعذّر تحميل صندوق نتائج المختبر." : "Unable to load the lab inbox."}{" "}
+            {inbox.error.message}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={inbox.isFetching}
+            onClick={() => void inbox.refetch()}
+          >
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
         </div>
       ) : inbox.isLoading ? (
         <LabResultsLoading />
@@ -349,10 +392,14 @@ function LabResultsInboxContent() {
         <div className="rounded-lg border border-dashed border-border bg-card p-10 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" aria-hidden="true" />
           <h2 className="mt-3 font-medium">
-            {isFrontDesk ? "No assigned lab follow-up" : "No lab results in this view"}
+            {isFrontDesk
+              ? isAr ? "لا توجد متابعات مختبر مسندة إليك" : "No assigned lab follow-up"
+              : isAr ? "لا توجد نتائج مختبر في هذا العرض" : "No lab results in this view"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {isFrontDesk ? "Your assigned queue is clear." : "The selected queue is clear."}
+            {isFrontDesk
+              ? isAr ? "قائمتك خالية." : "Your assigned queue is clear."
+              : isAr ? "القائمة المحددة خالية." : "The selected queue is clear."}
           </p>
         </div>
       ) : (
@@ -395,7 +442,7 @@ function LabResultsInboxContent() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        {isCritical ? <AlertTriangle className="h-4 w-4 text-red-600" aria-label="Critical result" /> : null}
+                        {isCritical ? <AlertTriangle className="h-4 w-4 text-red-600" aria-label={isAr ? "نتيجة حرجة" : "Critical result"} /> : null}
                         <CardTitle className="text-base">{row.patientName} · {row.testName}</CardTitle>
                         <Badge variant={isCritical ? "destructive" : isAbnormal ? "outline" : "secondary"} className="capitalize">
                           {isFrontDesk
@@ -421,7 +468,7 @@ function LabResultsInboxContent() {
                     {!isFrontDesk ? (
                       <Button asChild variant="ghost" size="sm" className="w-fit">
                         <Link href={`/records?patientId=${row.patientId}&tab=labResults`}>
-                          Patient record <ExternalLink className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
+                          {isAr ? "سجل المريض" : "Patient record"} <ExternalLink className="ms-1 h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
                       </Button>
                     ) : null}
@@ -433,7 +480,7 @@ function LabResultsInboxContent() {
                       <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Visit</dt>
                       <dd className="mt-1">
                         {row.appointmentStart
-                          ? formatEvidenceTime(row.appointmentStart, timeZone)
+                          ? formatEvidenceTime(row.appointmentStart, timeZone, locale)
                           : "No linked appointment"}
                         {row.clinicianName ? ` · ${row.clinicianName}` : ""}
                       </dd>
@@ -443,8 +490,8 @@ function LabResultsInboxContent() {
                       <dd className="mt-1 flex items-start gap-1.5">
                         <Clock3 className="mt-0.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                         {row.completedAt
-                          ? `${formatEvidenceTime(row.completedAt, timeZone)}${row.completionActorName ? ` · ${row.completionActorName}` : " · actor unavailable (legacy)"}`
-                          : `Pending since ${formatEvidenceTime(row.createdAt, timeZone)}`}
+                          ? `${formatEvidenceTime(row.completedAt, timeZone, locale)}${row.completionActorName ? ` · ${row.completionActorName}` : " · actor unavailable (legacy)"}`
+                          : `Pending since ${formatEvidenceTime(row.createdAt, timeZone, locale)}`}
                       </dd>
                     </div> : null}
                     {!isFrontDesk ? <div>
@@ -452,7 +499,7 @@ function LabResultsInboxContent() {
                       <dd className="mt-1 flex items-start gap-1.5">
                         <ClipboardCheck className="mt-0.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                         {row.reviewedAt
-                          ? `${formatEvidenceTime(row.reviewedAt, timeZone)}${row.reviewedByName ? ` · ${row.reviewedByName}` : ""}`
+                          ? `${formatEvidenceTime(row.reviewedAt, timeZone, locale)}${row.reviewedByName ? ` · ${row.reviewedByName}` : ""}`
                           : row.status === "completed" ? "Awaiting review" : "Waiting for values"}
                       </dd>
                     </div> : null}
@@ -461,9 +508,9 @@ function LabResultsInboxContent() {
                       <dd className="mt-1 flex items-start gap-1.5">
                         <UserRoundCheck className="mt-0.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                         {row.followUpStatus === "open"
-                          ? `${row.followUpAssigneeName ?? "Assigned"}${row.followUpDueAt ? ` · due ${formatEvidenceTime(row.followUpDueAt, timeZone)}` : ""}`
+                          ? `${row.followUpAssigneeName ?? "Assigned"}${row.followUpDueAt ? ` · due ${formatEvidenceTime(row.followUpDueAt, timeZone, locale)}` : ""}`
                           : row.followUpStatus === "completed"
-                            ? `Completed ${formatEvidenceTime(row.followUpCompletedAt, timeZone)}${row.followUpOutcome ? ` · ${row.followUpOutcome}` : ""}`
+                            ? `Completed ${formatEvidenceTime(row.followUpCompletedAt, timeZone, locale)}${row.followUpOutcome ? ` · ${row.followUpOutcome}` : ""}`
                             : "Not required"}
                       </dd>
                     </div>
@@ -495,7 +542,7 @@ function LabResultsInboxContent() {
                             });
                           }}
                         >
-                          Enter values and complete
+                          {isAr ? "إدخال القيم وإكمال النتيجة" : "Enter values and complete"}
                         </Button>
                       ) : null}
                       {row.status === "completed" &&
@@ -513,7 +560,7 @@ function LabResultsInboxContent() {
                             })
                           }
                         >
-                          Mark reviewed
+                          {isAr ? "تمت المراجعة" : "Mark reviewed"}
                         </Button>
                       ) : null}
                       {isManager && row.status !== "pending" ? (
@@ -537,7 +584,9 @@ function LabResultsInboxContent() {
                             });
                           }}
                         >
-                          {row.followUpStatus === "open" ? "Reassign follow-up" : "Assign follow-up"}
+                          {row.followUpStatus === "open"
+                            ? isAr ? "إعادة إسناد المتابعة" : "Reassign follow-up"
+                            : isAr ? "إسناد المتابعة" : "Assign follow-up"}
                         </Button>
                       ) : null}
                       {canCompleteAssignedFollowUp ? (
@@ -553,7 +602,7 @@ function LabResultsInboxContent() {
                             });
                           }}
                         >
-                          Complete follow-up
+                          {isAr ? "إكمال المتابعة" : "Complete follow-up"}
                         </Button>
                       ) : null}
                     </div>
@@ -606,9 +655,11 @@ function LabResultsInboxContent() {
                       </div>
                       <div className="flex gap-2">
                         <Button type="submit" size="sm" disabled={!completion.resultValue.trim() || completeResult.isPending}>
-                          {completeResult.isPending ? "Recording…" : "Record completion"}
+                          {completeResult.isPending
+                            ? isAr ? "جارٍ التسجيل…" : "Recording…"
+                            : isAr ? "تسجيل الإكمال" : "Record completion"}
                         </Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>Cancel</Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>{isAr ? "إلغاء" : "Cancel"}</Button>
                       </div>
                     </form>
                   ) : null}
@@ -663,9 +714,11 @@ function LabResultsInboxContent() {
                       ) : null}
                       <div className="flex gap-2">
                         <Button type="submit" size="sm" disabled={!followUpAssignee || (followUpDueRequired && !followUpDueAt) || followUpDueInvalid || (followUpNoteRequired && !followUpNote.trim()) || assignFollowUp.isPending}>
-                          {assignFollowUp.isPending ? "Assigning…" : "Save ownership"}
+                          {assignFollowUp.isPending
+                            ? isAr ? "جارٍ الإسناد…" : "Assigning…"
+                            : isAr ? "حفظ الإسناد" : "Save ownership"}
                         </Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>Cancel</Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>{isAr ? "إلغاء" : "Cancel"}</Button>
                       </div>
                     </form>
                   ) : null}
@@ -698,9 +751,11 @@ function LabResultsInboxContent() {
                       </label>
                       <div className="flex gap-2">
                         <Button type="submit" size="sm" disabled={followUpOutcome.trim().length < 3 || completeFollowUp.isPending}>
-                          {completeFollowUp.isPending ? "Recording…" : "Record completion"}
+                          {completeFollowUp.isPending
+                            ? isAr ? "جارٍ التسجيل…" : "Recording…"
+                            : isAr ? "تسجيل الإكمال" : "Record completion"}
                         </Button>
-                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>Cancel</Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setActionPanel(null)}>{isAr ? "إلغاء" : "Cancel"}</Button>
                       </div>
                     </form>
                   ) : null}

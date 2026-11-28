@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 
 type ProviderWindow = {
   dayOfWeek: number;
@@ -23,6 +24,25 @@ const DAYS = [
   "Saturday",
 ] as const;
 
+const DAYS_AR = [
+  "الأحد",
+  "الاثنين",
+  "الثلاثاء",
+  "الأربعاء",
+  "الخميس",
+  "الجمعة",
+  "السبت",
+] as const;
+
+/** Saudi clinics typically work Sunday–Thursday. */
+function sundayToThursdayPreset(): ProviderWindow[] {
+  return [0, 1, 2, 3, 4].map((dayOfWeek) => ({
+    dayOfWeek,
+    startTime: "08:00",
+    endTime: "18:00",
+  }));
+}
+
 function weekdayPreset(): ProviderWindow[] {
   return [1, 2, 3, 4, 5].map((dayOfWeek) => ({
     dayOfWeek,
@@ -31,19 +51,29 @@ function weekdayPreset(): ProviderWindow[] {
   }));
 }
 
-function scheduleError(windows: ProviderWindow[]): string | null {
+function scheduleError(
+  windows: ProviderWindow[],
+  isAr = false,
+): string | null {
   for (let dayOfWeek = 0; dayOfWeek < DAYS.length; dayOfWeek += 1) {
     const day = windows
       .filter((window) => window.dayOfWeek === dayOfWeek)
       .sort((left, right) => left.startTime.localeCompare(right.startTime));
-    if (day.length > 3) return "Use at most three working windows per day.";
+    if (day.length > 3)
+      return isAr
+        ? "الحد الأقصى ثلاث فترات عمل في اليوم."
+        : "Use at most three working windows per day.";
     for (let index = 0; index < day.length; index += 1) {
       const window = day[index]!;
       if (window.startTime >= window.endTime) {
-        return `${DAYS[dayOfWeek]} hours must end after they start.`;
+        return isAr
+          ? `يجب أن تنتهي ساعات يوم ${DAYS_AR[dayOfWeek]} بعد بدايتها.`
+          : `${DAYS[dayOfWeek]} hours must end after they start.`;
       }
       if (index > 0 && window.startTime < day[index - 1]!.endTime) {
-        return `${DAYS[dayOfWeek]} working windows cannot overlap.`;
+        return isAr
+          ? `لا يمكن أن تتداخل فترات العمل في يوم ${DAYS_AR[dayOfWeek]}.`
+          : `${DAYS[dayOfWeek]} working windows cannot overlap.`;
       }
     }
   }
@@ -58,6 +88,8 @@ function oneHourAfter(time: string) {
 
 export function ProviderHours() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const setup = trpc.settings.providerScheduleSetup.useQuery();
   const [editingProviderId, setEditingProviderId] = useState<string | null>(
     null,
@@ -65,7 +97,10 @@ export function ProviderHours() {
   const [editingRevision, setEditingRevision] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProviderWindow[]>([]);
   const [selectedLocationId, setSelectedLocationId] = useState("");
-  const validationError = useMemo(() => scheduleError(draft), [draft]);
+  const validationError = useMemo(
+    () => scheduleError(draft, isAr),
+    [draft, isAr],
+  );
   const save = trpc.settings.replaceProviderSchedule.useMutation({
     onSuccess: async () => {
       await Promise.all([
@@ -74,7 +109,7 @@ export function ProviderHours() {
       ]);
       setEditingProviderId(null);
       setEditingRevision(null);
-      toast.success("Provider hours saved");
+      toast.success(isAr ? "تم حفظ ساعات عمل الطبيب" : "Provider hours saved");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -225,16 +260,26 @@ export function ProviderHours() {
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={save.isPending}
+                        onClick={() => setDraft(sundayToThursdayPreset())}
+                      >
+                        {isAr ? "الأحد–الخميس، 8–6" : "Use Sun–Thu, 8–6"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={save.isPending}
                         onClick={() => setDraft(weekdayPreset())}
                       >
-                        Use Mon–Fri, 8–6
+                        {isAr ? "الاثنين–الجمعة، 8–6" : "Use Mon–Fri, 8–6"}
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
+                        disabled={save.isPending}
                         onClick={() => setDraft([])}
                       >
-                        Mark all closed
+                        {isAr ? "إغلاق كل الأيام" : "Mark all closed"}
                       </Button>
                     </div>
 
@@ -255,11 +300,11 @@ export function ProviderHours() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium">
-                                {dayName}
+                                {isAr ? DAYS_AR[dayOfWeek] : dayName}
                               </span>
                               {windows.length === 0 ? (
                                 <span className="text-xs text-muted-foreground">
-                                  Closed
+                                  {isAr ? "مغلق" : "Closed"}
                                 </span>
                               ) : null}
                             </div>
@@ -270,7 +315,11 @@ export function ProviderHours() {
                                   className="flex items-center gap-2"
                                 >
                                   <Input
-                                    aria-label={`${dayName} start time`}
+                                    aria-label={
+                                      isAr
+                                        ? `وقت البدء يوم ${DAYS_AR[dayOfWeek]}`
+                                        : `${dayName} start time`
+                                    }
                                     className="h-8 w-32"
                                     type="time"
                                     value={window.startTime}
@@ -289,10 +338,14 @@ export function ProviderHours() {
                                     }
                                   />
                                   <span className="text-xs text-muted-foreground">
-                                    to
+                                    {isAr ? "إلى" : "to"}
                                   </span>
                                   <Input
-                                    aria-label={`${dayName} end time`}
+                                    aria-label={
+                                      isAr
+                                        ? `وقت الانتهاء يوم ${DAYS_AR[dayOfWeek]}`
+                                        : `${dayName} end time`
+                                    }
                                     className="h-8 w-32"
                                     type="time"
                                     value={window.endTime}
@@ -311,7 +364,11 @@ export function ProviderHours() {
                                     }
                                   />
                                   <Button
-                                    aria-label={`Remove ${dayName} working window`}
+                                    aria-label={
+                                      isAr
+                                        ? `حذف فترة عمل يوم ${DAYS_AR[dayOfWeek]}`
+                                        : `Remove ${dayName} working window`
+                                    }
                                     size="sm"
                                     variant="ghost"
                                     onClick={() =>
@@ -348,8 +405,8 @@ export function ProviderHours() {
                                     ])
                                   }
                                 >
-                                  <Plus className="mr-1 h-3.5 w-3.5" />
-                                  Add window
+                                  <Plus className="me-1 h-3.5 w-3.5" />
+                                  {isAr ? "إضافة فترة" : "Add window"}
                                 </Button>
                               ) : null}
                             </div>
@@ -381,9 +438,9 @@ export function ProviderHours() {
                         }
                       >
                         {save.isPending ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          <Loader2 className="me-2 h-4 w-4 animate-spin" />
                         ) : null}
-                        Save provider hours
+                        {isAr ? "حفظ ساعات الطبيب" : "Save provider hours"}
                       </Button>
                       <Button
                         size="sm"
@@ -394,7 +451,7 @@ export function ProviderHours() {
                           setEditingRevision(null);
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </div>

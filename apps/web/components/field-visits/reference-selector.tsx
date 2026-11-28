@@ -14,6 +14,7 @@ import { ReferenceMode } from "./types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
+import { useTranslation } from "@/lib/i18n";
 
 export interface ReferenceClientOption {
   id: string;
@@ -94,6 +95,10 @@ export function ReferenceSelector({
   patients = [],
   readOnly = false,
 }: ReferenceSelectorProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fieldId = React.useId();
+  const head = isAr ? "رأس" : "head";
   const [newTagInput, setNewTagInput] = React.useState("");
 
   const filteredHoldings = holdings.filter(
@@ -119,10 +124,10 @@ export function ReferenceSelector({
   const handleAddTag = (e: React.FormEvent) => {
     e.preventDefault();
     const tag = newTagInput.trim();
-    if (tag && onAddAnimalId) {
-      onAddAnimalId(tag);
-      setNewTagInput("");
-    }
+    if (!tag || !onAddAnimalId) return;
+    // The same tag twice would duplicate the animal ID (and the React key).
+    if (!individualAnimalIds.includes(tag)) onAddAnimalId(tag);
+    setNewTagInput("");
   };
 
   return (
@@ -131,10 +136,12 @@ export function ReferenceSelector({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
         <div>
           <h3 className="text-base font-semibold text-foreground">
-            المرجع والمستفيد من الزيارة
+            {isAr ? "المرجع والمستفيد من الزيارة" : "Visit subject"}
           </h3>
           <p className="text-xs text-muted-foreground">
-            تحديد نطاق الزيارة إما على مستوى القطيع/الحيازة أو حيوان فردي
+            {isAr
+              ? "تحديد نطاق الزيارة إما على مستوى القطيع/الحيازة أو حيوان فردي"
+              : "Scope the visit to a herd / holding or to an individual animal"}
           </p>
         </div>
 
@@ -143,6 +150,7 @@ export function ReferenceSelector({
           <button
             type="button"
             disabled={readOnly}
+            aria-pressed={mode === "herd"}
             onClick={() => onModeChange("herd")}
             className={cn(
               "flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all",
@@ -152,12 +160,13 @@ export function ReferenceSelector({
             )}
           >
             <Tractor className="h-3.5 w-3.5 text-success" />
-            <span>قطيع / حيازة زراعية</span>
+            <span>{isAr ? "قطيع / حيازة زراعية" : "Herd / holding"}</span>
           </button>
 
           <button
             type="button"
             disabled={readOnly}
+            aria-pressed={mode === "individual"}
             onClick={() => onModeChange("individual")}
             className={cn(
               "flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-all",
@@ -167,7 +176,7 @@ export function ReferenceSelector({
             )}
           >
             <PawPrint className="h-3.5 w-3.5 text-info" />
-            <span>حيوان فردي (كشف خاص)</span>
+            <span>{isAr ? "حيوان فردي (كشف خاص)" : "Individual animal"}</span>
           </button>
         </div>
       </div>
@@ -175,15 +184,19 @@ export function ReferenceSelector({
       {/* Common Client Selector */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="block text-xs font-semibold text-foreground mb-1.5">
-            المربي / العميل صاحب المنشأة *
+          <label
+            htmlFor={`${fieldId}-client`}
+            className="block text-xs font-semibold text-foreground mb-1.5"
+          >
+            {isAr ? "المربي / العميل صاحب المنشأة *" : "Breeder / client *"}
           </label>
           <Select
+            id={`${fieldId}-client`}
             disabled={readOnly}
             value={clientId}
             onChange={(e) => onClientChange(e.target.value)}
           >
-            <option value="">-- اختر المربي / العميل --</option>
+            <option value="">{isAr ? "-- اختر المربي / العميل --" : "-- Select breeder / client --"}</option>
             {clients.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -197,15 +210,19 @@ export function ReferenceSelector({
 
         {mode === "herd" ? (
           <div>
-            <label className="block text-xs font-semibold text-foreground mb-1.5">
-              الحيازة الزراعية / المزرعة (MEWA) *
+            <label
+              htmlFor={`${fieldId}-holding`}
+              className="block text-xs font-semibold text-foreground mb-1.5"
+            >
+              {isAr ? "الحيازة الزراعية / المزرعة (MEWA) *" : "Holding / farm (MEWA) *"}
             </label>
             <Select
+              id={`${fieldId}-holding`}
               disabled={readOnly}
               value={holdingId ?? ""}
               onChange={(e) => onHoldingChange(e.target.value)}
             >
-              <option value="">-- اختر الحيازة الميدانية --</option>
+              <option value="">{isAr ? "-- اختر الحيازة الميدانية --" : "-- Select holding --"}</option>
               {filteredHoldings.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.name}
@@ -216,15 +233,19 @@ export function ReferenceSelector({
           </div>
         ) : (
           <div>
-            <label className="block text-xs font-semibold text-foreground mb-1.5">
-              الحيوان الفردي (ملف المريض) *
+            <label
+              htmlFor={`${fieldId}-patient`}
+              className="block text-xs font-semibold text-foreground mb-1.5"
+            >
+              {isAr ? "الحيوان الفردي (ملف المريض) *" : "Individual animal (patient record) *"}
             </label>
             <Select
+              id={`${fieldId}-patient`}
               disabled={readOnly}
               value={patientId ?? ""}
               onChange={(e) => onPatientChange(e.target.value)}
             >
-              <option value="">-- اختر الحيوان المستهدف --</option>
+              <option value="">{isAr ? "-- اختر الحيوان المستهدف --" : "-- Select animal --"}</option>
               {filteredPatients.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -242,18 +263,22 @@ export function ReferenceSelector({
         <div className="space-y-4 pt-2">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">
-                القطيع / الدفعة المشمولة بالزيارة *
+              <label
+                htmlFor={`${fieldId}-herd`}
+                className="block text-xs font-semibold text-foreground mb-1.5"
+              >
+                {isAr ? "القطيع / الدفعة المشمولة بالزيارة *" : "Herd / batch covered by the visit *"}
               </label>
               <Select
+                id={`${fieldId}-herd`}
                 disabled={readOnly}
                 value={herdId ?? ""}
                 onChange={(e) => onHerdChange(e.target.value)}
               >
-                <option value="">-- اختر القطيع --</option>
+                <option value="">{isAr ? "-- اختر القطيع --" : "-- Select herd --"}</option>
                 {filteredHerds.map((herd) => (
                   <option key={herd.id} value={herd.id}>
-                    {herd.name} (حجم القطيع: {herd.currentCount} رأس)
+                    {herd.name} ({isAr ? "حجم القطيع" : "herd size"}: {herd.currentCount} {head})
                   </option>
                 ))}
               </Select>
@@ -268,7 +293,7 @@ export function ReferenceSelector({
                     <span>
                       {[selectedHolding.city, selectedHolding.region]
                         .filter(Boolean)
-                        .join("، ") || "—"}
+                        .join(isAr ? "، " : ", ") || "—"}
                     </span>
                   </div>
                   {selectedHolding.holdingNumber && (
@@ -286,16 +311,18 @@ export function ReferenceSelector({
               <div className="flex items-center gap-2">
                 <Tractor className="h-4 w-4 text-success" />
                 <span className="font-semibold">{selectedHerd.name}</span>
-                {selectedHerd.speciesAr && (
-                  <span className="opacity-80">({selectedHerd.speciesAr})</span>
+                {(isAr ? selectedHerd.speciesAr : selectedHerd.species) && (
+                  <span className="opacity-80">
+                    ({isAr ? selectedHerd.speciesAr : selectedHerd.species})
+                  </span>
                 )}
               </div>
               <div className="flex items-center gap-3">
                 <span className="opacity-80">
-                  إجمالي حجم القطيع المسجل:
+                  {isAr ? "إجمالي حجم القطيع المسجل:" : "Recorded herd size:"}
                 </span>
                 <span className="font-bold text-sm font-mono tabular-data">
-                  {selectedHerd.currentCount} رأس
+                  {selectedHerd.currentCount} {head}
                 </span>
               </div>
             </div>
@@ -325,25 +352,36 @@ export function ReferenceSelector({
                 {(selectedPatient.microchip || selectedPatient.tagNumber) && (
                   <div className="flex items-center gap-3 opacity-85 font-mono text-[11px]">
                     {selectedPatient.microchip && (
-                      <span>رقم الشريحة: {selectedPatient.microchip}</span>
+                      <span>
+                        {isAr ? "رقم الشريحة:" : "Microchip:"} {selectedPatient.microchip}
+                      </span>
                     )}
                     {selectedPatient.tagNumber && (
-                      <span>رقم التعريف: {selectedPatient.tagNumber}</span>
+                      <span>
+                        {isAr ? "رقم التعريف:" : "Tag:"} {selectedPatient.tagNumber}
+                      </span>
                     )}
                   </div>
                 )}
               </div>
 
               <div className="text-end">
-                <Badge variant="info">حالة فردية مشمولة برأس واحد</Badge>
+                <Badge variant="info">
+                  {isAr ? "حالة فردية مشمولة برأس واحد" : "Individual case, counts as 1 head"}
+                </Badge>
               </div>
             </div>
           )}
 
           {/* Individual Tag IDs Management */}
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-foreground">
-              أرقام الشرائح والوسوم التعريفية المحددة للحيوان
+            <label
+              htmlFor={`${fieldId}-tag`}
+              className="block text-xs font-semibold text-foreground"
+            >
+              {isAr
+                ? "أرقام الشرائح والوسوم التعريفية المحددة للحيوان"
+                : "Microchip and tag numbers for this animal"}
             </label>
             <div className="flex flex-wrap gap-1.5 items-center">
               {individualAnimalIds.map((tag) => (
@@ -357,9 +395,10 @@ export function ReferenceSelector({
                     <button
                       type="button"
                       onClick={() => onRemoveAnimalId(tag)}
+                      aria-label={isAr ? `إزالة الوسم ${tag}` : `Remove tag ${tag}`}
                       className="text-muted-foreground hover:text-destructive text-sm leading-none"
                     >
-                      ×
+                      <span aria-hidden="true">×</span>
                     </button>
                   )}
                 </span>
@@ -371,17 +410,18 @@ export function ReferenceSelector({
                   className="inline-flex items-center gap-1.5"
                 >
                   <input
+                    id={`${fieldId}-tag`}
                     type="text"
                     value={newTagInput}
                     onChange={(e) => setNewTagInput(e.target.value)}
-                    placeholder="أدخل رقم وسم أو شريحة..."
+                    placeholder={isAr ? "أدخل رقم وسم أو شريحة..." : "Enter a tag or microchip number..."}
                     className="h-8 px-2.5 text-xs rounded-md border border-input bg-background font-mono focus:ring-1 focus:ring-primary focus:outline-none"
                   />
                   <button
                     type="submit"
                     className="h-8 px-2.5 text-xs rounded-md bg-muted text-foreground hover:bg-accent font-medium"
                   >
-                    إضافة وسم
+                    {isAr ? "إضافة وسم" : "Add tag"}
                   </button>
                 </form>
               )}

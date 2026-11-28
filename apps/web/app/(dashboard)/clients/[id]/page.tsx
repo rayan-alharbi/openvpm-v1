@@ -34,6 +34,7 @@ import {
 } from "@/components/tour/guide-signals";
 import { toast } from "sonner";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { useTranslation } from "@/lib/i18n";
 import { BreederLivestockPanel } from "./breeder-livestock-panel";
 import {
   formatClinicalDate,
@@ -280,7 +281,7 @@ export default function ClientDetailPage() {
                   asChild
                   className="gap-2"
                 >
-                  <a href={portalPath} target="_blank" rel="noreferrer">
+                  <a href={portalPath} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="h-4 w-4" />
                     Open
                   </a>
@@ -397,6 +398,7 @@ export default function ClientDetailPage() {
 }
 
 function CommunicationLogPanel({ clientId }: { clientId: string }) {
+  const { locale } = useTranslation();
   const {
     data: communicationSettings,
     isLoading: settingsLoading,
@@ -483,7 +485,9 @@ function CommunicationLogPanel({ clientId }: { clientId: string }) {
                     <Clock className="h-3.5 w-3.5" />
                     {formatClinicalDateTime(
                       message.createdAt,
-                      verifiedCommunicationSettings.timezone
+                      verifiedCommunicationSettings.timezone,
+                      undefined,
+                      locale
                     )}
                   </div>
                 </div>
@@ -519,8 +523,15 @@ function WellnessEnrollmentPanel({
   canManageWellnessMemberships: boolean;
 }) {
   const formatCurrency = useCurrencyFormatter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
-  const { data: plans, isLoading, error } = trpc.wellness.listPlans.useQuery();
+  const {
+    data: plans,
+    isLoading,
+    error,
+    refetch: refetchPlans,
+  } = trpc.wellness.listPlans.useQuery();
   const enrollmentsQuery = trpc.wellness.listEnrollments.useQuery({
     clientId: client.id,
     status: "active",
@@ -613,6 +624,16 @@ function WellnessEnrollmentPanel({
                 ? "No active wellness plans configured."
                 : `${activePlans.length} active plan${activePlans.length === 1 ? "" : "s"}`}
             </p>
+            {error || plansMissing ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => refetchPlans()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            ) : null}
             <p className="mt-1 text-xs text-muted-foreground">
               Enrollment creates scheduled invoices; saved cards are not
               auto-charged.
@@ -627,6 +648,7 @@ function WellnessEnrollmentPanel({
               value={selectedPlanId}
               onChange={(e) => setSelectedPlanId(e.target.value)}
               disabled={enroll.isPending || !enrollmentsReady}
+              aria-label={isAr ? "خطة العافية" : "Wellness plan"}
             >
               <option value="">Select plan</option>
               {activePlans.map((plan) => (
@@ -640,6 +662,7 @@ function WellnessEnrollmentPanel({
               value={selectedPatientId}
               onChange={(e) => setSelectedPatientId(e.target.value)}
               disabled={enroll.isPending || !enrollmentsReady}
+              aria-label={isAr ? "المريض المشمول بالخطة" : "Patient covered by the plan"}
             >
               <option value="">Client account</option>
               {activePatients.map((patient) => (
@@ -670,12 +693,18 @@ function WellnessEnrollmentPanel({
         )}
       </div>
       {enrollmentsQuery.error ? (
-        <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          {enrollmentsQuery.error.message}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+          <span>{enrollmentsQuery.error.message}</span>
+          <Button size="sm" variant="outline" onClick={() => enrollmentsQuery.refetch()}>
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
         </div>
       ) : enrollmentsMissing ? (
-        <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          Unable to load wellness memberships. Please retry.
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+          <span>Unable to load wellness memberships. Please retry.</span>
+          <Button size="sm" variant="outline" onClick={() => enrollmentsQuery.refetch()}>
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
         </div>
       ) : enrollmentsQuery.isLoading ? (
         <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
@@ -714,7 +743,8 @@ function WellnessEnrollmentPanel({
                     {formatClinicalDate(
                       enrollment.nextBillingDate,
                       enrollment.timezone,
-                      "\u2014"
+                      "\u2014",
+                      locale
                     )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
@@ -729,7 +759,12 @@ function WellnessEnrollmentPanel({
                         onClick={() =>
                           handleCancelEnrollment(enrollment.enrollmentId)
                         }
-                        title="Cancel enrollment"
+                        title={isAr ? "إلغاء الاشتراك" : "Cancel enrollment"}
+                        aria-label={
+                          isAr
+                            ? `إلغاء اشتراك ${enrollment.planName}`
+                            : `Cancel ${enrollment.planName} enrollment`
+                        }
                       >
                         {cancelEnrollment.isPending ? (
                           <Loader2 className="h-4 w-4 animate-spin" />

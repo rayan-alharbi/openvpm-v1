@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BookingIntakeSettings } from "@/components/settings/booking-intake-settings";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useTranslation } from "@/lib/i18n";
 import {
   DEFAULT_BOOKING_PAGE_CONFIG,
   isValidBookingSlug,
@@ -47,6 +49,9 @@ const inputClass =
 
 export function BookingTab() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const myPage = trpc.booking.getMyPage.useQuery();
   const types = trpc.settings.listAppointmentTypes.useQuery();
   const [publishError, setPublishError] = useState<string | null>(null);
@@ -61,6 +66,9 @@ export function BookingTab() {
       utils.booking.getMyPage.invalidate();
     },
     onError: (err) => {
+      // The save was rejected: keep the local publish flag in step with the
+      // server so the "makes your page public" hint does not linger.
+      setPublished(Boolean(myPage.data?.page?.published));
       setPublishError(err.message);
       toast.error(err.message);
     },
@@ -143,6 +151,24 @@ export function BookingTab() {
     } catch {
       toast.error("Could not copy");
     }
+  }
+
+  async function handleUnpublish() {
+    if (
+      !(await confirm({
+        title: isAr
+          ? "إيقاف صفحة طلب المواعيد؟"
+          : "Unpublish the appointment request page?",
+        description: isAr
+          ? "سيتوقف الرابط ورمز QR وزر موقعك عن استقبال الطلبات حتى تعيد نشر الصفحة."
+          : "Your link, QR code, and website button will stop accepting requests until you publish the page again.",
+        confirmLabel: isAr ? "إيقاف النشر" : "Unpublish",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    handleSave(false);
   }
 
   function handleSave(nextPublished: boolean) {
@@ -250,7 +276,7 @@ export function BookingTab() {
         >
           Your appointment request link
         </label>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" dir="ltr">
           <span className="text-sm text-gray-500 shrink-0">{origin}/book/</span>
           <Input
             id="booking-page-slug"
@@ -263,7 +289,11 @@ export function BookingTab() {
             className="max-w-xs"
           />
           {slug && slugValid && !slugCheck.isLoading && (
-            slugTaken ? (
+            slugCheck.error ? (
+              <span className="flex items-center gap-1 text-xs text-amber-700">
+                {isAr ? "تعذّر التحقق من توفر الرابط" : "Could not check availability"}
+              </span>
+            ) : slugTaken ? (
               <span className="flex items-center gap-1 text-xs text-red-600">
                 <X className="h-3.5 w-3.5" /> Taken
               </span>
@@ -296,7 +326,7 @@ export function BookingTab() {
               Copy link
             </Button>
             <Button type="button" variant="outline" size="sm" asChild>
-              <a href={liveUrl} target="_blank" rel="noreferrer">
+              <a href={liveUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
                 Open page
               </a>
@@ -351,6 +381,9 @@ export function BookingTab() {
                   <div className="flex items-center gap-2 text-sm">
                     <input
                       type="time"
+                      aria-label={
+                        isAr ? `وقت البدء (${label})` : `${label} opening time`
+                      }
                       value={hours.open}
                       onChange={(e) =>
                         setHours(day, { ...hours, open: e.target.value })
@@ -360,6 +393,9 @@ export function BookingTab() {
                     <span className="text-gray-400">to</span>
                     <input
                       type="time"
+                      aria-label={
+                        isAr ? `وقت الانتهاء (${label})` : `${label} closing time`
+                      }
                       value={hours.close}
                       onChange={(e) =>
                         setHours(day, { ...hours, close: e.target.value })
@@ -570,7 +606,7 @@ export function BookingTab() {
           <Button
             type="button"
             variant="outline"
-            onClick={() => handleSave(false)}
+            onClick={() => void handleUnpublish()}
             disabled={save.isPending}
           >
             Unpublish

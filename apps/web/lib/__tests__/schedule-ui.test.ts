@@ -116,10 +116,10 @@ describe("schedule appointment form UX", () => {
   it("renders schedule appointments and now-line in the practice timezone", () => {
     const source = readFileSync("app/(dashboard)/schedule/page.tsx", "utf8");
 
-    expect(source).toContain("function formatTime(date: Date, timeZone?: string | null)");
+    expect(source).toContain("function formatTime(date: Date, timeZone?: string | null, locale?: string)");
     expect(source).toContain("function getZonedHourMinute(");
     expect(source).toContain("getAppointmentLayout(start, end, timeZone)");
-    expect(source).toContain("formatTime(start, timeZone)");
+    expect(source).toContain("formatTime(start, timeZone, locale)");
     expect(source).toContain("groupByCalendarDate(");
     expect(source).toContain("calendarTimeZone");
     expect(source).toContain("const todayKey = toISODate(now, calendarTimeZone)");

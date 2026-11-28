@@ -23,6 +23,8 @@ import {
   MESSAGING_PHONE_MAX_LENGTH,
 } from "@/lib/messaging/policy";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { MessagingRegistrationForm } from "@/components/settings/messaging-registration-form";
 
 const REGISTRATION_BADGE: Record<
@@ -43,19 +45,6 @@ const REGISTRATION_BADGE: Record<
 const EMPTY_MESSAGING_LOCATIONS: MessagingSetupLocation[] = [];
 const APPOINTMENT_REMINDER_LEAD_OPTIONS = [24, 48, 72] as const;
 
-function confirmReminderCatchUp(
-  action: "enable" | "expand",
-  leadHours: (typeof APPOINTMENT_REMINDER_LEAD_OPTIONS)[number],
-) {
-  const actionLabel =
-    action === "enable"
-      ? "Enabling automatic reminders"
-      : `Increasing the reminder window to ${leadHours} hours`;
-  return window.confirm(
-    `${actionLabel} may send reminders for existing eligible confirmed appointments on the next hourly run. Continue?`,
-  );
-}
-
 function hasConfiguredSender(
   messaging: NonNullable<MessagingSetupLocation["messaging"]>,
 ) {
@@ -69,6 +58,31 @@ export function MessagingTab() {
   const { data, isLoading, error, refetch } =
     trpc.messaging.getStatus.useQuery();
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
+  const confirmReminderCatchUp = (
+    action: "enable" | "expand",
+    leadHours: (typeof APPOINTMENT_REMINDER_LEAD_OPTIONS)[number],
+  ) =>
+    confirm({
+      title:
+        action === "enable"
+          ? isAr
+            ? "تفعيل التذكيرات التلقائية؟"
+            : "Enable automatic reminders?"
+          : isAr
+            ? `توسيع نافذة التذكير إلى ${leadHours} ساعة؟`
+            : `Increase the reminder window to ${leadHours} hours?`,
+      description: isAr
+        ? "قد تُرسل تذكيرات للمواعيد المؤكدة المؤهلة الحالية في التشغيل القادم كل ساعة."
+        : `${
+            action === "enable"
+              ? "Enabling automatic reminders"
+              : `Increasing the reminder window to ${leadHours} hours`
+          } may send reminders for existing eligible confirmed appointments on the next hourly run.`,
+      confirmLabel: isAr ? "متابعة" : "Continue",
+    });
   const updateReminderSettings =
     trpc.messaging.setAppointmentReminderSettings.useMutation({
       onSuccess: async (_result, variables) => {
@@ -180,14 +194,14 @@ export function MessagingTab() {
             aria-label="Enable automatic appointment reminders"
             checked={reminderSettings.enabled}
             disabled={updateReminderSettings.isPending}
-            onChange={(event) => {
+            onChange={async (event) => {
               const enabled = event.target.checked;
               if (
                 enabled &&
-                !confirmReminderCatchUp(
+                !(await confirmReminderCatchUp(
                   "enable",
                   reminderSettings.leadHours as 24 | 48 | 72,
-                )
+                ))
               ) {
                 return;
               }
@@ -205,12 +219,12 @@ export function MessagingTab() {
             className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
             value={reminderSettings.leadHours}
             disabled={updateReminderSettings.isPending}
-            onChange={(event) => {
+            onChange={async (event) => {
               const leadHours = Number(event.target.value) as 24 | 48 | 72;
               if (
                 reminderSettings.enabled &&
                 leadHours > reminderSettings.leadHours &&
-                !confirmReminderCatchUp("expand", leadHours)
+                !(await confirmReminderCatchUp("expand", leadHours))
               ) {
                 return;
               }
@@ -244,8 +258,8 @@ export function MessagingTab() {
           value={
             usage
               ? usage.includedSms != null
-                ? `${usage.smsUsed} / ${usage.includedSms.toLocaleString()}`
-                : String(usage.smsUsed)
+                ? `${formatNumber(usage.smsUsed, locale)} / ${formatNumber(usage.includedSms, locale)}`
+                : formatNumber(usage.smsUsed, locale)
               : "—"
           }
           hint={usage?.includedSms != null ? "included" : undefined}
@@ -342,7 +356,7 @@ function SummaryStat({
       <p className="mt-1 text-xl font-semibold">
         {value}
         {hint && (
-          <span className="ml-1 text-xs font-normal text-muted-foreground">
+          <span className="ms-1 text-xs font-normal text-muted-foreground">
             {hint}
           </span>
         )}
@@ -460,7 +474,9 @@ function ConfiguredLocation({
     <div className="mt-4 space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Phone className="h-4 w-4 text-muted-foreground" />
-        <span className="font-medium">{senderLabel}</span>
+        <span className="font-medium" dir="ltr">
+          {senderLabel}
+        </span>
         {m.numberSource && (
           <Badge variant="outline">
             {m.numberSource === "hosted"
@@ -540,6 +556,8 @@ function ConfiguredLocation({
               onChange={(e) => setTestTo(e.target.value)}
               maxLength={MESSAGING_PHONE_MAX_LENGTH}
               placeholder="+1 555 555 0123"
+              type="tel"
+              dir="ltr"
               className="w-48"
             />
           </label>

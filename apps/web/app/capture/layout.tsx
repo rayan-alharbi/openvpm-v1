@@ -30,14 +30,14 @@ export default function CaptureLayout({
               <span className="font-semibold text-gray-900 text-sm">
                 OpenVPM
               </span>
-              <span className="text-teal-600 text-sm ml-1.5 font-medium">
+              <span className="text-teal-600 text-sm ms-1.5 font-medium">
                 Photo Capture
               </span>
             </div>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-lg px-4 py-6">{children}</main>
+      <main id="main-content" className="mx-auto max-w-lg px-4 py-6">{children}</main>
       <footer className="border-t border-gray-100 mt-12">
         <div className="mx-auto max-w-lg px-4 py-6 text-center text-sm text-gray-400">
           Powered by OpenVPM

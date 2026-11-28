@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -81,9 +82,12 @@ export function WebhooksTab() {
   const [revealingId, setRevealingId] = useState<string | null>(null);
 
   // Queries
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const {
     data: subscriptions = [],
     isLoading: isSubscriptionsLoading,
+    error: subscriptionsError,
     refetch: refetchSubscriptions,
   } = trpc.webhooks.list.useQuery();
 
@@ -93,6 +97,7 @@ export function WebhooksTab() {
     data: deliveries = [],
     isLoading: isDeliveriesLoading,
     isFetching: isDeliveriesFetching,
+    error: deliveriesError,
     refetch: refetchDeliveries,
   } = trpc.webhooks.deliveries.useQuery({
     webhookId: selectedWebhookFilter === "all" ? undefined : selectedWebhookFilter,
@@ -461,6 +466,27 @@ export function WebhooksTab() {
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading webhook endpoints...
           </div>
+        ) : subscriptionsError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+          >
+            <p className="font-medium">
+              {isAr
+                ? "تعذّر تحميل نقاط استقبال الـ Webhook"
+                : "Could not load webhook endpoints"}
+            </p>
+            <p className="mt-1">{subscriptionsError.message}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => void refetchSubscriptions()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
+          </div>
         ) : subscriptions.length === 0 ? (
           <EmptyState
             icon={Webhook}
@@ -533,9 +559,15 @@ export function WebhooksTab() {
                       variant="ghost"
                       size="sm"
                       onClick={() => setDeleteTarget({ id: wh.id, url: wh.url })}
+                      aria-label={
+                        isAr
+                          ? `حذف نقطة الاستقبال ${wh.url}`
+                          : `Delete endpoint ${wh.url}`
+                      }
+                      title={isAr ? "حذف" : "Delete endpoint"}
                       className="text-xs h-8 text-destructive hover:text-destructive hover:bg-destructive/10"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </div>
                 </div>
@@ -658,6 +690,25 @@ export function WebhooksTab() {
           <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
             <Loader2 className="h-4 w-4 animate-spin" />
             Loading delivery records...
+          </div>
+        ) : deliveriesError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+          >
+            <p className="font-medium">
+              {isAr ? "تعذّر تحميل سجل الإرسال" : "Could not load delivery records"}
+            </p>
+            <p className="mt-1">{deliveriesError.message}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => void refetchDeliveries()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : deliveries.length === 0 ? (
           <EmptyState

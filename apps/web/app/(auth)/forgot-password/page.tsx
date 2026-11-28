@@ -24,7 +24,10 @@ export default function ForgotPasswordPage() {
   const canSubmit = isAuthEmailLengthValid(email) && isValidEmail(email);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface p-4">
+    <main
+      id="main-content"
+      className="flex min-h-screen items-center justify-center bg-surface p-4"
+    >
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-8">
         <div className="flex justify-end mb-2">
           <LanguageSwitcher variant="minimal" />
@@ -39,7 +42,7 @@ export default function ForgotPasswordPage() {
         </div>
 
         {sent ? (
-          <p className="text-center text-sm text-muted-foreground">
+          <p className="text-center text-sm text-muted-foreground" role="status">
             {t.auth.checkInbox}
           </p>
         ) : (
@@ -64,6 +67,8 @@ export default function ForgotPasswordPage() {
                 maxLength={AUTH_EMAIL_MAX_LENGTH}
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder={t.auth.emailPlaceholder}
+                autoComplete="email"
+                autoFocus
               />
             </div>
             <button
@@ -82,6 +87,6 @@ export default function ForgotPasswordPage() {
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

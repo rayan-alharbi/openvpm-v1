@@ -26,7 +26,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { InventoryNav } from "@/components/inventory/inventory-nav";
 import { CycleCountModal, CycleCountItemDraft } from "@/components/inventory/cycle-count-modal";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
-import { useTranslation } from "@/lib/i18n";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export interface CycleCountSessionRecord {
@@ -49,7 +49,7 @@ export default function CycleCountsPage() {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const formatSar = (amount: number) =>
-    new Intl.NumberFormat(isAr ? "ar-SA" : "en-SA", {
+    new Intl.NumberFormat(intlLocale(locale), {
       style: "currency",
       currency: "SAR",
     }).format(Number.isFinite(amount) ? amount : 0);
@@ -260,7 +260,10 @@ export default function CycleCountsPage() {
         <div className="rounded-lg border border-destructive/30 bg-destructive-subtle p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-foreground">
             <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-            <span>{cycleCountsQuery.error.message || "Failed to load cycle count sessions."}</span>
+            <span>
+              {cycleCountsQuery.error.message ||
+                (isAr ? "تعذر تحميل جلسات الجرد." : "Failed to load cycle count sessions.")}
+            </span>
           </div>
           <Button
             variant="outline"
@@ -269,7 +272,7 @@ export default function CycleCountsPage() {
             className="gap-1.5 text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Retry</span>
+            <span>{isAr ? "إعادة المحاولة" : "Retry"}</span>
           </Button>
         </div>
       ) : filteredSessions.length === 0 ? (
@@ -337,7 +340,7 @@ export default function CycleCountsPage() {
 
                     {/* Date */}
                     <td className="px-3 py-3 align-middle text-muted-foreground">
-                      <div>{formatClinicalDate(s.createdAt, "Asia/Riyadh")}</div>
+                      <div>{formatClinicalDate(s.createdAt, "Asia/Riyadh", "--", locale)}</div>
                       {s.approvedByName && (
                         <div className="text-[10px] text-success">
                           {isAr ? `اعتماد: ${s.approvedByName}` : `Approved by ${s.approvedByName}`}

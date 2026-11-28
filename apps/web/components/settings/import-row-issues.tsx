@@ -236,11 +236,19 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
   function handleDownload() {
     const report = buildErrorsCsv(csv, errors) || rowIssuesCsv(csv, errors);
     if (!report) {
-      toast.error("Fix the file-level issues and check the CSV again before downloading rows.");
+      toast.error(
+        isAr
+          ? "أصلح مشكلات الملف ثم افحص ملف CSV مرة أخرى قبل تنزيل الصفوف."
+          : "Fix the file-level issues and check the CSV again before downloading rows."
+      );
       return;
     }
     downloadCsv("openvpm-import-errors.csv", report);
-    toast.success("Error rows CSV downloaded (with UTF-8 BOM for Excel)");
+    toast.success(
+      isAr
+        ? "تم تنزيل ملف CSV بصفوف الأخطاء (متوافق مع Excel)"
+        : "Error rows CSV downloaded (with UTF-8 BOM for Excel)"
+    );
   }
 
   // When a row is selected for inspection, gather its specific errors and values
@@ -261,7 +269,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
   return (
     <>
       <section
-        aria-label="Import issues to review"
+        aria-label={isAr ? "مشكلات الاستيراد للمراجعة" : "Import issues to review"}
         className="mt-4 rounded-xl border border-amber-300/80 bg-amber-50/60 p-4 shadow-sm dark:border-amber-900/60 dark:bg-amber-950/20 text-start"
       >
         {/* Header Bar */}
@@ -270,11 +278,17 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
             <h4 className="text-sm font-semibold flex items-center gap-2 text-amber-950 dark:text-amber-100">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
               {totalAffectedRows
-                ? `${totalAffectedRows} data row${totalAffectedRows === 1 ? "" : "s"} to review`
-                : "Check the CSV file"}
+                ? isAr
+                  ? `صفوف بيانات تحتاج مراجعة: ${totalAffectedRows}`
+                  : `${totalAffectedRows} data row${totalAffectedRows === 1 ? "" : "s"} to review`
+                : isAr
+                  ? "افحص ملف CSV"
+                  : "Check the CSV file"}
             </h4>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Issues grouped by field and reason. Click any row badge below to inspect its data columns.
+              {isAr
+                ? "المشكلات مجمّعة حسب الحقل والسبب. اضغط على أي صف أدناه لعرض بياناته."
+                : "Issues grouped by field and reason. Click any row badge below to inspect its data columns."}
             </p>
           </div>
 
@@ -287,7 +301,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
               className="bg-amber-600 hover:bg-amber-700 text-white dark:bg-amber-600 dark:hover:bg-amber-700 shadow-sm min-h-9"
             >
               <Download className="me-1.5 h-4 w-4" aria-hidden="true" />
-              Download Errors CSV
+              {isAr ? "تنزيل ملف الأخطاء CSV" : "Download Errors CSV"}
             </Button>
           ) : null}
         </div>
@@ -296,7 +310,8 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
         {fileIssues.length ? (
           <div className="mt-3 rounded-lg border border-red-200 bg-red-50/80 p-3 dark:border-red-900/50 dark:bg-red-950/20">
             <p className="text-xs font-semibold text-red-900 dark:text-red-200 mb-1 flex items-center gap-1.5">
-              <Info className="h-3.5 w-3.5 text-red-600" /> File-Level Warnings / Issues:
+              <Info className="h-3.5 w-3.5 text-red-600" />{" "}
+              {isAr ? "تحذيرات ومشكلات على مستوى الملف:" : "File-Level Warnings / Issues:"}
             </p>
             <ul className="list-inside list-disc space-y-1 text-xs text-red-800 dark:text-red-300">
               {fileIssues.map((issue) => (
@@ -327,32 +342,38 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
                     </span>
                   </div>
                   <Badge variant="secondary" className="text-xs">
-                    {group.count} row{group.count === 1 ? "" : "s"}
+                    {isAr
+                      ? `${group.count} ${group.count === 1 ? "صف" : "صفوف"}`
+                      : `${group.count} row${group.count === 1 ? "" : "s"}`}
                   </Badge>
                 </div>
 
                 {/* Interactive Row Badges (First 20) */}
                 <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground me-1">Affected rows:</span>
+                  <span className="text-xs text-muted-foreground me-1">
+                    {isAr ? "الصفوف المتأثرة:" : "Affected rows:"}
+                  </span>
                   {group.rows.map((rowNum) => (
                     <button
                       key={rowNum}
                       type="button"
                       onClick={() => setSelectedRow(rowNum)}
-                      title={`Inspect row ${rowNum} details`}
+                      title={isAr ? `عرض تفاصيل الصف ${rowNum}` : `Inspect row ${rowNum} details`}
                       className={cn(
                         "inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50/70 px-2 py-0.5 text-xs font-mono font-medium text-amber-900 transition-colors",
                         "hover:bg-amber-200/80 hover:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer",
                         "dark:border-amber-800/80 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/60"
                       )}
                     >
-                      <Eye className="h-3 w-3 text-amber-700 dark:text-amber-400" />
-                      Row {rowNum}
+                      <Eye className="h-3 w-3 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                      {isAr ? `الصف ${rowNum}` : `Row ${rowNum}`}
                     </button>
                   ))}
                   {group.remaining > 0 ? (
                     <span className="text-xs text-muted-foreground ms-1">
-                      and {group.remaining} more...
+                      {isAr
+                        ? `و${group.remaining} أخرى...`
+                        : `and ${group.remaining} more...`}
                     </span>
                   ) : null}
                 </div>
@@ -362,7 +383,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
         ) : null}
 
         <p className="mt-3 text-xs leading-5 text-muted-foreground">
-          Data rows start at 1 after the header; blank lines do not count. Download the Errors CSV to make bulk edits in Excel, then re-upload.
+          {isAr
+            ? "يبدأ ترقيم صفوف البيانات من 1 بعد صف العناوين، ولا تُحتسب الأسطر الفارغة. نزّل ملف الأخطاء لتعديل الصفوف دفعة واحدة في Excel ثم أعد رفعه."
+            : "Data rows start at 1 after the header; blank lines do not count. Download the Errors CSV to make bulk edits in Excel, then re-upload."}
         </p>
       </section>
 
@@ -374,11 +397,13 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
               <FileSpreadsheet className="h-5 w-5 text-amber-600 dark:text-amber-400" />
               {isAr ? `فحص الصف ${selectedRow}` : `Row ${selectedRow} Inspection`}
               <Badge variant="outline" className="font-mono text-xs ms-auto">
-                CSV Line {selectedRow ? selectedRow + 1 : ""}
+                {isAr ? "سطر CSV" : "CSV Line"} {selectedRow ? selectedRow + 1 : ""}
               </Badge>
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Review specific validation issues and raw column values for data row {selectedRow}.
+              {isAr
+                ? `راجع مشكلات التحقق والقيم الأصلية لأعمدة صف البيانات ${selectedRow}.`
+                : `Review specific validation issues and raw column values for data row ${selectedRow}.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -386,7 +411,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
           <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 dark:border-amber-900/50 dark:bg-amber-950/30">
             <h5 className="text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 mb-1.5">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              Detected Issues for Row {selectedRow}:
+              {isAr
+                ? `المشكلات المكتشفة في الصف ${selectedRow}:`
+                : `Detected Issues for Row ${selectedRow}:`}
             </h5>
             <div className="space-y-1">
               {inspectedRowErrors.map((issue, i) => (
@@ -402,7 +429,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
           {/* Column inspection grid */}
           <div className="mt-2 space-y-2">
             <h5 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Row Data Columns ({parsed?.headers?.length ?? 0} fields):
+              {isAr
+                ? `أعمدة بيانات الصف (${parsed?.headers?.length ?? 0} حقول):`
+                : `Row Data Columns (${parsed?.headers?.length ?? 0} fields):`}
             </h5>
 
             {inspectedRowData && parsed?.headers ? (
@@ -427,16 +456,20 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
                 })}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground italic">Raw CSV row data not available.</p>
+              <p className="text-xs text-muted-foreground italic">
+                {isAr ? "بيانات الصف الأصلية غير متوفرة." : "Raw CSV row data not available."}
+              </p>
             )}
           </div>
 
           <DialogFooter className="mt-4 flex flex-row justify-between items-center gap-2">
             <span className="text-xs text-muted-foreground">
-              Tip: Fix issues directly in your CSV and dry-run again.
+              {isAr
+                ? "نصيحة: أصلح المشكلات في ملف CSV ثم أعد الفحص."
+                : "Tip: Fix issues directly in your CSV and dry-run again."}
             </span>
             <Button size="sm" variant="outline" onClick={() => setSelectedRow(null)}>
-              Close
+              {isAr ? "إغلاق" : "Close"}
             </Button>
           </DialogFooter>
         </DialogContent>

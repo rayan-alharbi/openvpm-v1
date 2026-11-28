@@ -72,6 +72,7 @@ import {
   isAppointmentPatientSearchInputValid,
 } from "@/lib/scheduling/appointment-policy";
 import { ServicePicker } from "@/components/billing/service-picker";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 import { CapturePhotos } from "@/components/records/capture-photos";
 import { ConsentSign } from "@/components/records/consent-sign";
 import { EncounterVitalsCard } from "@/components/records/encounter-vitals-card";
@@ -381,12 +382,18 @@ function PatientAssignmentPanel({
   );
 }
 
+/**
+ * Screen callers pass the UI locale; the English discharge PDF omits it and
+ * keeps en-US wording.
+ */
 function formatAppointmentTime(
   value: Date | string,
   timeZone?: string | null,
+  locale?: string,
 ): string {
+  const intl = locale ? intlLocale(locale) : "en-US";
   try {
-    return new Date(value).toLocaleString("en-US", {
+    return new Date(value).toLocaleString(intl, {
       weekday: "short",
       month: "short",
       day: "numeric",
@@ -395,7 +402,7 @@ function formatAppointmentTime(
       timeZone: timeZone ?? undefined,
     });
   } catch {
-    return new Date(value).toLocaleString("en-US", {
+    return new Date(value).toLocaleString(intl, {
       weekday: "short",
       month: "short",
       day: "numeric",
@@ -423,10 +430,10 @@ function defaultPayLaterDueDate(timeZone?: string | null): string {
   return addDateInputDays(today, 30);
 }
 
-function formatClinicDate(value: string): string {
+function formatClinicDate(value: string, locale?: string): string {
   const [year, month, day] = value.split("-").map(Number);
   return new Date(Date.UTC(year!, month! - 1, day!)).toLocaleDateString(
-    "en-US",
+    locale ? intlLocale(locale) : "en-US",
     {
       year: "numeric",
       month: "long",
@@ -449,6 +456,7 @@ function EncounterLoading() {
 }
 
 export default function EncounterWorkspacePage() {
+  const { locale } = useTranslation();
   const params = useParams<{ appointmentId: string }>();
   const { data: session, status: sessionStatus } = useSession();
   const appointmentId = params.appointmentId;
@@ -608,6 +616,7 @@ export default function EncounterWorkspacePage() {
                 {formatAppointmentTime(
                   appointment.startTime,
                   taxConfigQuery.data?.timezone,
+                  locale,
                 )}
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -1214,6 +1223,7 @@ function VisitCloseout({
   compact?: boolean;
   soapPlan?: string;
 }) {
+  const { locale } = useTranslation();
   const utils = trpc.useUtils();
   const isOnline = useOnlineStatus();
   const [compactExpanded, setCompactExpanded] = useState(!compact);
@@ -2103,6 +2113,7 @@ function VisitCloseout({
                     ? ` · ${formatAppointmentTime(
                         closeout.clinicalFinalizedAt,
                         data.practice.timezone,
+                        locale,
                       )}`
                     : ""}
                 </dd>
@@ -2117,10 +2128,11 @@ function VisitCloseout({
                     ? `Scheduled ${formatAppointmentTime(
                         closeout.followUpScheduledAt,
                         data.practice.timezone,
+                        locale,
                       )}`
                     : closeout?.followUpDisposition === "needed" &&
                         closeout.followUpDueDate
-                      ? `Needed by ${formatClinicDate(closeout.followUpDueDate)} · Assigned to ${closeout.followUpAssigneeName ?? "clinic team"}`
+                      ? `Needed by ${formatClinicDate(closeout.followUpDueDate, locale)} · Assigned to ${closeout.followUpAssigneeName ?? "clinic team"}`
                       : "No follow-up needed"}
                 </dd>
               </div>
@@ -2214,11 +2226,13 @@ function VisitCloseout({
                         {formatAppointmentTime(
                           amendment.clinicalFinalizedAt,
                           data.practice.timezone,
+                          locale,
                         )}
                         . Correction opened by {amendment.reopenedByName} on{" "}
                         {formatAppointmentTime(
                           amendment.reopenedAt,
                           data.practice.timezone,
+                          locale,
                         )}
                         .
                       </p>
@@ -2251,10 +2265,11 @@ function VisitCloseout({
                           ? formatAppointmentTime(
                               amendment.followUpScheduledAt,
                               data.practice.timezone,
+                              locale,
                             )
                           : amendment.followUpDisposition === "needed" &&
                               amendment.followUpDueDate
-                            ? `Needed by ${formatClinicDate(amendment.followUpDueDate)} · Assigned to ${amendment.followUpAssigneeName ?? "clinic team"}`
+                            ? `Needed by ${formatClinicDate(amendment.followUpDueDate, locale)} · Assigned to ${amendment.followUpAssigneeName ?? "clinic team"}`
                             : "None needed"}
                         {amendment.followUpNotes
                           ? ` · ${amendment.followUpNotes}`
@@ -2493,6 +2508,7 @@ type ClinicalCloseoutFormProps = {
 };
 
 function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
+  const { locale } = useTranslation();
   const finalizationIssues = [
     props.soapDraft
       ? "Finalize or discard the SOAP draft before signing clinical closeout."
@@ -2536,7 +2552,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
       : props.saveState === "saved"
         ? `Saved to the server${
             props.lastSavedAt
-              ? ` at ${props.lastSavedAt.toLocaleTimeString([], {
+              ? ` at ${props.lastSavedAt.toLocaleTimeString(intlLocale(locale), {
                   hour: "numeric",
                   minute: "2-digit",
                 })}`
@@ -2785,7 +2801,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             <option value="">Choose...</option>
             {props.followUpAppointments.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
-                {formatAppointmentTime(candidate.startTime, props.timeZone)}
+                {formatAppointmentTime(candidate.startTime, props.timeZone, locale)}
               </option>
             ))}
           </select>
@@ -3020,6 +3036,7 @@ function FollowUpResolutionPanel({
   isPending: boolean;
   onResolve: () => void;
 }) {
+  const { locale } = useTranslation();
   const ready = Boolean(
     selectedResolution &&
     (selectedResolution === "scheduled"
@@ -3032,7 +3049,7 @@ function FollowUpResolutionPanel({
       <div>
         <h3 className="font-medium">Follow-up obligation</h3>
         <p className="text-sm text-muted-foreground">
-          Due {dueDate ? formatClinicDate(dueDate) : "date unavailable"} ·
+          Due {dueDate ? formatClinicDate(dueDate, locale) : "date unavailable"} ·
           Assigned to {assigneeName ?? "clinic team"}. This queue state is
           audited separately from the signed discharge.
         </p>
@@ -3044,11 +3061,12 @@ function FollowUpResolutionPanel({
           </p>
           <p className="mt-1 text-muted-foreground">
             {resolverName ?? "Clinic staff"} ·{" "}
-            {formatAppointmentTime(resolvedAt, timeZone)}
+            {formatAppointmentTime(resolvedAt, timeZone, locale)}
             {resolutionScheduledAt
               ? ` · Scheduled ${formatAppointmentTime(
                   resolutionScheduledAt,
                   timeZone,
+                  locale,
                 )}`
               : ""}
           </p>
@@ -3103,7 +3121,7 @@ function FollowUpResolutionPanel({
                   <option value="">Choose...</option>
                   {followUpAppointments.map((appointment) => (
                     <option key={appointment.id} value={appointment.id}>
-                      {formatAppointmentTime(appointment.startTime, timeZone)}
+                      {formatAppointmentTime(appointment.startTime, timeZone, locale)}
                     </option>
                   ))}
                 </select>
@@ -3771,6 +3789,8 @@ function ChargeCapture({
     dispenseChargeDescription: string | null;
   }>;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const canManage = lock === null;
   const utils = trpc.useUtils();
   const isOnline = useOnlineStatus();
@@ -4040,14 +4060,26 @@ function ChargeCapture({
     entry: (typeof catalog)[number],
     itemQuantity: number,
   ) {
+    if (items.length >= BILLING_INVOICE_MAX_ITEMS) {
+      toast.error(
+        isAr
+          ? `لا يمكن أن تتجاوز الفاتورة ${BILLING_INVOICE_MAX_ITEMS} بندًا.`
+          : `An invoice can hold at most ${BILLING_INVOICE_MAX_ITEMS} lines.`,
+      );
+      return;
+    }
     if (
-      items.length >= BILLING_INVOICE_MAX_ITEMS ||
-      (entry.sourceDispenseChargeId &&
-        items.some(
-          (item) =>
-            item.sourceDispenseChargeId === entry.sourceDispenseChargeId,
-        ))
+      entry.sourceDispenseChargeId &&
+      items.some(
+        (item) =>
+          item.sourceDispenseChargeId === entry.sourceDispenseChargeId,
+      )
     ) {
+      toast.info(
+        isAr
+          ? "رسوم هذا الصرف مضافة بالفعل إلى الفاتورة."
+          : "This dispense charge is already on the invoice.",
+      );
       return;
     }
     setItems((current) => [
@@ -4151,9 +4183,24 @@ function ChargeCapture({
           </div>
         ) : activeInvoiceIsDraft &&
           (invoiceDetailQuery.error || !invoiceDetailQuery.data) ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Existing charges could not be loaded. Refresh before editing this
-            draft invoice.
+          <div
+            role="alert"
+            className="space-y-3 rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            <p>
+              {isAr
+                ? "تعذّر تحميل البنود الحالية. أعد المحاولة قبل تعديل مسودة الفاتورة."
+                : "Existing charges could not be loaded. Refresh before editing this draft invoice."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={invoiceDetailQuery.isFetching}
+              onClick={() => void invoiceDetailQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : configQuery.isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -4161,9 +4208,24 @@ function ChargeCapture({
             Loading practice tax and currency settings...
           </div>
         ) : !configReady ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Charge capture is locked because tax and currency settings could not
-            be confirmed. Refresh before creating charges.
+          <div
+            role="alert"
+            className="space-y-3 rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            <p>
+              {isAr
+                ? "تسجيل الرسوم مقفل لأنه تعذّر تأكيد إعدادات الضريبة والعملة. أعد المحاولة قبل إضافة الرسوم."
+                : "Charge capture is locked because tax and currency settings could not be confirmed. Refresh before creating charges."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={configQuery.isFetching}
+              onClick={() => void configQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : !clientId || !patientId ? (
           <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
@@ -4171,9 +4233,24 @@ function ChargeCapture({
             charges.
           </div>
         ) : servicesQuery.error ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Unable to load the charge catalog. Refresh before creating an
-            invoice.
+          <div
+            role="alert"
+            className="space-y-3 rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            <p>
+              {isAr
+                ? "تعذّر تحميل كتالوج الرسوم. أعد المحاولة قبل إنشاء فاتورة."
+                : "Unable to load the charge catalog. Refresh before creating an invoice."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={servicesQuery.isFetching}
+              onClick={() => void servicesQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : servicesQuery.isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -4220,8 +4297,8 @@ function ChargeCapture({
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-auto justify-between gap-3 whitespace-normal py-2 text-left"
-                      aria-label={`Add visit charge ${entry.name}`}
+                      className="h-auto justify-between gap-3 whitespace-normal py-2 text-start"
+                      aria-label={isAr ? `إضافة رسوم الزيارة ${entry.name}` : `Add visit charge ${entry.name}`}
                       disabled={
                         isSaving || items.length >= BILLING_INVOICE_MAX_ITEMS
                       }
@@ -4394,8 +4471,8 @@ function ChargeCapture({
                           }
                         />
                       </label>
-                      <span className="flex w-24 flex-col gap-1 text-right text-xs text-muted-foreground">
-                        Line total
+                      <span className="flex w-24 flex-col gap-1 text-end text-xs text-muted-foreground">
+                        {isAr ? "إجمالي البند" : "Line total"}
                         <span className="text-sm font-medium text-foreground tabular-nums">
                           {fmt(item.quantity * Number(item.unitPrice || 0))}
                         </span>
@@ -4405,7 +4482,7 @@ function ChargeCapture({
                         variant="ghost"
                         size="icon"
                         className="self-end"
-                        aria-label={`Remove ${item.description}`}
+                        aria-label={isAr ? `إزالة ${item.description}` : `Remove ${item.description}`}
                         disabled={isSaving}
                         onClick={() =>
                           setItems((current) =>

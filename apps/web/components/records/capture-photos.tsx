@@ -6,6 +6,7 @@ import { Camera, Loader2, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 
 const CAPTURE_POLL_INTERVAL_MS = 5_000;
 
@@ -22,9 +23,13 @@ export function CapturePhotos({
   patientId: string;
   appointmentId?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [open, setOpen] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrFailed, setQrFailed] = useState(false);
   const baselineCountRef = useRef<number | null>(null);
+  const openedAtRef = useRef(0);
 
   const createSession = trpc.records.createCaptureSession.useMutation({
     onError: (err) => toast.error(err.message),
@@ -42,6 +47,7 @@ export function CapturePhotos({
 
   useEffect(() => {
     let cancelled = false;
+    setQrFailed(false);
     if (!session?.url) {
       setQrDataUrl(null);
       return;
@@ -51,26 +57,46 @@ export function CapturePhotos({
         if (!cancelled) setQrDataUrl(dataUrl);
       })
       .catch(() => {
-        if (!cancelled) setQrDataUrl(null);
+        if (!cancelled) {
+          setQrDataUrl(null);
+          setQrFailed(true);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [session?.url]);
 
-  // Photo count baseline: the first list we see after opening. Anything above
-  // it arrived through this capture session.
+  // Photo count baseline: the first list fetched after opening. Anything above
+  // it arrived through this capture session. Cached data from an earlier open
+  // is ignored so photos added in between are not counted as new.
   useEffect(() => {
     if (!open) {
       baselineCountRef.current = null;
       return;
     }
-    if (baselineCountRef.current === null && captureFiles.data) {
+    if (
+      baselineCountRef.current === null &&
+      captureFiles.data &&
+      captureFiles.dataUpdatedAt >= openedAtRef.current
+    ) {
       baselineCountRef.current = captureFiles.data.length;
     }
-  }, [open, captureFiles.data]);
+  }, [open, captureFiles.data, captureFiles.dataUpdatedAt]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // handleClose only resets local state; re-binding on open is enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   function handleOpen() {
+    openedAtRef.current = Date.now();
     setOpen(true);
     createSession.mutate({ patientId, appointmentId });
   }
@@ -82,17 +108,17 @@ export function CapturePhotos({
   }
 
   const files = captureFiles.data ?? [];
-  const addedCount = Math.max(
-    0,
-    files.length - (baselineCountRef.current ?? files.length)
-  );
+  const addedCount =
+    baselineCountRef.current === null
+      ? 0
+      : Math.max(0, files.length - baselineCountRef.current);
   const recentFiles = files.slice(0, addedCount > 0 ? addedCount : 0);
 
   return (
     <>
       <Button variant="outline" size="sm" onClick={handleOpen}>
-        <Camera className="mr-2 h-4 w-4" />
-        Capture photos
+        <Camera className="me-2 h-4 w-4" />
+        {isAr ? "التقاط صور" : "Capture photos"}
       </Button>
 
       {open && (
@@ -100,23 +126,25 @@ export function CapturePhotos({
           className="fixed inset-0 z-[90] overflow-y-auto bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Capture photos"
+          aria-label={isAr ? "التقاط صور" : "Capture photos"}
         >
           <div className="flex min-h-full items-center justify-center">
             <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h3 className="font-heading text-base font-semibold">
-                    Capture photos
+                    {isAr ? "التقاط صور" : "Capture photos"}
                   </h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Scan with any phone. The code works for 30 minutes.
+                    {isAr
+                      ? "امسح الرمز بأي جوال. الرمز صالح لمدة 30 دقيقة."
+                      : "Scan with any phone. The code works for 30 minutes."}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleClose}
-                  aria-label="Close"
+                  aria-label={isAr ? "إغلاق" : "Close"}
                   className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <X className="h-5 w-5" />
@@ -131,7 +159,9 @@ export function CapturePhotos({
                 ) : createSession.isError ? (
                   <div className="flex h-60 w-full flex-col items-center justify-center gap-3 rounded-lg border border-border bg-muted/30 p-4 text-center">
                     <p className="text-sm text-muted-foreground">
-                      Could not make a code. Please try again.
+                      {isAr
+                        ? "تعذّر إنشاء الرمز. حاول مرة أخرى."
+                        : "Could not make a code. Please try again."}
                     </p>
                     <Button
                       variant="outline"
@@ -140,8 +170,8 @@ export function CapturePhotos({
                         createSession.mutate({ patientId, appointmentId })
                       }
                     >
-                      <RefreshCw className="mr-2 h-4 w-4" />
-                      Try again
+                      <RefreshCw className="me-2 h-4 w-4" />
+                      {isAr ? "إعادة المحاولة" : "Try again"}
                     </Button>
                   </div>
                 ) : (
@@ -150,9 +180,18 @@ export function CapturePhotos({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={qrDataUrl}
-                        alt="QR code for the photo capture link"
+                        alt={isAr ? "رمز QR لرابط التقاط الصور" : "QR code for the photo capture link"}
                         className="h-60 w-60 rounded-lg border border-border bg-white p-2"
                       />
+                    ) : qrFailed ? (
+                      <div
+                        role="alert"
+                        className="flex h-60 w-60 items-center justify-center rounded-lg border border-border bg-muted/30 p-4 text-center text-sm text-muted-foreground"
+                      >
+                        {isAr
+                          ? "تعذّر إنشاء رمز QR. شارك الرابط أدناه بدلاً منه."
+                          : "The QR code could not be drawn. Share the link below instead."}
+                      </div>
                     ) : (
                       <div className="flex h-60 w-60 items-center justify-center rounded-lg border border-border bg-muted/30">
                         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -171,13 +210,15 @@ export function CapturePhotos({
                 <div className="flex items-center justify-between">
                   <p className="text-sm font-medium">
                     {addedCount === 0
-                      ? "No photos yet"
+                      ? isAr ? "لا توجد صور بعد" : "No photos yet"
                       : addedCount === 1
-                        ? "1 photo added"
-                        : `${addedCount} photos added`}
+                        ? isAr ? "أُضيفت صورة واحدة" : "1 photo added"
+                        : isAr
+                          ? `أُضيفت ${addedCount} صور`
+                          : `${addedCount} photos added`}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    New photos show up here.
+                    {isAr ? "تظهر الصور الجديدة هنا." : "New photos show up here."}
                   </p>
                 </div>
                 {recentFiles.length > 0 && (
@@ -197,7 +238,7 @@ export function CapturePhotos({
 
               <div className="mt-5 flex justify-end">
                 <Button variant="outline" size="sm" onClick={handleClose}>
-                  Done
+                  {isAr ? "تم" : "Done"}
                 </Button>
               </div>
             </div>

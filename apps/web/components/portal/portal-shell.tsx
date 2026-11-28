@@ -17,7 +17,8 @@ type PortalThemeStyle = CSSProperties & {
 
 export function PortalShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [signingOut, setSigningOut] = useState(false);
   const isAccessExchange = pathname.startsWith("/portal/access/");
   const client = trpc.portal.getClient.useQuery(
@@ -56,7 +57,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={practice.logoUrl}
-                alt={`${practiceName} logo`}
+                alt={isAr ? `شعار ${practiceName}` : `${practiceName} logo`}
                 className="h-10 w-10 shrink-0 rounded-lg border border-border bg-card object-contain p-0.5"
               />
             ) : practice ? (
@@ -101,7 +102,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
       </main>
       <footer className="mt-12 border-t border-border">
         <div className="mx-auto max-w-4xl px-4 py-6 text-center text-sm text-muted-foreground">
-          Powered by OpenVPM
+          {isAr ? "مدعوم من OpenVPM" : "Powered by OpenVPM"}
           <span className="mx-2" aria-hidden="true">
             ·
           </span>
@@ -109,7 +110,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
             href="/legal/privacy"
             className="underline-offset-2 hover:text-foreground hover:underline"
           >
-            Privacy
+            {isAr ? "الخصوصية" : "Privacy"}
           </a>
         </div>
       </footer>

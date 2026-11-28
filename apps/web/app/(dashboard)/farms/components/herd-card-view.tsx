@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { toast } from "sonner";
 import {
   Herd,
   Holding,
@@ -266,11 +265,7 @@ export function HerdCardView({
       archivedAt: newStatus === "archived" ? new Date().toISOString() : null,
     });
     setArchiveConfirmOpen(false);
-    toast.success(
-      newStatus === "archived"
-        ? "تمت أرشفة القطيع بنجاح مع الاحتفاظ بكامل السجل الحركي"
-        : "تمت إعادة تفعيل القطيع بنجاح"
-    );
+    // Success is announced by the page once the server confirms the change.
   };
 
   return (

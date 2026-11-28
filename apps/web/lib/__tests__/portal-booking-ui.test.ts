@@ -12,8 +12,8 @@ describe("portal booking UI", () => {
     expect(source).toContain('import { EmptyState } from "@/components/common/empty-state"');
     expect(source).toContain("if (client.isLoading)");
     expect(source).toContain("if (client.error || !client.data)");
-    expect(source).toContain('title="Unable to load booking form"');
-    expect(source).toContain('title="No pets on file yet"');
+    expect(source).toContain('"Unable to load booking form"');
+    expect(source).toContain('"No pets on file yet"');
     expect(source).toContain("clientData.locations.length === 0");
     expect(source).toContain(
       "has not configured an active scheduling location",
@@ -89,7 +89,7 @@ describe("portal booking UI", () => {
     expect(source).toContain("const appointmentTypesUnavailable =");
     expect(source).toContain("Boolean(types.error) || appointmentTypesMissing");
     expect(source).toContain("appointmentTypes.length === 0");
-    expect(source).toContain('title="Appointment requests are unavailable"');
+    expect(source).toContain('"Appointment requests are unavailable"');
     expect(source).toContain(
       "const hasValidAppointmentType = Boolean(typeId && selectedType)"
     );
@@ -132,7 +132,7 @@ describe("portal booking UI", () => {
       'return status.replace(/_/g, " ").replace(/\\b\\w/g, (c) => c.toUpperCase())'
     );
     expect(appointmentsSource).toContain(
-      "formatStatusLabel(appt.status, appt.isClientRequest)"
+      "localizedStatusLabel(appt.status, appt.isClientRequest, isAr)"
     );
     expect(appointmentsSource).toContain("Upcoming and requests");
   });

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Activity, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 import {
   VITALS_BODY_CONDITION_MAX,
   VITALS_BODY_CONDITION_MIN,
@@ -113,9 +114,10 @@ function weightInputMinimum(measurementSystem: MeasurementSystem): number {
 function formatRecordedAt(
   value: Date | string,
   timeZone?: string | null,
+  locale?: string,
 ): string {
   try {
-    return new Date(value).toLocaleString("en-US", {
+    return new Date(value).toLocaleString(intlLocale(locale), {
       month: "short",
       day: "numeric",
       hour: "numeric",
@@ -123,7 +125,7 @@ function formatRecordedAt(
       timeZone: timeZone ?? undefined,
     });
   } catch {
-    return new Date(value).toLocaleString("en-US", {
+    return new Date(value).toLocaleString(intlLocale(locale), {
       month: "short",
       day: "numeric",
       hour: "numeric",
@@ -222,6 +224,8 @@ export function EncounterVitalsCard({
   bodyConditionScale?: BodyConditionScale;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isOnline = useOnlineStatus();
   const [form, setForm] = useState<VitalsFormState>(() => ({
     ...EMPTY_VITALS_FORM,
@@ -232,7 +236,7 @@ export function EncounterVitalsCard({
   const recordVitals = trpc.vitals.record.useMutation({
     onSuccess: async () => {
       setForm({ ...EMPTY_VITALS_FORM });
-      toast.success("Visit vitals recorded");
+      toast.success(isAr ? "تم تسجيل العلامات الحيوية للزيارة" : "Visit vitals recorded");
       await Promise.all([
         utils.patients.getById.invalidate(),
         utils.vitals.listByAppointment.invalidate({ appointmentId }),
@@ -243,7 +247,11 @@ export function EncounterVitalsCard({
   });
   const correctVital = trpc.vitals.markEnteredInError.useMutation({
     onSuccess: async () => {
-      toast.success("Vital signs retained and marked entered in error");
+      toast.success(
+        isAr
+          ? "حُفظت العلامات الحيوية وعُلّمت كمُدخلة بالخطأ"
+          : "Vital signs retained and marked entered in error",
+      );
       await Promise.all([
         utils.patients.getById.invalidate(),
         utils.vitals.listByAppointment.invalidate({ appointmentId }),
@@ -330,9 +338,11 @@ export function EncounterVitalsCard({
         <div className="flex items-start gap-3">
           <Activity className="mt-0.5 h-5 w-5 text-primary" />
           <div>
-            <CardTitle>Visit vitals</CardTitle>
+            <CardTitle>{isAr ? "العلامات الحيوية للزيارة" : "Visit vitals"}</CardTitle>
             <CardDescription>
-              Measurements recorded here stay attached to this appointment.
+              {isAr
+                ? "القياسات المسجّلة هنا تبقى مرتبطة بهذا الموعد."
+                : "Measurements recorded here stay attached to this appointment."}
             </CardDescription>
           </div>
         </div>
@@ -345,13 +355,14 @@ export function EncounterVitalsCard({
                 className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-950 dark:text-amber-100"
                 role="status"
               >
-                Offline — keep this page open. Vitals stay only in this form
-                until you reconnect and record them.
+                {isAr
+                  ? "غير متصل — أبقِ هذه الصفحة مفتوحة. تبقى القيم في هذا النموذج فقط حتى يعود الاتصال وتسجّلها."
+                  : "Offline — keep this page open. Vitals stay only in this form until you reconnect and record them."}
               </div>
             ) : null}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <VitalNumberInput
-                label={`Temp (${measurementSystem === "us_customary" ? "F" : "C"})`}
+                label={`${isAr ? "الحرارة" : "Temp"} (${measurementSystem === "us_customary" ? "F" : "C"})`}
                 name="temperatureC"
                 min={
                   measurementSystem === "us_customary"
@@ -375,7 +386,7 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label="HR (bpm)"
+                label={isAr ? "النبض (نبضة/د)" : "HR (bpm)"}
                 name="heartRateBpm"
                 min={VITALS_HEART_RATE_MIN_BPM}
                 max={VITALS_HEART_RATE_MAX_BPM}
@@ -385,7 +396,7 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label="RR (bpm)"
+                label={isAr ? "التنفس (نفَس/د)" : "RR (bpm)"}
                 name="respiratoryRateBpm"
                 min={VITALS_RESPIRATORY_RATE_MIN_BPM}
                 max={VITALS_RESPIRATORY_RATE_MAX_BPM}
@@ -397,7 +408,7 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label={`Weight (${measurementSystem === "us_customary" ? "lb" : "kg"})`}
+                label={`${isAr ? "الوزن" : "Weight"} (${measurementSystem === "us_customary" ? (isAr ? "رطل" : "lb") : isAr ? "كجم" : "kg"})`}
                 name="weightKg"
                 min={weightInputMinimum(measurementSystem)}
                 max={
@@ -424,7 +435,7 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label="Pain (0-10)"
+                label={isAr ? "الألم (0-10)" : "Pain (0-10)"}
                 name="painScore"
                 min={VITALS_PAIN_SCORE_MIN}
                 max={VITALS_PAIN_SCORE_MAX}
@@ -434,7 +445,7 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label="CRT (sec)"
+                label={isAr ? "زمن امتلاء الشعيرات (ث)" : "CRT (sec)"}
                 name="capillaryRefillSec"
                 min={VITALS_CAPILLARY_REFILL_MIN_SEC}
                 max={VITALS_CAPILLARY_REFILL_MAX_SEC}
@@ -446,61 +457,83 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
-                Mucous membrane
+                {isAr ? "الأغشية المخاطية" : "Mucous membrane"}
                 <Input
                   name="mucousMembrane"
                   value={form.mucousMembrane}
                   maxLength={VITALS_MUCOUS_MEMBRANE_MAX_LENGTH}
-                  placeholder="e.g. Pink and moist"
+                  placeholder={isAr ? "مثال: وردية ورطبة" : "e.g. Pink and moist"}
                   onChange={updateField}
                 />
               </label>
             </div>
             <label className="block space-y-1 text-xs font-medium text-muted-foreground">
-              Notes
+              {isAr ? "ملاحظات" : "Notes"}
               <Textarea
                 name="notes"
                 value={form.notes}
                 maxLength={VITALS_NOTES_MAX_LENGTH}
                 rows={2}
-                placeholder="Optional visit-vitals context"
+                placeholder={isAr ? "سياق اختياري للعلامات الحيوية" : "Optional visit-vitals context"}
                 onChange={updateField}
               />
             </label>
             <div className="flex justify-end">
               <Button type="submit" size="sm" disabled={!canSubmit}>
                 {recordVitals.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 ) : null}
                 {recordVitals.isPending
-                  ? "Recording..."
-                  : "Record visit vitals"}
+                  ? isAr ? "جارٍ التسجيل..." : "Recording..."
+                  : isAr ? "تسجيل العلامات الحيوية" : "Record visit vitals"}
               </Button>
             </div>
           </form>
         ) : (
           <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
             {!visitStateReady
-              ? "Checking whether this visit accepts new vitals..."
+              ? isAr
+                ? "جارٍ التحقق مما إذا كانت الزيارة تقبل علامات حيوية جديدة..."
+                : "Checking whether this visit accepts new vitals..."
               : visitOpen
-                ? "Only an administrator, veterinarian, or technician can record visit vitals."
-                : "This visit is closed to new vitals. Recorded values remain read-only."}
+                ? isAr
+                  ? "يمكن للمسؤول أو الطبيب البيطري أو الفني فقط تسجيل العلامات الحيوية."
+                  : "Only an administrator, veterinarian, or technician can record visit vitals."
+                : isAr
+                  ? "هذه الزيارة مغلقة أمام علامات حيوية جديدة. القيم المسجّلة للقراءة فقط."
+                  : "This visit is closed to new vitals. Recorded values remain read-only."}
           </div>
         )}
 
         <div className="border-t border-border pt-4">
           {vitalsQuery.error || vitalsMissing ? (
-            <div className="rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
-              Unable to load visit vitals. Refresh before relying on this chart.
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <span>
+                {isAr
+                  ? "تعذّر تحميل العلامات الحيوية للزيارة. أعد التحميل قبل الاعتماد على هذا الملف."
+                  : "Unable to load visit vitals. Refresh before relying on this chart."}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={vitalsQuery.isFetching}
+                onClick={() => void vitalsQuery.refetch()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
             </div>
           ) : vitalsQuery.isLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading visit vitals...
+              {isAr ? "جارٍ تحميل العلامات الحيوية..." : "Loading visit vitals..."}
             </div>
           ) : vitals.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No vitals recorded for this visit.
+              {isAr ? "لم تُسجَّل علامات حيوية لهذه الزيارة." : "No vitals recorded for this visit."}
             </p>
           ) : (
             <div className="space-y-3">
@@ -514,7 +547,7 @@ export function EncounterVitalsCard({
                   )}
                 >
                   <p className="mb-2 text-xs font-medium text-muted-foreground">
-                    {formatRecordedAt(vital.recordedAt, timeZone)}
+                    {formatRecordedAt(vital.recordedAt, timeZone, locale)}
                   </p>
                   <dl className="grid grid-cols-3 gap-x-3 gap-y-2 text-sm sm:grid-cols-6">
                     <div>
@@ -584,6 +617,7 @@ export function EncounterVitalsCard({
                         : null
                     }
                     canCorrect={canCorrect}
+                    timeZone={timeZone}
                     isPending={
                       correctVital.isPending &&
                       correctVital.variables?.recordId === vital.id

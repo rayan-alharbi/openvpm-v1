@@ -115,6 +115,16 @@ function generateUuid(): string {
   });
 }
 
+function isRejection(e: any): boolean {
+  const code = e?.data?.code;
+  return (
+    code === "BAD_REQUEST" ||
+    code === "FORBIDDEN" ||
+    code === "UNAUTHORIZED" ||
+    code === "TOO_MANY_REQUESTS"
+  );
+}
+
 export function formatSar(amount: number | string | null | undefined): string {
   const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
   if (!Number.isFinite(n)) return "0.00 ر.س.";
@@ -129,6 +139,11 @@ export function PaymentDialog({
 }: PaymentDialogProps) {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const money = (amount: number | string | null | undefined) => {
+    if (isAr) return formatSar(amount);
+    const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
+    return `${(Number.isFinite(n) ? n : 0).toFixed(2)} SAR`;
+  };
   const utils = trpc.useUtils();
   const numericBalanceDue = useMemo(() => {
     const b = Number(invoice.balanceDue ?? 0);
@@ -193,8 +208,9 @@ export function PaymentDialog({
     }, 0);
   }, [isSplit, singleAmount, legs]);
 
+  // Rounded to halalas so float noise (e.g. 50.1 + 49.9) never shows a phantom remainder.
   const remainingToBalance = useMemo(() => {
-    return Math.max(0, numericBalanceDue - totalAllocated);
+    return Math.max(0, Math.round((numericBalanceDue - totalAllocated) * 100) / 100);
   }, [numericBalanceDue, totalAllocated]);
 
   const isOverBalance = totalAllocated > numericBalanceDue + 0.009;
@@ -234,8 +250,20 @@ export function PaymentDialog({
     if (!isSplit) {
       setSingleAmount(amt);
     } else if (legs.length > 0) {
-      const perLeg = (Number(amt) / legs.length).toFixed(2);
-      setLegs(legs.map((l) => ({ ...l, amount: perLeg })));
+      // Split in halalas and give the remainder to the last leg, so e.g. 100.00
+      // over 3 legs is 33.33 + 33.33 + 33.34 instead of leaving 0.01 unpaid.
+      const totalHalalas = Math.round(Number(amt) * 100);
+      const perLegHalalas = Math.floor(totalHalalas / legs.length);
+      setLegs(
+        legs.map((l, i) => ({
+          ...l,
+          amount: (
+            (i === legs.length - 1
+              ? totalHalalas - perLegHalalas * (legs.length - 1)
+              : perLegHalalas) / 100
+          ).toFixed(2),
+        }))
+      );
     }
   };
 
@@ -322,8 +350,15 @@ export function PaymentDialog({
             idempotencyKey,
           });
         } catch (e: any) {
+          // A rejection (e.g. amount over the balance, no permission) must be
+          // shown, not bypassed by recording through the core ledger instead.
+          if (isRejection(e)) throw e;
           if (e?.data?.code === "CONFLICT") {
-            toast.info("تم معالجة هذه الدفعة مسبقاً (حماية من التكرار)");
+            toast.info(
+              isAr
+                ? "تم معالجة هذه الدفعة مسبقاً (حماية من التكرار)"
+                : "This payment was already recorded (duplicate protection)"
+            );
             onOpenChange(false);
             return;
           }
@@ -337,10 +372,11 @@ export function PaymentDialog({
           });
         }
 
+        const methodConfig = PAYMENT_METHODS_CONFIG.find((m) => m.id === singleMethod);
         toast.success(
-          `تم تسجيل الدفعة بنجاح بمبلغ ${formatSar(amtNumber)} (${
-            PAYMENT_METHODS_CONFIG.find((m) => m.id === singleMethod)?.labelAr
-          })`
+          isAr
+            ? `تم تسجيل الدفعة بنجاح بمبلغ ${money(amtNumber)} (${methodConfig?.labelAr})`
+            : `Payment of ${money(amtNumber)} recorded (${methodConfig?.labelEn})`
         );
       } else {
         // Multi-leg split payment execution
@@ -349,7 +385,9 @@ export function PaymentDialog({
           const legAmt = parseFloat(leg.amount);
           if (!Number.isFinite(legAmt) || legAmt <= 0) continue;
 
-          const legIdemp = `${idempotencyKey}-leg-${i + 1}`;
+          // Keyed by the leg itself, not its position: removing or reordering
+          // legs between retries must not make a different leg reuse a key.
+          const legIdemp = `${idempotencyKey}-leg-${leg.id}`;
           try {
             await recordSaudiPayment.mutateAsync({
               invoiceId: invoice.id,
@@ -360,6 +398,18 @@ export function PaymentDialog({
               idempotencyKey: legIdemp,
             });
           } catch (e: any) {
+            // An identical retry of a recorded leg succeeds on the server. A
+            // CONFLICT means this leg was already recorded with a different
+            // amount or method: stop instead of silently skipping it, and never
+            // fall back to the core ledger (that would record it twice).
+            if (e?.data?.code === "CONFLICT") {
+              throw new Error(
+                isAr
+                  ? `الدفعة ${i + 1} سُجّلت سابقاً بمبلغ أو طريقة مختلفة. أغلق النافذة وراجع دفعات الفاتورة قبل المتابعة.`
+                  : `Payment ${i + 1} was already recorded with a different amount or method. Close this dialog and check the invoice payments before continuing.`
+              );
+            }
+            if (isRejection(e)) throw e;
             const mappedMethod = mapToCoreMethod(leg.method);
             const legNote = `[Split ${i + 1}/${legs.length}] ${
               leg.transactionRef ? `Ref: ${leg.transactionRef}` : ""
@@ -375,7 +425,9 @@ export function PaymentDialog({
         }
 
         toast.success(
-          `تم تسجيل الدفعات المجزأة بنجاح بإجمالي ${formatSar(totalAllocated)}`
+          isAr
+            ? `تم تسجيل الدفعات المجزأة بنجاح بإجمالي ${money(totalAllocated)}`
+            : `Split payments recorded, total ${money(totalAllocated)}`
         );
       }
 
@@ -392,7 +444,9 @@ export function PaymentDialog({
       onOpenChange(false);
     } catch (err: any) {
       console.error("Failed to record payment:", err);
-      const msg = err?.message || "فشل تسجيل الدفعة. يرجى المحاولة مرة أخرى.";
+      const msg =
+        err?.message ||
+        (isAr ? "فشل تسجيل الدفعة. يرجى المحاولة مرة أخرى." : "Couldn't record the payment. Please try again.");
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -414,12 +468,14 @@ export function PaymentDialog({
                   {isAr ? "تسجيل دفعة جديدة" : "Record payment"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  تحصيل وإيداع مدفوعات الفواتير مع دعم الدفع المجزأ وحماية عدم التكرار
+                  {isAr
+                    ? "تحصيل وإيداع مدفوعات الفواتير مع دعم الدفع المجزأ وحماية عدم التكرار"
+                    : "Collect invoice payments, with split payments and duplicate protection"}
                 </DialogDescription>
               </div>
             </div>
             <Badge variant="outline" className="font-mono text-xs">
-              {invoice.invoiceNumber || "فاتورة"}
+              {invoice.invoiceNumber || (isAr ? "فاتورة" : "Invoice")}
             </Badge>
           </div>
 
@@ -427,26 +483,26 @@ export function PaymentDialog({
           <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-3 text-center sm:text-start">
             <div className="border-e border-border/60 pe-2">
               <span className="text-[11px] text-muted-foreground block">
-                إجمالي الفاتورة
+                {isAr ? "إجمالي الفاتورة" : "Invoice total"}
               </span>
               <span className="font-mono text-sm font-semibold tabular-nums">
-                {formatSar(invoice.total)}
+                {money(invoice.total)}
               </span>
             </div>
             <div className="border-e border-border/60 pe-2">
               <span className="text-[11px] text-muted-foreground block">
-                المدفوع سابقاً
+                {isAr ? "المدفوع سابقاً" : "Already paid"}
               </span>
               <span className="font-mono text-sm font-semibold tabular-nums text-emerald-600">
-                {formatSar(invoice.paidAmount)}
+                {money(invoice.paidAmount)}
               </span>
             </div>
             <div>
               <span className="text-[11px] text-muted-foreground block">
-                الرصيد المستحق
+                {isAr ? "الرصيد المستحق" : "Balance due"}
               </span>
               <span className="font-mono text-sm font-bold tabular-nums text-primary">
-                {formatSar(numericBalanceDue)}
+                {money(numericBalanceDue)}
               </span>
             </div>
           </div>
@@ -463,9 +519,15 @@ export function PaymentDialog({
           {/* Payment Type Selection (Single vs Split) */}
           <div className="flex items-center justify-between rounded-lg border border-border bg-background p-2">
             <div className="flex items-center gap-2 text-xs">
-              <span className="font-medium">طريقة السداد:</span>
+              <span className="font-medium">{isAr ? "طريقة السداد:" : "Payment type:"}</span>
               <span className="text-muted-foreground">
-                {isSplit ? "دفع مجزأ عبر عدة قنوات" : "سداد بقناة واحدة"}
+                {isSplit
+                  ? isAr
+                    ? "دفع مجزأ عبر عدة قنوات"
+                    : "Split across several methods"
+                  : isAr
+                    ? "سداد بقناة واحدة"
+                    : "Single method"}
               </span>
             </div>
             <div className="flex items-center gap-1">
@@ -476,7 +538,7 @@ export function PaymentDialog({
                 className="h-7 text-xs"
                 onClick={() => setIsSplit(false)}
               >
-                دفعة واحدة
+                {isAr ? "دفعة واحدة" : "Single payment"}
               </Button>
               <Button
                 type="button"
@@ -493,7 +555,7 @@ export function PaymentDialog({
 
           {/* Preset Buttons */}
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">تعبئة سريعة:</span>
+            <span className="text-xs text-muted-foreground">{isAr ? "تعبئة سريعة:" : "Quick fill:"}</span>
             <Button
               type="button"
               variant="outline"
@@ -501,7 +563,7 @@ export function PaymentDialog({
               className="h-6 text-xs px-2"
               onClick={() => handleSetPreset(1)}
             >
-              كامل المستحق (100%)
+              {isAr ? "كامل المستحق (100%)" : "Full balance (100%)"}
             </Button>
             <Button
               type="button"
@@ -510,7 +572,7 @@ export function PaymentDialog({
               className="h-6 text-xs px-2"
               onClick={() => handleSetPreset(0.5)}
             >
-              النصف (50%)
+              {isAr ? "النصف (50%)" : "Half (50%)"}
             </Button>
             <Button
               type="button"
@@ -519,7 +581,7 @@ export function PaymentDialog({
               className="h-6 text-xs px-2"
               onClick={() => handleSetPreset(0.25)}
             >
-              الربع (25%)
+              {isAr ? "الربع (25%)" : "Quarter (25%)"}
             </Button>
           </div>
 
@@ -564,11 +626,12 @@ export function PaymentDialog({
               {/* Amount and Ref */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="text-xs font-medium text-foreground block mb-1">
+                  <label htmlFor="billing-payment-amount" className="text-xs font-medium text-foreground block mb-1">
                     {isAr ? "المبلغ بالريال السعودي *" : "Amount (SAR) *"}
                   </label>
                   <div className="relative">
                     <Input
+                      id="billing-payment-amount"
                       type="number"
                       step="0.01"
                       min="0.01"
@@ -579,34 +642,36 @@ export function PaymentDialog({
                       className="font-mono text-base font-semibold pe-12 tabular-nums"
                     />
                     <span className="absolute end-3 top-2.5 text-xs font-bold text-muted-foreground pointer-events-none">
-                      ر.س.
+                      {isAr ? "ر.س." : "SAR"}
                     </span>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-foreground block mb-1">
-                    رقم العملية / المرجع (Reference #)
+                  <label htmlFor="billing-payment-ref" className="text-xs font-medium text-foreground block mb-1">
+                    {isAr ? "رقم العملية / المرجع" : "Transaction reference #"}
                   </label>
                   <Input
+                    id="billing-payment-ref"
                     type="text"
                     value={singleRef}
                     onChange={(e) => setSingleRef(e.target.value)}
-                    placeholder="رقم إيصال مدى، البطاقة، أو الحوالة"
+                    placeholder={isAr ? "رقم إيصال مدى، البطاقة، أو الحوالة" : "mada, card or transfer receipt number"}
                     className="text-xs font-mono"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1">
-                  ملاحظات إضافية (اختياري)
+                <label htmlFor="billing-payment-notes" className="text-xs font-medium text-foreground block mb-1">
+                  {isAr ? "ملاحظات إضافية (اختياري)" : "Notes (optional)"}
                 </label>
                 <Input
+                  id="billing-payment-notes"
                   type="text"
                   value={singleNotes}
                   onChange={(e) => setSingleNotes(e.target.value)}
-                  placeholder="ملاحظات حول التحصيل أو اسم الدافع..."
+                  placeholder={isAr ? "ملاحظات حول التحصيل أو اسم الدافع..." : "Notes about the payment or payer name..."}
                   className="text-xs"
                 />
               </div>
@@ -626,7 +691,7 @@ export function PaymentDialog({
                   className="h-7 text-xs gap-1"
                 >
                   <Plus className="h-3 w-3" />
-                  إضافة طريقة أخرى
+                  {isAr ? "إضافة طريقة أخرى" : "Add another method"}
                 </Button>
               </div>
 
@@ -646,6 +711,7 @@ export function PaymentDialog({
                             e.target.value as SaudiPaymentMethod
                           )
                         }
+                        aria-label={isAr ? `وسيلة الدفع ${idx + 1}` : `Payment ${idx + 1} method`}
                         className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
                       >
                         {PAYMENT_METHODS_CONFIG.map((m) => (
@@ -666,10 +732,11 @@ export function PaymentDialog({
                           handleUpdateLeg(leg.id, "amount", e.target.value)
                         }
                         placeholder="0.00"
+                        aria-label={isAr ? `مبلغ الدفعة ${idx + 1}` : `Payment ${idx + 1} amount`}
                         className="h-8 font-mono text-xs tabular-nums pe-10"
                       />
                       <span className="absolute end-2 top-2 text-[10px] text-muted-foreground font-bold">
-                        ر.س
+                        {isAr ? "ر.س" : "SAR"}
                       </span>
                     </div>
 
@@ -680,7 +747,8 @@ export function PaymentDialog({
                         onChange={(e) =>
                           handleUpdateLeg(leg.id, "transactionRef", e.target.value)
                         }
-                        placeholder="المرجع / إيصال"
+                        placeholder={isAr ? "المرجع / إيصال" : "Reference / receipt"}
+                        aria-label={isAr ? `مرجع الدفعة ${idx + 1}` : `Payment ${idx + 1} reference`}
                         className="h-8 text-xs font-mono"
                       />
                     </div>
@@ -691,6 +759,7 @@ export function PaymentDialog({
                         variant="ghost"
                         size="icon"
                         onClick={() => handleRemoveLeg(leg.id)}
+                        aria-label={isAr ? `حذف الدفعة ${idx + 1}` : `Remove payment ${idx + 1}`}
                         className="h-7 w-7 text-muted-foreground hover:text-destructive"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -703,13 +772,13 @@ export function PaymentDialog({
               {/* Split Summary Bar */}
               <div className="flex items-center justify-between rounded-md bg-muted/50 p-2 text-xs font-mono">
                 <div>
-                  <span className="text-muted-foreground">المجموع الموزع: </span>
+                  <span className="text-muted-foreground">{isAr ? "المجموع الموزع: " : "Allocated: "}</span>
                   <span className="font-bold text-foreground">
-                    {formatSar(totalAllocated)}
+                    {money(totalAllocated)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">المتبقي: </span>
+                  <span className="text-muted-foreground">{isAr ? "المتبقي: " : "Remaining: "}</span>
                   <span
                     className={`font-bold ${
                       remainingToBalance === 0
@@ -717,7 +786,7 @@ export function PaymentDialog({
                         : "text-amber-600"
                     }`}
                   >
-                    {formatSar(remainingToBalance)}
+                    {money(remainingToBalance)}
                   </span>
                 </div>
               </div>
@@ -728,7 +797,9 @@ export function PaymentDialog({
             <div className="flex items-center gap-2 rounded-md bg-destructive/10 p-2.5 text-xs text-destructive">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>
-                المبلغ المدخل ({formatSar(totalAllocated)}) يتجاوز الرصيد المستحق للفاتورة ({formatSar(numericBalanceDue)}).
+                {isAr
+                  ? `المبلغ المدخل (${money(totalAllocated)}) يتجاوز الرصيد المستحق للفاتورة (${money(numericBalanceDue)}).`
+                  : `The amount entered (${money(totalAllocated)}) is more than the balance due (${money(numericBalanceDue)}).`}
               </span>
             </div>
           )}
@@ -752,7 +823,7 @@ export function PaymentDialog({
             onClick={() => onOpenChange(false)}
             disabled={isSubmitting}
           >
-            إلغاء
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
           <Button
             type="button"
@@ -763,12 +834,12 @@ export function PaymentDialog({
             {isSubmitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                جاري تسجيل الدفعة...
+                {isAr ? "جاري تسجيل الدفعة..." : "Recording payment..."}
               </>
             ) : (
               <>
                 <CheckCircle2 className="h-4 w-4" />
-                تأكيد تسجيل الدفعة ({formatSar(totalAllocated)})
+                {isAr ? "تأكيد تسجيل الدفعة" : "Record payment"} ({money(totalAllocated)})
               </>
             )}
           </Button>

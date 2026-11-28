@@ -34,6 +34,7 @@ import {
   formatDateTimeLocalInputForTimeZone,
 } from "@/lib/date-input";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { formatDate, useTranslation } from "@/lib/i18n";
 import { EmptyState } from "@/components/common/empty-state";
 import { PrepareFieldVisitLink } from "@/components/patients/prepare-field-visit-link";
 import { Button } from "@/components/ui/button";
@@ -3250,7 +3251,7 @@ function PatientPhotoGrid({ photos }: { photos: PatientFile[] }) {
           key={file.id}
           href={file.fileUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           title={file.fileName}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -3302,7 +3303,7 @@ function PatientFileRows({
             <a
               href={file.fileUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:underline"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -3374,7 +3375,7 @@ function VisitDocuments({
               key={file.id}
               href={file.fileUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               title={file.fileName}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -3520,6 +3521,7 @@ const invoiceStatusStyles: Record<string, string> = {
 
 function InvoicesTab({ patientId }: { patientId: string }) {
   const formatCurrency = useCurrencyFormatter();
+  const { locale } = useTranslation();
   const { data, isLoading, error } = trpc.billing.listInvoices.useQuery({
     patientId,
     limit: 50,
@@ -3578,9 +3580,7 @@ function InvoicesTab({ patientId }: { patientId: string }) {
               className="border-b border-border last:border-0"
             >
               <td className="px-4 py-3 text-muted-foreground">
-                {invoice.createdAt
-                  ? new Date(invoice.createdAt).toLocaleDateString()
-                  : "—"}
+                {formatDate(invoice.createdAt, locale)}
               </td>
               <td className="px-4 py-3 text-right tabular-nums font-medium">
                 {formatCurrency(invoice.total)}

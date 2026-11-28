@@ -53,6 +53,8 @@ export interface CartLineItem {
   taxable: boolean;
   taxRate: number; // 0.15
   isTaxInclusive: boolean;
+  /** Catalog VAT category, sent to checkout so zero-rated/exempt items are not taxed. */
+  taxCategory?: CatalogItem["taxCategory"];
   inventoryTracked?: boolean;
   supervisorApproved?: boolean;
 }
@@ -93,6 +95,15 @@ export interface CartViewProps {
   userRole?: string;
 }
 
+/**
+ * Only standard-rated lines carry 15% VAT. Zero-rated and exempt catalog items
+ * can still be stored with taxable=true, so the category decides — the same
+ * rule as lib/catalog/policy.ts and the server checkout engine.
+ */
+export function lineChargesVat(item: Pick<CartLineItem, "taxable" | "taxCategory">): boolean {
+  return Boolean(item.taxable) && (item.taxCategory ?? "standard_15") === "standard_15";
+}
+
 export function calculateCartTotals(items: CartLineItem[]): CartTotals {
   let subtotal = 0;
   let discountTotal = 0;
@@ -117,7 +128,7 @@ export function calculateCartTotals(items: CartLineItem[]): CartTotals {
     const discountedLine = Math.max(0, baseLine - lineDiscount);
 
     // VAT 15% Calculation (Saudi VAT standard)
-    if (item.taxable) {
+    if (lineChargesVat(item)) {
       if (item.isTaxInclusive) {
         // Tax is embedded in the price
         const net = discountedLine / 1.15;
@@ -316,6 +327,7 @@ export function CartView({
               onClick={onClearCart}
               className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10"
               title={isAr ? "مسح كامل السلة" : "Clear cart"}
+              aria-label={isAr ? "مسح كامل السلة" : "Clear cart"}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -353,16 +365,18 @@ export function CartView({
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1">
                     <div className="font-bold text-xs text-foreground leading-snug">
-                      {item.nameAr || item.name}
+                      {isAr ? item.nameAr || item.name : item.name || item.nameAr}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
-                      <span className="font-mono">{item.unitPrice.toFixed(2)} ر.س / وحدة</span>
+                      <span className="font-mono">
+                        {item.unitPrice.toFixed(2)} {isAr ? "ر.س / وحدة" : "SAR / unit"}
+                      </span>
                       {item.discountPercent > 0 && (
                         <Badge
                           variant="secondary"
                           className="text-[10px] px-1 py-0 bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 border-0"
                         >
-                          خصم {item.discountPercent}%
+                          {isAr ? `خصم ${item.discountPercent}%` : `${item.discountPercent}% off`}
                         </Badge>
                       )}
                     </div>
@@ -371,11 +385,11 @@ export function CartView({
                   {/* Line Total */}
                   <div className="text-end shrink-0">
                     <div className="font-bold text-xs text-foreground">
-                      {lineTotal.toFixed(2)} ر.س
+                      {lineTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}
                     </div>
                     {item.discountPercent > 0 && (
                       <div className="text-[10px] text-muted-foreground line-through">
-                        {lineBase.toFixed(2)} ر.س
+                        {lineBase.toFixed(2)} {isAr ? "ر.س" : "SAR"}
                       </div>
                     )}
                   </div>
@@ -390,7 +404,7 @@ export function CartView({
                         type="button"
                         onClick={() => onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))}
                         disabled={item.quantity <= 1}
-                        aria-label="تقليل الكمية"
+                        aria-label={isAr ? "تقليل الكمية" : "Decrease quantity"}
                         className="h-9 w-9 flex items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors"
                       >
                         <Minus className="h-4 w-4" />
@@ -398,7 +412,11 @@ export function CartView({
                       <input
                         type="number"
                         min="1"
-                        aria-label={`كمية ${item.nameAr || item.name}`}
+                        aria-label={
+                          isAr
+                            ? `كمية ${item.nameAr || item.name}`
+                            : `Quantity of ${item.name || item.nameAr}`
+                        }
                         value={item.quantity}
                         onChange={(e) => {
                           const val = parseInt(e.target.value) || 1;
@@ -409,7 +427,7 @@ export function CartView({
                       <button
                         type="button"
                         onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
-                        aria-label="زيادة الكمية"
+                        aria-label={isAr ? "زيادة الكمية" : "Increase quantity"}
                         className="h-9 w-9 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                       >
                         <Plus className="h-4 w-4" />
@@ -429,7 +447,7 @@ export function CartView({
                       }`}
                     >
                       <Percent className="h-3 w-3 me-0.5" />
-                      {item.discountPercent > 0 ? `${item.discountPercent}%` : "خصم"}
+                      {item.discountPercent > 0 ? `${item.discountPercent}%` : isAr ? "خصم" : "Discount"}
                     </Button>
                   </div>
 
@@ -438,7 +456,7 @@ export function CartView({
                     variant="ghost"
                     size="icon"
                     onClick={() => onRemoveItem(item.id)}
-                    aria-label="حذف العنصر من السلة"
+                    aria-label={isAr ? "حذف العنصر من السلة" : "Remove item from cart"}
                     className="h-9 w-9 text-muted-foreground hover:text-destructive transition-colors"
                   >
                     <Trash2 className="h-4 w-4" />

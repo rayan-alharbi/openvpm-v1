@@ -22,7 +22,7 @@ describe("public consent signing accessibility", () => {
     expect(source).toContain("canvas.width = 900");
     expect(source).toContain("canvas.height = 180");
     expect(source).toContain('canvas.toDataURL("image/png")');
-    expect(source).toContain("<SignaturePad onChange={setSignature} />");
+    expect(source).toContain("<SignaturePad onChange={setSignature} isAr={isAr} />");
   });
 
   it("posts the receipt credential only in a body to a static endpoint", () => {

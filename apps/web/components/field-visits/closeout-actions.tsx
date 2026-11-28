@@ -11,8 +11,6 @@ import {
   ShieldAlert,
   Archive,
   Clock,
-  Printer,
-  ChevronLeft,
 } from "lucide-react";
 import {
   FieldVisitBillingStatus,
@@ -23,6 +21,7 @@ import { formatRiyadhDateTime, formatSAR, getBillingStatusBadge, getClinicalStat
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 
 interface CloseoutActionsProps {
   stageStatus: FieldVisitStageStatus;
@@ -60,14 +59,16 @@ export function CloseoutActions({
   onOpenAmendDialog,
   isSubmitting = false,
 }: CloseoutActionsProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isClinicalFinalized =
     clinicalStatus === "finalized" || clinicalStatus === "amended";
   const isBillingClosed =
     billingStatus === "invoiced" || billingStatus === "paid";
   const isFullyCompleted = stageStatus === "completed";
 
-  const clinicalBadge = getClinicalStatusBadge(clinicalStatus);
-  const billingBadge = getBillingStatusBadge(billingStatus);
+  const clinicalBadge = getClinicalStatusBadge(clinicalStatus, locale);
+  const billingBadge = getBillingStatusBadge(billingStatus, locale);
 
   return (
     <div className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-sm space-y-5">
@@ -75,10 +76,14 @@ export function CloseoutActions({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
         <div>
           <h3 className="text-base font-semibold text-foreground">
-            إجراءات الإغلاق واعتماد الزيارة (مفصولة ومستقلة)
+            {isAr
+              ? "إجراءات الإغلاق واعتماد الزيارة (مفصولة ومستقلة)"
+              : "Visit closeout and sign-off (independent tracks)"}
           </h3>
           <p className="text-xs text-muted-foreground">
-            إغلاق العمل السريري وإصدار الفاتورة مساران مستقلان لمرونة التشغيل البيطري الميداني
+            {isAr
+              ? "إغلاق العمل السريري وإصدار الفاتورة مساران مستقلان لمرونة التشغيل البيطري الميداني"
+              : "Clinical closeout and invoicing are separate tracks so field work stays flexible"}
           </p>
         </div>
 
@@ -90,10 +95,11 @@ export function CloseoutActions({
               variant="outline"
               size="sm"
               onClick={onOpenAmendDialog}
+              disabled={isSubmitting}
               className="h-8 px-3 text-xs gap-1.5"
             >
               <FileEdit className="h-3.5 w-3.5" />
-              <span>تعديل مدقق (Amend)</span>
+              <span>{isAr ? "تعديل مدقق (Amend)" : "Amend"}</span>
             </Button>
 
             <Button
@@ -101,10 +107,11 @@ export function CloseoutActions({
               variant="outline"
               size="sm"
               onClick={onOpenReopenDialog}
+              disabled={isSubmitting}
               className="h-8 px-3 text-xs gap-1.5 text-amber-600 border-amber-300 hover:bg-amber-50"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>إعادة فتح الزيارة (Reopen)</span>
+              <span>{isAr ? "إعادة فتح الزيارة (Reopen)" : "Reopen visit"}</span>
             </Button>
           </div>
         )}
@@ -126,7 +133,7 @@ export function CloseoutActions({
               <div className="flex items-center gap-2">
                 <FileCheck2 className="h-5 w-5 text-blue-600" />
                 <h4 className="text-sm font-bold text-foreground">
-                  المسار السريري (Clinical Stage)
+                  {isAr ? "المسار السريري (Clinical Stage)" : "Clinical track"}
                 </h4>
               </div>
               <Badge variant={clinicalBadge.variant} className="text-xs">
@@ -135,23 +142,37 @@ export function CloseoutActions({
             </div>
 
             <p className="text-xs text-muted-foreground leading-relaxed">
-              اعتماد الفحوصات الطبية والملاحظات العيانية وإغلاق التعديل السريري المباشر لحفظ نزاهة السجل البيطري.
+              {isAr
+                ? "اعتماد الفحوصات الطبية والملاحظات العيانية وإغلاق التعديل السريري المباشر لحفظ نزاهة السجل البيطري."
+                : "Sign off exams and observations and lock direct clinical edits to protect the integrity of the record."}
             </p>
 
             {isClinicalFinalized ? (
               <div className="p-3 rounded-lg bg-emerald-100/60 text-emerald-950 text-xs space-y-1">
                 <div className="flex items-center gap-1.5 font-bold">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span>تم اعتماد العمل السريري نهائياً</span>
+                  <span>{isAr ? "تم اعتماد العمل السريري نهائياً" : "Clinical work finalized"}</span>
                 </div>
                 <p className="text-[11px] text-emerald-800">
-                  المعتمد: {clinicalFinalizedByName || "الطبيب البيطري"} • {formatRiyadhDateTime(clinicalFinalizedAt)}
+                  {isAr ? "المعتمد:" : "Signed off by:"}{" "}
+                  {clinicalFinalizedByName || (isAr ? "الطبيب البيطري" : "Veterinarian")} •{" "}
+                  {formatRiyadhDateTime(clinicalFinalizedAt, locale)}
                 </p>
               </div>
             ) : (
               <div className="text-xs text-muted-foreground space-y-1">
-                <p>• الملاحظات مفتوحة لإضافة تفاصيل الفحص والحالة.</p>
-                <p>• عند الإغلاق يتم قفل تحرير السجل السريري.</p>
+                <p>
+                  •{" "}
+                  {isAr
+                    ? "الملاحظات مفتوحة لإضافة تفاصيل الفحص والحالة."
+                    : "Notes stay open for exam and condition details."}
+                </p>
+                <p>
+                  •{" "}
+                  {isAr
+                    ? "عند الإغلاق يتم قفل تحرير السجل السريري."
+                    : "Closing out locks the clinical record for editing."}
+                </p>
               </div>
             )}
           </div>
@@ -164,7 +185,7 @@ export function CloseoutActions({
               className="w-full h-10 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs gap-2"
             >
               <FileCheck2 className="h-4 w-4" />
-              <span>إنهاء العمل السريري (Clinical Closeout)</span>
+              <span>{isAr ? "إنهاء العمل السريري (Clinical Closeout)" : "Clinical closeout"}</span>
             </Button>
           )}
         </div>
@@ -183,7 +204,7 @@ export function CloseoutActions({
               <div className="flex items-center gap-2">
                 <Receipt className="h-5 w-5 text-emerald-600" />
                 <h4 className="text-sm font-bold text-foreground">
-                  المسار المالي والفوترة (Billing Stage)
+                  {isAr ? "المسار المالي والفوترة (Billing Stage)" : "Billing track"}
                 </h4>
               </div>
               <Badge variant={billingBadge.variant} className="text-xs">
@@ -192,7 +213,9 @@ export function CloseoutActions({
             </div>
 
             <p className="text-xs text-muted-foreground leading-relaxed">
-              إصدار الفاتورة الرسمية بـ ر.س وخصم المستهلكات والأدوية المنفذة آلياً من سجل المخزون الميداني.
+              {isAr
+                ? "إصدار الفاتورة الرسمية بـ ر.س وخصم المستهلكات والأدوية المنفذة آلياً من سجل المخزون الميداني."
+                : "Issue the official SAR invoice and automatically deduct used consumables and medicines from field stock."}
             </p>
 
             {isBillingClosed ? (
@@ -200,30 +223,38 @@ export function CloseoutActions({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 font-bold">
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    <span>تم إصدار الفاتورة وتسكير الفوترة</span>
+                    <span>{isAr ? "تم إصدار الفاتورة وتسكير الفوترة" : "Invoice issued, billing closed"}</span>
                   </div>
-                  <Badge variant="outline" className="font-mono bg-white">
-                    {invoiceNumber || "INV-2024-..."}
-                  </Badge>
+                  {invoiceNumber ? (
+                    <Badge variant="outline" className="font-mono bg-white">
+                      {invoiceNumber}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="flex items-center justify-between pt-1 text-[11px] text-emerald-800">
-                  <span>الإجمالي: {formatSAR(totalCents)}</span>
-                  <span>{formatRiyadhDateTime(billingClosedAt)}</span>
+                  <span>
+                    {isAr ? "الإجمالي:" : "Total:"} {formatSAR(totalCents, locale)}
+                  </span>
+                  <span>{formatRiyadhDateTime(billingClosedAt, locale)}</span>
                 </div>
               </div>
             ) : (
               <div className="p-3 rounded-lg bg-muted/40 border border-border/60 text-xs space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">إجمالي بنود الزيارة:</span>
+                  <span className="text-muted-foreground">
+                    {isAr ? "إجمالي بنود الزيارة:" : "Visit items total:"}
+                  </span>
                   <span className="font-bold font-mono text-sm text-foreground">
-                    {formatSAR(totalCents)}
+                    {formatSAR(totalCents, locale)}
                   </span>
                 </div>
                 {consumablesPendingCount > 0 && (
                   <div className="flex items-center gap-1.5 text-amber-700 text-[11px] pt-1">
                     <Archive className="h-3.5 w-3.5" />
                     <span>
-                      سيتم خصم {consumablesPendingCount} مستهلك من المستودع فور إصدار الفاتورة.
+                      {isAr
+                        ? `سيتم خصم ${consumablesPendingCount} مستهلك من المستودع فور إصدار الفاتورة.`
+                        : `${consumablesPendingCount} consumable${consumablesPendingCount === 1 ? "" : "s"} will be deducted from stock when the invoice is issued.`}
                     </span>
                   </div>
                 )}
@@ -239,7 +270,11 @@ export function CloseoutActions({
               className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs gap-2"
             >
               <Receipt className="h-4 w-4" />
-              <span>إصدار الفاتورة / إغلاق الفوترة (Billing Closeout)</span>
+              <span>
+                {isAr
+                  ? "إصدار الفاتورة / إغلاق الفوترة (Billing Closeout)"
+                  : "Issue invoice / close billing"}
+              </span>
             </Button>
           )}
         </div>

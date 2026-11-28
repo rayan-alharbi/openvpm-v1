@@ -343,8 +343,16 @@ export default function PatientDuplicatesPage() {
       </div>
 
       {duplicates.isError ? (
-        <div className="mt-6 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          Unable to load duplicate candidates. {duplicates.error.message}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+          <span>Unable to load duplicate candidates. {duplicates.error.message}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={duplicates.isFetching}
+            onClick={() => void duplicates.refetch()}
+          >
+            Retry
+          </Button>
         </div>
       ) : duplicates.isLoading ? (
         <TableSkeleton rows={5} cols={2} />
@@ -389,8 +397,16 @@ export default function PatientDuplicatesPage() {
           </div>
 
           {preview.isError ? (
-            <div className="mt-4 rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
-              Unable to preview this merge. {preview.error.message}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
+              <span>Unable to preview this merge. {preview.error.message}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={preview.isFetching}
+                onClick={() => void preview.refetch()}
+              >
+                Retry
+              </Button>
             </div>
           ) : preview.isLoading || !preview.data ? (
             <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">

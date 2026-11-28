@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/common/empty-state";
@@ -34,6 +35,13 @@ const SUGGESTIONS = [
   "Pull a clinical summary for the next patient checked in.",
 ];
 
+const SUGGESTIONS_AR = [
+  "ما المرضى المتأخرون عن مواعيد التطعيم؟",
+  "لخّص مواعيد اليوم.",
+  "ما جرعة الكاربروفين لكلب وزنه 12 كجم؟",
+  "اعرض الملخص السريري للمريض التالي الذي وصل.",
+];
+
 type ToolCall = { name: string; input: unknown; error?: string | null };
 type ChatMessage = {
   id: number;
@@ -50,13 +58,15 @@ function canRunAgentRole(role?: string | null): boolean {
 export default function AgentPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   if (status === "loading") {
     return (
       <div className="mx-auto max-w-3xl rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" role="status">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Checking agent access...
+          {isAr ? "جارٍ التحقق من صلاحية الوصول للمساعد..." : "Checking agent access..."}
         </div>
       </div>
     );
@@ -67,10 +77,14 @@ export default function AgentPage() {
       <div className="mx-auto max-w-3xl">
         <EmptyState
           icon={Bot}
-          title="Agent access is restricted"
-          description="Only administrators and veterinarians can run the OpenVPM Agent."
+          title={isAr ? "الوصول إلى المساعد مقيّد" : "Agent access is restricted"}
+          description={
+            isAr
+              ? "تشغيل مساعد OpenVPM متاح لمديري النظام والأطباء البيطريين فقط."
+              : "Only administrators and veterinarians can run the OpenVPM Agent."
+          }
           action={{
-            label: "Back to dashboard",
+            label: isAr ? "العودة إلى لوحة التحكم" : "Back to dashboard",
             onClick: () => router.push("/"),
           }}
         />
@@ -83,6 +97,8 @@ export default function AgentPage() {
 
 function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
   const router = useRouter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const status = trpc.agent.status.useQuery();
   const run = trpc.agent.run.useMutation();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -148,6 +164,16 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
     });
   }, [messages, run.isPending]);
 
+  // The composer is disabled while a run is pending, which drops focus.
+  // Hand it back when the reply lands so the next question can be typed.
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !run.isPending && canRun) {
+      textareaRef.current?.focus();
+    }
+    wasPending.current = run.isPending;
+  }, [run.isPending, canRun]);
+
   function nextId() {
     idRef.current += 1;
     return idRef.current;
@@ -210,21 +236,24 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
   const statusBanner = status.isLoading ? (
     <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
       <Loader2 className="h-4 w-4 animate-spin" />
-      Checking agent configuration…
+      {isAr ? "جارٍ التحقق من إعدادات المساعد…" : "Checking agent configuration…"}
     </div>
   ) : status.error ? (
     <div className="mb-4 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div>
-        <p className="font-medium">Could not check agent status</p>
+        <p className="font-medium">
+          {isAr ? "تعذّر التحقق من حالة المساعد" : "Could not check agent status"}
+        </p>
         <p className="mt-1">{status.error.message}</p>
         <Button
           variant="outline"
           size="sm"
           className="mt-3"
+          disabled={status.isFetching}
           onClick={() => void status.refetch()}
         >
-          Retry
+          {isAr ? "إعادة المحاولة" : "Retry"}
         </Button>
       </div>
     </div>
@@ -232,17 +261,22 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
     <div className="mb-4 flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div>
-        <p className="font-medium">Agent status is unavailable</p>
+        <p className="font-medium">
+          {isAr ? "حالة المساعد غير متاحة" : "Agent status is unavailable"}
+        </p>
         <p className="mt-1">
-          We could not confirm the agent is ready. Retry before running.
+          {isAr
+            ? "لم نتمكن من التأكد من جاهزية المساعد. أعد المحاولة قبل التشغيل."
+            : "We could not confirm the agent is ready. Retry before running."}
         </p>
         <Button
           variant="outline"
           size="sm"
           className="mt-3"
+          disabled={status.isFetching}
           onClick={() => void status.refetch()}
         >
-          Retry
+          {isAr ? "إعادة المحاولة" : "Retry"}
         </Button>
       </div>
     </div>
@@ -250,7 +284,9 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
     <div className="mb-4 flex items-start gap-3 rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm">
       <CreditCard className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
       <div>
-        <p className="font-medium">Add a card to try AI</p>
+        <p className="font-medium">
+          {isAr ? "أضف بطاقة لتجربة الذكاء الاصطناعي" : "Add a card to try AI"}
+        </p>
         <p className="mt-1 text-muted-foreground">
           {verifiedAgentStatus?.accessMessage}
         </p>
@@ -260,11 +296,13 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
             className="mt-3"
             onClick={() => router.push("/settings?tab=billing")}
           >
-            Add a card
+            {isAr ? "إضافة بطاقة" : "Add a card"}
           </Button>
         ) : (
           <p className="mt-2 text-muted-foreground">
-            Ask a practice administrator to add the card.
+            {isAr
+              ? "اطلب من مدير العيادة إضافة البطاقة."
+              : "Ask a practice administrator to add the card."}
           </p>
         )}
       </div>
@@ -274,7 +312,9 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <p>
         {verifiedAgentStatus?.accessMessage ??
-          "OpenVPM AI is not available for this workspace."}
+          (isAr
+            ? "الذكاء الاصطناعي في OpenVPM غير متاح لهذه المساحة."
+            : "OpenVPM AI is not available for this workspace.")}
       </p>
     </div>
   ) : !configured ? (
@@ -284,8 +324,9 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
         // Hosted clinics can't fix a platform key. Keep it human; ops sees
         // the missing config through /api/health checks.
         <p>
-          The agent is not available right now. We are on it. Please check back
-          soon.
+          {isAr
+            ? "المساعد غير متاح حاليًا، ونعمل على إصلاح ذلك. يرجى المحاولة لاحقًا."
+            : "The agent is not available right now. We are on it. Please check back soon."}
         </p>
       ) : (
         <p>
@@ -308,10 +349,13 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
           <Bot className="h-5 w-5" />
         </div>
         <div>
-          <h1 className="font-heading text-2xl font-semibold">OpenVPM Agent</h1>
+          <h1 className="font-heading text-2xl font-semibold">
+            {isAr ? "مساعد OpenVPM" : "OpenVPM Agent"}
+          </h1>
           <p className="text-sm text-muted-foreground">
-            Ask about your clinic. It can look things up and, with your okay, do
-            the work.
+            {isAr
+              ? "اسأل عن عيادتك. يبحث عن المعلومات، وبموافقتك ينجز المهام."
+              : "Ask about your clinic. It can look things up and, with your okay, do the work."}
           </p>
         </div>
       </div>
@@ -326,20 +370,21 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
               <Sparkles className="h-6 w-6" />
             </div>
             <h2 className="mt-4 font-heading text-xl font-semibold">
-              What can I help you with?
+              {isAr ? "كيف أقدر أساعدك؟" : "What can I help you with?"}
             </h2>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
-              AI is built into OpenVPM. Ask a question in plain words, or start
-              with one of these.
+              {isAr
+                ? "الذكاء الاصطناعي مدمج في OpenVPM. اكتب سؤالك بكلمات بسيطة، أو ابدأ بأحد هذه الاقتراحات."
+                : "AI is built into OpenVPM. Ask a question in plain words, or start with one of these."}
             </p>
             <div className="mt-6 grid w-full max-w-xl gap-2 sm:grid-cols-2">
-              {SUGGESTIONS.map((s) => (
+              {(isAr ? SUGGESTIONS_AR : SUGGESTIONS).map((s) => (
                 <button
                   key={s}
                   type="button"
                   onClick={() => pickSuggestion(s)}
                   disabled={!canRun}
-                  className="rounded-xl border border-border bg-card p-3 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-xl border border-border bg-card p-3 text-start text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {s}
                 </button>
@@ -352,13 +397,18 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
               m.id === lastReplyId ? (
                 // The tour's reply beat spotlights the newest good answer.
                 <div key={m.id} data-tour="agent-reply">
-                  <MessageBubble message={m} />
+                  <MessageBubble message={m} isAr={isAr} locale={locale} />
                 </div>
               ) : (
-                <MessageBubble key={m.id} message={m} />
+                <MessageBubble
+                  key={m.id}
+                  message={m}
+                  isAr={isAr}
+                  locale={locale}
+                />
               ),
             )}
-            {run.isPending ? <TypingIndicator /> : null}
+            {run.isPending ? <TypingIndicator isAr={isAr} /> : null}
           </div>
         )}
       </div>
@@ -386,14 +436,21 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
             }}
             rows={1}
             maxLength={AGENT_INSTRUCTION_MAX_LENGTH}
+            aria-label={isAr ? "اكتب سؤالك للمساعد" : "Message the agent"}
             aria-invalid={instructionInvalid || undefined}
             disabled={!canRun || run.isPending}
             placeholder={
               canRun
-                ? "Ask the agent anything…  (Enter to send, Shift+Enter for a new line)"
+                ? isAr
+                  ? "اسأل المساعد عن أي شيء…  (Enter للإرسال، Shift+Enter لسطر جديد)"
+                  : "Ask the agent anything…  (Enter to send, Shift+Enter for a new line)"
                 : needsBillingSetup
-                  ? "Add a card to try AI."
-                  : "The agent is not available right now."
+                  ? isAr
+                    ? "أضف بطاقة لتجربة الذكاء الاصطناعي."
+                    : "Add a card to try AI."
+                  : isAr
+                    ? "المساعد غير متاح حاليًا."
+                    : "The agent is not available right now."
             }
             className="max-h-40 w-full resize-none bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground"
           />
@@ -406,20 +463,22 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
                 disabled={!canRun || run.isPending}
                 className="h-3.5 w-3.5 rounded border-border"
               />
-              Allow writes: appointments and patient vitals
+              {isAr
+                ? "السماح بالتعديل: المواعيد والعلامات الحيوية للمرضى"
+                : "Allow writes: appointments and patient vitals"}
             </label>
             <Button
               type="button"
               size="icon"
               onClick={submit}
               disabled={submitDisabled}
-              aria-label="Send"
+              aria-label={isAr ? "إرسال" : "Send"}
               className="h-8 w-8 rounded-full"
             >
               {run.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <ArrowUp className="h-4 w-4" />
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
               )}
             </Button>
           </div>
@@ -428,8 +487,9 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
           <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <p>
-              Write mode can create appointments or record patient vitals. It
-              turns off automatically after this run.
+              {isAr
+                ? "وضع التعديل يتيح إنشاء مواعيد أو تسجيل العلامات الحيوية للمرضى، ويتوقف تلقائيًا بعد هذا التشغيل."
+                : "Write mode can create appointments or record patient vitals. It turns off automatically after this run."}
             </p>
           </div>
         ) : null}
@@ -438,7 +498,15 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function MessageBubble({ message }: { message: ChatMessage }) {
+function MessageBubble({
+  message,
+  isAr,
+  locale,
+}: {
+  message: ChatMessage;
+  isAr: boolean;
+  locale: string;
+}) {
   const [traceOpen, setTraceOpen] = useState(false);
   const isUser = message.role === "user";
 
@@ -461,16 +529,22 @@ function MessageBubble({ message }: { message: ChatMessage }) {
             <button
               type="button"
               onClick={() => setTraceOpen((o) => !o)}
+              aria-expanded={traceOpen}
               className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               {traceOpen ? (
                 <ChevronDown className="h-3.5 w-3.5" />
               ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
               )}
               <Wrench className="h-3.5 w-3.5" />
-              {message.toolCalls.length} tool call
-              {message.toolCalls.length === 1 ? "" : "s"}
+              {isAr
+                ? `${formatNumber(message.toolCalls.length, locale)} ${
+                    message.toolCalls.length === 1 ? "استدعاء أداة" : "استدعاءات أدوات"
+                  }`
+                : `${message.toolCalls.length} tool call${
+                    message.toolCalls.length === 1 ? "" : "s"
+                  }`}
             </button>
             {traceOpen ? (
               <ul className="mt-2 space-y-2">
@@ -504,10 +578,14 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   );
 }
 
-function TypingIndicator() {
+function TypingIndicator({ isAr }: { isAr: boolean }) {
   return (
     <div className="flex justify-start">
-      <div className="flex items-center gap-1.5 rounded-2xl bg-muted px-4 py-3">
+      <div
+        role="status"
+        aria-label={isAr ? "المساعد يكتب الرد" : "The agent is replying"}
+        className="flex items-center gap-1.5 rounded-2xl bg-muted px-4 py-3"
+      >
         {[0, 1, 2].map((i) => (
           <span
             key={i}

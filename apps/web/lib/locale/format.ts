@@ -20,6 +20,11 @@ export function localeForCountry(country?: string | null): string {
   return COUNTRY_LOCALE[(country ?? "US").toUpperCase()] ?? "en-US";
 }
 
+/** Country locale pinned to the Gregorian calendar (ar-SA defaults to Hijri). */
+export function gregorianLocaleForCountry(country?: string | null): string {
+  return `${localeForCountry(country)}-u-ca-gregory`;
+}
+
 export function formatCurrency(
   amount: number | string | null | undefined,
   currency: string = "usd",
@@ -44,9 +49,11 @@ export function formatDate(
 ): string {
   const d = typeof date === "string" ? new Date(date) : date;
   const baseLocale = localeForCountry(country);
+  // ar-SA defaults to the Umm al-Qura calendar; Gregorian is the default for
+  // invoices and records, and Hijri is opt-in.
   const locale = options?.hijri
     ? `${baseLocale}-u-ca-islamic-umalqura`
-    : baseLocale;
+    : `${baseLocale}-u-ca-gregory`;
   const { hijri: _hijri, ...formatOptions } = options ?? {};
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -69,7 +76,7 @@ export function formatRiyadhDate(
   options?: Intl.DateTimeFormatOptions,
 ): string {
   const d = typeof date === "string" ? new Date(date) : date;
-  return new Intl.DateTimeFormat(localeForCountry(country), {
+  return new Intl.DateTimeFormat(gregorianLocaleForCountry(country), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -87,7 +94,7 @@ export function formatRiyadhDateTime(
   options?: Intl.DateTimeFormatOptions,
 ): string {
   const d = typeof date === "string" ? new Date(date) : date;
-  return new Intl.DateTimeFormat(localeForCountry(country), {
+  return new Intl.DateTimeFormat(gregorianLocaleForCountry(country), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

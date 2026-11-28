@@ -24,7 +24,7 @@ describe("portal invoices UI", () => {
   });
 
   it("clearly gates payable invoices when online payments are unavailable", () => {
-    expect(source).toContain("function PaymentUnavailable()");
+    expect(source).toContain("function PaymentUnavailable({ isAr }: { isAr: boolean })");
     expect(source).toContain(
       "Online payment is temporarily unavailable. Please contact the clinic to",
     );

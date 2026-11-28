@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/locale/format";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import { TEMPLATE_CATALOG_SEARCH_MAX_LENGTH } from "@/lib/templates/catalog-search";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -73,6 +74,8 @@ function TreatmentPlanCatalogPicker({
   currency: string;
   onSelect: (item: CatalogItem) => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -158,7 +161,8 @@ function TreatmentPlanCatalogPicker({
         }}
       >
         <span className="inline-flex items-center gap-2">
-          <Search className="h-4 w-4" /> Add a service or product
+          <Search className="h-4 w-4" />{" "}
+          {isAr ? "إضافة خدمة أو منتج" : "Add a service or product"}
         </span>
         <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
       </Button>
@@ -170,7 +174,7 @@ function TreatmentPlanCatalogPicker({
             <input
               ref={inputRef}
               role="combobox"
-              aria-label="Search treatment plan catalog"
+              aria-label={isAr ? "البحث في كتالوج خطة العلاج" : "Search treatment plan catalog"}
               aria-autocomplete="list"
               aria-expanded="true"
               aria-controls={listboxId}
@@ -181,7 +185,7 @@ function TreatmentPlanCatalogPicker({
               }
               maxLength={TEMPLATE_CATALOG_SEARCH_MAX_LENGTH}
               value={search}
-              placeholder="Search name, code, or category"
+              placeholder={isAr ? "ابحث بالاسم أو الرمز أو الفئة" : "Search name, code, or category"}
               className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
               onChange={(event) => setSearch(event.target.value)}
               onKeyDown={handleKeyDown}
@@ -189,7 +193,7 @@ function TreatmentPlanCatalogPicker({
             {search ? (
               <button
                 type="button"
-                aria-label="Clear search"
+                aria-label={isAr ? "مسح البحث" : "Clear search"}
                 className="rounded p-2 text-muted-foreground hover:bg-accent"
                 onClick={() => {
                   setSearch("");
@@ -204,21 +208,35 @@ function TreatmentPlanCatalogPicker({
             ref={listRef}
             id={listboxId}
             role="listbox"
-            aria-label="Available services and products"
+            aria-label={isAr ? "الخدمات والمنتجات المتاحة" : "Available services and products"}
             aria-busy={queryIsStale || catalogQuery.isFetching}
             className="max-h-72 overflow-y-auto p-1"
           >
             {queryIsStale || catalogQuery.isFetching ? (
               <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Searching...
+                <Loader2 className="h-4 w-4 animate-spin" />{" "}
+                {isAr ? "جارٍ البحث..." : "Searching..."}
               </div>
             ) : catalogQuery.error ? (
-              <div role="alert" className="px-3 py-6 text-sm text-destructive">
-                Catalog search failed. Edit the search to retry.
+              <div
+                role="alert"
+                className="flex flex-col items-center gap-2 px-3 py-6 text-sm text-destructive"
+              >
+                <span>
+                  {isAr ? "تعذّر البحث في الكتالوج." : "Catalog search failed."}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void catalogQuery.refetch()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </Button>
               </div>
             ) : results.length === 0 ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No active catalog items match.
+                {isAr ? "لا توجد عناصر نشطة مطابقة في الكتالوج." : "No active catalog items match."}
               </p>
             ) : (
               results.map((item, index) => (
@@ -230,7 +248,7 @@ function TreatmentPlanCatalogPicker({
                   aria-selected="false"
                   data-index={index}
                   className={cn(
-                    "flex min-h-11 w-full items-center gap-3 rounded-sm px-3 py-2 text-left text-sm",
+                    "flex min-h-11 w-full items-center gap-3 rounded-sm px-3 py-2 text-start text-sm",
                     index === highlight && "bg-accent",
                   )}
                   onMouseEnter={() => setHighlight(index)}
@@ -241,7 +259,9 @@ function TreatmentPlanCatalogPicker({
                       {item.name}
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      {item.itemType === "service" ? "Service" : "Product"}
+                      {item.itemType === "service"
+                        ? isAr ? "خدمة" : "Service"
+                        : isAr ? "منتج" : "Product"}
                       {[item.code, item.category].filter(Boolean).length
                         ? ` · ${[item.code, item.category].filter(Boolean).join(" · ")}`
                         : ""}
@@ -272,6 +292,8 @@ export function TreatmentPlanComposer({
   patientName: string;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [lines, setLines] = useState<DraftLine[]>([]);
   const hydratedRevision = useRef<string | null>(null);
   const savedFingerprint = useRef("");
@@ -405,9 +427,20 @@ export function TreatmentPlanComposer({
         url: result.url,
         expiresAt: new Date(result.expiresAt),
       });
-      await navigator.clipboard.writeText(result.url).catch(() => undefined);
+      const copied = await navigator.clipboard
+        .writeText(result.url)
+        .then(() => true)
+        .catch(() => false);
       await utils.visitTreatmentPlans.getForAppointment.invalidate(context);
-      toast.success("Client link created and copied");
+      toast.success(
+        copied
+          ? isAr
+            ? "أُنشئ رابط العميل ونُسخ"
+            : "Client link created and copied"
+          : isAr
+            ? "أُنشئ رابط العميل. انسخه من الحقل أدناه."
+            : "Client link created. Copy it from the field below.",
+      );
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not create client link",
@@ -422,12 +455,27 @@ export function TreatmentPlanComposer({
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Treatment plan</CardTitle>
+          <CardTitle>{isAr ? "خطة العلاج" : "Treatment plan"}</CardTitle>
           <CardDescription>
-            Treatment plans are temporarily unavailable. Refresh before adding
-            one.
+            {isAr
+              ? "خطط العلاج غير متاحة مؤقتًا. أعد المحاولة قبل إضافة خطة."
+              : "Treatment plans are temporarily unavailable. Refresh before adding one."}
           </CardDescription>
         </CardHeader>
+        <CardContent>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={planQuery.isFetching}
+            onClick={() => void planQuery.refetch()}
+          >
+            {planQuery.isFetching ? (
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
+            ) : null}
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
+        </CardContent>
       </Card>
     );
   }
@@ -438,15 +486,18 @@ export function TreatmentPlanComposer({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle className="flex items-center gap-2">
-              <ClipboardList className="h-5 w-5 text-primary" /> Treatment plan
+              <ClipboardList className="h-5 w-5 text-primary" />{" "}
+              {isAr ? "خطة العلاج" : "Treatment plan"}
             </CardTitle>
             <CardDescription className="mt-1.5">
-              Build the plan you’ll review with the client.
+              {isAr
+                ? "جهّز الخطة التي ستراجعها مع العميل."
+                : "Build the plan you’ll review with the client."}
             </CardDescription>
           </div>
           {plan ? (
             <Badge variant="secondary">
-              Revision {plan.revision.revisionNumber}
+              {isAr ? "المراجعة" : "Revision"} {plan.revision.revisionNumber}
             </Badge>
           ) : null}
         </div>
@@ -463,9 +514,11 @@ export function TreatmentPlanComposer({
 
         {lines.length === 0 ? (
           <div className="rounded-md border border-dashed border-border px-4 py-8 text-center">
-            <p className="text-sm font-medium">No items yet</p>
+            <p className="text-sm font-medium">{isAr ? "لا توجد عناصر بعد" : "No items yet"}</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Search your existing catalog to start this treatment plan.
+              {isAr
+                ? "ابحث في الكتالوج لبدء خطة العلاج هذه."
+                : "Search your existing catalog to start this treatment plan."}
             </p>
           </div>
         ) : (
@@ -480,7 +533,9 @@ export function TreatmentPlanComposer({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{line.name}</p>
                     <p className="text-xs capitalize text-muted-foreground">
-                      {line.itemType}
+                      {line.itemType === "service"
+                        ? isAr ? "خدمة" : "service"
+                        : isAr ? "منتج" : "product"}
                     </p>
                   </div>
                   <div>
@@ -488,11 +543,11 @@ export function TreatmentPlanComposer({
                       htmlFor={`treatment-plan-quantity-${line.itemType}-${line.id}`}
                       className="mb-1 block text-xs text-muted-foreground sm:sr-only"
                     >
-                      Quantity
+                      {isAr ? "الكمية" : "Quantity"}
                     </label>
                     <Input
                       id={`treatment-plan-quantity-${line.itemType}-${line.id}`}
-                      aria-label={`Quantity for ${line.name}`}
+                      aria-label={isAr ? `كمية ${line.name}` : `Quantity for ${line.name}`}
                       inputMode="decimal"
                       value={line.quantity}
                       aria-invalid={!validQuantity(line.quantity)}
@@ -508,7 +563,7 @@ export function TreatmentPlanComposer({
                       }
                     />
                   </div>
-                  <p className="text-right text-sm font-medium tabular-nums sm:text-left">
+                  <p className="text-end text-sm font-medium tabular-nums sm:text-start">
                     {quotedLine
                       ? formatCurrency(quotedLine.lineTotal, currency)
                       : quoteQuery.isFetching
@@ -523,7 +578,7 @@ export function TreatmentPlanComposer({
                           variant="ghost"
                           size="icon"
                           className="h-9 w-9"
-                          aria-label={`Move ${line.name} up`}
+                          aria-label={isAr ? `نقل ${line.name} للأعلى` : `Move ${line.name} up`}
                           disabled={completed || index === 0}
                           onClick={() =>
                             setLines((current) => {
@@ -544,7 +599,7 @@ export function TreatmentPlanComposer({
                           variant="ghost"
                           size="icon"
                           className="h-9 w-9"
-                          aria-label={`Move ${line.name} down`}
+                          aria-label={isAr ? `نقل ${line.name} للأسفل` : `Move ${line.name} down`}
                           disabled={completed || index === lines.length - 1}
                           onClick={() =>
                             setLines((current) => {
@@ -568,7 +623,7 @@ export function TreatmentPlanComposer({
                       size="icon"
                       className="h-9 w-9 text-muted-foreground hover:text-destructive"
                       disabled={completed}
-                      aria-label={`Remove ${line.name}`}
+                      aria-label={isAr ? `إزالة ${line.name}` : `Remove ${line.name}`}
                       onClick={() =>
                         setLines((current) =>
                           current.filter((_, row) => row !== index),
@@ -586,8 +641,9 @@ export function TreatmentPlanComposer({
 
         {lines.some((line) => !validQuantity(line.quantity)) ? (
           <p role="alert" className="text-sm text-destructive">
-            Quantities must be greater than zero with up to three decimal
-            places.
+            {isAr
+              ? "يجب أن تكون الكميات أكبر من صفر وبثلاث خانات عشرية كحد أقصى."
+              : "Quantities must be greater than zero with up to three decimal places."}
           </p>
         ) : null}
 
@@ -599,9 +655,9 @@ export function TreatmentPlanComposer({
 
         <div className="flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="grid grid-cols-3 gap-x-5 gap-y-1 text-sm">
-            <span className="text-muted-foreground">Subtotal</span>
-            <span className="text-muted-foreground">Tax</span>
-            <span className="font-medium">Total</span>
+            <span className="text-muted-foreground">{isAr ? "المجموع الفرعي" : "Subtotal"}</span>
+            <span className="text-muted-foreground">{isAr ? "الضريبة" : "Tax"}</span>
+            <span className="font-medium">{isAr ? "الإجمالي" : "Total"}</span>
             <span className="tabular-nums">
               {quote ? formatCurrency(quote.subtotal, currency) : "—"}
             </span>
@@ -623,19 +679,22 @@ export function TreatmentPlanComposer({
               !hasChanges ||
               completed
             }
-            onClick={save}
+            onClick={() => void save()}
           >
             {saving ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : (
-              <Check className="mr-2 h-4 w-4" />
+              <Check className="me-2 h-4 w-4" />
             )}
-            {plan ? "Save new revision" : "Save treatment plan"}
+            {plan
+              ? isAr ? "حفظ مراجعة جديدة" : "Save new revision"
+              : isAr ? "حفظ خطة العلاج" : "Save treatment plan"}
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Saving this plan does not charge the client, adjust inventory, or
-          schedule care.
+          {isAr
+            ? "حفظ هذه الخطة لا يُحمّل العميل أي رسوم ولا يعدّل المخزون ولا يحجز مواعيد."
+            : "Saving this plan does not charge the client, adjust inventory, or schedule care."}
         </p>
 
         {plan?.clientDecisionsEnabled && !plan.response ? (
@@ -643,11 +702,12 @@ export function TreatmentPlanComposer({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">
-                  Client review and signature
+                  {isAr ? "مراجعة العميل وتوقيعه" : "Client review and signature"}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  The link expires in one hour and is locked to revision{" "}
-                  {plan.revision.revisionNumber}.
+                  {isAr
+                    ? `ينتهي الرابط خلال ساعة ومقفل على المراجعة ${plan.revision.revisionNumber}.`
+                    : `The link expires in one hour and is locked to revision ${plan.revision.revisionNumber}.`}
                 </p>
               </div>
               <Button
@@ -662,15 +722,15 @@ export function TreatmentPlanComposer({
                 onClick={() => void makePresentationLink()}
               >
                 {createPresentation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 ) : (
-                  <Link2 className="mr-2 h-4 w-4" />
+                  <Link2 className="me-2 h-4 w-4" />
                 )}
                 {plan.activePresentation?.status === "pending"
-                  ? "Replace client link"
+                  ? isAr ? "استبدال رابط العميل" : "Replace client link"
                   : plan.activePresentation?.status === "awaiting_signature"
-                    ? "Awaiting signature"
-                    : "Create client link"}
+                    ? isAr ? "بانتظار التوقيع" : "Awaiting signature"
+                    : isAr ? "إنشاء رابط للعميل" : "Create client link"}
               </Button>
             </div>
             {presentationLink ? (
@@ -678,16 +738,24 @@ export function TreatmentPlanComposer({
                 <Input
                   readOnly
                   value={presentationLink.url}
-                  aria-label="Client treatment plan link"
+                  aria-label={isAr ? "رابط خطة العلاج للعميل" : "Client treatment plan link"}
                 />
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
-                  aria-label="Copy client treatment plan link"
+                  aria-label={isAr ? "نسخ رابط خطة العلاج للعميل" : "Copy client treatment plan link"}
                   onClick={() => {
-                    void navigator.clipboard.writeText(presentationLink.url);
-                    toast.success("Link copied");
+                    navigator.clipboard
+                      .writeText(presentationLink.url)
+                      .then(() => toast.success(isAr ? "نُسخ الرابط" : "Link copied"))
+                      .catch(() =>
+                        toast.error(
+                          isAr
+                            ? "تعذّر النسخ. حدّد الرابط وانسخه يدويًا."
+                            : "Could not copy. Select the link and copy it manually.",
+                        ),
+                      );
                   }}
                 >
                   <Copy className="h-4 w-4" />
@@ -702,20 +770,21 @@ export function TreatmentPlanComposer({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="flex items-center gap-2 text-sm font-semibold text-teal-950">
-                  <FileCheck2 className="h-4 w-4" /> Client response signed
+                  <FileCheck2 className="h-4 w-4" />{" "}
+                  {isAr ? "وقّع العميل على رده" : "Client response signed"}
                 </p>
                 <p className="mt-1 text-xs text-teal-900/70">
                   {plan.response.signerName} ·{" "}
-                  {new Date(plan.response.decidedAt).toLocaleString()}
+                  {formatDateTime(plan.response.decidedAt, locale)}
                 </p>
               </div>
               <Button asChild type="button" variant="outline" size="sm">
                 <a
                   href={plan.response.signedFileUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                 >
-                  Signed document
+                  {isAr ? "المستند الموقّع" : "Signed document"}
                 </a>
               </Button>
             </div>
@@ -731,7 +800,13 @@ export function TreatmentPlanComposer({
                   >
                     <span className="min-w-0 truncate">{line.description}</span>
                     <span className="shrink-0 font-medium capitalize">
-                      {decision?.decision}
+                      {isAr
+                        ? decision?.decision === "accepted"
+                          ? "مقبول"
+                          : decision?.decision === "declined"
+                            ? "مرفوض"
+                            : decision?.decision
+                        : decision?.decision}
                       {decision?.decision === "accepted"
                         ? ` · ${decision.acceptedQuantity}`
                         : ""}

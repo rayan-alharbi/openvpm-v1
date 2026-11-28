@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { generateZatcaTlv } from "@/lib/pdf";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 
 export interface ReceiptItem {
   id?: string;
@@ -102,6 +103,8 @@ export function ReceiptPreviewDialog({
   receipt,
   onPrintCompleted,
 }: ReceiptPreviewDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [format, setFormat] = useState<"80mm" | "a4">("80mm");
   const [copied, setCopied] = useState(false);
 
@@ -150,7 +153,9 @@ export function ReceiptPreviewDialog({
     isPrintingRef.current = true;
     setIsPrinting(true);
     setPrintStatus("sending");
-    setPrintStatusMessage("جارِ الإرسال إلى طابعة المحطة الحرارية...");
+    setPrintStatusMessage(
+      isAr ? "جارِ الإرسال إلى طابعة المحطة الحرارية..." : "Sending to the station thermal printer..."
+    );
 
     try {
       const isReprintAction =
@@ -171,7 +176,11 @@ export function ReceiptPreviewDialog({
           "تم تأكيد الطباعة بنجاح: استلم برنامج التشغيل الأمر وتم تفريغ طابور الطباعة."
         );
         setDriverConfirmation(result.driverConfirmation);
-        toast.success(`تمت الطباعة بنجاح على طابعة المحطة: ${result.printerName}`);
+        toast.success(
+          isAr
+            ? `تمت الطباعة بنجاح على طابعة المحطة: ${result.printerName}`
+            : `Printed on station printer: ${result.printerName}`
+        );
         if (onPrintCompleted) onPrintCompleted();
       } else if (result.status === "SENT_TO_SPOOLER") {
         setPrintStatus("sent_to_spooler");
@@ -183,16 +192,22 @@ export function ReceiptPreviewDialog({
           "أُرسل للطابعة لكن النتيجة غير مؤكدة (انقطع الرد من برنامج التشغيل). يرجى التحقق من خروج الورق."
         );
         setDriverConfirmation(result.driverConfirmation);
-        toast.warning("حالة الطباعة غير مؤكدة: انقطع الرد بعد الإرسال للطابعة.");
+        toast.warning(
+          isAr
+            ? "حالة الطباعة غير مؤكدة: انقطع الرد بعد الإرسال للطابعة."
+            : "Print status unconfirmed: the printer stopped responding after the job was sent."
+        );
       } else {
         setPrintStatus("failed");
         setPrintStatusMessage(result.error || "فشل إرسال الإيصال إلى طابعة المحطة.");
-        toast.error(result.error || "فشل إرسال أمر الطباعة.");
+        toast.error(result.error || (isAr ? "فشل إرسال أمر الطباعة." : "Couldn't send the print job."));
       }
     } catch (err: any) {
       setPrintStatus("failed");
       setPrintStatusMessage(err.message || "حدث خطأ أثناء الاتصال بطابعة المحطة.");
-      toast.error(err.message || "حدث خطأ غير متوقع أثناء الطباعة المباشرة.");
+      toast.error(
+        err.message || (isAr ? "حدث خطأ غير متوقع أثناء الطباعة المباشرة." : "Direct printing failed unexpectedly.")
+      );
     } finally {
       setTimeout(() => {
         isPrintingRef.current = false;
@@ -220,16 +235,22 @@ export function ReceiptPreviewDialog({
     }
   };
 
-  const handleCopyInvoiceNumber = () => {
+  const handleCopyInvoiceNumber = async () => {
     if (!receipt) return;
-    navigator.clipboard.writeText(receipt.invoiceNumber);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      // navigator.clipboard is undefined outside secure contexts (e.g. LAN http).
+      await navigator.clipboard.writeText(receipt.invoiceNumber);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error(isAr ? "تعذر نسخ رقم الفاتورة" : "Couldn't copy the invoice number");
+    }
   };
 
   if (!receipt) return null;
 
-  const issueDateFormatted = new Date(receipt.issuedAt).toLocaleString("ar-SA", {
+  // Arabic, Gregorian calendar: plain "ar-SA" prints a Hijri date on the tax invoice.
+  const issueDateFormatted = new Date(receipt.issuedAt).toLocaleString(intlLocale("ar"), {
     timeZone: "Asia/Riyadh",
     year: "numeric",
     month: "2-digit",
@@ -238,7 +259,7 @@ export function ReceiptPreviewDialog({
     minute: "2-digit",
   });
 
-  const printDateFormatted = new Date().toLocaleString("ar-SA", {
+  const printDateFormatted = new Date().toLocaleString(intlLocale("ar"), {
     timeZone: "Asia/Riyadh",
     year: "numeric",
     month: "2-digit",
@@ -257,8 +278,19 @@ export function ReceiptPreviewDialog({
               visibility: hidden !important;
             }
             #pos-thermal-receipt,
-            #pos-thermal-receipt * {
+            #pos-thermal-receipt *,
+            #pos-a4-invoice,
+            #pos-a4-invoice * {
               visibility: visible !important;
+            }
+            #pos-a4-invoice {
+              position: fixed !important;
+              left: 0 !important;
+              top: 0 !important;
+              width: 100% !important;
+              max-width: none !important;
+              box-shadow: none !important;
+              border: none !important;
             }
             #pos-thermal-receipt {
               position: fixed !important;
@@ -273,18 +305,20 @@ export function ReceiptPreviewDialog({
               background: #ffffff !important;
               color: #000000 !important;
             }
-            @page {
-              size: 80mm auto;
-              margin: 0;
-            }
           }
         `}</style>
+        {/* Page size follows the selected format; a fixed 80mm page cut A4 invoices off. */}
+        <style>
+          {format === "a4"
+            ? "@media print { @page { size: A4; margin: 12mm; } }"
+            : "@media print { @page { size: 80mm auto; margin: 0; } }"}
+        </style>
 
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Receipt className="h-5 w-5 text-emerald-600" />
-              <span>معاينة وطباعة الفاتورة</span>
+              <span>{isAr ? "معاينة وطباعة الفاتورة" : "Preview & print invoice"}</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -295,7 +329,7 @@ export function ReceiptPreviewDialog({
                 onClick={() => setFormat("80mm")}
                 className="h-7 text-xs px-2.5 font-bold"
               >
-                إيصال حراري (80mm)
+                {isAr ? "إيصال حراري (80mm)" : "Thermal receipt (80mm)"}
               </Button>
               <Button
                 type="button"
@@ -304,7 +338,7 @@ export function ReceiptPreviewDialog({
                 onClick={() => setFormat("a4")}
                 className="h-7 text-xs px-2.5 font-bold"
               >
-                فاتورة ضريبية (A4)
+                {isAr ? "فاتورة ضريبية (A4)" : "Tax invoice (A4)"}
               </Button>
             </div>
           </DialogTitle>
@@ -313,7 +347,7 @@ export function ReceiptPreviewDialog({
           <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border mt-1">
             <div className="flex items-center gap-1.5 font-medium">
               <Printer className="h-3.5 w-3.5 text-primary" />
-              <span>طابعة المحطة المعتمدة:</span>
+              <span>{isAr ? "طابعة المحطة المعتمدة:" : "Station printer:"}</span>
               <span className="font-bold text-foreground font-mono">{assignedPrinterName}</span>
               <Badge variant="outline" className="text-[10px] h-4 px-1.5 border-primary/40 font-mono">
                 80mm
@@ -481,7 +515,7 @@ export function ReceiptPreviewDialog({
                   </thead>
                   <tbody className="divide-y divide-dashed divide-black">
                     {receipt.items.map((item, idx) => (
-                      <tr key={idx} className="align-top">
+                      <tr key={item.id ?? idx} className="align-top">
                         <td className="py-1 pe-1 w-[46%]">
                           <div className="font-extrabold text-black break-words leading-tight">
                             {item.nameAr || item.name}
@@ -672,15 +706,15 @@ export function ReceiptPreviewDialog({
                 </thead>
                 <tbody className="divide-y divide-gray-200">
                   {receipt.items.map((item, idx) => (
-                    <tr key={idx}>
+                    <tr key={item.id ?? idx}>
                       <td className="p-2 font-bold">{item.nameAr || item.name}</td>
                       <td className="p-2 text-center font-mono">{item.quantity}</td>
                       <td className="p-2 text-end font-mono">{item.unitPrice.toFixed(2)}</td>
                       <td className="p-2 text-end font-mono">
-                        {(item.lineTotal * 0.15).toFixed(2)}
+                        {(item.vatAmount ?? item.lineTotal - item.lineTotal / 1.15).toFixed(2)}
                       </td>
                       <td className="p-2 text-end font-mono font-bold">
-                        {(item.lineTotal * 1.15).toFixed(2)}
+                        {item.lineTotal.toFixed(2)}
                       </td>
                     </tr>
                   ))}
@@ -728,7 +762,13 @@ export function ReceiptPreviewDialog({
             className="text-xs"
           >
             <Copy className="h-3.5 w-3.5 me-1" />
-            {copied ? "تم النسخ" : "نسخ رقم الفاتورة"}
+            {copied
+              ? isAr
+                ? "تم النسخ"
+                : "Copied"
+              : isAr
+                ? "نسخ رقم الفاتورة"
+                : "Copy invoice number"}
           </Button>
 
           <div className="flex items-center gap-2">
@@ -739,7 +779,7 @@ export function ReceiptPreviewDialog({
               onClick={() => onOpenChange(false)}
               className="text-xs"
             >
-              إغلاق
+              {isAr ? "إغلاق" : "Close"}
             </Button>
 
             {/* Browser Print Fallback */}
@@ -752,7 +792,7 @@ export function ReceiptPreviewDialog({
               className="text-xs font-semibold flex items-center gap-1.5"
             >
               <Printer className="h-4 w-4" />
-              <span>طباعة المتصفح [Ctrl+P]</span>
+              <span>{isAr ? "طباعة المتصفح [Ctrl+P]" : "Browser print [Ctrl+P]"}</span>
             </Button>
 
             {/* Direct Print to Station Assigned Thermal Printer */}
@@ -766,12 +806,12 @@ export function ReceiptPreviewDialog({
               {isPrinting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>جارِ الإرسال للطابعة...</span>
+                  <span>{isAr ? "جارِ الإرسال للطابعة..." : "Sending to printer..."}</span>
                 </>
               ) : (
                 <>
                   <Printer className="h-4 w-4" />
-                  <span>طباعة مباشرة [طابعة المحطة]</span>
+                  <span>{isAr ? "طباعة مباشرة [طابعة المحطة]" : "Direct print [station printer]"}</span>
                 </>
               )}
             </Button>

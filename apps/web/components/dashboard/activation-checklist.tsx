@@ -339,7 +339,14 @@ export function ActivationChecklist() {
   }
   function dontShowAgain() {
     setHidden(true);
-    dismiss.mutate();
+    dismiss.mutate(undefined, {
+      // Hidden for this visit either way; say so when the permanent choice
+      // did not save, so the checklist reappearing later is not a surprise.
+      onError: (error) =>
+        toast.error(
+          `Could not save "Don't show this again": ${error.message}. The checklist may return next visit.`,
+        ),
+    });
   }
 
   if (allDone && !guidedSetupIncomplete) {

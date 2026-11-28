@@ -172,7 +172,11 @@ export function Coachmark({
         </p>
 
         <div className="mt-4 flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
+          <div
+            className="flex items-center gap-1.5"
+            role="img"
+            aria-label={`Step ${index + 1} of ${total}`}
+          >
             {Array.from({ length: total }).map((_, i) => (
               <span
                 key={i}

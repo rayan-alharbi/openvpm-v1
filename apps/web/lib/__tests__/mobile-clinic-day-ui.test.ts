@@ -15,7 +15,7 @@ describe("mobile clinic-day UI", () => {
     );
     expect(source).toContain('className="hidden sm:block"');
     expect(source).toContain(
-      "aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone)}`}"
+      "aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`}"
     );
     expect(source).toContain(
       'className="min-h-11 w-full overflow-hidden rounded-lg border border-border bg-card p-3'
@@ -30,7 +30,8 @@ describe("mobile clinic-day UI", () => {
     const source = readDashboardPage("clients");
 
     expect(source).toContain('className="mt-6 space-y-3 sm:hidden"');
-    expect(source).toContain("aria-label={`Open client ${fullName}`}");
+    expect(source).toContain("`Open client ${fullName}`");
+    expect(source).toContain("`فتح ملف العميل ${fullName}`");
     expect(source).toContain(
       'className="min-h-11 w-full min-w-0 overflow-hidden rounded-lg border'
     );
@@ -45,7 +46,8 @@ describe("mobile clinic-day UI", () => {
     const source = readDashboardPage("patients");
 
     expect(source).toContain('className="mt-6 space-y-3 sm:hidden"');
-    expect(source).toContain("aria-label={`Open patient ${patient.name}`}");
+    expect(source).toContain("`Open patient ${patient.name}`");
+    expect(source).toContain("`فتح ملف المريض ${patient.name}`");
     expect(source).toContain("Owner: {ownerName}");
     expect(source).toContain(
       'className="mt-6 hidden overflow-x-auto rounded-lg border border-border sm:block"'

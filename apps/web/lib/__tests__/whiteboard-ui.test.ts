@@ -45,9 +45,9 @@ describe("whiteboard appointment workflow UI", () => {
   it("renders whiteboard times in the practice timezone", () => {
     const source = readFileSync("app/(dashboard)/whiteboard/page.tsx", "utf8");
 
-    expect(source).toContain("function formatCurrentTime(date: Date, timeZone?: string | null)");
-    expect(source).toContain("function formatCurrentDate(date: Date, timeZone?: string | null)");
-    expect(source).toContain("function formatAppointmentTime(date: Date, timeZone?: string | null)");
+    expect(source).toContain("function formatCurrentTime(date: Date, timeZone?: string | null, locale?: string)");
+    expect(source).toContain("function formatCurrentDate(date: Date, timeZone?: string | null, locale?: string)");
+    expect(source).toContain("function formatAppointmentTime(date: Date, timeZone?: string | null, locale?: string)");
     expect(source).toContain("trpc.whiteboard.settings.useQuery");
     expect(source).toContain("const settingsQuery = trpc.whiteboard.settings.useQuery()");
     expect(source).toContain("const practiceSettings = settingsQuery.data");
@@ -70,18 +70,17 @@ describe("whiteboard appointment workflow UI", () => {
     expect(source).toContain("verifiedActiveAppointments && !selectedAppointmentStillActive");
     expect(source).toContain("verifiedActiveAppointments ?? []");
     expect(source).toContain("{pageError || pageMissing ? (");
-    expect(source).toContain(
-      '{pageError?.message ?? "Unable to load whiteboard. Please retry."}'
-    );
+    expect(source).toContain("{pageError?.message ??");
+    expect(source).toContain('"Unable to load whiteboard. Please retry."');
     expect(source).toContain(") : isPageLoading ? (");
     expect(source).toContain("practiceClockReady && currentTime && verifiedPracticeSettings");
-    expect(source).toContain("formatCurrentTime(currentTime, verifiedPracticeSettings.timezone)");
-    expect(source).toContain("formatCurrentDate(currentTime, verifiedPracticeSettings.timezone)");
+    expect(source).toContain("formatCurrentTime(currentTime, verifiedPracticeSettings.timezone, locale)");
+    expect(source).toContain("formatCurrentDate(currentTime, verifiedPracticeSettings.timezone, locale)");
     expect(source).toContain("appointment={selectedAppointmentFromList}");
     expect(source).toContain("timeZone={verifiedPracticeSettings.timezone}");
     expect(source).toContain("pageReady &&");
     expect(source).toContain("selectedAppointmentStillActive &&");
-    expect(source).toContain("formatAppointmentTime(start, timeZone)");
+    expect(source).toContain("formatAppointmentTime(start, timeZone, locale)");
     expect(source).not.toContain("settingsQuery.data?.timezone");
     expect(source).not.toContain("settingsQuery.data?.name");
     expect(source).not.toContain("settingsQuery.data?.phone");

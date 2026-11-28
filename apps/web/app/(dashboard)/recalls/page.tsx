@@ -22,6 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/common/empty-state";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { formatDate, formatDateTime, formatNumber, useTranslation } from "@/lib/i18n";
 
 const MAX_BATCH_SIZE = 100;
 
@@ -31,10 +33,10 @@ function canOperateRecalls(role?: string | null): boolean {
   );
 }
 
-function clinicalDate(value: string): string {
+function clinicalDate(value: string, locale: string): string {
   const date = new Date(`${value}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("en-US", {
+  return formatDate(date, locale, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -45,6 +47,9 @@ function clinicalDate(value: string): string {
 export default function VaccinationRecallsPage() {
   const { data: session, status: sessionStatus } = useSession();
   const canOperate = canOperateRecalls(session?.user?.role);
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const utils = trpc.useUtils();
   const preview = trpc.notifications.getVaccinationRecallPreview.useQuery(
     undefined,
@@ -73,12 +78,21 @@ export default function VaccinationRecallsPage() {
     onSuccess: async (result) => {
       setSelected(new Set());
       await utils.notifications.getVaccinationRecallPreview.invalidate();
-      const summary = [
-        `${result.sent} sent`,
-        result.deduped ? `${result.deduped} already handled` : null,
-        result.blocked ? `${result.blocked} blocked` : null,
-        result.failed ? `${result.failed} failed` : null,
-      ]
+      const summary = (
+        isAr
+          ? [
+              `تم إرسال ${result.sent}`,
+              result.deduped ? `${result.deduped} سبق التعامل معها` : null,
+              result.blocked ? `${result.blocked} محظورة` : null,
+              result.failed ? `${result.failed} فشلت` : null,
+            ]
+          : [
+              `${result.sent} sent`,
+              result.deduped ? `${result.deduped} already handled` : null,
+              result.blocked ? `${result.blocked} blocked` : null,
+              result.failed ? `${result.failed} failed` : null,
+            ]
+      )
         .filter(Boolean)
         .join(" · ");
       if (result.failed > 0) toast.error(summary);
@@ -87,13 +101,17 @@ export default function VaccinationRecallsPage() {
     onError: (error) => toast.error(error.message),
   });
 
-  const sendPatients = (patientIds: string[]) => {
+  const sendPatients = async (patientIds: string[]) => {
     if (patientIds.length === 0 || sendReminders.isPending) return;
     const count = patientIds.length;
     if (
-      !window.confirm(
-        `Send vaccination reminders to ${count} ${count === 1 ? "patient" : "patients"} now? Delivery will use each client's eligible channel and will be logged in Communications.`
-      )
+      !(await confirm({
+        title: isAr ? "إرسال تذكيرات التطعيم؟" : "Send vaccination reminders?",
+        description: isAr
+          ? `سيتم إرسال تذكيرات التطعيم إلى ${count === 1 ? "مريض واحد" : `${count} مرضى`} الآن عبر القناة المتاحة لكل عميل، وتُسجَّل في سجل التواصل.`
+          : `Send vaccination reminders to ${count} ${count === 1 ? "patient" : "patients"} now? Delivery will use each client's eligible channel and will be logged in Communications.`,
+        confirmLabel: isAr ? "إرسال الآن" : "Send now",
+      }))
     ) {
       return;
     }
@@ -104,7 +122,7 @@ export default function VaccinationRecallsPage() {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Checking recall access...
+        {isAr ? "جارٍ التحقق من صلاحية الاستدعاءات..." : "Checking recall access..."}
       </div>
     );
   }
@@ -113,8 +131,12 @@ export default function VaccinationRecallsPage() {
     return (
       <EmptyState
         icon={ShieldCheck}
-        title="Vaccination recalls are restricted"
-        description="Administrators, veterinarians, and front desk staff can review and send recalls."
+        title={isAr ? "استدعاءات التطعيم مقيّدة" : "Vaccination recalls are restricted"}
+        description={
+          isAr
+            ? "يمكن للمسؤولين والأطباء البيطريين وموظفي الاستقبال مراجعة الاستدعاءات وإرسالها."
+            : "Administrators, veterinarians, and front desk staff can review and send recalls."
+        }
       />
     );
   }
@@ -123,7 +145,7 @@ export default function VaccinationRecallsPage() {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Building the recall preview...
+        {isAr ? "جارٍ إعداد معاينة الاستدعاءات..." : "Building the recall preview..."}
       </div>
     );
   }
@@ -132,9 +154,12 @@ export default function VaccinationRecallsPage() {
     return (
       <EmptyState
         icon={AlertTriangle}
-        title="Could not load vaccination recalls"
-        description={preview.error?.message ?? "The preview returned no data."}
-        action={{ label: "Retry", onClick: () => preview.refetch() }}
+        title={isAr ? "تعذّر تحميل استدعاءات التطعيم" : "Could not load vaccination recalls"}
+        description={
+          preview.error?.message ??
+          (isAr ? "لم تُرجع المعاينة أي بيانات." : "The preview returned no data.")
+        }
+        action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => preview.refetch() }}
       />
     );
   }
@@ -145,12 +170,12 @@ export default function VaccinationRecallsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="font-heading text-xl font-semibold">
-            Vaccination recalls
+            {isAr ? "استدعاءات التطعيم" : "Vaccination recalls"}
           </h2>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Review overdue patients before anything sends. Sample records,
-            reserved contacts, opt-outs, suppressions, and repeat sends are
-            blocked automatically.
+            {isAr
+              ? "راجع المرضى المتأخرين قبل الإرسال. تُحظر تلقائيًا السجلات التجريبية وجهات الاتصال المحجوزة وطلبات إلغاء الاشتراك والإيقاف والإرسال المكرر."
+              : "Review overdue patients before anything sends. Sample records, reserved contacts, opt-outs, suppressions, and repeat sends are blocked automatically."}
           </p>
         </div>
         <Button
@@ -163,21 +188,29 @@ export default function VaccinationRecallsPage() {
           <RefreshCw
             className={`h-4 w-4 ${preview.isFetching ? "animate-spin" : ""}`}
           />
-          Refresh preview
+          {isAr ? "تحديث المعاينة" : "Refresh preview"}
         </Button>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <RecallMetric label="Overdue patients" value={data.total} icon={Syringe} />
         <RecallMetric
-          label="Ready to send"
-          value={data.eligible}
+          label={isAr ? "مرضى متأخرون" : "Overdue patients"}
+          value={formatNumber(data.total, locale)}
+          icon={Syringe}
+        />
+        <RecallMetric
+          label={isAr ? "جاهز للإرسال" : "Ready to send"}
+          value={formatNumber(data.eligible, locale)}
           icon={CheckCircle2}
         />
-        <RecallMetric label="Blocked" value={data.blocked} icon={AlertTriangle} />
         <RecallMetric
-          label="Already reminded"
-          value={data.alreadySent}
+          label={isAr ? "محظور" : "Blocked"}
+          value={formatNumber(data.blocked, locale)}
+          icon={AlertTriangle}
+        />
+        <RecallMetric
+          label={isAr ? "تم تذكيرهم مسبقًا" : "Already reminded"}
+          value={formatNumber(data.alreadySent, locale)}
           icon={Clock3}
         />
       </div>
@@ -185,12 +218,23 @@ export default function VaccinationRecallsPage() {
       <Card>
         <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
           <div>
-            <CardTitle>Recipient preview</CardTitle>
+            <CardTitle>{isAr ? "معاينة المستلمين" : "Recipient preview"}</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              Select up to {MAX_BATCH_SIZE} eligible patients. Sending is always
-              a deliberate action and requires confirmation. The same exact
-              overdue-vaccine set can only be sent once; a newly overdue or
-              newly recorded vaccine creates a new recall snapshot.
+              {isAr ? (
+                <>
+                  اختر حتى {MAX_BATCH_SIZE} مريضًا مؤهلًا. الإرسال إجراء متعمَّد
+                  دائمًا ويتطلب التأكيد. لا تُرسَل مجموعة التطعيمات المتأخرة نفسها
+                  إلا مرة واحدة، وأي تطعيم يتأخر أو يُسجَّل حديثًا ينشئ استدعاءً
+                  جديدًا.
+                </>
+              ) : (
+                <>
+                  Select up to {MAX_BATCH_SIZE} eligible patients. Sending is always
+                  a deliberate action and requires confirmation. The same exact
+                  overdue-vaccine set can only be sent once; a newly overdue or
+                  newly recorded vaccine creates a new recall snapshot.
+                </>
+              )}
             </p>
           </div>
           <Button
@@ -203,26 +247,38 @@ export default function VaccinationRecallsPage() {
             ) : (
               <Send className="h-4 w-4" />
             )}
-            Send selected ({selectedEligibleIds.length})
+            {isAr ? (
+              <>إرسال المحدد ({selectedEligibleIds.length})</>
+            ) : (
+              <>Send selected ({selectedEligibleIds.length})</>
+            )}
           </Button>
         </CardHeader>
         <CardContent>
           {data.recipients.length === 0 ? (
             <EmptyState
               icon={CheckCircle2}
-              title="No overdue vaccination recalls"
-              description="Active patients with a latest vaccination due date in the past will appear here."
+              title={isAr ? "لا توجد استدعاءات تطعيم متأخرة" : "No overdue vaccination recalls"}
+              description={
+                isAr
+                  ? "سيظهر هنا المرضى النشطون الذين فات موعد آخر تطعيم مستحق لهم."
+                  : "Active patients with a latest vaccination due date in the past will appear here."
+              }
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[860px] text-sm">
                 <thead>
-                  <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="w-10 py-3 pr-3 font-medium">
+                  <tr className="border-b border-border text-start text-muted-foreground">
+                    <th className="w-10 py-3 pe-3 font-medium">
                       <Checkbox
-                        aria-label="Select all eligible recall recipients"
+                        aria-label={
+                          isAr
+                            ? "تحديد جميع مستلمي الاستدعاء المؤهلين"
+                            : "Select all eligible recall recipients"
+                        }
                         checked={allEligibleSelected}
-                        disabled={eligibleRecipients.length === 0}
+                        disabled={eligibleRecipients.length === 0 || sendReminders.isPending}
                         onChange={(event) => {
                           if (event.target.checked) {
                             setSelected(
@@ -238,11 +294,11 @@ export default function VaccinationRecallsPage() {
                         }}
                       />
                     </th>
-                    <th className="py-3 pr-4 font-medium">Patient / client</th>
-                    <th className="py-3 pr-4 font-medium">Overdue vaccines</th>
-                    <th className="py-3 pr-4 font-medium">Delivery</th>
-                    <th className="py-3 pr-4 font-medium">Eligibility</th>
-                    <th className="py-3 text-right font-medium">Action</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "المريض / العميل" : "Patient / client"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "التطعيمات المتأخرة" : "Overdue vaccines"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "قناة الإرسال" : "Delivery"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "الأهلية" : "Eligibility"}</th>
+                    <th className="py-3 text-end font-medium">{isAr ? "إجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -253,9 +309,13 @@ export default function VaccinationRecallsPage() {
                         key={recipient.patientId}
                         className="border-b border-border align-top last:border-0"
                       >
-                        <td className="py-4 pr-3">
+                        <td className="py-4 pe-3">
                           <Checkbox
-                            aria-label={`Select ${recipient.patientName}`}
+                            aria-label={
+                              isAr
+                                ? `تحديد ${recipient.patientName}`
+                                : `Select ${recipient.patientName}`
+                            }
                             checked={eligible && selected.has(recipient.patientId)}
                             disabled={!eligible || sendReminders.isPending}
                             onChange={(event) =>
@@ -268,7 +328,7 @@ export default function VaccinationRecallsPage() {
                             }
                           />
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <Link
                             href={`/patients/${recipient.patientId}`}
                             className="font-medium text-primary hover:underline"
@@ -279,7 +339,7 @@ export default function VaccinationRecallsPage() {
                             {recipient.clientName}
                           </p>
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <ul className="space-y-1">
                             {recipient.vaccines.map((vaccine) => (
                               <li key={vaccine.recordId}>
@@ -287,20 +347,20 @@ export default function VaccinationRecallsPage() {
                                   {vaccine.vaccineName}
                                 </span>{" "}
                                 <span className="text-xs text-muted-foreground">
-                                  due {clinicalDate(vaccine.nextDueDate)}
+                                  {isAr ? "مستحق" : "due"} {clinicalDate(vaccine.nextDueDate, locale)}
                                 </span>
                               </li>
                             ))}
                           </ul>
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           {recipient.channel === "sms" ? (
                             <Badge variant="info" className="gap-1">
-                              <MessageSquare className="h-3 w-3" /> SMS
+                              <MessageSquare className="h-3 w-3" /> {isAr ? "رسالة نصية" : "SMS"}
                             </Badge>
                           ) : recipient.channel === "email" ? (
                             <Badge variant="secondary" className="gap-1">
-                              <Mail className="h-3 w-3" /> Email
+                              <Mail className="h-3 w-3" /> {isAr ? "بريد إلكتروني" : "Email"}
                             </Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">—</span>
@@ -311,35 +371,35 @@ export default function VaccinationRecallsPage() {
                             </p>
                           ) : null}
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           {eligible ? (
-                            <Badge variant="success">Ready</Badge>
+                            <Badge variant="success">{isAr ? "جاهز" : "Ready"}</Badge>
                           ) : recipient.status === "already_sent" ? (
                             <div>
-                              <Badge variant="outline">Already reminded</Badge>
+                              <Badge variant="outline">{isAr ? "تم التذكير مسبقًا" : "Already reminded"}</Badge>
                               {recipient.lastSentAt ? (
                                 <p className="mt-1 text-xs text-muted-foreground">
-                                  {new Date(recipient.lastSentAt).toLocaleString()}
+                                  {formatDateTime(recipient.lastSentAt, locale)}
                                 </p>
                               ) : null}
                             </div>
                           ) : (
                             <div className="max-w-xs">
-                              <Badge variant="warning">Blocked</Badge>
+                              <Badge variant="warning">{isAr ? "محظور" : "Blocked"}</Badge>
                               <p className="mt-1 text-xs text-muted-foreground">
                                 {recipient.blockMessage}
                               </p>
                             </div>
                           )}
                         </td>
-                        <td className="py-4 text-right">
+                        <td className="py-4 text-end">
                           <Button
                             variant="outline"
                             size="sm"
                             disabled={!eligible || sendReminders.isPending}
                             onClick={() => sendPatients([recipient.patientId])}
                           >
-                            Send
+                            {isAr ? "إرسال" : "Send"}
                           </Button>
                         </td>
                       </tr>
@@ -361,7 +421,7 @@ function RecallMetric({
   icon: Icon,
 }: {
   label: string;
-  value: number;
+  value: string;
   icon: React.ElementType;
 }) {
   return (

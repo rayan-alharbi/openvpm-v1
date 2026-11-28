@@ -25,6 +25,8 @@ import {
   isBillingServicePriceInputValid,
 } from "@/lib/billing/policy";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 
 type ServiceForm = {
@@ -90,6 +92,9 @@ type ServiceSnapshot = ReturnType<typeof expectedServiceSnapshot>;
 
 export function ServicesTab() {
   const formatCurrency = useCurrencyFormatter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const utils = trpc.useUtils();
   const activeQuery = trpc.billing.listServices.useQuery();
   const archivedQuery = trpc.billing.listArchivedServices.useQuery();
@@ -125,7 +130,7 @@ export function ServicesTab() {
       void refreshCatalog();
       setCreateForm(EMPTY_FORM);
       setShowCreate(false);
-      toast.success("Service created");
+      toast.success(isAr ? "تمت إضافة الخدمة" : "Service created");
     },
     onError: handleMutationError,
   });
@@ -133,7 +138,7 @@ export function ServicesTab() {
     onSuccess: () => {
       void refreshCatalog();
       resetEditState();
-      toast.success("Service updated");
+      toast.success(isAr ? "تم تحديث الخدمة" : "Service updated");
     },
     onError: (error) => {
       if (error.data?.code === "CONFLICT") {
@@ -146,14 +151,14 @@ export function ServicesTab() {
     onSuccess: () => {
       void refreshCatalog();
       resetEditState();
-      toast.success("Service archived");
+      toast.success(isAr ? "تمت أرشفة الخدمة" : "Service archived");
     },
     onError: handleMutationError,
   });
   const restoreMutation = trpc.billing.restoreService.useMutation({
     onSuccess: () => {
       void refreshCatalog();
-      toast.success("Service restored");
+      toast.success(isAr ? "تمت استعادة الخدمة" : "Service restored");
     },
     onError: handleMutationError,
   });
@@ -196,10 +201,14 @@ export function ServicesTab() {
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <p className="font-medium">Unable to load services</p>
+            <p className="font-medium">
+              {isAr ? "تعذّر تحميل الخدمات" : "Unable to load services"}
+            </p>
             <p className="mt-1">
               {loadError?.message ??
-                "The service catalog request finished without returning data."}
+                (isAr
+                  ? "اكتمل طلب قائمة الخدمات دون إرجاع أي بيانات."
+                  : "The service catalog request finished without returning data.")}
             </p>
             <Button
               className="mt-3"
@@ -210,7 +219,7 @@ export function ServicesTab() {
                 void archivedQuery.refetch();
               }}
             >
-              Retry
+              {isAr ? "إعادة المحاولة" : "Retry"}
             </Button>
           </div>
         </div>
@@ -223,12 +232,13 @@ export function ServicesTab() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <ReceiptText className="h-5 w-5" /> Services &amp; Pricing
+            <ReceiptText className="h-5 w-5" />{" "}
+            {isAr ? "الخدمات والأسعار" : "Services & Pricing"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage the services available in encounter and invoice charge
-            pickers. Mark each service taxable according to your local rules;
-            invoices preserve that choice as a historical snapshot.
+            {isAr
+              ? "أدر الخدمات المتاحة عند إضافة الرسوم في الزيارات والفواتير. حدّد الخدمات الخاضعة للضريبة وفق الأنظمة المحلية؛ وتحتفظ الفواتير بهذا الاختيار كما كان وقت إصدارها."
+              : "Manage the services available in encounter and invoice charge pickers. Mark each service taxable according to your local rules; invoices preserve that choice as a historical snapshot."}
           </p>
         </div>
         <Button
@@ -236,14 +246,16 @@ export function ServicesTab() {
           disabled={mutationPending}
           onClick={() => setShowCreate((visible) => !visible)}
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Add service
+          <Plus className="me-2 h-4 w-4" />
+          {isAr ? "إضافة خدمة" : "Add service"}
         </Button>
       </div>
 
       {showCreate && (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">
-          <h3 className="text-sm font-semibold">New service</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "خدمة جديدة" : "New service"}
+          </h3>
           <ServiceFields form={createForm} onChange={setCreateForm} />
           <div className="flex gap-2">
             <Button
@@ -252,9 +264,9 @@ export function ServicesTab() {
               onClick={() => createMutation.mutate(mutationInput(createForm))}
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
-              Create service
+              {isAr ? "إضافة الخدمة" : "Create service"}
             </Button>
             <Button
               size="sm"
@@ -265,18 +277,22 @@ export function ServicesTab() {
                 setShowCreate(false);
               }}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         </div>
       )}
 
       <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+        <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
-          aria-label="Search services"
-          className="pl-9"
-          placeholder="Search name, code, or category"
+          aria-label={isAr ? "البحث في الخدمات" : "Search services"}
+          className="ps-9"
+          placeholder={
+            isAr
+              ? "ابحث بالاسم أو الرمز أو الفئة"
+              : "Search name, code, or category"
+          }
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -286,12 +302,24 @@ export function ServicesTab() {
         <table className="w-full min-w-[760px] text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Service</th>
-              <th className="px-4 py-3 text-left font-medium">Code</th>
-              <th className="px-4 py-3 text-left font-medium">Category</th>
-              <th className="px-4 py-3 text-right font-medium">Price</th>
-              <th className="px-4 py-3 text-left font-medium">Tax</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">
+                {isAr ? "الخدمة" : "Service"}
+              </th>
+              <th className="px-4 py-3 text-start font-medium">
+                {isAr ? "الرمز" : "Code"}
+              </th>
+              <th className="px-4 py-3 text-start font-medium">
+                {isAr ? "الفئة" : "Category"}
+              </th>
+              <th className="px-4 py-3 text-end font-medium">
+                {isAr ? "السعر" : "Price"}
+              </th>
+              <th className="px-4 py-3 text-start font-medium">
+                {isAr ? "الضريبة" : "Tax"}
+              </th>
+              <th className="px-4 py-3 text-end font-medium">
+                {isAr ? "الإجراءات" : "Actions"}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -323,11 +351,11 @@ export function ServicesTab() {
                           }}
                         >
                           {updateMutation.isPending ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            <Loader2 className="me-2 h-4 w-4 animate-spin" />
                           ) : (
-                            <Save className="mr-2 h-4 w-4" />
+                            <Save className="me-2 h-4 w-4" />
                           )}
-                          Save
+                          {isAr ? "حفظ" : "Save"}
                         </Button>
                         <Button
                           size="sm"
@@ -335,7 +363,8 @@ export function ServicesTab() {
                           disabled={mutationPending}
                           onClick={resetEditState}
                         >
-                          <X className="mr-2 h-4 w-4" /> Cancel
+                          <X className="me-2 h-4 w-4" />{" "}
+                          {isAr ? "إلغاء" : "Cancel"}
                         </Button>
                       </div>
                     </td>
@@ -355,16 +384,24 @@ export function ServicesTab() {
                   <td className="px-4 py-3 text-muted-foreground">
                     {service.category || "—"}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">
+                  <td className="px-4 py-3 text-end tabular-nums">
                     {formatCurrency(service.defaultPrice)}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {service.taxable ? "Taxable" : "Not taxable"}
+                    {service.taxable
+                      ? isAr
+                        ? "خاضعة للضريبة"
+                        : "Taxable"
+                      : isAr
+                        ? "غير خاضعة للضريبة"
+                        : "Not taxable"}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1">
                       <Button
-                        aria-label={`Edit ${service.name}`}
+                        aria-label={
+                          isAr ? `تعديل ${service.name}` : `Edit ${service.name}`
+                        }
                         size="icon"
                         variant="ghost"
                         disabled={mutationPending}
@@ -377,14 +414,25 @@ export function ServicesTab() {
                         <Pencil className="h-4 w-4" />
                       </Button>
                       <Button
-                        aria-label={`Archive ${service.name}`}
+                        aria-label={
+                          isAr
+                            ? `أرشفة ${service.name}`
+                            : `Archive ${service.name}`
+                        }
                         size="icon"
                         variant="ghost"
                         disabled={mutationPending}
-                        onClick={() => {
-                          const confirmed = window.confirm(
-                            `Archive ${service.name}? It will be removed from future charge pickers. Existing invoices stay unchanged, and treatment templates that reference it must be updated before use.`
-                          );
+                        onClick={async () => {
+                          const confirmed = await confirm({
+                            title: isAr
+                              ? `أرشفة ${service.name}؟`
+                              : `Archive ${service.name}?`,
+                            description: isAr
+                              ? "ستُزال من قوائم إضافة الرسوم مستقبلًا. تبقى الفواتير السابقة دون تغيير، ويجب تحديث قوالب العلاج التي تستخدمها قبل استعمالها."
+                              : "It will be removed from future charge pickers. Existing invoices stay unchanged, and treatment templates that reference it must be updated before use.",
+                            confirmLabel: isAr ? "أرشفة" : "Archive",
+                            destructive: true,
+                          });
                           if (!confirmed) return;
                           archiveMutation.mutate({
                             id: service.id,
@@ -405,8 +453,14 @@ export function ServicesTab() {
                   <EmptyState
                     className="border-0 bg-transparent p-8"
                     icon={ReceiptText}
-                    title="No services configured"
-                    description="Add your first service so the clinic can capture charges during encounters and invoicing."
+                    title={
+                      isAr ? "لا توجد خدمات بعد" : "No services configured"
+                    }
+                    description={
+                      isAr
+                        ? "أضف أول خدمة حتى تتمكن العيادة من تسجيل الرسوم أثناء الزيارات وإصدار الفواتير."
+                        : "Add your first service so the clinic can capture charges during encounters and invoicing."
+                    }
                   />
                 </td>
               </tr>
@@ -417,7 +471,9 @@ export function ServicesTab() {
                   colSpan={6}
                   className="px-4 py-8 text-center text-muted-foreground"
                 >
-                  No services match your search.
+                  {isAr
+                    ? "لا توجد خدمات تطابق البحث."
+                    : "No services match your search."}
                 </td>
               </tr>
             )}
@@ -427,12 +483,13 @@ export function ServicesTab() {
 
       <details className="rounded-lg border border-border bg-card">
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
-          Archived services ({availableArchivedServices.length})
+          {isAr ? "الخدمات المؤرشفة" : "Archived services"} (
+          {availableArchivedServices.length})
         </summary>
         <div className="border-t border-border">
           {availableArchivedServices.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
-              No archived services.
+              {isAr ? "لا توجد خدمات مؤرشفة." : "No archived services."}
             </p>
           ) : (
             <div className="divide-y divide-border">
@@ -446,7 +503,8 @@ export function ServicesTab() {
                     <p className="text-xs text-muted-foreground">
                       {[service.code, service.category]
                         .filter(Boolean)
-                        .join(" · ") || "No code or category"}
+                        .join(" · ") ||
+                        (isAr ? "بدون رمز أو فئة" : "No code or category")}
                     </p>
                   </div>
                   <Button
@@ -460,12 +518,13 @@ export function ServicesTab() {
                       })
                     }
                   >
-                    {restoreMutation.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    {restoreMutation.isPending &&
+                    restoreMutation.variables?.id === service.id ? (
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <ArchiveRestore className="mr-2 h-4 w-4" />
+                      <ArchiveRestore className="me-2 h-4 w-4" />
                     )}
-                    Restore
+                    {isAr ? "استعادة" : "Restore"}
                   </Button>
                 </div>
               ))}
@@ -484,38 +543,40 @@ function ServiceFields({
   form: ServiceForm;
   onChange: (form: ServiceForm) => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="grid gap-3 md:grid-cols-[minmax(12rem,2fr)_minmax(8rem,1fr)_minmax(10rem,1fr)_9rem_auto] md:items-center">
       <Input
-        aria-label="Service name"
+        aria-label={isAr ? "اسم الخدمة" : "Service name"}
         maxLength={BILLING_SERVICE_NAME_MAX_LENGTH}
-        placeholder="Service name"
+        placeholder={isAr ? "اسم الخدمة" : "Service name"}
         value={form.name}
         onChange={(event) => onChange({ ...form, name: event.target.value })}
       />
       <Input
-        aria-label="Service code"
+        aria-label={isAr ? "رمز الخدمة" : "Service code"}
         maxLength={BILLING_SERVICE_CODE_MAX_LENGTH}
-        placeholder="Code (optional)"
+        placeholder={isAr ? "الرمز (اختياري)" : "Code (optional)"}
         value={form.code}
         onChange={(event) => onChange({ ...form, code: event.target.value })}
       />
       <Input
-        aria-label="Service category"
+        aria-label={isAr ? "فئة الخدمة" : "Service category"}
         maxLength={BILLING_SERVICE_CATEGORY_MAX_LENGTH}
-        placeholder="Category (optional)"
+        placeholder={isAr ? "الفئة (اختياري)" : "Category (optional)"}
         value={form.category}
         onChange={(event) =>
           onChange({ ...form, category: event.target.value })
         }
       />
       <Input
-        aria-label="Default price"
+        aria-label={isAr ? "السعر الافتراضي" : "Default price"}
         type="number"
         min={0}
         max={BILLING_UNIT_PRICE_MAX}
         step="0.01"
-        placeholder="Price"
+        placeholder={isAr ? "السعر" : "Price"}
         value={form.defaultPrice}
         onChange={(event) =>
           onChange({ ...form, defaultPrice: event.target.value })
@@ -529,7 +590,7 @@ function ServiceFields({
             onChange({ ...form, taxable: event.target.checked })
           }
         />
-        Taxable
+        {isAr ? "خاضعة للضريبة" : "Taxable"}
       </label>
     </div>
   );

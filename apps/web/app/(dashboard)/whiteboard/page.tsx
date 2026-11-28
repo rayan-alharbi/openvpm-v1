@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { providerDisplayName } from "@/lib/provider-display-name";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 
 // --- Types ---
 
@@ -78,6 +79,7 @@ const COLUMNS = [
   {
     key: "waiting",
     label: "Waiting",
+    labelAr: "في الانتظار",
     statuses: ["confirmed"],
     color: "bg-blue-500",
     headerBg: "bg-blue-500/10",
@@ -86,6 +88,7 @@ const COLUMNS = [
   {
     key: "in_progress",
     label: "In Progress",
+    labelAr: "قيد المعالجة",
     statuses: ["checked_in", "in_exam"],
     color: "bg-amber-500",
     headerBg: "bg-amber-500/10",
@@ -94,6 +97,7 @@ const COLUMNS = [
   {
     key: "completed",
     label: "Completed",
+    labelAr: "مكتمل",
     statuses: ["checked_out"],
     color: "bg-green-500",
     headerBg: "bg-green-500/10",
@@ -109,6 +113,16 @@ const STATUS_LABELS: Record<AppointmentStatus, string> = {
   checked_out: "Checked Out",
   no_show: "No Show",
   cancelled: "Cancelled",
+};
+
+const STATUS_LABELS_AR: Record<AppointmentStatus, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم تسجيل الوصول",
+  in_exam: "في الفحص",
+  checked_out: "تم تسجيل الخروج",
+  no_show: "لم يحضر",
+  cancelled: "ملغى",
 };
 
 const STATUS_COLORS: Record<AppointmentStatus, string> = {
@@ -139,7 +153,7 @@ function getSpeciesEmoji(species: string | null): string {
   return SPECIES_EMOJI[species.toLowerCase()] || "\uD83D\uDC3E";
 }
 
-function getTimeAgo(startTime: Date | string): string {
+function getTimeAgo(startTime: Date | string, isAr = false): string {
   const start = new Date(startTime);
   const now = new Date();
   const diffMs = now.getTime() - start.getTime();
@@ -147,19 +161,21 @@ function getTimeAgo(startTime: Date | string): string {
 
   if (diffMin < 0) {
     const absMin = Math.abs(diffMin);
-    if (absMin < 60) return `in ${absMin} min`;
+    if (absMin < 60) return isAr ? `بعد ${absMin} د` : `in ${absMin} min`;
     const hours = Math.floor(absMin / 60);
-    return `in ${hours}h ${absMin % 60}m`;
+    return isAr
+      ? `بعد ${hours} س ${absMin % 60} د`
+      : `in ${hours}h ${absMin % 60}m`;
   }
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return `${diffMin} min ago`;
+  if (diffMin < 1) return isAr ? "الآن" : "just now";
+  if (diffMin < 60) return isAr ? `منذ ${diffMin} د` : `${diffMin} min ago`;
   const hours = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
-  if (mins === 0) return `${hours}h ago`;
-  return `${hours}h ${mins}m ago`;
+  if (mins === 0) return isAr ? `منذ ${hours} س` : `${hours}h ago`;
+  return isAr ? `منذ ${hours} س ${mins} د` : `${hours}h ${mins}m ago`;
 }
 
-function formatCurrentTime(date: Date, timeZone?: string | null): string {
+function formatCurrentTime(date: Date, timeZone?: string | null, locale?: string): string {
   const options: Intl.DateTimeFormatOptions = {
     hour: "numeric",
     minute: "2-digit",
@@ -168,16 +184,16 @@ function formatCurrentTime(date: Date, timeZone?: string | null): string {
     timeZone: timeZone ?? undefined,
   };
   try {
-    return date.toLocaleTimeString("en-US", options);
+    return date.toLocaleTimeString(intlLocale(locale), options);
   } catch {
-    return date.toLocaleTimeString("en-US", {
+    return date.toLocaleTimeString(intlLocale(locale), {
       ...options,
       timeZone: undefined,
     });
   }
 }
 
-function formatCurrentDate(date: Date, timeZone?: string | null): string {
+function formatCurrentDate(date: Date, timeZone?: string | null, locale?: string): string {
   const options: Intl.DateTimeFormatOptions = {
     weekday: "long",
     year: "numeric",
@@ -186,16 +202,16 @@ function formatCurrentDate(date: Date, timeZone?: string | null): string {
     timeZone: timeZone ?? undefined,
   };
   try {
-    return date.toLocaleDateString("en-US", options);
+    return date.toLocaleDateString(intlLocale(locale), options);
   } catch {
-    return date.toLocaleDateString("en-US", {
+    return date.toLocaleDateString(intlLocale(locale), {
       ...options,
       timeZone: undefined,
     });
   }
 }
 
-function formatAppointmentTime(date: Date, timeZone?: string | null): string {
+function formatAppointmentTime(date: Date, timeZone?: string | null, locale?: string): string {
   const options: Intl.DateTimeFormatOptions = {
     hour: "numeric",
     minute: "2-digit",
@@ -203,9 +219,9 @@ function formatAppointmentTime(date: Date, timeZone?: string | null): string {
     timeZone: timeZone ?? undefined,
   };
   try {
-    return date.toLocaleTimeString("en-US", options);
+    return date.toLocaleTimeString(intlLocale(locale), options);
   } catch {
-    return date.toLocaleTimeString("en-US", {
+    return date.toLocaleTimeString(intlLocale(locale), {
       ...options,
       timeZone: undefined,
     });
@@ -215,13 +231,14 @@ function formatAppointmentTime(date: Date, timeZone?: string | null): string {
 // --- Components ---
 
 function LiveIndicator() {
+  const { locale } = useTranslation();
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-green-600 dark:text-green-400">
       <span className="relative flex h-2 w-2">
         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" />
         <span className="relative inline-flex h-2 w-2 rounded-full bg-green-500" />
       </span>
-      Live
+      {locale === "ar" ? "مباشر" : "Live"}
     </span>
   );
 }
@@ -242,6 +259,8 @@ function WhiteboardCard({
   appointment: WhiteboardAppointment;
   onClick: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const clientName = [appointment.clientFirstName, appointment.clientLastName]
     .filter(Boolean)
     .join(" ");
@@ -258,7 +277,7 @@ function WhiteboardCard({
           {getSpeciesEmoji(appointment.patientSpecies)}
         </span>
         <span className="font-medium text-sm truncate">
-          {appointment.patientName || "Unknown Patient"}
+          {appointment.patientName || (isAr ? "مريض غير معروف" : "Unknown Patient")}
         </span>
         <StatusDot status={appointment.status} />
       </div>
@@ -305,7 +324,7 @@ function WhiteboardCard({
         )}
         <span className="text-[10px] text-muted-foreground flex items-center gap-1">
           <Clock className="h-2.5 w-2.5" />
-          {getTimeAgo(appointment.startTime)}
+          {getTimeAgo(appointment.startTime, isAr)}
         </span>
       </div>
     </button>
@@ -327,6 +346,8 @@ function AppointmentDetailModal({
   canUpdateStatus: boolean;
   isUpdating: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const modalRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const restoreFocusRef = useRef(true);
@@ -407,7 +428,7 @@ function AppointmentDetailModal({
   const clientName =
     [appointment.clientFirstName, appointment.clientLastName]
       .filter(Boolean)
-      .join(" ") || "Unknown Client";
+      .join(" ") || (isAr ? "عميل غير معروف" : "Unknown Client");
 
   const current = appointment.status as AppointmentStatus;
   const missingClinicalTarget =
@@ -420,11 +441,11 @@ function AppointmentDetailModal({
   }[] = [];
 
   if (current === "confirmed") {
-    statusActions.push({ label: "Check In", status: "checked_in", variant: "default" });
-    statusActions.push({ label: "No Show", status: "no_show", variant: "outline" });
-    statusActions.push({ label: "Cancel", status: "cancelled", variant: "destructive" });
+    statusActions.push({ label: isAr ? "تسجيل الوصول" : "Check In", status: "checked_in", variant: "default" });
+    statusActions.push({ label: isAr ? "لم يحضر" : "No Show", status: "no_show", variant: "outline" });
+    statusActions.push({ label: isAr ? "إلغاء الموعد" : "Cancel", status: "cancelled", variant: "destructive" });
   } else if (current === "checked_in") {
-    statusActions.push({ label: "Start Exam", status: "in_exam", variant: "default" });
+    statusActions.push({ label: isAr ? "بدء الفحص" : "Start Exam", status: "in_exam", variant: "default" });
   }
   const visibleStatusActions = canUpdateStatus ? statusActions : [];
 
@@ -443,12 +464,12 @@ function AppointmentDetailModal({
           <div className="flex items-center gap-2">
             <StatusDot status={appointment.status} />
             <span className="text-sm font-medium">
-              {STATUS_LABELS[current] || appointment.status}
+              {(isAr ? STATUS_LABELS_AR[current] : STATUS_LABELS[current]) || appointment.status}
             </span>
           </div>
           <button
             type="button"
-            aria-label="Close appointment details"
+            aria-label={isAr ? "إغلاق تفاصيل الموعد" : "Close appointment details"}
             onClick={onClose}
             className="rounded-md p-1 hover:bg-muted transition-colors"
           >
@@ -464,7 +485,7 @@ function AppointmentDetailModal({
             </span>
             <div>
               <h3 id={dialogTitleId} className="font-semibold text-base">
-                {appointment.patientName || "Unknown Patient"}
+                {appointment.patientName || (isAr ? "مريض غير معروف" : "Unknown Patient")}
               </h3>
               {appointment.patientSpecies && (
                 <p className="text-xs text-muted-foreground capitalize">
@@ -477,13 +498,15 @@ function AppointmentDetailModal({
           <div className="space-y-2 text-sm">
             <div className="flex items-center gap-2 text-muted-foreground">
               <User className="h-3.5 w-3.5" />
-              <span>Client: {clientName}</span>
+              <span>
+                {isAr ? "العميل:" : "Client:"} {clientName}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-muted-foreground">
               <Clock className="h-3.5 w-3.5" />
               <span>
-                {formatAppointmentTime(start, timeZone)}{" "}
-                ({getTimeAgo(appointment.startTime)})
+                {formatAppointmentTime(start, timeZone, locale)}{" "}
+                ({getTimeAgo(appointment.startTime, isAr)})
               </span>
             </div>
             {appointment.doctorName?.trim() && (
@@ -495,7 +518,7 @@ function AppointmentDetailModal({
             {appointment.typeName && (
               <div className="flex items-center gap-2 text-muted-foreground">
                 <span
-                  className="ml-0.5 h-3 w-3 rounded-full inline-block"
+                  className="ms-0.5 h-3 w-3 rounded-full inline-block"
                   style={{
                     backgroundColor: appointment.typeColor || "#6b7280",
                   }}
@@ -539,8 +562,8 @@ function AppointmentDetailModal({
                 }}
               >
                  {current === "in_exam"
-                   ? "Review closeout"
-                   : "Open visit"}
+                   ? isAr ? "مراجعة إغلاق الزيارة" : "Review closeout"
+                   : isAr ? "فتح الزيارة" : "Open visit"}
               </Link>
             </Button>
             {visibleStatusActions.map((action) => (
@@ -554,13 +577,15 @@ function AppointmentDetailModal({
                 }
                 title={
                   action.status === "in_exam" && missingClinicalTarget
-                    ? "Open the visit and attach an active patient before starting the exam."
+                    ? isAr
+                      ? "افتح الزيارة واربط مريضًا نشطًا قبل بدء الفحص."
+                      : "Open the visit and attach an active patient before starting the exam."
                     : undefined
                 }
                 onClick={() => onStatusChange(appointment.id, action.status)}
               >
                 {isUpdating ? (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                  <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 ) : null}
                 {action.label}
               </Button>
@@ -578,6 +603,8 @@ export default function WhiteboardPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const canUpdateStatus = canUpdateWhiteboardStatusRole(session?.user?.role);
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [selectedAppointment, setSelectedAppointment] =
     useState<WhiteboardAppointment | null>(null);
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
@@ -626,7 +653,7 @@ export default function WhiteboardPage() {
   const utils = trpc.useUtils();
   const updateStatus = trpc.whiteboard.updateStatus.useMutation({
     onSuccess: () => {
-      toast.success("Status updated");
+      toast.success(isAr ? "تم تحديث الحالة" : "Status updated");
       setSelectedAppointment(null);
       utils.whiteboard.getActive.invalidate();
     },
@@ -636,6 +663,8 @@ export default function WhiteboardPage() {
   });
 
   const handleStatusChange = (id: string, status: AppointmentStatus) => {
+    // Ignore a second click while the first transition is still in flight.
+    if (updateStatus.isPending) return;
     updateStatus.mutate({ id, status });
   };
 
@@ -679,23 +708,23 @@ export default function WhiteboardPage() {
         <div>
           <div className="flex items-center gap-3">
             <h2 className="font-heading text-xl font-semibold">
-              Practice Whiteboard
+              {isAr ? "لوحة متابعة العيادة" : "Practice Whiteboard"}
             </h2>
             <LiveIndicator />
           </div>
           <p className="text-sm text-muted-foreground">
-            Live patient status board
+            {isAr ? "لوحة مباشرة لحالة المرضى" : "Live patient status board"}
           </p>
         </div>
         <div className="text-end tabular-data">
           <p className="text-sm font-medium">
             {practiceClockReady && currentTime && verifiedPracticeSettings
-              ? formatCurrentTime(currentTime, verifiedPracticeSettings.timezone)
+              ? formatCurrentTime(currentTime, verifiedPracticeSettings.timezone, locale)
               : "\u00A0"}
           </p>
           <p className="text-xs text-muted-foreground">
             {practiceClockReady && currentTime && verifiedPracticeSettings
-              ? formatCurrentDate(currentTime, verifiedPracticeSettings.timezone)
+              ? formatCurrentDate(currentTime, verifiedPracticeSettings.timezone, locale)
               : "\u00A0"}
           </p>
         </div>
@@ -705,7 +734,12 @@ export default function WhiteboardPage() {
       <div data-tour="whiteboard-board">
       {pageError || pageMissing ? (
         <div className="mt-4 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span>{pageError?.message ?? "Unable to load whiteboard. Please retry."}</span>
+          <span>
+            {pageError?.message ??
+              (isAr
+                ? "تعذّر تحميل اللوحة. يرجى إعادة المحاولة."
+                : "Unable to load whiteboard. Please retry.")}
+          </span>
           <Button
             type="button"
             variant="outline"
@@ -715,11 +749,11 @@ export default function WhiteboardPage() {
               void settingsQuery.refetch();
             }}
           >
-            Retry
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       ) : isPageLoading ? (
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3 animate-pulse" aria-label="Loading whiteboard">
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3 animate-pulse" aria-label={isAr ? "جارٍ تحميل اللوحة" : "Loading whiteboard"}>
           {COLUMNS.map((col) => (
             <div key={col.key} className="rounded-lg border border-border bg-muted/30">
               <div className={cn("flex items-center justify-between rounded-t-lg px-4 py-3", col.headerBg)}>
@@ -758,7 +792,7 @@ export default function WhiteboardPage() {
                       col.headerText
                     )}
                   >
-                    {col.label}
+                    {isAr ? col.labelAr : col.label}
                   </h3>
                 </div>
                 <span
@@ -776,7 +810,9 @@ export default function WhiteboardPage() {
               <div className="space-y-3 p-3" style={{ minHeight: 120 }}>
                 {col.items.length === 0 ? (
                   <div className="flex h-20 items-center justify-center">
-                    <p className="text-xs text-muted-foreground">No patients</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isAr ? "لا يوجد مرضى" : "No patients"}
+                    </p>
                   </div>
                 ) : (
                   col.items.map((appt) => (
@@ -795,10 +831,14 @@ export default function WhiteboardPage() {
         <EmptyState
           className="mt-6"
           icon={ClipboardList}
-          title="No patients on the whiteboard"
-          description="Checked-in and in-progress appointments will appear here as the day moves."
+          title={isAr ? "لا يوجد مرضى على اللوحة" : "No patients on the whiteboard"}
+          description={
+            isAr
+              ? "ستظهر هنا المواعيد التي سُجّل وصولها والجارية خلال اليوم."
+              : "Checked-in and in-progress appointments will appear here as the day moves."
+          }
           action={{
-            label: "Open schedule",
+            label: isAr ? "فتح الجدول" : "Open schedule",
             onClick: () => router.push("/schedule"),
             icon: CalendarPlus,
           }}

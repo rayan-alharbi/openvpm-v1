@@ -3,16 +3,26 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useOptionalLocale } from "@/lib/i18n";
 
 type State = "ready" | "saving" | "saved" | "error";
 
 export function EmailPreferenceForm({ token }: { token: string }) {
+  const isAr = useOptionalLocale() === "ar";
   const [state, setState] = useState<State>(token ? "ready" : "error");
   const [error, setError] = useState(
-    token ? "" : "This email preference link is invalid or incomplete.",
+    token
+      ? ""
+      : isAr
+        ? "رابط تفضيلات البريد هذا غير صالح أو غير مكتمل."
+        : "This email preference link is invalid or incomplete.",
   );
+  const saveFailed = isAr
+    ? "تعذّر حفظ هذا التفضيل. حاول مرة أخرى."
+    : "We could not save that preference. Try again.";
 
   async function unsubscribe() {
+    if (state === "saving") return;
     setState("saving");
     setError("");
     try {
@@ -24,16 +34,19 @@ export function EmailPreferenceForm({ token }: { token: string }) {
           body: "List-Unsubscribe=One-Click",
         },
       );
-      const result = (await response.json()) as { error?: string };
+      // A non-JSON error page must not surface as "Unexpected token <".
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
       if (!response.ok) {
-        throw new Error(result.error ?? "We could not save that preference.");
+        throw new Error(isAr ? saveFailed : result.error ?? saveFailed);
       }
       setState("saved");
     } catch (cause) {
       setError(
-        cause instanceof Error
+        !isAr && cause instanceof Error && cause.message
           ? cause.message
-          : "We could not save that preference. Try again.",
+          : saveFailed,
       );
       setState("error");
     }
@@ -45,12 +58,15 @@ export function EmailPreferenceForm({ token }: { token: string }) {
         className="mt-6 flex gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"
         role="status"
       >
-        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         <div>
-          <p className="text-sm font-medium">Preference saved</p>
+          <p className="text-sm font-medium">
+            {isAr ? "تم حفظ التفضيل" : "Preference saved"}
+          </p>
           <p className="mt-1 text-xs leading-5">
-            Optional OpenVPM emails are now off. No sign-in or sales call was
-            required.
+            {isAr
+              ? "تم إيقاف رسائل OpenVPM الاختيارية. لم يتطلب ذلك تسجيل دخول أو مكالمة مبيعات."
+              : "Optional OpenVPM emails are now off. No sign-in or sales call was required."}
           </p>
         </div>
       </div>
@@ -66,9 +82,9 @@ export function EmailPreferenceForm({ token }: { token: string }) {
         className="w-full"
       >
         {state === "saving" ? (
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
         ) : null}
-        Turn off optional emails
+        {isAr ? "إيقاف الرسائل الاختيارية" : "Turn off optional emails"}
       </Button>
       {error ? (
         <p className="text-sm text-destructive" role="alert">
@@ -76,7 +92,7 @@ export function EmailPreferenceForm({ token }: { token: string }) {
         </p>
       ) : (
         <p className="text-center text-xs text-muted-foreground">
-          Immediate, no sign-in required.
+          {isAr ? "فوري، دون الحاجة لتسجيل الدخول." : "Immediate, no sign-in required."}
         </p>
       )}
     </div>

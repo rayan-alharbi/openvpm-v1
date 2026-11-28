@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
-import { RotateCcw, AlertTriangle, ShieldCheck, X } from "lucide-react";
+import React, { useEffect, useId, useState } from "react";
+import { RotateCcw, AlertTriangle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 
 interface ReopenDialogProps {
   isOpen: boolean;
@@ -19,20 +20,42 @@ export function ReopenDialog({
   visitId,
   currentVersion,
 }: ReopenDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const titleId = useId();
+  const reasonId = useId();
+  const errorId = useId();
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
-      setError("سبب إعادة فتح الزيارة إلزامي ويجب توضيحه بالتفصيل.");
+      setError(
+        isAr
+          ? "سبب إعادة فتح الزيارة إلزامي ويجب توضيحه بالتفصيل."
+          : "A reason for reopening the visit is required."
+      );
       return;
     }
     if (reason.trim().length < 5) {
-      setError("يرجى كتابة سبب كافٍ وواضح (5 أحرف على الأقل).");
+      setError(
+        isAr
+          ? "يرجى كتابة سبب كافٍ وواضح (5 أحرف على الأقل)."
+          : "Please give a clear reason (at least 5 characters)."
+      );
       return;
     }
 
@@ -51,6 +74,7 @@ export function ReopenDialog({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in-50 duration-150"
     >
       <div className="relative w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl space-y-4">
@@ -58,6 +82,7 @@ export function ReopenDialog({
         <button
           type="button"
           onClick={onClose}
+          aria-label={isAr ? "إغلاق" : "Close"}
           className="absolute top-4 end-4 text-muted-foreground hover:text-foreground"
         >
           <X className="h-4 w-4" />
@@ -69,11 +94,13 @@ export function ReopenDialog({
             <RotateCcw className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-foreground">
-              طلب إعادة فتح الزيارة الميدانية
+            <h3 id={titleId} className="text-base font-bold text-foreground">
+              {isAr ? "طلب إعادة فتح الزيارة الميدانية" : "Reopen field visit"}
             </h3>
             <p className="text-xs text-muted-foreground">
-              الزيارة معرفة بالرقم #{visitId} (الإصدار الحالي: v{currentVersion})
+              {isAr
+                ? `الزيارة معرفة بالرقم #${visitId} (الإصدار الحالي: v${currentVersion})`
+                : `Visit #${visitId} (current version: v${currentVersion})`}
             </p>
           </div>
         </div>
@@ -82,32 +109,44 @@ export function ReopenDialog({
         <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-2">
           <div className="flex items-center gap-2 font-bold text-amber-900">
             <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
-            <span>إشعار أمني ورقابي إلزامي:</span>
+            <span>{isAr ? "إشعار أمني ورقابي إلزامي:" : "Mandatory audit notice:"}</span>
           </div>
           <p className="text-amber-800 leading-relaxed">
-            إعادة فتح زيارة مكتملة ومغلقة يتطلب صلاحية طبيب بيطري أو مسؤول إدارة. سيتم تسجيل هذا الإجراء في سجل التدقيق المعتمد (Audit Corrections) مع اسم المستخدم والسبب، وترقية إصدار الوثيقة إلى v{currentVersion + 1}.
+            {isAr
+              ? `إعادة فتح زيارة مكتملة ومغلقة يتطلب صلاحية طبيب بيطري أو مسؤول إدارة. سيتم تسجيل هذا الإجراء في سجل التدقيق المعتمد (Audit Corrections) مع اسم المستخدم والسبب، وترقية إصدار الوثيقة إلى v${currentVersion + 1}.`
+              : `Reopening a completed, closed visit requires a veterinarian or administrator. This action is recorded in the audit corrections log with your name and reason, and the document version moves to v${currentVersion + 1}.`}
           </p>
         </div>
 
         {/* Reason Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-foreground mb-1.5">
-              سبب إعادة الفتح (إلزامي) *
+            <label
+              htmlFor={reasonId}
+              className="block text-xs font-bold text-foreground mb-1.5"
+            >
+              {isAr ? "سبب إعادة الفتح (إلزامي) *" : "Reason for reopening (required) *"}
             </label>
             <textarea
+              id={reasonId}
               rows={4}
               required
               value={reason}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
               onChange={(e) => {
                 setReason(e.target.value);
                 if (error) setError("");
               }}
-              placeholder="اكتب التبرير المهني لإعادة فتح الزيارة (مثال: ظهور أعراض متأخرة على قطيع العزل، إضافة فحص مخبري تكميلي، تصحيح تعداد الرؤوس)..."
+              placeholder={
+                isAr
+                  ? "اكتب التبرير المهني لإعادة فتح الزيارة (مثال: ظهور أعراض متأخرة على قطيع العزل، إضافة فحص مخبري تكميلي، تصحيح تعداد الرؤوس)..."
+                  : "Give the clinical justification (e.g. late symptoms in the isolation herd, an additional lab test, a head-count correction)..."
+              }
               className="w-full p-3 text-xs rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none leading-relaxed"
             />
             {error && (
-              <p className="text-xs font-semibold text-destructive mt-1">
+              <p id={errorId} role="alert" className="text-xs font-semibold text-destructive mt-1">
                 {error}
               </p>
             )}
@@ -122,7 +161,7 @@ export function ReopenDialog({
               disabled={isSubmitting}
               className="h-9 px-4 text-xs"
             >
-              إلغاء التراجع
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button
               type="submit"
@@ -131,7 +170,7 @@ export function ReopenDialog({
               className="h-9 px-4 text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold gap-2"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>تأكيد إعادة فتح الزيارة</span>
+              <span>{isAr ? "تأكيد إعادة فتح الزيارة" : "Confirm reopen"}</span>
             </Button>
           </div>
         </form>

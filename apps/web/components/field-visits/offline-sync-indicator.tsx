@@ -88,7 +88,7 @@ export function OfflineSyncIndicator({
         type="button"
         variant="outline"
         size="sm"
-        disabled={isSyncing || (isOffline && pendingDraftCount === 0)}
+        disabled={isSyncing || pendingDraftCount === 0}
         onClick={handleSyncClick}
         className={cn(
           "h-8 px-3 text-xs gap-1.5 font-medium",

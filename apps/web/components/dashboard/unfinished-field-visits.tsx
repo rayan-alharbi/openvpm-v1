@@ -6,13 +6,20 @@ import { Stethoscope } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 
 export function UnfinishedFieldVisits() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [offset, setOffset] = useState(0);
   const visits = trpc.dashboard.unfinishedFieldVisits.useQuery(
     { offset },
     {
       refetchInterval: 60000,
+      // Keep the current page on screen while the next one loads; otherwise
+      // isLoading flips true on every page change and the whole card
+      // (including the button just pressed) unmounts.
+      placeholderData: (previous) => previous,
     },
   );
   if (visits.isLoading || (!visits.error && !visits.data?.enabled)) return null;
@@ -34,15 +41,16 @@ export function UnfinishedFieldVisits() {
                 id="unfinished-field-visits"
                 className="font-heading text-base font-semibold text-foreground"
               >
-                Unfinished field visits
+                {isAr ? "زيارات ميدانية غير مكتملة" : "Unfinished field visits"}
               </h2>
               {itemCount > 0 ? (
-                <Badge variant="warning">{itemCount}</Badge>
+                <Badge variant="warning">{formatNumber(itemCount, locale)}</Badge>
               ) : null}
             </div>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              Return to notes and closeout after your farm calls. Taking payment
-              does not sign or finish a clinical record.
+              {isAr
+                ? "عُد إلى الملاحظات وإغلاق الزيارة بعد زياراتك الميدانية. استلام الدفع لا يوقّع السجل السريري ولا يُنهيه."
+                : "Return to notes and closeout after your farm calls. Taking payment does not sign or finish a clinical record."}
             </p>
           </div>
         </div>
@@ -53,9 +61,18 @@ export function UnfinishedFieldVisits() {
           className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-destructive/25 bg-destructive-subtle px-4 py-3 text-sm text-destructive-subtle-foreground"
           role="alert"
         >
-          <span>Could not load unfinished visits.</span>
-          <Button variant="outline" size="xs" onClick={() => visits.refetch()}>
-            Retry
+          <span>
+            {isAr
+              ? "تعذّر تحميل الزيارات غير المكتملة."
+              : "Could not load unfinished visits."}
+          </span>
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={visits.isFetching}
+            onClick={() => visits.refetch()}
+          >
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       ) : (
@@ -71,18 +88,24 @@ export function UnfinishedFieldVisits() {
                     {visit.patientName}
                   </span>
                   <p className="text-xs text-muted-foreground">
-                    Notes or closeout pending
+                    {isAr
+                      ? "الملاحظات أو إغلاق الزيارة بانتظار الإكمال"
+                      : "Notes or closeout pending"}
                   </p>
                 </div>
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/encounters/${visit.id}`}>Resume visit</Link>
+                  <Link href={`/encounters/${visit.id}`}>
+                    {isAr ? "استئناف الزيارة" : "Resume visit"}
+                  </Link>
                 </Button>
               </li>
             ))}
           </ul>
           {!visits.data?.items.length ? (
             <p className="mt-4 text-sm text-muted-foreground">
-              No unfinished field visits on this page.
+              {isAr
+                ? "لا توجد زيارات ميدانية غير مكتملة في هذه الصفحة."
+                : "No unfinished field visits on this page."}
             </p>
           ) : null}
           {offset > 0 || visits.data?.hasMore ? (
@@ -93,7 +116,7 @@ export function UnfinishedFieldVisits() {
                 disabled={offset === 0 || visits.isFetching}
                 onClick={() => setOffset(Math.max(0, offset - 20))}
               >
-                Previous
+                {isAr ? "السابق" : "Previous"}
               </Button>
               <Button
                 variant="outline"
@@ -101,7 +124,7 @@ export function UnfinishedFieldVisits() {
                 disabled={!visits.data?.hasMore || visits.isFetching}
                 onClick={() => setOffset(offset + 20)}
               >
-                Next
+                {isAr ? "التالي" : "Next"}
               </Button>
             </div>
           ) : null}

@@ -6,6 +6,7 @@ import { FieldVisitStageStatus } from "./types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { formatTime, useTranslation } from "@/lib/i18n";
 
 interface StageQueueStepperProps {
   currentStage: FieldVisitStageStatus;
@@ -18,26 +19,35 @@ interface StageQueueStepperProps {
 
 const STAGES: {
   key: FieldVisitStageStatus;
-  label: string;
-  description: string;
+  label: { ar: string; en: string };
+  description: { ar: string; en: string };
   order: number;
 }[] = [
   {
     key: "scheduled",
-    label: "مجدولة",
-    description: "موعد مؤكد بانتظار الانطلاق الميداني",
+    label: { ar: "مجدولة", en: "Scheduled" },
+    description: {
+      ar: "موعد مؤكد بانتظار الانطلاق الميداني",
+      en: "Confirmed appointment awaiting departure to the site",
+    },
     order: 1,
   },
   {
     key: "in_progress",
-    label: "جارية / قيد التنفيذ",
-    description: "الطبيب في الموقع ويجري الفحص والخدمات",
+    label: { ar: "جارية / قيد التنفيذ", en: "In progress" },
+    description: {
+      ar: "الطبيب في الموقع ويجري الفحص والخدمات",
+      en: "The vet is on site performing exams and services",
+    },
     order: 2,
   },
   {
     key: "completed",
-    label: "مكتملة",
-    description: "تم انتهاء العمل الميداني وإغلاق الإجراءات",
+    label: { ar: "مكتملة", en: "Completed" },
+    description: {
+      ar: "تم انتهاء العمل الميداني وإغلاق الإجراءات",
+      en: "Field work finished and procedures closed",
+    },
     order: 3,
   },
 ];
@@ -49,6 +59,9 @@ export function StageQueueStepper({
   onStartVisit,
   canTransition = true,
 }: StageQueueStepperProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const lang = isAr ? "ar" : "en";
   const isCancelled = currentStage === "cancelled";
   const currentStageObj = STAGES.find((s) => s.key === currentStage);
   const currentOrder = currentStageObj ? currentStageObj.order : 0;
@@ -60,10 +73,12 @@ export function StageQueueStepper({
           <Clock className="h-5 w-5 text-primary" />
           <div>
             <h3 className="text-base font-semibold text-foreground">
-              مسار مراحل الزيارة الميدانية
+              {isAr ? "مسار مراحل الزيارة الميدانية" : "Field visit stages"}
             </h3>
             <p className="text-xs text-muted-foreground">
-              متابعة تسلسل الزيارة من الجدولة حتى التنفيذ والإغلاق
+              {isAr
+                ? "متابعة تسلسل الزيارة من الجدولة حتى التنفيذ والإغلاق"
+                : "Track the visit from scheduling through on-site work to closeout"}
             </p>
           </div>
         </div>
@@ -76,28 +91,28 @@ export function StageQueueStepper({
             className="h-10 px-4 gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
           >
             <Play className="h-4 w-4 fill-white" />
-            <span>بدء الزيارة الآن (في الموقع)</span>
+            <span>{isAr ? "بدء الزيارة الآن (في الموقع)" : "Start visit now (on site)"}</span>
           </Button>
         )}
 
         {currentStage === "in_progress" && (
           <Badge variant="info" className="h-7 px-3 text-xs gap-1.5 animate-pulse">
             <span className="h-2 w-2 rounded-full bg-teal-500 inline-block" />
-            <span>الزيارة جارية حالياً في الموقع</span>
+            <span>{isAr ? "الزيارة جارية حالياً في الموقع" : "Visit in progress on site"}</span>
           </Badge>
         )}
 
         {currentStage === "completed" && (
           <Badge variant="success" className="h-7 px-3 text-xs gap-1.5">
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-            <span>الزيارة مكتملة ميدانياً</span>
+            <span>{isAr ? "الزيارة مكتملة ميدانياً" : "Field visit completed"}</span>
           </Badge>
         )}
 
         {isCancelled && (
           <Badge variant="destructive" className="h-7 px-3 text-xs gap-1.5">
             <Ban className="h-3.5 w-3.5" />
-            <span>الزيارة ملغاة</span>
+            <span>{isAr ? "الزيارة ملغاة" : "Visit cancelled"}</span>
           </Badge>
         )}
       </div>
@@ -105,7 +120,11 @@ export function StageQueueStepper({
       {isCancelled ? (
         <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm flex items-center gap-2">
           <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
-          <span>تم إلغاء هذه الزيارة الميدانية ولا يمكن إجراء عمليات عليها إلا بعد إعادة الفتح أو التفعيل من الإدارة.</span>
+          <span>
+            {isAr
+              ? "تم إلغاء هذه الزيارة الميدانية ولا يمكن إجراء عمليات عليها إلا بعد إعادة الفتح أو التفعيل من الإدارة."
+              : "This field visit was cancelled. No changes can be made until an administrator reopens or reactivates it."}
+          </span>
         </div>
       ) : (
         <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 relative">
@@ -145,28 +164,28 @@ export function StageQueueStepper({
                         isPending && "text-muted-foreground"
                       )}
                     >
-                      {stage.label}
+                      {stage.label[lang]}
                     </span>
                   </div>
 
                   <span className="text-xs font-semibold text-muted-foreground/80">
-                    مرحلة {idx + 1}
+                    {isAr ? "مرحلة" : "Stage"} {idx + 1}
                   </span>
                 </div>
 
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  {stage.description}
+                  {stage.description[lang]}
                 </p>
 
                 {/* Timestamps */}
                 {stage.key === "in_progress" && actualStartTime && (
                   <div className="mt-2 text-[11px] font-mono text-muted-foreground pt-1.5 border-t border-border/40">
-                    بدأت: {new Date(actualStartTime).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}
+                    {isAr ? "بدأت:" : "Started:"} {formatTime(actualStartTime, locale)}
                   </div>
                 )}
                 {stage.key === "completed" && actualEndTime && (
                   <div className="mt-2 text-[11px] font-mono text-muted-foreground pt-1.5 border-t border-border/40">
-                    اكتملت: {new Date(actualEndTime).toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}
+                    {isAr ? "اكتملت:" : "Completed:"} {formatTime(actualEndTime, locale)}
                   </div>
                 )}
               </div>

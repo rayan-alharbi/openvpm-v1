@@ -1,21 +1,24 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
 
 export const metadata: Metadata = {
   title: "Book an appointment",
   description: "Book an appointment online",
 };
 
-export default function BookingLayout({
+export default async function BookingLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const isAr = (await cookies()).get(LOCALE_COOKIE_NAME)?.value === "ar";
   return (
     <div className="min-h-screen bg-surface text-foreground">
-      <main className="mx-auto max-w-2xl px-4 py-8">{children}</main>
+      <main id="main-content" className="mx-auto max-w-2xl px-4 py-8">{children}</main>
       <footer className="mt-12 border-t border-border bg-card">
         <div className="mx-auto max-w-2xl px-4 py-6 text-center text-sm text-muted-foreground">
-          Powered by{" "}
+          {isAr ? "مدعوم من" : "Powered by"}{" "}
           <a
             href="https://openvpm.com"
             className="underline-offset-2 hover:text-foreground hover:underline"
@@ -29,7 +32,7 @@ export default function BookingLayout({
             href="/legal/privacy"
             className="underline-offset-2 hover:text-foreground hover:underline"
           >
-            Privacy
+            {isAr ? "الخصوصية" : "Privacy"}
           </a>
         </div>
       </footer>

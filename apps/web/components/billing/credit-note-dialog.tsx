@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -115,6 +116,8 @@ export function CreditNoteDialog({
   invoice,
   onCreditNoteSuccess,
 }: CreditNoteDialogProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
 
   // Mode: "lines" (select specific lines & quantities) vs "amount" (custom partial credit amount)
@@ -265,6 +268,27 @@ export function CreditNoteDialog({
         });
         handledViaSaudi = true;
       } catch (e: any) {
+        const code = e?.data?.code;
+        if (code === "CONFLICT") {
+          // Same idempotency key: this credit note was already issued.
+          toast.info(
+            isAr
+              ? "تم إصدار هذا الإشعار الدائن مسبقاً (حماية من التكرار)"
+              : "This credit note was already issued (duplicate protection)"
+          );
+          onOpenChange(false);
+          return;
+        }
+        // A rejection (void/draft invoice, invalid lines, no permission) must be
+        // shown, not bypassed by posting a plain credit adjustment instead.
+        if (
+          code === "BAD_REQUEST" ||
+          code === "FORBIDDEN" ||
+          code === "UNAUTHORIZED" ||
+          code === "TOO_MANY_REQUESTS"
+        ) {
+          throw e;
+        }
         console.warn("saudiBilling.createCreditNote error, trying fallback:", e);
       }
 
@@ -279,7 +303,11 @@ export function CreditNoteDialog({
         });
       }
 
-      toast.success(`تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatSar(creditTotal)}`);
+      toast.success(
+        isAr
+          ? `تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatSar(creditTotal)}`
+          : `Credit note issued for ${creditTotal.toFixed(2)} SAR`
+      );
 
       utils.billing.listInvoices.invalidate();
       utils.billing.getInvoice.invalidate({ id: invoice.id });
@@ -293,7 +321,12 @@ export function CreditNoteDialog({
       onOpenChange(false);
     } catch (err: any) {
       console.error("Failed to issue credit note:", err);
-      toast.error(err?.message || "فشل إصدار الإشعار الدائن. يرجى مراجعة المدخلات.");
+      toast.error(
+        err?.message ||
+          (isAr
+            ? "فشل إصدار الإشعار الدائن. يرجى مراجعة المدخلات."
+            : "Couldn't issue the credit note. Please check the details.")
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -410,6 +443,7 @@ export function CreditNoteDialog({
                           type="checkbox"
                           checked={sel.selected}
                           onChange={() => toggleLineSelect(item.id)}
+                          aria-label={isAr ? `اختيار البند: ${item.description}` : `Select line: ${item.description}`}
                           className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer"
                         />
                         <div>
@@ -435,6 +469,7 @@ export function CreditNoteDialog({
                               onChange={(e) =>
                                 updateLineQty(item.id, Number(item.quantity), e.target.value)
                               }
+                              aria-label={isAr ? `الكمية المعكوسة: ${item.description}` : `Quantity to credit: ${item.description}`}
                               className="h-7 w-20 font-mono text-xs tabular-nums text-center"
                             />
                           </div>
@@ -455,11 +490,12 @@ export function CreditNoteDialog({
           {/* Mode 2: Custom Amount */}
           {creditMode === "amount" && (
             <div className="rounded-lg border border-border p-4 bg-background space-y-2">
-              <label className="text-xs font-semibold block">
+              <label htmlFor="credit-note-amount" className="text-xs font-semibold block">
                 مبلغ الإشعار الدائن شامل ضريبة القيمة المضافة 15% (SAR) *
               </label>
               <div className="relative">
                 <Input
+                  id="credit-note-amount"
                   type="number"
                   step="0.01"
                   min="0.01"
@@ -516,7 +552,7 @@ export function CreditNoteDialog({
           {/* Mandatory Reason Explanation Textarea */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-foreground">
+              <label htmlFor="credit-note-reason" className="text-xs font-semibold text-foreground">
                 شرح وتفاصيل السبب (إلزامي، 5 أحرف كحد أدنى) *
               </label>
               <span className={`text-[11px] font-mono ${reasonExplanation.trim().length >= 5 ? "text-muted-foreground" : "text-destructive"}`}>
@@ -524,6 +560,7 @@ export function CreditNoteDialog({
               </span>
             </div>
             <Textarea
+              id="credit-note-reason"
               rows={3}
               value={reasonExplanation}
               onChange={(e) => setReasonExplanation(e.target.value)}

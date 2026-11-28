@@ -55,6 +55,19 @@ export function CustomerSelector({
   const [walkInName, setWalkInName] = useState("");
   const [walkInPhone, setWalkInPhone] = useState("");
 
+  // After a sale (or parking a cart) the page resets the customer to the default
+  // walk-in; clear the typed name/phone too so they don't leak into the next sale.
+  const isDefaultWalkIn =
+    customer.isWalkIn &&
+    !customer.phone &&
+    (customer.name === "عميل نقدي عابر" || customer.name === "Walk-in Customer" || customer.name === "Walk-in customer");
+  useEffect(() => {
+    if (isDefaultWalkIn) {
+      setWalkInName("");
+      setWalkInPhone("");
+    }
+  }, [isDefaultWalkIn]);
+
   // Live client search & recent clients via tRPC (no hardcoded fake demo clients)
   const trimmedSearch = searchTerm.trim();
   const { data: searchResults, isLoading: isSearchLoading, error: searchError } =
@@ -65,7 +78,11 @@ export function CustomerSelector({
         retry: false,
       }
     );
-  const { data: recentClientsData, isLoading: isRecentLoading } =
+  const {
+    data: recentClientsData,
+    isLoading: isRecentLoading,
+    error: recentError,
+  } =
     trpc.clients.list.useQuery(
       { limit: 15, offset: 0 },
       {
@@ -76,6 +93,7 @@ export function CustomerSelector({
 
   const isLoading =
     trimmedSearch.length >= 2 ? isSearchLoading : isRecentLoading;
+  const listError = trimmedSearch.length >= 2 ? searchError : recentError;
 
   const clientsList: ClientPickerRecord[] = React.useMemo(() => {
     const raw =
@@ -214,6 +232,7 @@ export function CustomerSelector({
               autoFocus
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              aria-label={isAr ? "بحث عن عميل" : "Search clients"}
               placeholder={
                 isAr
                   ? "ابحث بالاسم، رقم الجوال أو الرقم الضريبي..."
@@ -233,10 +252,16 @@ export function CustomerSelector({
 
           <div className="max-h-48 overflow-y-auto rounded-md border border-border bg-background p-1 divide-y divide-border/40 text-xs">
             {isLoading ? (
-              <div className="p-3 text-center text-muted-foreground text-xs">جاري البحث...</div>
+              <div className="p-3 text-center text-muted-foreground text-xs">
+                {isAr ? "جاري البحث..." : "Searching..."}
+              </div>
+            ) : listError ? (
+              <div role="alert" className="p-3 text-center text-destructive text-xs">
+                {isAr ? "تعذر تحميل العملاء. حاول مرة أخرى." : "Couldn't load clients. Please try again."}
+              </div>
             ) : clientsList.length === 0 ? (
               <div className="p-3 text-center text-muted-foreground text-xs">
-                لا توجد نتائج مطابقة
+                {isAr ? "لا توجد نتائج مطابقة" : "No matching clients"}
               </div>
             ) : (
               clientsList.map((c) => (
@@ -259,7 +284,7 @@ export function CustomerSelector({
                         {c.firstName} {c.lastName}
                       </div>
                       <div className="text-[10px] text-muted-foreground tabular-data">
-                        {c.phone} {c.vatNumber ? `• ضريبي: ${c.vatNumber}` : ""}
+                        {c.phone} {c.vatNumber ? `• ${isAr ? "ضريبي" : "VAT"}: ${c.vatNumber}` : ""}
                       </div>
                     </div>
                   </div>
@@ -282,6 +307,7 @@ export function CustomerSelector({
                 name: e.target.value.trim() || (isAr ? "عميل نقدي عابر" : "Walk-in Customer"),
               });
             }}
+            aria-label={isAr ? "اسم العميل النقدي" : "Walk-in customer name"}
             placeholder={isAr ? "اسم العميل النقدي (اختياري)" : "Walk-in name (optional)"}
             className="h-8 text-xs flex-1 min-w-0"
           />
@@ -295,6 +321,7 @@ export function CustomerSelector({
                 phone: e.target.value.trim() || null,
               });
             }}
+            aria-label={isAr ? "جوال العميل النقدي" : "Walk-in customer mobile"}
             placeholder={isAr ? "الجوال (05xxxx)" : "Mobile (05xxxx)"}
             className="h-8 text-xs w-40 shrink-0 font-mono"
             dir="ltr"

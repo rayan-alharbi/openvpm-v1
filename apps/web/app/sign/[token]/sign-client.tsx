@@ -12,9 +12,12 @@ import {
   CONSENT_ELECTRONIC_SIGNATURE_INTENT,
   CONSENT_SIGNER_AUTHORITY_ATTESTATION,
 } from "@/lib/consult/consent-template";
+import { useTranslation } from "@/lib/i18n";
 
 const EXPIRED_MESSAGE =
   "This link has expired. Ask the front desk for a new code.";
+const EXPIRED_MESSAGE_AR =
+  "انتهت صلاحية هذا الرابط. اطلب رمزًا جديدًا من موظف الاستقبال.";
 
 type ConsentView =
   | {
@@ -71,8 +74,10 @@ function typedSignaturePng(value: string): string | null {
  */
 function SignaturePad({
   onChange,
+  isAr,
 }: {
   onChange: (dataUrl: string | null) => void;
+  isAr: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
@@ -151,7 +156,11 @@ function SignaturePad({
       <canvas
         ref={canvasRef}
         className="h-40 w-full touch-none rounded-lg border border-gray-300 bg-white"
-        aria-label="Signature area. Draw your signature here."
+        aria-label={
+          isAr
+            ? "منطقة التوقيع. ارسم توقيعك هنا."
+            : "Signature area. Draw your signature here."
+        }
         onPointerDown={handleDown}
         onPointerMove={handleMove}
         onPointerUp={handleUp}
@@ -159,14 +168,16 @@ function SignaturePad({
         onLostPointerCapture={handleUp}
       />
       <div className="mt-2 flex items-center justify-between">
-        <p className="text-xs text-gray-500">Sign above with your finger.</p>
+        <p className="text-xs text-gray-500">
+          {isAr ? "وقّع في الأعلى بإصبعك." : "Sign above with your finger."}
+        </p>
         <button
           type="button"
           onClick={handleClear}
           className="inline-flex items-center gap-1 text-xs font-medium text-teal-700"
         >
-          <Eraser className="h-3.5 w-3.5" />
-          Clear
+          <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
+          {isAr ? "مسح" : "Clear"}
         </button>
       </div>
     </div>
@@ -174,6 +185,11 @@ function SignaturePad({
 }
 
 export function SignClient({ token }: { token: string }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const genericError = isAr
+    ? "حدث خطأ. حاول مرة أخرى."
+    : "Something went wrong. Please try again.";
   const [state, setState] = useState<PageState>({ kind: "loading" });
   const [signerName, setSignerName] = useState("");
   const [signature, setSignature] = useState<string | null>(null);
@@ -196,10 +212,7 @@ export function SignClient({ token }: { token: string }) {
           return;
         }
         if (!res.ok) {
-          setState({
-            kind: "error",
-            message: "Something went wrong. Please try again.",
-          });
+          setState({ kind: "error", message: genericError });
           return;
         }
         const consent = (await res.json()) as ConsentView;
@@ -207,15 +220,15 @@ export function SignClient({ token }: { token: string }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setState({
-            kind: "error",
-            message: "Something went wrong. Please try again.",
-          });
+          setState({ kind: "error", message: genericError });
         }
       });
     return () => {
       cancelled = true;
     };
+    // The error copy follows the locale at load time; refetching the consent
+    // just because the language changed would reset an in-progress signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   async function submitSigningPayload(payload: Record<string, unknown>) {
@@ -234,7 +247,9 @@ export function SignClient({ token }: { token: string }) {
       }
       if (res.status === 429) {
         setSubmitError(
-          "Too many tries right now. Wait a minute and try again.",
+          isAr
+            ? "محاولات كثيرة الآن. انتظر دقيقة ثم حاول مرة أخرى."
+            : "Too many tries right now. Wait a minute and try again.",
         );
         return;
       }
@@ -242,7 +257,11 @@ export function SignClient({ token }: { token: string }) {
         const data = (await res.json().catch(() => null)) as {
           error?: string;
         } | null;
-        setSubmitError(data?.error ?? "Signing failed. Please try again.");
+        setSubmitError(
+          isAr
+            ? "تعذّر التوقيع. حاول مرة أخرى."
+            : data?.error ?? "Signing failed. Please try again.",
+        );
         return;
       }
       const data = (await res.json().catch(() => null)) as {
@@ -256,7 +275,9 @@ export function SignClient({ token }: { token: string }) {
       });
     } catch {
       setSubmitError(
-        "Signing failed. Please check your connection and try again.",
+        isAr
+          ? "تعذّر التوقيع. تحقق من اتصالك وحاول مرة أخرى."
+          : "Signing failed. Please check your connection and try again.",
       );
     } finally {
       setSubmitting(false);
@@ -295,8 +316,12 @@ export function SignClient({ token }: { token: string }) {
       if (!response.ok) {
         setDownloadError(
           response.status === 429
-            ? "Too many download attempts. Wait a minute and try again."
-            : "This download is no longer available. Ask the clinic for a copy.",
+            ? isAr
+              ? "محاولات تنزيل كثيرة. انتظر دقيقة ثم حاول مرة أخرى."
+              : "Too many download attempts. Wait a minute and try again."
+            : isAr
+              ? "هذا التنزيل لم يعد متاحًا. اطلب نسخة من العيادة."
+              : "This download is no longer available. Ask the clinic for a copy.",
         );
         return;
       }
@@ -304,10 +329,18 @@ export function SignClient({ token }: { token: string }) {
       const anchor = document.createElement("a");
       anchor.href = blobUrl;
       anchor.download = "signed-consent.pdf";
+      document.body.appendChild(anchor);
       anchor.click();
-      URL.revokeObjectURL(blobUrl);
+      anchor.remove();
+      // Revoking synchronously can cancel the download in Safari/Firefox
+      // before it starts; release the blob after the browser picks it up.
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch {
-      setDownloadError("Download failed. Please check your connection.");
+      setDownloadError(
+        isAr
+          ? "فشل التنزيل. تحقق من اتصالك."
+          : "Download failed. Please check your connection.",
+      );
     } finally {
       setDownloading(false);
     }
@@ -323,9 +356,12 @@ export function SignClient({ token }: { token: string }) {
 
   if (state.kind === "loading") {
     return (
-      <div className="flex flex-col items-center gap-3 py-16 text-gray-500">
-        <Loader2 className="h-6 w-6 animate-spin" />
-        <p className="text-sm">Loading the form…</p>
+      <div
+        className="flex flex-col items-center gap-3 py-16 text-gray-500"
+        role="status"
+      >
+        <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+        <p className="text-sm">{isAr ? "جارٍ تحميل النموذج…" : "Loading the form…"}</p>
       </div>
     );
   }
@@ -333,8 +369,10 @@ export function SignClient({ token }: { token: string }) {
   if (state.kind === "expired") {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <AlertCircle className="h-8 w-8 text-amber-500" />
-        <p className="text-sm text-gray-600">{EXPIRED_MESSAGE}</p>
+        <AlertCircle className="h-8 w-8 text-amber-500" aria-hidden="true" />
+        <p className="text-sm text-gray-600" role="alert">
+          {isAr ? EXPIRED_MESSAGE_AR : EXPIRED_MESSAGE}
+        </p>
       </div>
     );
   }
@@ -342,8 +380,17 @@ export function SignClient({ token }: { token: string }) {
   if (state.kind === "error") {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <AlertCircle className="h-8 w-8 text-amber-500" />
-        <p className="text-sm text-gray-600">{state.message}</p>
+        <AlertCircle className="h-8 w-8 text-amber-500" aria-hidden="true" />
+        <p className="text-sm text-gray-600" role="alert">
+          {state.message}
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-1 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
+        >
+          {isAr ? "إعادة المحاولة" : "Try again"}
+        </button>
       </div>
     );
   }
@@ -351,10 +398,14 @@ export function SignClient({ token }: { token: string }) {
   if (state.kind === "submitted") {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <CheckCircle2 className="h-10 w-10 text-teal-600" />
-        <h1 className="text-lg font-semibold text-gray-900">All signed</h1>
+        <CheckCircle2 className="h-10 w-10 text-teal-600" aria-hidden="true" />
+        <h1 className="text-lg font-semibold text-gray-900">
+          {isAr ? "تم التوقيع" : "All signed"}
+        </h1>
         <p className="text-sm text-gray-600">
-          Thank you. The clinic has your signed form.
+          {isAr
+            ? "شكرًا لك. وصل النموذج الموقّع إلى العيادة."
+            : "Thank you. The clinic has your signed form."}
         </p>
         {state.receiptToken ? (
           <>
@@ -365,20 +416,23 @@ export function SignClient({ token }: { token: string }) {
               className="mt-2 inline-flex items-center gap-2 rounded-lg border border-teal-700 px-4 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {downloading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4" aria-hidden="true" />
               )}
-              Download your signed PDF
+              {isAr ? "نزّل ملف PDF الموقّع" : "Download your signed PDF"}
             </button>
             <p className="max-w-sm text-xs text-gray-500">
-              This private download is available briefly on this device. Save it
-              now if you would like to keep a copy.
+              {isAr
+                ? "هذا التنزيل الخاص متاح لفترة قصيرة على هذا الجهاز. احفظه الآن إن أردت الاحتفاظ بنسخة."
+                : "This private download is available briefly on this device. Save it now if you would like to keep a copy."}
             </p>
           </>
         ) : (
           <p className="text-xs text-gray-500">
-            You can close this page. Ask the clinic if you need a copy.
+            {isAr
+              ? "يمكنك إغلاق هذه الصفحة. اطلب نسخة من العيادة إن احتجت."
+              : "You can close this page. Ask the clinic if you need a copy."}
           </p>
         )}
         {downloadError && (
@@ -393,11 +447,14 @@ export function SignClient({ token }: { token: string }) {
   if (state.consent.status === "signed") {
     return (
       <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <CheckCircle2 className="h-10 w-10 text-teal-600" />
-        <h1 className="text-lg font-semibold text-gray-900">All signed</h1>
+        <CheckCircle2 className="h-10 w-10 text-teal-600" aria-hidden="true" />
+        <h1 className="text-lg font-semibold text-gray-900">
+          {isAr ? "تم التوقيع" : "All signed"}
+        </h1>
         <p className="text-sm text-gray-600">
-          Thank you. The clinic has your signed form. Ask the clinic if you need
-          another copy.
+          {isAr
+            ? "شكرًا لك. وصل النموذج الموقّع إلى العيادة. اطلب نسخة أخرى من العيادة إن احتجت."
+            : "Thank you. The clinic has your signed form. Ask the clinic if you need another copy."}
         </p>
       </div>
     );
@@ -406,21 +463,22 @@ export function SignClient({ token }: { token: string }) {
   if (state.consent.status === "signing") {
     return (
       <div className="flex flex-col items-center gap-4 py-16 text-center">
-        <CheckCircle2 className="h-10 w-10 text-teal-600" />
+        <CheckCircle2 className="h-10 w-10 text-teal-600" aria-hidden="true" />
         <h1 className="text-lg font-semibold text-gray-900">
-          Your signature is safe
+          {isAr ? "توقيعك محفوظ" : "Your signature is safe"}
         </h1>
         <p className="max-w-sm text-sm text-gray-600">
-          The clinic has your exact signature. Finish saving the signed document
-          without drawing it again.
+          {isAr
+            ? "لدى العيادة توقيعك كما هو. أكمل حفظ المستند الموقّع دون رسمه مرة أخرى."
+            : "The clinic has your exact signature. Finish saving the signed document without drawing it again."}
         </p>
         {submitError && (
-          <p className="flex items-center gap-2 text-sm text-red-600">
-            <AlertCircle className="h-4 w-4 shrink-0" />
+          <p role="alert" className="flex items-center gap-2 text-sm text-red-600">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             {submitError}
           </p>
         )}
-        <label className="flex max-w-sm items-start gap-3 rounded-lg border border-gray-200 p-3 text-left text-sm leading-5 text-gray-700">
+        <label className="flex max-w-sm items-start gap-3 rounded-lg border border-gray-200 p-3 text-start text-sm leading-5 text-gray-700">
           <input
             type="checkbox"
             checked={signerAuthorityAccepted}
@@ -437,7 +495,13 @@ export function SignClient({ token }: { token: string }) {
           onClick={() => void handleResume()}
           className="w-full max-w-sm rounded-lg bg-teal-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {submitting ? "Finishing…" : "Finish saving"}
+          {submitting
+            ? isAr
+              ? "جارٍ الإنهاء…"
+              : "Finishing…"
+            : isAr
+              ? "إكمال الحفظ"
+              : "Finish saving"}
         </button>
       </div>
     );
@@ -456,7 +520,8 @@ export function SignClient({ token }: { token: string }) {
       <div>
         <h1 className="text-lg font-semibold text-gray-900">{consent.title}</h1>
         <p className="mt-1 text-sm text-gray-500">
-          {consent.practiceName} · For {consent.patientName}
+          {consent.practiceName} ·{" "}
+          {isAr ? `لـ ${consent.patientName}` : `For ${consent.patientName}`}
         </p>
       </div>
 
@@ -469,7 +534,7 @@ export function SignClient({ token }: { token: string }) {
           htmlFor="signer-name"
           className="mb-1 block text-sm font-medium text-gray-700"
         >
-          Your full name
+          {isAr ? "اسمك الكامل" : "Your full name"}
         </label>
         <input
           id="signer-name"
@@ -479,15 +544,16 @@ export function SignClient({ token }: { token: string }) {
           value={signerName}
           onChange={(e) => setSignerName(e.target.value)}
           className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
-          placeholder="First and last name"
+          placeholder={isAr ? "الاسم الأول واسم العائلة" : "First and last name"}
+          required
         />
       </div>
 
       <fieldset className="space-y-3">
         <legend className="text-sm font-medium text-gray-700">
-          Choose how to sign
+          {isAr ? "اختر طريقة التوقيع" : "Choose how to sign"}
         </legend>
-        <div className="flex gap-4" role="radiogroup">
+        <div className="flex gap-4">
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="radio"
@@ -496,7 +562,7 @@ export function SignClient({ token }: { token: string }) {
               checked={signatureMethod === "drawn"}
               onChange={() => setSignatureMethod("drawn")}
             />
-            Draw signature
+            {isAr ? "رسم التوقيع" : "Draw signature"}
           </label>
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
@@ -506,18 +572,18 @@ export function SignClient({ token }: { token: string }) {
               checked={signatureMethod === "typed"}
               onChange={() => setSignatureMethod("typed")}
             />
-            Type signature
+            {isAr ? "كتابة التوقيع" : "Type signature"}
           </label>
         </div>
         {signatureMethod === "drawn" ? (
-          <SignaturePad onChange={setSignature} />
+          <SignaturePad onChange={setSignature} isAr={isAr} />
         ) : (
           <div>
             <label
               htmlFor="typed-signature"
               className="mb-1 block text-sm font-medium text-gray-700"
             >
-              Type your signature
+              {isAr ? "اكتب توقيعك" : "Type your signature"}
             </label>
             <input
               id="typed-signature"
@@ -526,11 +592,14 @@ export function SignClient({ token }: { token: string }) {
               maxLength={120}
               value={typedSignature}
               onChange={(event) => setTypedSignature(event.target.value)}
+              aria-describedby="typed-signature-help"
               className="w-full rounded-lg border border-gray-300 px-3 py-2 font-serif text-lg italic focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
-              placeholder="First and last name"
+              placeholder={isAr ? "الاسم الأول واسم العائلة" : "First and last name"}
             />
-            <p className="mt-1 text-xs text-gray-500">
-              Your typed name will be saved as the signature image on the PDF.
+            <p id="typed-signature-help" className="mt-1 text-xs text-gray-500">
+              {isAr
+                ? "سيُحفظ اسمك المكتوب كصورة توقيع في ملف PDF."
+                : "Your typed name will be saved as the signature image on the PDF."}
             </p>
           </div>
         )}
@@ -547,8 +616,8 @@ export function SignClient({ token }: { token: string }) {
       </label>
 
       {submitError && (
-        <p className="flex items-center gap-2 text-sm text-red-600">
-          <AlertCircle className="h-4 w-4 shrink-0" />
+        <p role="alert" className="flex items-center gap-2 text-sm text-red-600">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           {submitError}
         </p>
       )}
@@ -561,9 +630,11 @@ export function SignClient({ token }: { token: string }) {
       >
         {submitting ? (
           <span className="inline-flex items-center gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Signing…
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isAr ? "جارٍ التوقيع…" : "Signing…"}
           </span>
+        ) : isAr ? (
+          "أوافق وأوقّع"
         ) : (
           "Agree and sign"
         )}
