@@ -26,7 +26,7 @@ describe("vaccination recall operator UI", () => {
   });
 
   it("requires an explicit final confirmation for single and batch sends", () => {
-    expect(pageSource).toContain("window.confirm(");
+    expect(pageSource).toContain("await confirm({");
     expect(pageSource).toContain("Send selected ({selectedEligibleIds.length})");
     expect(pageSource).toContain("sendPatients([recipient.patientId])");
     expect(pageSource).toContain("same exact");

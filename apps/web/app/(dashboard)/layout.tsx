@@ -15,6 +15,7 @@ import { VerifyEmailBanner } from "@/components/layout/verify-email-banner";
 import { DemoConversionBar } from "@/components/demo/demo-conversion-bar";
 import { DemoFunnelTracker } from "@/components/demo/demo-funnel-tracker";
 import { RecoveryReviewBanner } from "@/components/layout/recovery-review-banner";
+import { useTranslation } from "@/lib/i18n";
 
 export default function DashboardLayout({
   children,
@@ -23,9 +24,16 @@ export default function DashboardLayout({
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+    // e.key is "ن" on an Arabic layout and "K" with Caps Lock; e.code is the
+    // physical key, so the shortcut works whichever layout is active.
+    if (
+      (e.metaKey || e.ctrlKey) &&
+      (e.code === "KeyK" || e.key.toLowerCase() === "k")
+    ) {
       e.preventDefault();
       setSearchOpen((prev) => !prev);
     }
@@ -51,12 +59,12 @@ export default function DashboardLayout({
               <div
                 role="dialog"
                 aria-modal="true"
-                aria-label="Main navigation"
+                aria-label={isAr ? "التنقل الرئيسي" : "Main navigation"}
                 className="fixed inset-0 z-50 lg:hidden"
               >
                 <button
                   type="button"
-                  aria-label="Close navigation"
+                  aria-label={isAr ? "إغلاق قائمة التنقل" : "Close navigation"}
                   className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px] animate-in fade-in-0 duration-150"
                   onClick={() => setMobileNavOpen(false)}
                 />
@@ -69,7 +77,7 @@ export default function DashboardLayout({
                   />
                   <button
                     type="button"
-                    aria-label="Close navigation"
+                    aria-label={isAr ? "إغلاق قائمة التنقل" : "Close navigation"}
                     className="absolute end-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => setMobileNavOpen(false)}
                   >

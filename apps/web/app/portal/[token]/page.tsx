@@ -11,15 +11,18 @@ import { trpc } from "@/lib/trpc";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
 import { EmptyState } from "@/components/common/empty-state";
 import { calculatePortalAge } from "@/lib/portal/date";
+import { useTranslation } from "@/lib/i18n";
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
 export default function PortalHomePage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data, isLoading, error, refetch } = trpc.portal.getClient.useQuery({});
 
   if (isLoading) {
     return (
-      <div className="space-y-6 animate-pulse" aria-label="Loading portal">
+      <div className="space-y-6 animate-pulse" role="status" aria-label={isAr ? "جارٍ تحميل البوابة" : "Loading portal"}>
         <div className="h-12 w-64 rounded-lg bg-muted" />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div className="h-28 rounded-xl border border-border bg-card" />
@@ -36,9 +39,13 @@ export default function PortalHomePage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Unable to load portal"
-          description="This portal link is invalid or has expired. Please contact your veterinary clinic for a new link."
-          action={{ label: "Retry", onClick: () => void refetch() }}
+          title={isAr ? "تعذّر تحميل البوابة" : "Unable to load portal"}
+          description={
+            isAr
+              ? "رابط البوابة غير صالح أو منتهي الصلاحية. تواصل مع عيادتك البيطرية للحصول على رابط جديد."
+              : "This portal link is invalid or has expired. Please contact your veterinary clinic for a new link."
+          }
+          action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -48,22 +55,30 @@ export default function PortalHomePage() {
     <div>
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-foreground">
-          Welcome, {data.firstName}!
+          {isAr ? `أهلًا ${data.firstName}!` : `Welcome, ${data.firstName}!`}
         </h1>
         <p className="text-muted-foreground mt-1">
-          Here is everything about your pets in one place.
+          {isAr
+            ? "كل ما يخص حيواناتك الأليفة في مكان واحد."
+            : "Here is everything about your pets in one place."}
         </p>
       </div>
 
       {/* Pet Cards */}
       <section className="mb-10">
-        <h2 className="text-lg font-semibold text-foreground mb-4">Your Pets</h2>
+        <h2 className="text-lg font-semibold text-foreground mb-4">
+          {isAr ? "حيواناتك الأليفة" : "Your Pets"}
+        </h2>
         {data.patients.length === 0 ? (
           <EmptyState
             className="py-10"
             icon={PawPrint}
-            title="No pets on file yet"
-            description="Your clinic will add pets here when they create patient records."
+            title={isAr ? "لا توجد حيوانات مسجّلة بعد" : "No pets on file yet"}
+            description={
+              isAr
+                ? "ستضيف عيادتك حيواناتك هنا عند إنشاء سجلاتها."
+                : "Your clinic will add pets here when they create patient records."
+            }
           />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -102,13 +117,15 @@ export default function PortalHomePage() {
           className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/40 p-4 font-medium text-primary transition-all hover:border-primary/60 hover:bg-primary/5"
         >
           <CalendarPlus className="h-5 w-5" aria-hidden="true" />
-          Request an Appointment
+          {isAr ? "طلب موعد" : "Request an Appointment"}
         </Link>
       </section>
 
       {/* Quick Links */}
       <section>
-        <h2 className="text-lg font-semibold text-foreground mb-4">Quick Links</h2>
+        <h2 className="text-lg font-semibold text-foreground mb-4">
+          {isAr ? "روابط سريعة" : "Quick Links"}
+        </h2>
         <div className="grid gap-3 sm:grid-cols-3">
           <Link
             href="/portal/messages"
@@ -118,8 +135,10 @@ export default function PortalHomePage() {
               <MessageSquare className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <p className="font-medium text-foreground">Messages</p>
-              <p className="text-sm text-muted-foreground">Read and reply to your clinic</p>
+              <p className="font-medium text-foreground">{isAr ? "الرسائل" : "Messages"}</p>
+              <p className="text-sm text-muted-foreground">
+                {isAr ? "اقرأ رسائل عيادتك وردّ عليها" : "Read and reply to your clinic"}
+              </p>
             </div>
           </Link>
           <Link
@@ -127,13 +146,15 @@ export default function PortalHomePage() {
             className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/60 hover:shadow-card"
           >
             <div className="h-10 w-10 rounded-lg bg-info-subtle flex items-center justify-center text-info">
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+              <svg className="h-5 w-5" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5" />
               </svg>
             </div>
             <div>
-              <p className="font-medium text-foreground">Appointments</p>
-              <p className="text-sm text-muted-foreground">View upcoming and past visits</p>
+              <p className="font-medium text-foreground">{isAr ? "المواعيد" : "Appointments"}</p>
+              <p className="text-sm text-muted-foreground">
+                {isAr ? "اعرض الزيارات القادمة والسابقة" : "View upcoming and past visits"}
+              </p>
             </div>
           </Link>
           <Link
@@ -141,13 +162,15 @@ export default function PortalHomePage() {
             className="flex items-center gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/60 hover:shadow-card"
           >
             <div className="h-10 w-10 rounded-lg bg-success-subtle flex items-center justify-center text-success">
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+              <svg className="h-5 w-5" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z" />
               </svg>
             </div>
             <div>
-              <p className="font-medium text-foreground">Invoices</p>
-              <p className="text-sm text-muted-foreground">View billing and payments</p>
+              <p className="font-medium text-foreground">{isAr ? "الفواتير" : "Invoices"}</p>
+              <p className="text-sm text-muted-foreground">
+                {isAr ? "اعرض الفواتير والمدفوعات" : "View billing and payments"}
+              </p>
             </div>
           </Link>
         </div>

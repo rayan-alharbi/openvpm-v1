@@ -29,13 +29,17 @@ const selectClass =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 interface Row {
+  id: number;
   name: string;
   email: string;
   role: Role;
 }
 
+let nextRowId = 0;
+
 function emptyRow(): Row {
-  return { name: "", email: "", role: "front_desk" };
+  nextRowId += 1;
+  return { id: nextRowId, name: "", email: "", role: "front_desk" };
 }
 
 function getInviteEmailError(email: string): string | null {
@@ -63,7 +67,7 @@ export function InviteTeamStep({
   register: (h: StepHandle) => void;
 }) {
   const inviteStaff = trpc.settings.inviteStaff.useMutation();
-  const [rows, setRows] = useState<Row[]>([emptyRow()]);
+  const [rows, setRows] = useState<Row[]>(() => [emptyRow()]);
 
   useEffect(() => {
     register({
@@ -76,9 +80,18 @@ export function InviteTeamStep({
 
         const toInvite = rows.filter((r) => isInviteEmailValid(r.email));
         if (toInvite.length === 0) return true;
+        // The same address typed twice would otherwise be invited twice.
+        const seen = new Set<string>();
+        const uniqueInvites = toInvite.filter((r) => {
+          const key = r.email.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
 
         let sent = 0;
-        for (const row of toInvite) {
+        const invitedEmails = new Set<string>();
+        for (const row of uniqueInvites) {
           try {
             await inviteStaff.mutateAsync({
               email: row.email.trim().toLowerCase(),
@@ -86,6 +99,7 @@ export function InviteTeamStep({
               role: row.role,
             });
             sent += 1;
+            invitedEmails.add(row.email.trim().toLowerCase());
           } catch (err) {
             toast.error(
               err instanceof Error
@@ -97,6 +111,23 @@ export function InviteTeamStep({
         if (sent > 0) {
           toast.success(sent === 1 ? "Sent 1 invite" : `Sent ${sent} invites`);
         }
+        if (sent < uniqueInvites.length) {
+          // Keep only the rows that still need attention so a retry does not
+          // re-send invites that already went out, and stay on this step.
+          setRows((prev) => {
+            const remaining = prev.filter(
+              (r) => !invitedEmails.has(r.email.trim().toLowerCase()),
+            );
+            return remaining.length > 0 ? remaining : [emptyRow()];
+          });
+          toast.info(
+            "Retry the remaining invites, or clear those rows to continue without them."
+          );
+          return false;
+        }
+        // Everyone was invited: clear the rows so going Back and Continue
+        // again does not invite the same people a second time.
+        setRows([emptyRow()]);
         return true;
       },
     });
@@ -130,7 +161,7 @@ export function InviteTeamStep({
           const emailError = getInviteEmailError(row.email);
           const emailErrorId = `teammate-email-${i + 1}-error`;
           return (
-            <div key={i} className="space-y-1">
+            <div key={row.id} className="space-y-1">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_140px_auto]">
                 <Input
                   type="text"
@@ -184,7 +215,7 @@ export function InviteTeamStep({
 
       {rows.length < MAX_ROWS ? (
         <Button type="button" variant="outline" size="sm" onClick={addRow}>
-          <Plus className="mr-1.5 h-4 w-4" />
+          <Plus className="me-1.5 h-4 w-4" />
           Add another
         </Button>
       ) : null}

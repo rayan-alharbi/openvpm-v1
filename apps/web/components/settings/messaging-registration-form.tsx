@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 
 type FormState = {
   entityType: "PRIVATE_PROFIT" | "NON_PROFIT";
@@ -53,6 +54,8 @@ const EMPTY_FORM: FormState = {
 
 export function MessagingRegistrationForm() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const registrationQuery = trpc.messaging.getRegistration.useQuery();
   const defaultsQuery = trpc.messaging.getRegistrationDefaults.useQuery();
   const data = registrationQuery.data;
@@ -131,7 +134,25 @@ export function MessagingRegistrationForm() {
   if (queryError) {
     return (
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-        <AlertTriangle className="mr-2 inline h-4 w-4" /> {queryError.message}
+        <p>
+          <AlertTriangle className="me-2 inline h-4 w-4" />{" "}
+          {isAr
+            ? "تعذّر تحميل بيانات تسجيل المشغّل."
+            : "Could not load carrier registration."}{" "}
+          {queryError.message}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={() => {
+            void registrationQuery.refetch();
+            void defaultsQuery.refetch();
+          }}
+        >
+          {isAr ? "إعادة المحاولة" : "Retry"}
+        </Button>
       </div>
     );
   }
@@ -173,7 +194,9 @@ export function MessagingRegistrationForm() {
           ) : null}
           {data.statusDetail}
           {data.lastSyncedAt
-            ? ` Last checked ${new Date(data.lastSyncedAt).toLocaleString()}.`
+            ? isAr
+              ? ` آخر تحقق: ${formatDateTime(data.lastSyncedAt, locale)}.`
+              : ` Last checked ${formatDateTime(data.lastSyncedAt, locale)}.`
             : ""}
         </div>
       ) : null}
@@ -192,7 +215,7 @@ export function MessagingRegistrationForm() {
             <a
               href={defaults.privacyPolicyUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               Privacy policy <ExternalLink className="h-3 w-3" />
@@ -200,7 +223,7 @@ export function MessagingRegistrationForm() {
             <a
               href={defaults.termsUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               Messaging terms <ExternalLink className="h-3 w-3" />
@@ -208,7 +231,7 @@ export function MessagingRegistrationForm() {
             <a
               href={defaults.optInUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               Consent disclosure <ExternalLink className="h-3 w-3" />
@@ -413,6 +436,7 @@ function TextField({
     <Field label={label}>
       <Input
         type={type}
+        dir={type === "text" ? undefined : "ltr"}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}

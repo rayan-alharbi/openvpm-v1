@@ -27,7 +27,7 @@ import {
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
-import { useTranslation } from "@/lib/i18n";
+import { formatDate as formatLocaleDate, formatDateTime as formatLocaleDateTime, useTranslation } from "@/lib/i18n";
 import { Bdi } from "@/lib/i18n/bdi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +47,6 @@ import { isSafeCheckoutRedirectUrl } from "@/lib/checkout-redirect";
 import { SaudiInvoiceView } from "@/components/billing/saudi-invoice-view";
 import { PaymentDialog } from "@/components/billing/payment-dialog";
 import { CreditNoteDialog } from "@/components/billing/credit-note-dialog";
-import { formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
 
 const STATUS_STYLES: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -79,9 +78,13 @@ function canManageBillingRole(role?: string | null): boolean {
   return role === "admin" || role === "front_desk";
 }
 
+// `locale` is the UI locale; omitted (PDF exports) it formats in English.
+// Arabic uses the Gregorian calendar: plain "ar-SA" (formatRiyadhDateTime)
+// rendered Hijri dates with Arabic-Indic digits, including inside PDFs.
 function formatBillingDateInput(
   value: Date | string,
-  timeZone?: string | null
+  timeZone?: string | null,
+  locale?: string
 ) {
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const [year, month, day] = value.split("-").map(Number) as [
@@ -89,21 +92,29 @@ function formatBillingDateInput(
       number,
       number,
     ];
-    return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString(
-      "en-US",
-      { timeZone: "UTC" }
-    );
+    return formatLocaleDate(new Date(Date.UTC(year, month - 1, day)), locale, {
+      dateStyle: "short",
+      timeZone: "UTC",
+    });
   }
 
-  return formatBillingInstantDate(value, timeZone);
+  return formatBillingInstantDate(value, timeZone, locale);
 }
 
 function formatBillingInstantDate(
   value: Date | string,
-  timeZone?: string | null
+  timeZone?: string | null,
+  locale?: string
 ) {
   if (timeZone === "Asia/Riyadh") {
-    return formatRiyadhDateTime(value);
+    return formatLocaleDateTime(value, locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Riyadh",
+    });
   }
 
   const options: Intl.DateTimeFormatOptions = {
@@ -112,9 +123,9 @@ function formatBillingInstantDate(
   };
 
   try {
-    return new Date(value).toLocaleDateString("en-US", options);
+    return formatLocaleDate(value, locale, options);
   } catch {
-    return new Date(value).toLocaleDateString("en-US", {
+    return formatLocaleDate(value, locale, {
       ...options,
       timeZone: undefined,
     });
@@ -736,7 +747,7 @@ function DispenseChargeQueuePanel({
                   {item.patientName} · {item.clientFirstName}{" "}
                   {item.clientLastName} · Qty {item.quantity} at{" "}
                   {formatCurrency(item.unitPrice)} · dispensed{" "}
-                  {formatBillingInstantDate(item.createdAt, billingTimeZone)}
+                  {formatBillingInstantDate(item.createdAt, billingTimeZone, locale)}
                   {item.appointmentId ? (
                     <>
                       {" "}·{" "}
@@ -856,6 +867,7 @@ function WellnessBillingPanel({
   canManageBilling: boolean;
 }) {
   const formatCurrency = useCurrencyFormatter();
+  const { locale } = useTranslation();
   const utils = trpc.useUtils();
   const dueQuery = trpc.wellness.listDue.useQuery(undefined, {
     enabled: settingsReady,
@@ -1004,7 +1016,8 @@ function WellnessBillingPanel({
                   <td className="px-4 py-3 text-muted-foreground">
                     {formatBillingDateInput(
                       row.nextBillingDate,
-                      billingTimeZone
+                      billingTimeZone,
+                      locale
                     )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">
@@ -1127,12 +1140,12 @@ function InvoiceRow({
         </td>
         <td className="px-4 py-3 text-muted-foreground">
           {invoice.dueDate
-            ? formatBillingDateInput(invoice.dueDate, billingTimeZone)
+            ? formatBillingDateInput(invoice.dueDate, billingTimeZone, locale)
             : "\u2014"}
         </td>
         <td className="px-4 py-3 text-muted-foreground">
           {invoice.createdAt
-            ? formatBillingInstantDate(invoice.createdAt, billingTimeZone)
+            ? formatBillingInstantDate(invoice.createdAt, billingTimeZone, locale)
             : "\u2014"}
         </td>
         <td className="px-4 py-3 text-right">
@@ -1589,6 +1602,7 @@ function PaymentSection({
   canManageBilling: boolean;
 }) {
   const formatCurrency = useCurrencyFormatter();
+  const { locale } = useTranslation();
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -2024,7 +2038,8 @@ function PaymentSection({
                   {payment.receivedAt
                     ? formatBillingInstantDate(
                         payment.receivedAt,
-                        billingTimeZone
+                        billingTimeZone,
+                        locale
                       )
                     : "\u2014"}
                 </td>
@@ -2111,7 +2126,8 @@ function PaymentSection({
                   {adjustment.createdAt
                     ? formatBillingInstantDate(
                         adjustment.createdAt,
-                        billingTimeZone
+                        billingTimeZone,
+                        locale
                       )
                     : "\u2014"}
                 </td>

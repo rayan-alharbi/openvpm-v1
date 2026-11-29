@@ -36,7 +36,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useTranslation } from "@/lib/i18n";
+import { formatDate, intlLocale, useTranslation } from "@/lib/i18n";
 import { Bdi } from "@/lib/i18n/bdi";
 import { toast } from "sonner";
 import {
@@ -64,7 +64,7 @@ export default function CatalogPage() {
   const isAr = locale === "ar";
   const formatSar = (amount: number | string | null | undefined) => {
     const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
-    return new Intl.NumberFormat(isAr ? "ar-SA" : "en-SA", {
+    return new Intl.NumberFormat(intlLocale(locale), {
       style: "currency",
       currency: "SAR",
     }).format(Number.isFinite(n) ? (n as number) : 0);
@@ -165,7 +165,7 @@ export default function CatalogPage() {
         { catalogItemId: historyItem?.id ?? "" },
         { enabled: Boolean(historyItem?.id) }
       )
-    : { data: undefined, isLoading: false };
+    : { data: undefined, isLoading: false, error: null, refetch: async () => {} };
 
   const rawItems: CatalogItem[] = (catalogQuery.data as CatalogItem[]) ?? [];
 
@@ -715,6 +715,18 @@ export default function CatalogPage() {
               <p className="py-6 text-center text-muted-foreground">
                 {isAr ? "جاري تحميل سجل الأسعار..." : "Loading price history..."}
               </p>
+            ) : priceHistoryQuery.error ? (
+              <div role="alert" className="flex flex-col items-center gap-2 py-6 text-center text-destructive">
+                <span>{isAr ? "تعذر تحميل سجل الأسعار." : "Couldn't load the price history."}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void priceHistoryQuery.refetch?.()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </Button>
+              </div>
             ) : !priceHistoryQuery.data || (priceHistoryQuery.data as PriceHistoryRecord[]).length === 0 ? (
               <p className="py-6 text-center text-muted-foreground">
                 {isAr ? "لم يتم تسجيل أي تعديلات سابقة على السعر لهذا العنصر." : "No previous price changes recorded for this item."}
@@ -726,11 +738,11 @@ export default function CatalogPage() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono line-through text-muted-foreground">
-                          {rec.previousPrice ? `${rec.previousPrice} SAR` : isAr ? "بدء التسعير" : "Initial price"}
+                          {rec.previousPrice ? formatSar(rec.previousPrice) : isAr ? "بدء التسعير" : "Initial price"}
                         </span>
                         <span className="text-muted-foreground">→</span>
                         <span className="font-mono font-semibold text-foreground">
-                          {rec.newPrice} SAR
+                          {formatSar(rec.newPrice)}
                         </span>
                       </div>
                       {rec.changeReason && (
@@ -740,7 +752,7 @@ export default function CatalogPage() {
                       )}
                     </div>
                     <div className="text-end text-[10px] text-muted-foreground font-mono">
-                      {new Date(rec.effectiveFrom).toLocaleDateString(isAr ? "ar-SA" : "en-SA")}
+                      {formatDate(rec.effectiveFrom, locale)}
                     </div>
                   </div>
                 ))}

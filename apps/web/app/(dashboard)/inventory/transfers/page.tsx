@@ -35,7 +35,7 @@ import {
 import { InventoryNav } from "@/components/inventory/inventory-nav";
 import { TransferDialog } from "@/components/inventory/transfer-dialog";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
-import { useTranslation } from "@/lib/i18n";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export interface TransferRecord {
@@ -63,7 +63,7 @@ export default function TransfersPage() {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const formatSar = (amount: number) =>
-    new Intl.NumberFormat(isAr ? "ar-SA" : "en-SA", {
+    new Intl.NumberFormat(intlLocale(locale), {
       style: "currency",
       currency: "SAR",
     }).format(Number.isFinite(amount) ? amount : 0);
@@ -255,7 +255,10 @@ export default function TransfersPage() {
         <div className="rounded-lg border border-destructive/30 bg-destructive-subtle p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-foreground">
             <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-            <span>{transfersQuery.error.message || "Failed to load stock transfers."}</span>
+            <span>
+              {transfersQuery.error.message ||
+                (isAr ? "تعذر تحميل تحويلات المخزون." : "Failed to load stock transfers.")}
+            </span>
           </div>
           <Button
             variant="outline"
@@ -264,7 +267,7 @@ export default function TransfersPage() {
             className="gap-1.5 text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Retry</span>
+            <span>{isAr ? "إعادة المحاولة" : "Retry"}</span>
           </Button>
         </div>
       ) : filteredTransfers.length === 0 ? (
@@ -327,10 +330,10 @@ export default function TransfersPage() {
 
                   {/* Date */}
                   <td className="px-3 py-3 align-middle text-muted-foreground">
-                    <div>{formatClinicalDate(t.createdAt, "Asia/Riyadh")}</div>
+                    <div>{formatClinicalDate(t.createdAt, "Asia/Riyadh", "--", locale)}</div>
                     {t.completedAt && (
                       <div className="text-[10px] text-success">
-                        {isAr ? "استُلم" : "Received"} {formatClinicalDate(t.completedAt, "Asia/Riyadh")}
+                        {isAr ? "استُلم" : "Received"} {formatClinicalDate(t.completedAt, "Asia/Riyadh", "--", locale)}
                       </div>
                     )}
                   </td>
@@ -408,19 +411,19 @@ export default function TransfersPage() {
               <div className="flex items-center gap-2 text-primary">
                 <FileText className="h-5 w-5" />
                 <DialogTitle className="text-lg font-bold">
-                  Transfer Manifest #{selectedTransfer.transferNumber}
+                  {isAr ? "بيان التحويل" : "Transfer Manifest"} #{selectedTransfer.transferNumber}
                 </DialogTitle>
               </div>
               <DialogDescription className="text-xs text-muted-foreground">
-                Origin: <strong>{selectedTransfer.fromLocationName}</strong> → Destination:{" "}
-                <strong>{selectedTransfer.toLocationName}</strong>
+                {isAr ? "من:" : "Origin:"} <strong>{selectedTransfer.fromLocationName}</strong>{" "}
+                {isAr ? "← إلى:" : "→ Destination:"} <strong>{selectedTransfer.toLocationName}</strong>
               </DialogDescription>
             </DialogHeader>
 
             <div className="divide-y divide-border rounded-lg border border-border bg-card overflow-hidden">
               <div className="p-3 bg-muted/40 text-xs font-semibold flex justify-between">
-                <span>Product & Batch Item</span>
-                <span>Quantity</span>
+                <span>{isAr ? "الصنف والتشغيلة" : "Product & Batch Item"}</span>
+                <span>{isAr ? "الكمية" : "Quantity"}</span>
               </div>
               {selectedTransfer.items.map((item, idx) => (
                 <div key={idx} className="p-3 flex justify-between items-center text-xs">
@@ -428,7 +431,7 @@ export default function TransfersPage() {
                     <div className="font-semibold text-foreground">{item.productName}</div>
                     {item.batchNumber && (
                       <div className="font-mono text-[10px] text-muted-foreground">
-                        Batch: #{item.batchNumber}
+                        {isAr ? "التشغيلة:" : "Batch:"} #{item.batchNumber}
                       </div>
                     )}
                   </div>
@@ -447,7 +450,7 @@ export default function TransfersPage() {
 
             <div className="flex justify-between items-center text-xs pt-1">
               <span className="text-muted-foreground">
-                Total Manifest Value:{" "}
+                {isAr ? "إجمالي قيمة البيان:" : "Total Manifest Value:"}{" "}
                 <strong className="text-foreground">
                   {formatSar(selectedTransfer.totalValueSar)}
                 </strong>
@@ -457,7 +460,7 @@ export default function TransfersPage() {
                 size="sm"
                 onClick={() => setSelectedTransfer(null)}
               >
-                Close
+                {isAr ? "إغلاق" : "Close"}
               </Button>
             </div>
           </DialogContent>

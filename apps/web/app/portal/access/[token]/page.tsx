@@ -4,9 +4,15 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import { AlertCircle, LockKeyhole } from "lucide-react";
 import { fetchWithClientTimeout } from "@/lib/client-fetch";
+import { useTranslation } from "@/lib/i18n";
 
 export default function PortalAccessPage() {
   const { token } = useParams<{ token: string }>();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fallbackError = isAr
+    ? "تعذّر فتح البوابة. اطلب من عيادتك رابطًا جديدًا."
+    : "Unable to open the portal. Please ask your clinic for a new link.";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,19 +26,21 @@ export default function PortalAccessPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      const body = (await response.json()) as {
+      // A gateway error page is not JSON; fall back to a friendly message
+      // instead of showing a parser error.
+      const body = (await response.json().catch(() => ({}))) as {
         redirectTo?: string;
         error?: string;
       };
       if (!response.ok || body.redirectTo !== "/portal") {
-        throw new Error(body.error || "Unable to open the portal");
+        throw new Error(isAr ? fallbackError : body.error || fallbackError);
       }
       window.location.replace(body.redirectTo);
     } catch (cause) {
       setError(
-        cause instanceof Error
+        !isAr && cause instanceof Error && cause.message
           ? cause.message
-          : "Unable to open the portal. Please ask your clinic for a new link.",
+          : fallbackError,
       );
       setLoading(false);
     }
@@ -44,12 +52,12 @@ export default function PortalAccessPage() {
         <LockKeyhole className="h-6 w-6" aria-hidden="true" />
       </span>
       <h1 className="mt-4 text-xl font-semibold text-foreground">
-        Open your secure pet portal
+        {isAr ? "افتح بوابة حيوانك الأليف الآمنة" : "Open your secure pet portal"}
       </h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        This private link can be used once and expires shortly. Continuing
-        creates a secure session on this device and removes the link from your
-        address bar.
+        {isAr
+          ? "هذا الرابط الخاص يُستخدم مرة واحدة وتنتهي صلاحيته قريبًا. المتابعة تُنشئ جلسة آمنة على هذا الجهاز وتزيل الرابط من شريط العنوان."
+          : "This private link can be used once and expires shortly. Continuing creates a secure session on this device and removes the link from your address bar."}
       </p>
       <button
         type="button"
@@ -57,7 +65,13 @@ export default function PortalAccessPage() {
         disabled={loading}
         className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-5 py-3 font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {loading ? "Opening portal…" : "Continue securely"}
+        {loading
+          ? isAr
+            ? "جارٍ فتح البوابة…"
+            : "Opening portal…"
+          : isAr
+            ? "المتابعة بأمان"
+            : "Continue securely"}
       </button>
       {error ? (
         <div

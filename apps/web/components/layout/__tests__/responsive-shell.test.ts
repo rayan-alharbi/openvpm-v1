@@ -8,7 +8,7 @@ describe("responsive dashboard shell", () => {
     expect(source).toContain('<Sidebar className="hidden lg:flex" />');
     expect(source).toContain('role="dialog"');
     expect(source).toContain('aria-modal="true"');
-    expect(source).toContain('aria-label="Main navigation"');
+    expect(source).toContain('"Main navigation"');
     expect(source).toContain('width="full"');
     expect(source).toContain('onNavigate={() => setMobileNavOpen(false)}');
   });

@@ -40,7 +40,7 @@ describe("portal branding UI", () => {
 
   it("retains accessible structure and logo alternatives", () => {
     expect(shell).toContain('id="main-content"');
-    expect(shell).toContain('alt={`${practiceName} logo`}');
+    expect(shell).toContain('alt={isAr ? `شعار ${practiceName}` : `${practiceName} logo`}');
     expect(shell).toContain('href="/legal/privacy"');
   });
 });

@@ -36,7 +36,8 @@ describe("platform-admin SMS recovery console", () => {
     expect(source).toContain("attemptReviewed &&");
     expect(source).toContain("deliveryReviewed &&");
     expect(source).toContain("exactQuarantineEvidence &&");
-    expect(source).toContain("window.confirm(");
+    expect(source).toContain("await confirm({");
+    expect(source).not.toContain("window.confirm(");
     expect(source).toContain("Evidence source ${attemptEvidence}");
     expect(source).toContain("reviewedHistoryId: quarantineReason");
   });

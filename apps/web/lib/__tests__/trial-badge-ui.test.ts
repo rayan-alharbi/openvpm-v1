@@ -15,7 +15,7 @@ describe("trial badge UI", () => {
   it("surfaces subscription loading and failures before hiding the badge", () => {
     expect(source).toContain("const { data, isLoading, error }");
     expect(source).toContain("if (!isAdmin) return null");
-    expect(source).toContain('aria-label="Checking billing status"');
+    expect(source).toContain('"Checking billing status"');
     expect(source).toContain("Billing status unavailable");
     expect(source).toContain("if (error || !data)");
     expect(source.indexOf("if (isLoading)")).toBeLessThan(
@@ -33,7 +33,8 @@ describe("trial badge UI", () => {
 
   it("routes the trial badge to the native billing choice before Checkout", () => {
     expect(source).toContain('href="/settings?tab=billing"');
-    expect(source).toContain('aria-label="Activate account"');
+    // The countdown must stay audible: no aria-label overriding the link text.
+    expect(source).not.toContain('aria-label="Activate account"');
     expect(source).toContain("· Activate account");
     expect(source).not.toContain("createCheckout.useMutation");
     expect(source).not.toContain("window.location.href");

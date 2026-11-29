@@ -12,8 +12,11 @@ import {
   portalBookingTimeBounds,
 } from "@/lib/portal/booking";
 import { formatPortalDateInput } from "@/lib/portal/date";
+import { useTranslation } from "@/lib/i18n";
 
 export default function BookAppointmentPage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const formId = useId();
   const patientFieldId = `${formId}-patient`;
   const typeFieldId = `${formId}-type`;
@@ -22,6 +25,8 @@ export default function BookAppointmentPage() {
   const timeFieldId = `${formId}-time`;
   const timeHelpId = `${formId}-time-help`;
   const reasonFieldId = `${formId}-reason`;
+  const reasonHelpId = `${formId}-reason-help`;
+  const requestErrorId = `${formId}-request-error`;
 
   const client = trpc.portal.getClient.useQuery({});
   const types = trpc.portal.getAppointmentTypes.useQuery({});
@@ -76,9 +81,14 @@ export default function BookAppointmentPage() {
       (Boolean(slots.error) || !slots.data)
   );
 
+  const loadingLabel = isAr ? "جارٍ تحميل نموذج الحجز" : "Loading booking form";
   if (client.isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div
+        className="flex items-center justify-center py-20"
+        role="status"
+        aria-label={loadingLabel}
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
       </div>
     );
@@ -90,8 +100,13 @@ export default function BookAppointmentPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Unable to load booking form"
-          description="This portal link is invalid or has expired. Please contact your veterinary clinic for a new link."
+          title={isAr ? "تعذّر تحميل نموذج الحجز" : "Unable to load booking form"}
+          description={
+            isAr
+              ? "رابط البوابة غير صالح أو منتهي الصلاحية. تواصل مع عيادتك البيطرية للحصول على رابط جديد."
+              : "This portal link is invalid or has expired. Please contact your veterinary clinic for a new link."
+          }
+          action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void client.refetch() }}
         />
       </div>
     );
@@ -104,8 +119,12 @@ export default function BookAppointmentPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Appointment requests are unavailable"
-          description="The clinic has not configured an active scheduling location. Please contact the clinic directly."
+          title={isAr ? "طلبات المواعيد غير متاحة" : "Appointment requests are unavailable"}
+          description={
+            isAr
+              ? "لم تُعِدّ العيادة موقعًا نشطًا للحجز. تواصل مع العيادة مباشرة."
+              : "The clinic has not configured an active scheduling location. Please contact the clinic directly."
+          }
         />
       </div>
     );
@@ -113,7 +132,11 @@ export default function BookAppointmentPage() {
 
   if (types.isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div
+        className="flex items-center justify-center py-20"
+        role="status"
+        aria-label={loadingLabel}
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
       </div>
     );
@@ -125,8 +148,17 @@ export default function BookAppointmentPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Appointment requests are unavailable"
-          description="The clinic has not made any active visit types available. Please contact the clinic directly."
+          title={isAr ? "طلبات المواعيد غير متاحة" : "Appointment requests are unavailable"}
+          description={
+            isAr
+              ? "لم تُتِح العيادة أي أنواع زيارات نشطة. تواصل مع العيادة مباشرة."
+              : "The clinic has not made any active visit types available. Please contact the clinic directly."
+          }
+          action={
+            types.error
+              ? { label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void types.refetch() }
+              : undefined
+          }
         />
       </div>
     );
@@ -163,41 +195,43 @@ export default function BookAppointmentPage() {
 
   if (request.data?.success) {
     return (
-      <div className="text-center py-16">
+      <div className="text-center py-16" role="status">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+          <svg className="h-6 w-6" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
           </svg>
         </div>
-        <h1 className="text-xl font-bold text-foreground mb-2">Request sent!</h1>
+        <h1 className="text-xl font-bold text-foreground mb-2">
+          {isAr ? "تم إرسال الطلب!" : "Request sent!"}
+        </h1>
         <p className="text-muted-foreground max-w-sm mx-auto mb-6">{request.data.message}</p>
         <div className="mx-auto mb-6 max-w-sm rounded-xl border border-border bg-surface p-4 text-start text-sm">
           <p className="mb-3 font-semibold text-foreground">
-            Requested — not yet confirmed
+            {isAr ? "طلب — لم يُؤكَّد بعد" : "Requested — not yet confirmed"}
           </p>
           <dl className="space-y-2 text-muted-foreground">
             <div className="flex justify-between gap-4">
-              <dt>Pet</dt>
+              <dt>{isAr ? "الحيوان" : "Pet"}</dt>
               <dd className="font-medium text-foreground">
-                {selectedPet?.name ?? "Patient"}
+                {selectedPet?.name ?? (isAr ? "الحيوان" : "Patient")}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Visit</dt>
+              <dt>{isAr ? "الزيارة" : "Visit"}</dt>
               <dd className="font-medium text-foreground">
-                {selectedType?.name ?? "Appointment"}
+                {selectedType?.name ?? (isAr ? "موعد" : "Appointment")}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Preferred time</dt>
-              <dd className="font-medium text-foreground tabular-data">
-                {preferredDate} at {preferredTime}
+              <dt>{isAr ? "الوقت المفضّل" : "Preferred time"}</dt>
+              <dd className="font-medium text-foreground tabular-data" dir="ltr">
+                {preferredDate} {isAr ? "–" : "at"} {preferredTime}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Clinic</dt>
+              <dt>{isAr ? "العيادة" : "Clinic"}</dt>
               <dd className="text-end font-medium text-foreground">
-                {selectedLocation?.name ?? "Clinic"}
+                {selectedLocation?.name ?? (isAr ? "العيادة" : "Clinic")}
               </dd>
             </div>
           </dl>
@@ -206,7 +240,7 @@ export default function BookAppointmentPage() {
           href="/portal/appointments"
           className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/80"
         >
-          View your appointments
+          {isAr ? "عرض مواعيدك" : "View your appointments"}
         </Link>
       </div>
     );
@@ -218,23 +252,31 @@ export default function BookAppointmentPage() {
         href="/portal/appointments"
         className="mb-6 inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80"
       >
-        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+        <svg className="h-4 w-4 rtl:rotate-180" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
         </svg>
-        Back to appointments
+        {isAr ? "العودة إلى المواعيد" : "Back to appointments"}
       </Link>
 
-      <h1 className="text-2xl font-bold text-foreground mb-2">Request an appointment</h1>
+      <h1 className="text-2xl font-bold text-foreground mb-2">
+        {isAr ? "طلب موعد" : "Request an appointment"}
+      </h1>
       <p className="text-muted-foreground text-sm mb-8">
-        Pick a time that works for you. The clinic will confirm the final time.
+        {isAr
+          ? "اختر وقتًا يناسبك، وستؤكد العيادة الوقت النهائي."
+          : "Pick a time that works for you. The clinic will confirm the final time."}
       </p>
 
       {pets.length === 0 ? (
         <EmptyState
           className="py-10"
           icon={PawPrint}
-          title="No pets on file yet"
-          description="Your clinic will add pets here when they create patient records."
+          title={isAr ? "لا توجد حيوانات مسجّلة بعد" : "No pets on file yet"}
+          description={
+            isAr
+              ? "ستضيف عيادتك حيواناتك هنا عند إنشاء سجلاتها."
+              : "Your clinic will add pets here when they create patient records."
+          }
         />
       ) : (
         <form onSubmit={submit} className="space-y-5">
@@ -244,7 +286,7 @@ export default function BookAppointmentPage() {
                 htmlFor={locationFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Clinic location
+                {isAr ? "موقع العيادة" : "Clinic location"}
               </label>
               <select
                 id={locationFieldId}
@@ -257,7 +299,7 @@ export default function BookAppointmentPage() {
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
               >
                 <option value="" disabled>
-                  Choose a location…
+                  {isAr ? "اختر الموقع…" : "Choose a location…"}
                 </option>
                 {clientData.locations.map((location) => (
                   <option key={location.id} value={location.id}>
@@ -287,7 +329,7 @@ export default function BookAppointmentPage() {
               htmlFor={patientFieldId}
               className="block text-sm font-medium text-foreground mb-1.5"
             >
-              Pet
+              {isAr ? "الحيوان" : "Pet"}
             </label>
             <select
               id={patientFieldId}
@@ -296,7 +338,7 @@ export default function BookAppointmentPage() {
               required
               className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
-              <option value="">Select a pet…</option>
+              <option value="">{isAr ? "اختر الحيوان…" : "Select a pet…"}</option>
               {pets.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -310,7 +352,7 @@ export default function BookAppointmentPage() {
               htmlFor={typeFieldId}
               className="block text-sm font-medium text-foreground mb-1.5"
             >
-              Reason for visit
+              {isAr ? "نوع الزيارة" : "Reason for visit"}
             </label>
             <select
               id={typeFieldId}
@@ -323,7 +365,7 @@ export default function BookAppointmentPage() {
               className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="" disabled>
-                Select a visit type…
+                {isAr ? "اختر نوع الزيارة…" : "Select a visit type…"}
               </option>
               {appointmentTypes.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -339,7 +381,7 @@ export default function BookAppointmentPage() {
                 htmlFor={dateFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Preferred date
+                {isAr ? "التاريخ المفضّل" : "Preferred date"}
               </label>
               <input
                 id={dateFieldId}
@@ -359,7 +401,7 @@ export default function BookAppointmentPage() {
                 htmlFor={timeFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Preferred time
+                {isAr ? "الوقت المفضّل" : "Preferred time"}
               </label>
               <input
                 id={timeFieldId}
@@ -380,22 +422,35 @@ export default function BookAppointmentPage() {
                   showTimeBoundsError ? "text-destructive" : "text-muted-foreground"
                 }`}
               >
-                {showTimeBoundsError
-                  ? `Choose a start time from ${timeBounds.minTime} to ${timeBounds.maxTime}.`
-                  : timeBounds.maxTime
-                  ? `Choose a start time from ${timeBounds.minTime} to ${timeBounds.maxTime}.`
-                  : "This visit type is longer than the online booking window."}
+                {timeBounds.maxTime
+                  ? isAr
+                    ? `اختر وقت بدء بين ${timeBounds.minTime} و${timeBounds.maxTime}.`
+                    : `Choose a start time from ${timeBounds.minTime} to ${timeBounds.maxTime}.`
+                  : isAr
+                    ? "مدة هذه الزيارة أطول من نافذة الحجز الإلكتروني."
+                    : "This visit type is longer than the online booking window."}
               </p>
             </div>
           </div>
 
           {preferredDate && slots.isLoading && (
-            <p className="text-xs text-muted-foreground">Checking suggested times…</p>
+            <p className="text-xs text-muted-foreground" role="status">
+              {isAr ? "جارٍ التحقق من الأوقات المقترحة…" : "Checking suggested times…"}
+            </p>
           )}
 
           {slotsUnavailable && (
-            <p className="text-xs text-destructive">
-              Suggested times could not be loaded. You can still enter a preferred time.
+            <p className="text-xs text-destructive" role="alert">
+              {isAr
+                ? "تعذّر تحميل الأوقات المقترحة. لا يزال بإمكانك إدخال وقتك المفضّل."
+                : "Suggested times could not be loaded. You can still enter a preferred time."}{" "}
+              <button
+                type="button"
+                onClick={() => void slots.refetch()}
+                className="font-medium underline underline-offset-2"
+              >
+                {isAr ? "إعادة المحاولة" : "Try again"}
+              </button>
             </p>
           )}
 
@@ -405,7 +460,9 @@ export default function BookAppointmentPage() {
             slots.data &&
             slots.data.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                No suggested request times are available for this date.
+                {isAr
+                  ? "لا توجد أوقات مقترحة متاحة لهذا التاريخ."
+                  : "No suggested request times are available for this date."}
               </p>
             )}
 
@@ -416,13 +473,16 @@ export default function BookAppointmentPage() {
             slots.data.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-muted-foreground mb-2">
-                  Suggested request times on {preferredDate} (tap to pick)
+                  {isAr
+                    ? `الأوقات المقترحة في ${preferredDate} (اضغط للاختيار)`
+                    : `Suggested request times on ${preferredDate} (tap to pick)`}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {slots.data.map((s) => (
                     <button
                       key={s.iso}
                       type="button"
+                      aria-pressed={preferredTime === s.time}
                       onClick={() => setPreferredTime(s.time)}
                       className={`rounded-md border px-2.5 py-1 text-xs transition-colors tabular-data ${
                         preferredTime === s.time
@@ -442,7 +502,7 @@ export default function BookAppointmentPage() {
               htmlFor={reasonFieldId}
               className="block text-sm font-medium text-foreground mb-1.5"
             >
-              Anything we should know?
+              {isAr ? "هل هناك ما يجب أن نعرفه؟" : "Anything we should know?"}
             </label>
             <textarea
               id={reasonFieldId}
@@ -452,13 +512,32 @@ export default function BookAppointmentPage() {
               rows={3}
               maxLength={PORTAL_BOOKING_REASON_MAX_LENGTH}
               aria-invalid={reason.length > 0 && !hasValidReason}
-              placeholder="Briefly describe the reason for the visit"
+              aria-describedby={
+                request.error ? `${reasonHelpId} ${requestErrorId}` : reasonHelpId
+              }
+              placeholder={
+                isAr
+                  ? "صف سبب الزيارة باختصار"
+                  : "Briefly describe the reason for the visit"
+              }
               className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
+            <p
+              id={reasonHelpId}
+              className={`mt-1.5 text-xs tabular-data ${
+                reason.length > 0 && !hasValidReason
+                  ? "text-destructive"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {reason.length}/{PORTAL_BOOKING_REASON_MAX_LENGTH}
+            </p>
           </div>
 
           {request.error && (
-            <p className="text-sm text-destructive">{request.error.message}</p>
+            <p id={requestErrorId} className="text-sm text-destructive" role="alert">
+              {request.error.message}
+            </p>
           )}
 
           <button
@@ -466,7 +545,13 @@ export default function BookAppointmentPage() {
             disabled={!canSubmit}
             className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
           >
-            {request.isPending ? "Sending…" : "Request appointment"}
+            {request.isPending
+              ? isAr
+                ? "جارٍ الإرسال…"
+                : "Sending…"
+              : isAr
+                ? "طلب موعد"
+                : "Request appointment"}
           </button>
         </form>
       )}

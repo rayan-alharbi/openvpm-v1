@@ -42,6 +42,7 @@ import {
 } from "@/lib/communications/policy";
 import { communicationStatusLabel } from "@/lib/communications/status";
 import { toast } from "sonner";
+import { formatDate, useTranslation } from "@/lib/i18n";
 
 type FilterTab = "all" | "unread" | "sent";
 type Channel = "phone" | "sms" | "email" | "portal";
@@ -104,6 +105,31 @@ const channelLabels: Record<Channel, string> = {
   portal: "Portal",
 };
 
+const channelLabelsAr: Record<Channel, string> = {
+  phone: "هاتف",
+  sms: "رسالة نصية",
+  email: "بريد إلكتروني",
+  portal: "البوابة",
+};
+
+function channelLabel(channel: string, locale: string): string | undefined {
+  return (locale === "ar" ? channelLabelsAr : channelLabels)[
+    channel as Channel
+  ];
+}
+
+// Arabic for the labels returned by communicationStatusLabel().
+const statusLabelsAr: Record<string, string> = {
+  Pending: "قيد الإرسال",
+  Sent: "مُرسلة",
+  Delivered: "تم التسليم",
+  Read: "مقروءة",
+  Failed: "فشل الإرسال",
+  "Delivery unknown": "التسليم غير مؤكد",
+  "Read by clinic": "قرأتها العيادة",
+  Unread: "غير مقروءة",
+};
+
 function dateInputDayNumber(value: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return null;
@@ -112,16 +138,20 @@ function dateInputDayNumber(value: string): number | null {
   return Math.floor(date.getTime() / (1000 * 60 * 60 * 24));
 }
 
-function formatInboxDate(date: Date, timeZone?: string | null): string {
+function formatInboxDate(
+  date: Date,
+  timeZone: string | null | undefined,
+  locale: string,
+): string {
   const options: Intl.DateTimeFormatOptions = {
     dateStyle: "short",
     timeZone: timeZone ?? undefined,
   };
 
   try {
-    return date.toLocaleDateString("en-US", options);
+    return formatDate(date, locale, options);
   } catch {
-    return date.toLocaleDateString("en-US", {
+    return formatDate(date, locale, {
       ...options,
       timeZone: undefined,
     });
@@ -131,17 +161,19 @@ function formatInboxDate(date: Date, timeZone?: string | null): string {
 function relativeTime(
   date: Date | string | null,
   timeZone?: string | null,
+  locale = "en",
 ): string {
   if (!date) return "";
+  const isAr = locale === "ar";
   const now = new Date();
   const d = new Date(date);
   if (Number.isNaN(d.getTime())) return "";
   const diffMs = now.getTime() - d.getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return "Just now";
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 1) return isAr ? "الآن" : "Just now";
+  if (diffMin < 60) return isAr ? `قبل ${diffMin} د` : `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return isAr ? `قبل ${diffHr} س` : `${diffHr}h ago`;
   const todayDay = dateInputDayNumber(
     formatDateInputForTimeZone(now, timeZone),
   );
@@ -152,9 +184,14 @@ function relativeTime(
     todayDay !== null && messageDay !== null
       ? todayDay - messageDay
       : Math.floor(diffHr / 24);
-  if (diffDay === 1) return "Yesterday";
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return formatInboxDate(d, timeZone);
+  if (diffDay === 1) return isAr ? "أمس" : "Yesterday";
+  if (diffDay < 7)
+    return isAr
+      ? diffDay === 2
+        ? "قبل يومين"
+        : `قبل ${diffDay} أيام`
+      : `${diffDay}d ago`;
+  return formatInboxDate(d, timeZone, locale);
 }
 
 function isUnreadInboxMessage(item: {
@@ -176,6 +213,8 @@ function canMutateInboxRole(role?: string | null): boolean {
 
 export default function InboxPage() {
   const { data: session } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [filter, setFilter] = useState<FilterTab>("all");
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string>("");
@@ -209,6 +248,7 @@ export default function InboxPage() {
     data: commsData,
     isLoading,
     error: inboxError,
+    refetch: refetchConversations,
   } = trpc.communications.listConversations.useQuery(
     { inboxFilter: filter, limit: 50, offset: 0 },
     { refetchInterval: 30000 },
@@ -218,6 +258,7 @@ export default function InboxPage() {
     data: timeline,
     isLoading: timelineLoading,
     error: timelineError,
+    refetch: refetchTimeline,
   } = trpc.communications.getByClient.useQuery(
     { clientId: selectedClientId! },
     { enabled: !!selectedClientId },
@@ -306,7 +347,7 @@ export default function InboxPage() {
   const createMutation = trpc.communications.create.useMutation({
     onSuccess: () => {
       externalComposeRequest.current = null;
-      toast.success("Message sent");
+      toast.success(isAr ? "تم إرسال الرسالة" : "Message sent");
       utils.communications.listConversations.invalidate();
       if (selectedClientId) {
         utils.communications.getByClient.invalidate({
@@ -359,6 +400,13 @@ export default function InboxPage() {
         clientId: variables.clientId,
       });
     },
+    onError: (err) => {
+      toast.error(
+        isAr
+          ? `تعذّر تعليم المحادثة كمقروءة: ${err.message}`
+          : `Could not mark the conversation as read: ${err.message}`,
+      );
+    },
   });
 
   const assignMutation = trpc.communications.assignClient.useMutation({
@@ -410,7 +458,9 @@ export default function InboxPage() {
           kind: "unmatched",
           id: `unmatched:${item.id}`,
           communicationId: item.id,
-          clientName: `Unmatched ${channelLabels[item.channel as Channel] ?? "Message"}`,
+          clientName: isAr
+            ? `${channelLabel(item.channel, locale) ?? "رسالة"} غير مرتبطة`
+            : `Unmatched ${channelLabels[item.channel as Channel] ?? "Message"}`,
           latest: item,
           unreadCount,
         };
@@ -423,12 +473,14 @@ export default function InboxPage() {
         clientName:
           item.clientFirstName && item.clientLastName
             ? `${item.clientFirstName} ${item.clientLastName}`
-            : "Unknown Client",
+            : isAr
+              ? "عميل غير معروف"
+              : "Unknown Client",
         latest: item,
         unreadCount,
       };
     });
-  }, [commsData]);
+  }, [commsData, isAr, locale]);
 
   const selectedGroup = useMemo(
     () =>
@@ -444,15 +496,24 @@ export default function InboxPage() {
   const assignedToMe = Boolean(assignedTo && assignedTo === currentUserId);
   const assignmentLabel = assignedTo
     ? assignedToMe
-      ? "Assigned to you"
-      : `Assigned to ${assignedToName ?? "staff"}`
-    : "Unassigned";
+      ? isAr
+        ? "مُسندة إليك"
+        : "Assigned to you"
+      : isAr
+        ? `مُسندة إلى ${assignedToName ?? "أحد الموظفين"}`
+        : `Assigned to ${assignedToName ?? "staff"}`
+    : isAr
+      ? "غير مُسندة"
+      : "Unassigned";
   const SelectedUnmatchedIcon = selectedUnmatched
     ? (channelIcons[selectedUnmatched.channel as Channel] ?? MessageSquare)
     : MessageSquare;
   const selectedUnmatchedChannel = selectedUnmatched
-    ? (channelLabels[selectedUnmatched.channel as Channel] ?? "Message")
-    : "Message";
+    ? (channelLabel(selectedUnmatched.channel, locale) ??
+      (isAr ? "رسالة" : "Message"))
+    : isAr
+      ? "رسالة"
+      : "Message";
 
   function handleSelectClient(
     clientId: string,
@@ -486,8 +547,11 @@ export default function InboxPage() {
     if (smsComposeBlocked) {
       toast.error(
         smsStatusUnavailable
-          ? "Unable to check texting setup"
-          : (smsSummary?.title ?? "Checking texting setup"),
+          ? isAr
+            ? "تعذّر التحقق من إعداد الرسائل النصية"
+            : "Unable to check texting setup"
+          : (smsSummary?.title ??
+              (isAr ? "جارٍ التحقق من إعداد الرسائل النصية" : "Checking texting setup")),
       );
       return;
     }
@@ -547,7 +611,7 @@ export default function InboxPage() {
       },
       {
         onSuccess: () => {
-          toast.success("Message linked to client");
+          toast.success(isAr ? "تم ربط الرسالة بالعميل" : "Message linked to client");
           setSelectedUnmatched(null);
           setSelectedClientId(client.id);
           setSelectedClientName(clientName);
@@ -558,9 +622,9 @@ export default function InboxPage() {
   }
 
   const filterTabs: { key: FilterTab; label: string }[] = [
-    { key: "all", label: "All" },
-    { key: "unread", label: "Unread" },
-    { key: "sent", label: "Sent" },
+    { key: "all", label: isAr ? "الكل" : "All" },
+    { key: "unread", label: isAr ? "غير المقروءة" : "Unread" },
+    { key: "sent", label: isAr ? "المُرسلة" : "Sent" },
   ];
 
   return (
@@ -568,13 +632,17 @@ export default function InboxPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Inbox</h2>
-          <p className="text-sm text-muted-foreground">Client communications</p>
+          <h2 className="font-heading text-xl font-semibold">
+            {isAr ? "صندوق الوارد" : "Inbox"}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {isAr ? "التواصل مع العملاء" : "Client communications"}
+          </p>
         </div>
         {canMutateInbox ? (
           <Button onClick={handleNewMessage} className="gap-2">
             <Plus className="h-4 w-4" />
-            New Message
+            {isAr ? "رسالة جديدة" : "New Message"}
           </Button>
         ) : null}
       </div>
@@ -588,12 +656,18 @@ export default function InboxPage() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-heading text-base font-semibold text-destructive">
-                  Unable to check texting setup
+                  {isAr
+                    ? "تعذّر التحقق من إعداد الرسائل النصية"
+                    : "Unable to check texting setup"}
                 </h3>
-                <Badge variant="destructive">SMS status unavailable</Badge>
+                <Badge variant="destructive">
+                  {isAr ? "حالة الرسائل النصية غير متاحة" : "SMS status unavailable"}
+                </Badge>
               </div>
               <p className="mt-1 text-sm text-destructive/80">
-                Retry before staff send SMS conversations from the shared inbox.
+                {isAr
+                  ? "أعد المحاولة قبل أن يرسل الموظفون رسائل نصية من صندوق الوارد المشترك."
+                  : "Retry before staff send SMS conversations from the shared inbox."}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
@@ -601,13 +675,17 @@ export default function InboxPage() {
                   variant="outline"
                   onClick={() => void refetchMessagingStatus()}
                 >
-                  Retry
+                  {isAr ? "إعادة المحاولة" : "Retry"}
                 </Button>
               </div>
             </div>
             <button
               type="button"
-              aria-label="Dismiss SMS status warning"
+              aria-label={
+                isAr
+                  ? "إخفاء تنبيه حالة الرسائل النصية"
+                  : "Dismiss SMS status warning"
+              }
               onClick={() => setSmsBannerDismissed(true)}
               className="h-8 w-8 shrink-0 rounded-md text-destructive/70 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
@@ -642,14 +720,16 @@ export default function InboxPage() {
                   </Button>
                 ) : (
                   <p className="text-xs font-medium text-muted-foreground">
-                    Ask an administrator to manage texting.
+                    {isAr
+                      ? "اطلب من مدير النظام إدارة الرسائل النصية."
+                      : "Ask an administrator to manage texting."}
                   </p>
                 )}
               </div>
             </div>
             <button
               type="button"
-              aria-label="Dismiss SMS setup prompt"
+              aria-label={isAr ? "إخفاء تنبيه إعداد الرسائل النصية" : "Dismiss SMS setup prompt"}
               onClick={() => setSmsBannerDismissed(true)}
               className="h-8 w-8 shrink-0 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
@@ -666,7 +746,7 @@ export default function InboxPage() {
         <div
           data-tour="inbox-list"
           className={cn(
-            "w-full flex-col border-border shrink-0 md:flex md:w-80 md:border-r",
+            "w-full flex-col border-border shrink-0 md:flex md:w-80 md:border-e",
             selectedClientId || selectedUnmatched || newMessageMode
               ? "hidden"
               : "flex",
@@ -677,6 +757,8 @@ export default function InboxPage() {
             {filterTabs.map((tab) => (
               <button
                 key={tab.key}
+                type="button"
+                aria-pressed={filter === tab.key}
                 onClick={() => setFilter(tab.key)}
                 className={cn(
                   "flex-1 px-3 py-2.5 text-sm font-medium transition-colors",
@@ -695,18 +777,31 @@ export default function InboxPage() {
             {inboxListError || inboxListMissing ? (
               <div className="m-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
                 {inboxListError?.message ??
-                  "Unable to load inbox messages. Please retry."}
+                  (isAr
+                    ? "تعذّر تحميل رسائل صندوق الوارد. يرجى إعادة المحاولة."
+                    : "Unable to load inbox messages. Please retry.")}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-3 block"
+                  onClick={() => {
+                    void utils.communications.settings.invalidate();
+                    void refetchConversations();
+                  }}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </Button>
               </div>
             ) : inboxListLoading ? (
               <div className="flex items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Loading messages...
+                {isAr ? "جارٍ تحميل الرسائل..." : "Loading messages..."}
               </div>
             ) : conversationGroups.length === 0 ? (
               <EmptyState
                 className="border-0 bg-transparent p-8"
                 icon={InboxIcon}
-                title="No messages yet"
+                title={isAr ? "لا توجد رسائل بعد" : "No messages yet"}
               />
             ) : (
               conversationGroups.map((group) => {
@@ -718,14 +813,18 @@ export default function InboxPage() {
                     ? selectedClientId === group.clientId && !selectedUnmatched
                     : selectedUnmatched?.id === group.communicationId;
                 const isUnread = group.unreadCount > 0;
+                // Slice once below so long bodies get the ellipsis too; slicing
+                // here first meant a truncated body never showed "...".
                 const preview =
                   group.latest.subject ||
-                  group.latest.content?.slice(0, 60) ||
-                  "No content";
+                  group.latest.content ||
+                  (isAr ? "بدون محتوى" : "No content");
 
                 return (
                   <button
                     key={group.id}
+                    type="button"
+                    aria-current={isSelected ? "true" : undefined}
                     onClick={() =>
                       group.kind === "client"
                         ? handleSelectClient(
@@ -736,7 +835,7 @@ export default function InboxPage() {
                         : handleSelectUnmatched(group.latest)
                     }
                     className={cn(
-                      "w-full text-left px-4 py-3 border-b border-border transition-colors",
+                      "w-full text-start px-4 py-3 border-b border-border transition-colors",
                       isSelected ? "bg-accent" : "hover:bg-accent/50",
                     )}
                   >
@@ -766,6 +865,7 @@ export default function InboxPage() {
                               {relativeTime(
                                 group.latest.createdAt,
                                 inboxTimeZone,
+                                locale,
                               )}
                             </span>
                           </div>
@@ -777,15 +877,21 @@ export default function InboxPage() {
                         </p>
                         {group.kind === "unmatched" ? (
                           <p className="mt-1 text-[11px] font-medium text-amber-700">
-                            Needs client match
+                            {isAr ? "تحتاج ربطًا بعميل" : "Needs client match"}
                           </p>
                         ) : group.latest.assignedTo ? (
                           <p className="mt-1 text-[11px] font-medium text-muted-foreground">
                             {group.latest.assignedTo === currentUserId
-                              ? "Assigned to you"
-                              : `Assigned to ${
-                                  group.latest.assignedToName ?? "staff"
-                                }`}
+                              ? isAr
+                                ? "مُسندة إليك"
+                                : "Assigned to you"
+                              : isAr
+                                ? `مُسندة إلى ${
+                                    group.latest.assignedToName ?? "أحد الموظفين"
+                                  }`
+                                : `Assigned to ${
+                                    group.latest.assignedToName ?? "staff"
+                                  }`}
                           </p>
                         ) : null}
                       </div>
@@ -816,23 +922,26 @@ export default function InboxPage() {
               }}
               className="flex items-center gap-1.5 border-b border-border px-4 py-2 text-sm text-muted-foreground hover:text-foreground md:hidden"
             >
-              <ArrowLeft className="h-4 w-4" />
-              Back to conversations
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+              {isAr ? "العودة إلى المحادثات" : "Back to conversations"}
             </button>
           )}
           {newMessageMode && canMutateInbox ? (
             /* New message - client search */
             <div className="flex-1 flex flex-col">
               <div className="p-4 border-b border-border">
-                <h3 className="font-medium text-sm mb-2">New Message</h3>
+                <h3 className="font-medium text-sm mb-2">
+                  {isAr ? "رسالة جديدة" : "New Message"}
+                </h3>
                 <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search clients..."
+                    placeholder={isAr ? "ابحث عن عميل..." : "Search clients..."}
+                    aria-label={isAr ? "ابحث عن عميل" : "Search clients"}
                     value={newClientSearch}
                     maxLength={CLIENT_SEARCH_MAX_LENGTH}
                     onChange={(e) => setNewClientSearch(e.target.value)}
-                    className="pl-9"
+                    className="ps-9"
                   />
                 </div>
               </div>
@@ -840,30 +949,35 @@ export default function InboxPage() {
                 {searchError || searchMissing ? (
                   <div className="m-2 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
                     {searchError?.message ??
-                      "Unable to search clients. Please retry."}
+                      (isAr
+                        ? "تعذّر البحث عن العملاء. يرجى إعادة المحاولة."
+                        : "Unable to search clients. Please retry.")}
                   </div>
                 ) : searchLoading ? (
                   <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Searching clients...
+                    {isAr ? "جارٍ البحث عن العملاء..." : "Searching clients..."}
                   </div>
                 ) : searchResults && searchResults.length > 0 ? (
                   searchResults.map((client) => (
                     <button
                       key={client.id}
+                      type="button"
                       onClick={() =>
                         handleSelectClient(
                           client.id,
                           `${client.firstName} ${client.lastName}`,
                         )
                       }
-                      className="w-full text-left px-3 py-2 rounded-md hover:bg-accent transition-colors"
+                      className="w-full text-start px-3 py-2 rounded-md hover:bg-accent transition-colors"
                     >
                       <div className="text-sm font-medium">
                         {client.firstName} {client.lastName}
                       </div>
                       <div className="text-xs text-muted-foreground">
-                        {client.email || client.phone || "No contact info"}
+                        {client.email ||
+                          client.phone ||
+                          (isAr ? "لا توجد بيانات تواصل" : "No contact info")}
                       </div>
                     </button>
                   ))
@@ -871,13 +985,13 @@ export default function InboxPage() {
                   <EmptyState
                     className="border-0 bg-transparent py-8"
                     icon={Search}
-                    title="No clients found"
+                    title={isAr ? "لا يوجد عملاء مطابقون" : "No clients found"}
                   />
                 ) : (
                   <EmptyState
                     className="border-0 bg-transparent py-8"
                     icon={Search}
-                    title="Type to search for a client"
+                    title={isAr ? "اكتب للبحث عن عميل" : "Type to search for a client"}
                   />
                 )}
               </div>
@@ -887,20 +1001,22 @@ export default function InboxPage() {
               <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => setSelectedUnmatched(null)}
+                    aria-label={isAr ? "العودة إلى المحادثات" : "Back to conversations"}
                     className="lg:hidden p-1 hover:bg-accent rounded"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                   </button>
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
                     <AlertCircle className="h-4 w-4" />
                   </div>
                   <div className="min-w-0">
                     <h3 className="truncate font-medium text-sm">
-                      Unmatched inbound message
+                      {isAr ? "رسالة واردة غير مرتبطة" : "Unmatched inbound message"}
                     </h3>
                     <Badge variant="secondary" className="mt-1">
-                      Needs client
+                      {isAr ? "تحتاج عميلًا" : "Needs client"}
                     </Badge>
                   </div>
                 </div>
@@ -924,7 +1040,7 @@ export default function InboxPage() {
                     ) : null}
 
                     <p className="text-sm whitespace-pre-wrap">
-                      {selectedUnmatched.content || "No content"}
+                      {selectedUnmatched.content || (isAr ? "بدون محتوى" : "No content")}
                     </p>
 
                     <div className="flex items-center gap-1 mt-1 text-muted-foreground">
@@ -933,11 +1049,17 @@ export default function InboxPage() {
                         {relativeTime(
                           selectedUnmatched.createdAt,
                           inboxTimeZone,
+                          locale,
                         )}
                       </span>
                       {selectedUnmatched.status ? (
-                        <span className="text-[10px] ml-1 capitalize">
-                          {selectedUnmatched.status}
+                        <span className="text-[10px] ms-1 capitalize">
+                          {(() => {
+                            const label =
+                              communicationStatusLabel(selectedUnmatched) ||
+                              selectedUnmatched.status;
+                            return isAr ? (statusLabelsAr[label] ?? label) : label;
+                          })()}
                         </span>
                       ) : null}
                     </div>
@@ -948,9 +1070,13 @@ export default function InboxPage() {
               <div className="border-t border-border p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-sm font-medium">Link to client</h4>
+                    <h4 className="text-sm font-medium">
+                      {isAr ? "ربط بعميل" : "Link to client"}
+                    </h4>
                     <p className="text-xs text-muted-foreground">
-                      Search by name, email, or phone.
+                      {isAr
+                        ? "ابحث بالاسم أو البريد الإلكتروني أو رقم الجوال."
+                        : "Search by name, email, or phone."}
                     </p>
                   </div>
                 </div>
@@ -958,13 +1084,14 @@ export default function InboxPage() {
                 {canMutateInbox ? (
                   <>
                     <div className="relative">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
-                        placeholder="Search clients..."
+                        placeholder={isAr ? "ابحث عن عميل..." : "Search clients..."}
+                        aria-label={isAr ? "ابحث عن عميل لربط الرسالة" : "Search for a client to link"}
                         value={linkClientSearch}
                         maxLength={CLIENT_SEARCH_MAX_LENGTH}
                         onChange={(e) => setLinkClientSearch(e.target.value)}
-                        className="pl-9"
+                        className="ps-9"
                       />
                     </div>
 
@@ -972,20 +1099,23 @@ export default function InboxPage() {
                       {linkClientError || linkClientMissing ? (
                         <div className="m-2 rounded-lg border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
                           {linkClientError?.message ??
-                            "Unable to search clients. Please retry."}
+                            (isAr
+                              ? "تعذّر البحث عن العملاء. يرجى إعادة المحاولة."
+                              : "Unable to search clients. Please retry.")}
                         </div>
                       ) : linkClientLoading ? (
                         <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          Searching clients...
+                          {isAr ? "جارٍ البحث عن العملاء..." : "Searching clients..."}
                         </div>
                       ) : linkClientResults && linkClientResults.length > 0 ? (
                         linkClientResults.map((client) => (
                           <button
                             key={client.id}
+                            type="button"
                             onClick={() => handleLinkUnmatchedClient(client)}
                             disabled={linkCommunicationMutation.isPending}
-                            className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
+                            className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-start transition-colors last:border-b-0 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <div className="min-w-0">
                               <div className="truncate text-sm font-medium">
@@ -994,7 +1124,7 @@ export default function InboxPage() {
                               <div className="truncate text-xs text-muted-foreground">
                                 {client.email ||
                                   client.phone ||
-                                  "No contact info"}
+                                  (isAr ? "لا توجد بيانات تواصل" : "No contact info")}
                               </div>
                             </div>
                             <UserPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -1004,20 +1134,22 @@ export default function InboxPage() {
                         <EmptyState
                           className="border-0 bg-transparent py-6"
                           icon={Search}
-                          title="No clients found"
+                          title={isAr ? "لا يوجد عملاء مطابقون" : "No clients found"}
                         />
                       ) : (
                         <EmptyState
                           className="border-0 bg-transparent py-6"
                           icon={Search}
-                          title="Type to search for a client"
+                          title={isAr ? "اكتب للبحث عن عميل" : "Type to search for a client"}
                         />
                       )}
                     </div>
                   </>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    Viewer access cannot link inbox messages.
+                    {isAr
+                      ? "صلاحية المشاهدة لا تسمح بربط رسائل صندوق الوارد."
+                      : "Viewer access cannot link inbox messages."}
                   </p>
                 )}
               </div>
@@ -1029,10 +1161,12 @@ export default function InboxPage() {
               <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => setSelectedClientId(null)}
+                    aria-label={isAr ? "العودة إلى المحادثات" : "Back to conversations"}
                     className="lg:hidden p-1 hover:bg-accent rounded"
                   >
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                   </button>
                   <div className="min-w-0">
                     <h3 className="truncate font-medium text-sm">
@@ -1059,7 +1193,13 @@ export default function InboxPage() {
                     ) : (
                       <UserCheck className="h-3.5 w-3.5" />
                     )}
-                    {assignedToMe ? "Unassign" : "Assign to me"}
+                    {assignedToMe
+                      ? isAr
+                        ? "إلغاء الإسناد"
+                        : "Unassign"
+                      : isAr
+                        ? "إسناد إليّ"
+                        : "Assign to me"}
                   </Button>
                 ) : null}
               </div>
@@ -1069,16 +1209,32 @@ export default function InboxPage() {
                 {timelineDisplayError || timelineDisplayMissing ? (
                   <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
                     {timelineDisplayError?.message ??
-                      "Unable to load conversation messages. Please retry."}
+                      (isAr
+                        ? "تعذّر تحميل رسائل المحادثة. يرجى إعادة المحاولة."
+                        : "Unable to load conversation messages. Please retry.")}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-3 block"
+                      onClick={() => {
+                        void utils.communications.settings.invalidate();
+                        void refetchTimeline();
+                      }}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry"}
+                    </Button>
                   </div>
                 ) : timelineDisplayLoading ? (
                   <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Loading messages...
+                    {isAr ? "جارٍ تحميل الرسائل..." : "Loading messages..."}
                   </div>
                 ) : timeline && timeline.length > 0 ? (
                   [...timeline].reverse().map((msg) => {
-                    const Icon = channelIcons[msg.channel as Channel];
+                    // Fall back like the list does: an unknown channel must
+                    // not render `undefined` as a component and crash the thread.
+                    const Icon =
+                      channelIcons[msg.channel as Channel] ?? MessageSquare;
                     const isOutbound = msg.direction === "outbound";
                     const statusLabel = communicationStatusLabel(msg);
 
@@ -1108,13 +1264,13 @@ export default function InboxPage() {
                             )}
                           >
                             {isOutbound ? (
-                              <ArrowRight className="h-3 w-3" />
+                              <ArrowRight className="h-3 w-3 rtl:rotate-180" />
                             ) : (
-                              <ArrowLeft className="h-3 w-3" />
+                              <ArrowLeft className="h-3 w-3 rtl:rotate-180" />
                             )}
                             <Icon className="h-3 w-3" />
                             <span className="text-[10px] uppercase font-medium">
-                              {channelLabels[msg.channel as Channel]}
+                              {channelLabel(msg.channel, locale) ?? msg.channel}
                             </span>
                           </div>
 
@@ -1145,11 +1301,13 @@ export default function InboxPage() {
                           >
                             <Clock className="h-2.5 w-2.5" />
                             <span className="text-[10px]">
-                              {relativeTime(msg.createdAt, inboxTimeZone)}
+                              {relativeTime(msg.createdAt, inboxTimeZone, locale)}
                             </span>
                             {statusLabel ? (
-                              <span className="text-[10px] ml-1 capitalize">
-                                {statusLabel}
+                              <span className="text-[10px] ms-1 capitalize">
+                                {isAr
+                                  ? (statusLabelsAr[statusLabel] ?? statusLabel)
+                                  : statusLabel}
                               </span>
                             ) : null}
                           </div>
@@ -1161,7 +1319,11 @@ export default function InboxPage() {
                   <EmptyState
                     className="border-0 bg-transparent py-8"
                     icon={MessageSquare}
-                    title="No messages with this client yet"
+                    title={
+                      isAr
+                        ? "لا توجد رسائل مع هذا العميل بعد"
+                        : "No messages with this client yet"
+                    }
                   />
                 )}
               </div>
@@ -1174,15 +1336,17 @@ export default function InboxPage() {
                     onChange={(e) =>
                       setComposeChannel(e.target.value as Channel)
                     }
+                    aria-label={isAr ? "قناة الإرسال" : "Delivery channel"}
                     className="rounded-md border border-input bg-background px-3 py-1.5 text-sm"
                   >
-                    <option value="sms">SMS</option>
-                    <option value="portal">Portal</option>
+                    <option value="sms">{isAr ? "رسالة نصية" : "SMS"}</option>
+                    <option value="portal">{isAr ? "البوابة" : "Portal"}</option>
                   </select>
 
                   {composeChannel === "email" && (
                     <Input
-                      placeholder="Subject"
+                      placeholder={isAr ? "الموضوع" : "Subject"}
+                      aria-label={isAr ? "الموضوع" : "Subject"}
                       value={composeSubject}
                       onChange={(e) => setComposeSubject(e.target.value)}
                       maxLength={COMMUNICATION_SUBJECT_MAX_LENGTH}
@@ -1194,7 +1358,8 @@ export default function InboxPage() {
 
                 <div className="flex gap-2">
                   <textarea
-                    placeholder="Type a message..."
+                    placeholder={isAr ? "اكتب رسالتك..." : "Type a message..."}
+                    aria-label={isAr ? "نص الرسالة" : "Message"}
                     value={composeContent}
                     onChange={(e) => setComposeContent(e.target.value)}
                     maxLength={composeContentMaxLength}
@@ -1208,19 +1373,25 @@ export default function InboxPage() {
                     size="sm"
                     className="self-end gap-1"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                    Send
+                    {createMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5 rtl:-scale-x-100" />
+                    )}
+                    {isAr ? "إرسال" : "Send"}
                   </Button>
                 </div>
                 {smsStatusUnavailable ? (
                   <p className="text-xs text-muted-foreground">
-                    Unable to check texting setup. Retry from the inbox banner
-                    before sending SMS.
+                    {isAr
+                      ? "تعذّر التحقق من إعداد الرسائل النصية. أعد المحاولة من التنبيه أعلى صندوق الوارد قبل إرسال رسالة نصية."
+                      : "Unable to check texting setup. Retry from the inbox banner before sending SMS."}
                   </p>
                 ) : composeChannel === "portal" ? (
                   <p className="text-xs text-muted-foreground">
-                    Portal messages are visible to the client in their portal
-                    message thread and replies return to this inbox.
+                    {isAr
+                      ? "رسائل البوابة تظهر للعميل في محادثته على البوابة، وردوده تصل إلى صندوق الوارد هذا."
+                      : "Portal messages are visible to the client in their portal message thread and replies return to this inbox."}
                   </p>
                 ) : smsComposeBlocked && smsSummary ? (
                   <p className="text-xs text-muted-foreground">
@@ -1228,12 +1399,15 @@ export default function InboxPage() {
                   </p>
                 ) : smsComposeBlocked ? (
                   <p className="text-xs text-muted-foreground">
-                    Checking texting setup before SMS can be sent.
+                    {isAr
+                      ? "جارٍ التحقق من إعداد الرسائل النصية قبل الإرسال."
+                      : "Checking texting setup before SMS can be sent."}
                   </p>
                 ) : composeChannel === "sms" ? (
                   <p className="text-xs text-muted-foreground">
-                    Service messages only: appointments, care updates, and
-                    replies. Marketing or promotional texting is not supported.
+                    {isAr
+                      ? "للرسائل الخدمية فقط: المواعيد ومستجدات الرعاية والردود. الرسائل التسويقية أو الترويجية غير مدعومة."
+                      : "Service messages only: appointments, care updates, and replies. Marketing or promotional texting is not supported."}
                   </p>
                 ) : null}
               </div>
@@ -1244,8 +1418,12 @@ export default function InboxPage() {
               <EmptyState
                 className="border-0 bg-transparent"
                 icon={MessageSquare}
-                title="Select a conversation"
-                description="Pick a conversation from the list to read and reply."
+                title={isAr ? "اختر محادثة" : "Select a conversation"}
+                description={
+                  isAr
+                    ? "اختر محادثة من القائمة لقراءتها والرد عليها."
+                    : "Pick a conversation from the list to read and reply."
+                }
               />
             </div>
           ) : (
@@ -1254,16 +1432,20 @@ export default function InboxPage() {
               <EmptyState
                 className="border-0 bg-transparent"
                 icon={InboxIcon}
-                title="No messages yet"
+                title={isAr ? "لا توجد رسائل بعد" : "No messages yet"}
                 description={
                   canMutateInbox
-                    ? "Send your first message to a client."
-                    : "No client communications to review yet."
+                    ? isAr
+                      ? "أرسل أول رسالة إلى أحد العملاء."
+                      : "Send your first message to a client."
+                    : isAr
+                      ? "لا توجد مراسلات مع العملاء لمراجعتها بعد."
+                      : "No client communications to review yet."
                 }
                 action={
                   canMutateInbox
                     ? {
-                        label: "New message",
+                        label: isAr ? "رسالة جديدة" : "New message",
                         onClick: handleNewMessage,
                         icon: Plus,
                       }

@@ -365,7 +365,7 @@ export function PrintableRequisition({
             </thead>
             <tbody>
               {data.items.map((item, idx) => (
-                <tr key={idx} className="border-b border-slate-200">
+                <tr key={item.id ?? `item-${idx}`} className="border-b border-slate-200">
                   <td className="border border-slate-300 px-2 py-1 text-center font-mono text-slate-600">
                     {idx + 1}
                   </td>
@@ -401,7 +401,7 @@ export function PrintableRequisition({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {data.specimens.map((specimen, idx) => (
               <div
-                key={idx}
+                key={specimen.id ?? specimen.specimenNumber}
                 className="rounded border-2 border-dashed border-slate-300 p-2.5 bg-slate-50/40 print:bg-white text-[11px]"
               >
                 <div className="flex justify-between items-start">

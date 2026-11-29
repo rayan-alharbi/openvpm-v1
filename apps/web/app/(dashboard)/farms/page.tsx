@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   BreederSummary,
@@ -29,7 +29,8 @@ function toIso(val: unknown): string {
 }
 
 function FarmsPageContent() {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
   const searchParams = useSearchParams();
   const utils = trpc.useUtils();
 
@@ -69,17 +70,29 @@ function FarmsPageContent() {
 
   // Mutations for Herd Card actions (archive, unarchive, unlink)
   const archiveHerdMutation = trpc.herds.archiveHerd.useMutation({
-    onSuccess: () => utils.herds.invalidate(),
+    onSuccess: () => {
+      utils.herds.invalidate();
+      toast.success(
+        isAr
+          ? "تمت أرشفة القطيع بنجاح مع الاحتفاظ بكامل السجل الحركي"
+          : "Herd archived; its full movement history is kept."
+      );
+    },
     onError: (err) => toast.error(err.message),
   });
   const unarchiveHerdMutation = trpc.herds.unarchiveHerd.useMutation({
-    onSuccess: () => utils.herds.invalidate(),
+    onSuccess: () => {
+      utils.herds.invalidate();
+      toast.success(isAr ? "تمت إعادة تفعيل القطيع بنجاح" : "Herd reactivated.");
+    },
     onError: (err) => toast.error(err.message),
   });
   const unlinkPatientMutation = trpc.herds.unlinkPatient.useMutation({
     onSuccess: () => {
       utils.herds.invalidate();
-      toast.success("تم فك ربط الحيوان بالقطيع بنجاح.");
+      toast.success(
+        isAr ? "تم فك ربط الحيوان بالقطيع بنجاح." : "Animal unlinked from the herd."
+      );
     },
     onError: (err) => toast.error(err.message),
   });
@@ -209,11 +222,17 @@ function FarmsPageContent() {
     }));
   }, [selectedHerdQuery.data?.patientLinks, selectedHerdId]);
 
-  // Sync search parameters from URL (e.g. from command-search or direct links)
+  // Sync search parameters from URL (e.g. from command-search or direct links).
+  // Apply each distinct deep link once: the herd/holding lists re-derive when
+  // the selected herd loads, and re-applying the URL then would yank the user
+  // back to the linked herd after they navigate up the breadcrumb.
+  const appliedDeepLinkRef = useRef<string | null>(null);
   useEffect(() => {
     const qBreederId = searchParams.get("breederId");
     const qHoldingId = searchParams.get("holdingId");
     const qHerdId = searchParams.get("herdId");
+    const deepLinkKey = `${qBreederId ?? ""}|${qHoldingId ?? ""}|${qHerdId ?? ""}`;
+    if (appliedDeepLinkRef.current === deepLinkKey) return;
 
     if (qHerdId) {
       const targetHerd = herds.find((h) => h.id === qHerdId);
@@ -224,7 +243,10 @@ function FarmsPageContent() {
         const parentBreeder = breeders.find(
           (b) => b.id === parentHolding?.clientId || b.clientId === parentHolding?.clientId
         );
-        if (parentBreeder) setSelectedBreederId(parentBreeder.id);
+        if (parentBreeder) {
+          setSelectedBreederId(parentBreeder.id);
+          appliedDeepLinkRef.current = deepLinkKey;
+        }
         return;
       }
     }
@@ -236,7 +258,11 @@ function FarmsPageContent() {
         const parentBreeder = breeders.find(
           (b) => b.id === targetHolding.clientId || b.clientId === targetHolding.clientId
         );
-        if (parentBreeder) setSelectedBreederId(parentBreeder.id);
+        if (parentBreeder) {
+          setSelectedBreederId(parentBreeder.id);
+          // A herd link may still be waiting for herds to load; keep retrying it.
+          if (!qHerdId) appliedDeepLinkRef.current = deepLinkKey;
+        }
         return;
       }
     }
@@ -245,7 +271,10 @@ function FarmsPageContent() {
       const targetBreeder = breeders.find(
         (b) => b.id === qBreederId || b.clientId === qBreederId
       );
-      if (targetBreeder) setSelectedBreederId(targetBreeder.id);
+      if (targetBreeder) {
+        if (!qHerdId && !qHoldingId) appliedDeepLinkRef.current = deepLinkKey;
+        setSelectedBreederId(targetBreeder.id);
+      }
     }
   }, [searchParams, breeders, holdings, herds]);
 
@@ -291,6 +320,12 @@ function FarmsPageContent() {
   };
 
   const handleUpdateHerd = (updatedHerd: Herd) => {
+    // The herd card also calls this after a head-count movement (status
+    // unchanged). Only a real status change may archive / unarchive; otherwise
+    // every movement on an active herd fired an unarchive request.
+    const previousStatus = herds.find((h) => h.id === updatedHerd.id)?.status;
+    if (previousStatus === updatedHerd.status) return;
+    if (archiveHerdMutation.isPending || unarchiveHerdMutation.isPending) return;
     if (updatedHerd.status === "archived") {
       archiveHerdMutation.mutate({ id: updatedHerd.id });
     } else if (updatedHerd.status === "active") {
@@ -339,7 +374,11 @@ function FarmsPageContent() {
     );
   }
 
-  if (breedersQuery.error) {
+  // Holdings and herds feed the counts and drill-down views; if either fails
+  // the page would otherwise show empty holdings / zero heads as if real.
+  const farmsLoadError =
+    breedersQuery.error ?? holdingsQuery.error ?? herdsQuery.error;
+  if (farmsLoadError) {
     return (
       <div className="rounded-xl border border-destructive/30 bg-destructive-subtle p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -349,7 +388,7 @@ function FarmsPageContent() {
               {t.errors.generic}
             </h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              {breedersQuery.error.message}
+              {farmsLoadError.message}
             </p>
           </div>
         </div>
@@ -374,7 +413,7 @@ function FarmsPageContent() {
     <div className="space-y-6">
       {/* Interactive Breadcrumb Strip */}
       <nav
-        aria-label="Breadcrumb"
+        aria-label={isAr ? "مسار التنقل" : "Breadcrumb"}
         className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap bg-muted/20 px-3.5 py-2 rounded-lg border border-border/50"
       >
         <button
@@ -428,7 +467,10 @@ function FarmsPageContent() {
         {selectedHerd && (
           <>
             <ChevronIcon className="h-3.5 w-3.5 text-muted-foreground/60" />
-            <span className="font-bold text-foreground truncate max-w-[180px]">
+            <span
+              aria-current="page"
+              className="font-bold text-foreground truncate max-w-[180px]"
+            >
               {selectedHerd.name}
             </span>
           </>

@@ -25,6 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/common/empty-state";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDate, formatDateTime, formatNumber, useTranslation } from "@/lib/i18n";
 
 type ReminderStatusFilter = "open" | "completed" | "dismissed";
 type ReminderDueFilter = "all" | "overdue" | "upcoming";
@@ -48,8 +49,8 @@ function canManage(role?: string | null): boolean {
   );
 }
 
-function displayDate(value: string): string {
-  return new Date(`${value}T12:00:00Z`).toLocaleDateString("en-US", {
+function displayDate(value: string, locale: string = "en"): string {
+  return formatDate(new Date(`${value}T12:00:00Z`), locale, {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -57,8 +58,16 @@ function displayDate(value: string): string {
   });
 }
 
+const DUE_FILTER_LABELS: Record<ReminderDueFilter, { en: string; ar: string }> = {
+  all: { en: "All", ar: "الكل" },
+  overdue: { en: "Overdue", ar: "متأخرة" },
+  upcoming: { en: "Upcoming", ar: "قادمة" },
+};
+
 export default function CareRemindersPage() {
   const { data: session } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const [status, setStatus] = useState<ReminderStatusFilter>("open");
   const [due, setDue] = useState<ReminderDueFilter>("all");
@@ -93,7 +102,13 @@ export default function CareRemindersPage() {
     onSuccess: async (_, variables) => {
       await utils.careReminders.list.invalidate();
       toast.success(
-        variables.completed ? "Reminder completed" : "Reminder reopened",
+        variables.completed
+          ? isAr
+            ? "تم إكمال التذكير"
+            : "Reminder completed"
+          : isAr
+            ? "تمت إعادة فتح التذكير"
+            : "Reminder reopened",
       );
     },
     onError: (error) => toast.error(error.message),
@@ -106,8 +121,12 @@ export default function CareRemindersPage() {
       await utils.careReminders.list.invalidate();
       toast.success(
         variables.dismissed
-          ? `${variables.items.length} invalid reminder${variables.items.length === 1 ? "" : "s"} dismissed`
-          : "Reminder restored",
+          ? isAr
+            ? `تم استبعاد ${variables.items.length} من التذكيرات غير الصالحة`
+            : `${variables.items.length} invalid reminder${variables.items.length === 1 ? "" : "s"} dismissed`
+          : isAr
+            ? "تمت استعادة التذكير"
+            : "Reminder restored",
       );
     },
     onError: (error) => toast.error(error.message),
@@ -117,7 +136,9 @@ export default function CareRemindersPage() {
       outreachRequestId.current = null;
       setOutreachTarget(null);
       toast.success(
-        `Care reminder sent by ${variables.channel === "sms" ? "text" : "email"} and recorded in the inbox`,
+        isAr
+          ? `تم إرسال تذكير الرعاية عبر ${variables.channel === "sms" ? "رسالة نصية" : "البريد الإلكتروني"} وتسجيله في صندوق الرسائل`
+          : `Care reminder sent by ${variables.channel === "sms" ? "text" : "email"} and recorded in the inbox`,
       );
       utils.communications.listConversations.invalidate();
     },
@@ -144,7 +165,7 @@ export default function CareRemindersPage() {
       setStatus("open");
       setDue("all");
       await utils.careReminders.list.invalidate();
-      toast.success("Care reminder added");
+      toast.success(isAr ? "تمت إضافة تذكير الرعاية" : "Care reminder added");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -158,7 +179,8 @@ export default function CareRemindersPage() {
   if (query.isLoading) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading care reminders...
+        <Loader2 className="h-4 w-4 animate-spin" />{" "}
+        {isAr ? "جارٍ تحميل تذكيرات الرعاية..." : "Loading care reminders..."}
       </div>
     );
   }
@@ -167,11 +189,12 @@ export default function CareRemindersPage() {
     return (
       <EmptyState
         icon={AlertTriangle}
-        title="Could not load care reminders"
+        title={isAr ? "تعذّر تحميل تذكيرات الرعاية" : "Could not load care reminders"}
         description={
-          query.error?.message ?? "The reminder queue returned no data."
+          query.error?.message ??
+          (isAr ? "لم تُرجع قائمة التذكيرات أي بيانات." : "The reminder queue returned no data.")
         }
-        action={{ label: "Retry", onClick: () => query.refetch() }}
+        action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => query.refetch() }}
       />
     );
   }
@@ -190,7 +213,7 @@ export default function CareRemindersPage() {
     ? `Care Reminder for ${outreachTarget.patientName}`
     : "";
   const outreachContent = outreachTarget
-    ? `Hello ${outreachTarget.clientName},\n\nThis is a reminder from our veterinary team about ${outreachTarget.patientName}: ${outreachTarget.title}. The reminder date is ${displayDate(outreachTarget.dueDate)}. Please contact us if you have questions or would like to schedule.`
+    ? `Hello ${outreachTarget.clientName},\n\nThis is a reminder from our veterinary team about ${outreachTarget.patientName}: ${outreachTarget.title}. The reminder date is ${displayDate(outreachTarget.dueDate, "en")}. Please contact us if you have questions or would like to schedule.`
     : "";
 
   function openOutreach(item: (typeof items)[number]) {
@@ -217,23 +240,25 @@ export default function CareRemindersPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="font-heading text-xl font-semibold">Care reminders</h2>
+          <h2 className="font-heading text-xl font-semibold">
+            {isAr ? "تذكيرات الرعاية" : "Care reminders"}
+          </h2>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-            Internal follow-up work for each patient. This queue never sends an
-            email or text automatically; client outreach remains a separate,
-            deliberate action with its own consent checks.
+            {isAr
+              ? "مهام متابعة داخلية لكل مريض. هذه القائمة لا ترسل أي بريد أو رسالة نصية تلقائيًا؛ التواصل مع العميل إجراء منفصل ومتعمَّد بفحوصات الموافقة الخاصة به."
+              : "Internal follow-up work for each patient. This queue never sends an email or text automatically; client outreach remains a separate, deliberate action with its own consent checks."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" asChild>
-            <Link href="/recalls">Vaccination recalls</Link>
+            <Link href="/recalls">{isAr ? "استدعاءات التطعيم" : "Vaccination recalls"}</Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link href="/schedule">Appointment reminders</Link>
+            <Link href="/schedule">{isAr ? "تذكيرات المواعيد" : "Appointment reminders"}</Link>
           </Button>
           {manageable ? (
             <Button className="gap-2" onClick={() => setShowCreate(true)}>
-              <Plus className="h-4 w-4" /> Add reminder
+              <Plus className="h-4 w-4" /> {isAr ? "إضافة تذكير" : "Add reminder"}
             </Button>
           ) : null}
         </div>
@@ -243,16 +268,17 @@ export default function CareRemindersPage() {
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0">
             <div>
-              <CardTitle>Add an internal reminder</CardTitle>
+              <CardTitle>{isAr ? "إضافة تذكير داخلي" : "Add an internal reminder"}</CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                Choose an active patient. Saving adds clinic work only and does
-                not contact the client.
+                {isAr
+                  ? "اختر مريضًا نشطًا. الحفظ يضيف مهمة للعيادة فقط ولا يتواصل مع العميل."
+                  : "Choose an active patient. Saving adds clinic work only and does not contact the client."}
               </p>
             </div>
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Close reminder form"
+              aria-label={isAr ? "إغلاق نموذج التذكير" : "Close reminder form"}
               onClick={() => setShowCreate(false)}
             >
               <X className="h-4 w-4" />
@@ -263,10 +289,16 @@ export default function CareRemindersPage() {
               className="grid gap-4 md:grid-cols-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!selectedPatient || !title.trim() || !dueDate) return;
+                if (
+                  !selectedPatient ||
+                  !title.trim() ||
+                  !dueDate ||
+                  create.isPending
+                )
+                  return;
                 create.mutate({
                   patientId: selectedPatient.id,
-                  title,
+                  title: title.trim(),
                   dueDate,
                   notes: notes || undefined,
                 });
@@ -277,7 +309,7 @@ export default function CareRemindersPage() {
                   className="text-sm font-medium"
                   htmlFor="care-reminder-patient"
                 >
-                  Patient
+                  {isAr ? "المريض" : "Patient"}
                 </label>
                 {selectedPatient ? (
                   <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
@@ -298,7 +330,7 @@ export default function CareRemindersPage() {
                         setPatientQuery("");
                       }}
                     >
-                      Change
+                      {isAr ? "تغيير" : "Change"}
                     </Button>
                   </div>
                 ) : (
@@ -307,12 +339,23 @@ export default function CareRemindersPage() {
                       id="care-reminder-patient"
                       value={patientQuery}
                       onChange={(event) => setPatientQuery(event.target.value)}
-                      placeholder="Search active patients or owners"
+                      placeholder={
+                        isAr
+                          ? "ابحث في المرضى النشطين أو الملّاك"
+                          : "Search active patients or owners"
+                      }
                       autoComplete="off"
                     />
                     {patientSearch.isFetching ? (
                       <p className="text-xs text-muted-foreground">
-                        Searching...
+                        {isAr ? "جارٍ البحث..." : "Searching..."}
+                      </p>
+                    ) : null}
+                    {patientSearch.error ? (
+                      <p className="text-xs text-destructive" role="alert">
+                        {isAr
+                          ? "تعذّر البحث عن المرضى. حاول مرة أخرى."
+                          : "Patient search failed. Please try again."}
                       </p>
                     ) : null}
                     {patientSearch.data?.length ? (
@@ -321,7 +364,7 @@ export default function CareRemindersPage() {
                           <button
                             key={patient.id}
                             type="button"
-                            className="block w-full border-b border-border px-3 py-2 text-left last:border-0 hover:bg-accent"
+                            className="block w-full border-b border-border px-3 py-2 text-start last:border-0 hover:bg-accent"
                             onClick={() =>
                               setSelectedPatient({
                                 id: patient.id,
@@ -332,14 +375,14 @@ export default function CareRemindersPage() {
                                     patient.clientLastName,
                                   ]
                                     .filter(Boolean)
-                                    .join(" ") || "Client",
+                                    .join(" ") || (isAr ? "العميل" : "Client"),
                               })
                             }
                           >
                             <span className="text-sm font-medium">
                               {patient.name}
                             </span>
-                            <span className="ml-2 text-xs text-muted-foreground">
+                            <span className="ms-2 text-xs text-muted-foreground">
                               {[patient.clientFirstName, patient.clientLastName]
                                 .filter(Boolean)
                                 .join(" ")}
@@ -356,7 +399,7 @@ export default function CareRemindersPage() {
                   className="text-sm font-medium"
                   htmlFor="care-reminder-title"
                 >
-                  Reminder
+                  {isAr ? "التذكير" : "Reminder"}
                 </label>
                 <Input
                   id="care-reminder-title"
@@ -371,7 +414,7 @@ export default function CareRemindersPage() {
                   className="text-sm font-medium"
                   htmlFor="care-reminder-date"
                 >
-                  Due date
+                  {isAr ? "تاريخ الاستحقاق" : "Due date"}
                 </label>
                 <Input
                   id="care-reminder-date"
@@ -386,7 +429,7 @@ export default function CareRemindersPage() {
                   className="text-sm font-medium"
                   htmlFor="care-reminder-notes"
                 >
-                  Notes (optional)
+                  {isAr ? "ملاحظات (اختياري)" : "Notes (optional)"}
                 </label>
                 <Textarea
                   id="care-reminder-notes"
@@ -401,7 +444,7 @@ export default function CareRemindersPage() {
                   variant="outline"
                   onClick={() => setShowCreate(false)}
                 >
-                  Cancel
+                  {isAr ? "إلغاء" : "Cancel"}
                 </Button>
                 <Button
                   type="submit"
@@ -413,9 +456,9 @@ export default function CareRemindersPage() {
                   }
                 >
                   {create.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   ) : null}
-                  Save reminder
+                  {isAr ? "حفظ التذكير" : "Save reminder"}
                 </Button>
               </div>
             </form>
@@ -427,16 +470,17 @@ export default function CareRemindersPage() {
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0">
             <div>
-              <CardTitle>Dismiss invalid reminders</CardTitle>
+              <CardTitle>{isAr ? "استبعاد التذكيرات غير الصالحة" : "Dismiss invalid reminders"}</CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                {selectedItems.length} selected. They will leave the active
-                queue but remain in an auditable dismissed view.
+                {isAr
+                  ? `تم تحديد ${selectedItems.length}. ستخرج من القائمة النشطة وتبقى في عرض المستبعدات القابل للتدقيق.`
+                  : `${selectedItems.length} selected. They will leave the active queue but remain in an auditable dismissed view.`}
               </p>
             </div>
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Close dismissal form"
+              aria-label={isAr ? "إغلاق نموذج الاستبعاد" : "Close dismissal form"}
               onClick={() => setShowDismiss(false)}
             >
               <X className="h-4 w-4" />
@@ -447,10 +491,10 @@ export default function CareRemindersPage() {
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (dismissalReason.trim().length < 3) return;
+                if (dismissalReason.trim().length < 3 || dismiss.isPending) return;
                 dismiss.mutate({
                   dismissed: true,
-                  reason: dismissalReason,
+                  reason: dismissalReason.trim(),
                   items: selectedItems.map((item) => ({
                     id: item.id,
                     expectedUpdatedAt: item.updatedAt.toISOString(),
@@ -459,14 +503,18 @@ export default function CareRemindersPage() {
               }}
             >
               <label className="block space-y-2 text-sm font-medium">
-                Why are these reminders invalid?
+                {isAr ? "لماذا هذه التذكيرات غير صالحة؟" : "Why are these reminders invalid?"}
                 <Textarea
                   value={dismissalReason}
                   onChange={(event) => setDismissalReason(event.target.value)}
                   minLength={3}
                   maxLength={500}
                   required
-                  placeholder="For example: duplicate reminders from an import"
+                  placeholder={
+                    isAr
+                      ? "مثال: تذكيرات مكررة من عملية استيراد"
+                      : "For example: duplicate reminders from an import"
+                  }
                 />
               </label>
               <div className="flex justify-end gap-2">
@@ -475,7 +523,7 @@ export default function CareRemindersPage() {
                   variant="outline"
                   onClick={() => setShowDismiss(false)}
                 >
-                  Cancel
+                  {isAr ? "إلغاء" : "Cancel"}
                 </Button>
                 <Button
                   type="submit"
@@ -485,11 +533,11 @@ export default function CareRemindersPage() {
                   }
                 >
                   {dismiss.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   ) : (
-                    <Trash2 className="mr-2 h-4 w-4" />
+                    <Trash2 className="me-2 h-4 w-4" />
                   )}
-                  Dismiss {selectedItems.length}
+                  {isAr ? `استبعاد ${selectedItems.length}` : `Dismiss ${selectedItems.length}`}
                 </Button>
               </div>
             </form>
@@ -501,17 +549,19 @@ export default function CareRemindersPage() {
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0">
             <div>
-              <CardTitle>Contact {outreachTarget.clientName}</CardTitle>
+              <CardTitle>
+                {isAr ? `التواصل مع ${outreachTarget.clientName}` : `Contact ${outreachTarget.clientName}`}
+              </CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                Sending is deliberate and separate from completing the internal
-                reminder. Email suppression, SMS consent, sender, and quiet-hour
-                protections are applied before delivery.
+                {isAr
+                  ? "الإرسال إجراء متعمَّد ومنفصل عن إكمال التذكير الداخلي. تُطبَّق حماية إيقاف البريد وموافقة الرسائل النصية والمرسِل وساعات الهدوء قبل التسليم."
+                  : "Sending is deliberate and separate from completing the internal reminder. Email suppression, SMS consent, sender, and quiet-hour protections are applied before delivery."}
               </p>
             </div>
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Close outreach composer"
+              aria-label={isAr ? "إغلاق نافذة التواصل" : "Close outreach composer"}
               onClick={() => {
                 outreachRequestId.current = null;
                 setOutreachTarget(null);
@@ -545,8 +595,8 @@ export default function CareRemindersPage() {
                     setOutreachChannel("email");
                   }}
                 >
-                  <Mail className="mr-2 h-4 w-4" />
-                  Email
+                  <Mail className="me-2 h-4 w-4" />
+                  {isAr ? "البريد الإلكتروني" : "Email"}
                 </Button>
                 <Button
                   type="button"
@@ -561,45 +611,50 @@ export default function CareRemindersPage() {
                     setOutreachChannel("sms");
                   }}
                 >
-                  <MessageSquare className="mr-2 h-4 w-4" />
-                  Text
+                  <MessageSquare className="me-2 h-4 w-4" />
+                  {isAr ? "رسالة نصية" : "Text"}
                 </Button>
               </div>
               {!outreachTarget.clientEmail &&
               (!outreachTarget.clientPhone ||
                 !outreachTarget.clientSmsConsent) ? (
                 <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-                  This client has no deliverable email and no SMS-consented
-                  phone number. Update the client record before sending
-                  outreach.
+                  {isAr
+                    ? "لا يوجد لهذا العميل بريد إلكتروني صالح ولا رقم جوال بموافقة على الرسائل النصية. حدّث سجل العميل قبل الإرسال."
+                    : "This client has no deliverable email and no SMS-consented phone number. Update the client record before sending outreach."}
                 </p>
               ) : null}
               {outreachChannel === "email" ? (
                 <div className="space-y-2 text-sm font-medium">
-                  <p>Subject</p>
+                  <p>{isAr ? "الموضوع" : "Subject"}</p>
                   <div className="rounded-md border border-border bg-muted/30 px-3 py-2 font-normal">
                     {outreachSubject}
                   </div>
                 </div>
               ) : null}
               <div className="space-y-2 text-sm font-medium">
-                <p>Template preview</p>
+                <p>{isAr ? "معاينة القالب" : "Template preview"}</p>
                 <div className="min-h-36 whitespace-pre-wrap rounded-md border border-border bg-muted/30 px-3 py-2 font-normal">
                   {outreachContent}
                 </div>
                 <p className="text-xs font-normal text-muted-foreground">
-                  Reminder wording is generated server-side and cannot be
-                  changed into free-form external email.
+                  {isAr
+                    ? "تُنشأ صياغة التذكير على الخادم ولا يمكن تحويلها إلى بريد خارجي حر."
+                    : "Reminder wording is generated server-side and cannot be changed into free-form external email."}
                 </p>
               </div>
               <div className="flex justify-end">
                 <Button type="submit" disabled={!canSendOutreach}>
                   {sendOutreach.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   ) : (
-                    <Send className="mr-2 h-4 w-4" />
+                    <Send className="me-2 h-4 w-4" />
                   )}
-                  Send {outreachChannel === "sms" ? "text" : "email"}
+                  {isAr
+                    ? outreachChannel === "sms"
+                      ? "إرسال رسالة نصية"
+                      : "إرسال بريد إلكتروني"
+                    : `Send ${outreachChannel === "sms" ? "text" : "email"}`}
                 </Button>
               </div>
             </form>
@@ -608,48 +663,64 @@ export default function CareRemindersPage() {
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric label="Open" value={counts.open} icon={BellRing} />
-        <Metric label="Due or overdue" value={counts.overdue} icon={Clock3} />
-        <Metric label="Upcoming" value={counts.upcoming} icon={CheckCircle2} />
-        <Metric label="Dismissed" value={counts.dismissed} icon={Trash2} />
+        <Metric label={isAr ? "مفتوحة" : "Open"} value={formatNumber(counts.open, locale)} icon={BellRing} />
+        <Metric
+          label={isAr ? "مستحقة أو متأخرة" : "Due or overdue"}
+          value={formatNumber(counts.overdue, locale)}
+          icon={Clock3}
+        />
+        <Metric
+          label={isAr ? "قادمة" : "Upcoming"}
+          value={formatNumber(counts.upcoming, locale)}
+          icon={CheckCircle2}
+        />
+        <Metric
+          label={isAr ? "مستبعدة" : "Dismissed"}
+          value={formatNumber(counts.dismissed, locale)}
+          icon={Trash2}
+        />
       </div>
 
       <Card>
         <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
           <div>
-            <CardTitle>Patient follow-up queue</CardTitle>
+            <CardTitle>{isAr ? "قائمة متابعة المرضى" : "Patient follow-up queue"}</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              Due dates use the practice day. Imported tasks retain source
-              identity so retrying a migration cannot duplicate them.
+              {isAr
+                ? "تستخدم تواريخ الاستحقاق يوم العيادة. تحتفظ المهام المستوردة بهوية مصدرها حتى لا تتكرر عند إعادة الترحيل."
+                : "Due dates use the practice day. Imported tasks retain source identity so retrying a migration cannot duplicate them."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               variant={status === "open" ? "default" : "outline"}
+              aria-pressed={status === "open"}
               onClick={() => setStatus("open")}
             >
-              Open
+              {isAr ? "مفتوحة" : "Open"}
             </Button>
             <Button
               size="sm"
               variant={status === "completed" ? "default" : "outline"}
+              aria-pressed={status === "completed"}
               onClick={() => {
                 setStatus("completed");
                 setDue("all");
               }}
             >
-              Completed
+              {isAr ? "مكتملة" : "Completed"}
             </Button>
             <Button
               size="sm"
               variant={status === "dismissed" ? "default" : "outline"}
+              aria-pressed={status === "dismissed"}
               onClick={() => {
                 setStatus("dismissed");
                 setDue("all");
               }}
             >
-              Dismissed
+              {isAr ? "مستبعدة" : "Dismissed"}
             </Button>
             {status === "open" ? (
               <>
@@ -658,10 +729,10 @@ export default function CareRemindersPage() {
                     key={value}
                     size="sm"
                     variant={due === value ? "secondary" : "ghost"}
+                    aria-pressed={due === value}
                     onClick={() => setDue(value)}
-                    className="capitalize"
                   >
-                    {value}
+                    {isAr ? DUE_FILTER_LABELS[value].ar : DUE_FILTER_LABELS[value].en}
                   </Button>
                 ))}
               </>
@@ -673,8 +744,12 @@ export default function CareRemindersPage() {
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 p-3">
               <span className="text-sm text-muted-foreground">
                 {selectedIds.size === 0
-                  ? "Select up to 100 invalid reminders to dismiss them safely."
-                  : `${selectedIds.size} reminder${selectedIds.size === 1 ? "" : "s"} selected`}
+                  ? isAr
+                    ? `حدّد حتى ${MAX_DISMISS_SELECTION} تذكيرًا غير صالح لاستبعادها بأمان.`
+                    : `Select up to ${MAX_DISMISS_SELECTION} invalid reminders to dismiss them safely.`
+                  : isAr
+                    ? `تم تحديد ${selectedIds.size}`
+                    : `${selectedIds.size} reminder${selectedIds.size === 1 ? "" : "s"} selected`}
               </span>
               <Button
                 size="sm"
@@ -682,8 +757,8 @@ export default function CareRemindersPage() {
                 disabled={selectedIds.size === 0}
                 onClick={() => setShowDismiss(true)}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Dismiss selected
+                <Trash2 className="me-2 h-4 w-4" />
+                {isAr ? "استبعاد المحدد" : "Dismiss selected"}
               </Button>
             </div>
           ) : null}
@@ -698,29 +773,35 @@ export default function CareRemindersPage() {
               }
               title={
                 status === "open"
-                  ? "No reminders in this view"
+                  ? isAr ? "لا توجد تذكيرات في هذا العرض" : "No reminders in this view"
                   : status === "completed"
-                    ? "No completed reminders"
-                    : "No dismissed reminders"
+                    ? isAr ? "لا توجد تذكيرات مكتملة" : "No completed reminders"
+                    : isAr ? "لا توجد تذكيرات مستبعدة" : "No dismissed reminders"
               }
               description={
                 status === "open"
-                  ? "Try another due-date filter, or add a reminder from a patient record."
+                  ? isAr
+                    ? "جرّب فلتر استحقاق آخر، أو أضف تذكيرًا من سجل المريض."
+                    : "Try another due-date filter, or add a reminder from a patient record."
                   : status === "completed"
-                    ? "Completed care reminders will remain available here for review."
-                    : "Invalid reminders dismissed from the active queue will remain available here for audit and restoration."
+                    ? isAr
+                      ? "ستبقى تذكيرات الرعاية المكتملة متاحة هنا للمراجعة."
+                      : "Completed care reminders will remain available here for review."
+                    : isAr
+                      ? "تبقى التذكيرات غير الصالحة المستبعدة من القائمة النشطة متاحة هنا للتدقيق والاستعادة."
+                      : "Invalid reminders dismissed from the active queue will remain available here for audit and restoration."
               }
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[800px] text-sm">
                 <thead>
-                  <tr className="border-b border-border text-left text-muted-foreground">
+                  <tr className="border-b border-border text-start text-muted-foreground">
                     {status === "open" && manageable ? (
-                      <th className="w-10 py-3 pr-3 font-medium">
+                      <th className="w-10 py-3 pe-3 font-medium">
                         <input
                           type="checkbox"
-                          aria-label="Select all reminders"
+                          aria-label={isAr ? "تحديد كل التذكيرات" : "Select all reminders"}
                           checked={
                             items.length > 0 &&
                             selectedIds.size ===
@@ -741,11 +822,11 @@ export default function CareRemindersPage() {
                         />
                       </th>
                     ) : null}
-                    <th className="py-3 pr-4 font-medium">Due</th>
-                    <th className="py-3 pr-4 font-medium">Patient / client</th>
-                    <th className="py-3 pr-4 font-medium">Reminder</th>
-                    <th className="py-3 pr-4 font-medium">Source</th>
-                    <th className="py-3 text-right font-medium">Action</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "الاستحقاق" : "Due"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "المريض / العميل" : "Patient / client"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "التذكير" : "Reminder"}</th>
+                    <th className="py-3 pe-4 font-medium">{isAr ? "المصدر" : "Source"}</th>
+                    <th className="py-3 text-end font-medium">{isAr ? "إجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -758,10 +839,14 @@ export default function CareRemindersPage() {
                         className="border-b border-border align-top last:border-0"
                       >
                         {status === "open" && manageable ? (
-                          <td className="py-4 pr-3">
+                          <td className="py-4 pe-3">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${item.title} for ${item.patientName}`}
+                              aria-label={
+                                isAr
+                                  ? `تحديد ${item.title} للمريض ${item.patientName}`
+                                  : `Select ${item.title} for ${item.patientName}`
+                              }
                               checked={selectedIds.has(item.id)}
                               disabled={
                                 !selectedIds.has(item.id) &&
@@ -777,7 +862,7 @@ export default function CareRemindersPage() {
                             />
                           </td>
                         ) : null}
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <span
                             className={
                               overdue
@@ -785,15 +870,15 @@ export default function CareRemindersPage() {
                                 : "font-medium"
                             }
                           >
-                            {displayDate(item.dueDate)}
+                            {displayDate(item.dueDate, locale)}
                           </span>
                           {overdue ? (
                             <p className="mt-1 text-xs text-destructive">
-                              Due or overdue
+                              {isAr ? "مستحق أو متأخر" : "Due or overdue"}
                             </p>
                           ) : null}
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <Link
                             href={`/patients/${item.patientId}`}
                             className="font-medium text-primary hover:underline"
@@ -812,7 +897,7 @@ export default function CareRemindersPage() {
                             </Badge>
                           ) : null}
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <p className="font-medium">{item.title}</p>
                           {item.notes ? (
                             <p className="mt-1 max-w-xl whitespace-pre-wrap text-xs text-muted-foreground">
@@ -823,26 +908,26 @@ export default function CareRemindersPage() {
                           item.dismissalReason ? (
                             <div className="mt-2 rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
                               <span className="font-medium text-foreground">
-                                Dismissed:
+                                {isAr ? "مستبعد:" : "Dismissed:"}
                               </span>{" "}
                               {item.dismissalReason}
                               <span className="mt-1 block">
-                                {item.dismissedByName ?? "Unknown staff member"}
+                                {item.dismissedByName ?? (isAr ? "موظف غير معروف" : "Unknown staff member")}
                                 {item.dismissedAt
-                                  ? ` • ${item.dismissedAt.toLocaleString()}`
+                                  ? ` • ${formatDateTime(item.dismissedAt, locale)}`
                                   : ""}
                               </span>
                             </div>
                           ) : null}
                         </td>
-                        <td className="py-4 pr-4">
+                        <td className="py-4 pe-4">
                           <Badge
                             variant={item.imported ? "secondary" : "outline"}
                           >
-                            {item.imported ? "Imported" : "OpenVPM"}
+                            {item.imported ? (isAr ? "مستورد" : "Imported") : "OpenVPM"}
                           </Badge>
                         </td>
-                        <td className="py-4 text-right">
+                        <td className="py-4 text-end">
                           {manageable ? (
                             <div className="flex flex-col items-end gap-2">
                               {item.status === "dismissed" ? (
@@ -863,8 +948,8 @@ export default function CareRemindersPage() {
                                     })
                                   }
                                 >
-                                  <RotateCcw className="mr-2 h-4 w-4" />
-                                  Restore
+                                  <RotateCcw className="me-2 h-4 w-4" />
+                                  {isAr ? "استعادة" : "Restore"}
                                 </Button>
                               ) : (
                                 <Button
@@ -885,8 +970,8 @@ export default function CareRemindersPage() {
                                   }
                                 >
                                   {item.status === "open"
-                                    ? "Complete"
-                                    : "Reopen"}
+                                    ? isAr ? "إكمال" : "Complete"
+                                    : isAr ? "إعادة فتح" : "Reopen"}
                                 </Button>
                               )}
                               {item.status === "open" &&
@@ -896,14 +981,14 @@ export default function CareRemindersPage() {
                                   variant="outline"
                                   onClick={() => openOutreach(item)}
                                 >
-                                  <Send className="mr-2 h-4 w-4" />
-                                  Contact client
+                                  <Send className="me-2 h-4 w-4" />
+                                  {isAr ? "التواصل مع العميل" : "Contact client"}
                                 </Button>
                               ) : null}
                             </div>
                           ) : (
                             <span className="text-xs text-muted-foreground">
-                              Read only
+                              {isAr ? "للعرض فقط" : "Read only"}
                             </span>
                           )}
                         </td>
@@ -926,7 +1011,7 @@ function Metric({
   icon: Icon,
 }: {
   label: string;
-  value: number;
+  value: string;
   icon: React.ElementType;
 }) {
   return (

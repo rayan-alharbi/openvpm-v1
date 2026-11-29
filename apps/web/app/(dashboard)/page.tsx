@@ -21,6 +21,12 @@ import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { formatCurrency } from "@/lib/locale/format";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
+import {
+  formatDate,
+  formatNumber,
+  formatTime as formatLocaleTime,
+  useTranslation,
+} from "@/lib/i18n";
 
 function DashboardChartsChunkLoading() {
   return (
@@ -60,34 +66,45 @@ const DashboardCharts = dynamic(
   },
 );
 
-function formatTime(date: Date | string, timeZone?: string | null) {
+function formatTime(
+  date: Date | string,
+  locale: string,
+  timeZone?: string | null,
+) {
   const options: Intl.DateTimeFormatOptions = {
     hour: "numeric",
     minute: "2-digit",
     timeZone: timeZone ?? undefined,
   };
   try {
-    return new Date(date).toLocaleTimeString("en-US", options);
+    return formatLocaleTime(date, locale, options);
   } catch {
-    return new Date(date).toLocaleTimeString("en-US", {
+    return formatLocaleTime(date, locale, {
       ...options,
       timeZone: undefined,
     });
   }
 }
 
-function formatDueDate(dateInput: string) {
+function formatDueDate(dateInput: string, locale: string) {
   const [year, month, day] = dateInput.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, day!)).toLocaleDateString(
-    "en-US",
-    {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    },
-  );
+  return formatDate(new Date(Date.UTC(year!, month! - 1, day!)), locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
+
+const APPOINTMENT_STATUS_AR: Record<string, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم الوصول",
+  in_exam: "قيد الفحص",
+  checked_out: "تم الخروج",
+  cancelled: "ملغى",
+  no_show: "لم يحضر",
+};
 
 function addDateInputDays(dateInput: string, days: number): string {
   const [year, month, day] = dateInput.split("-").map(Number) as [
@@ -106,28 +123,36 @@ const kpiConfig = [
   {
     key: "todayAppointments" as const,
     label: "Today's Appointments",
+    labelAr: "مواعيد اليوم",
     description: "Scheduled for today",
+    descriptionAr: "المجدولة لهذا اليوم",
     icon: Calendar,
     isCurrency: false,
   },
   {
     key: "patientsSeen" as const,
     label: "Patients Seen Today",
+    labelAr: "الحالات المنجزة اليوم",
     description: "Checked out today",
+    descriptionAr: "غادرت العيادة اليوم",
     icon: PawPrint,
     isCurrency: false,
   },
   {
     key: "revenueMtd" as const,
     label: "Net collections (MTD)",
+    labelAr: "صافي التحصيل (الشهر الحالي)",
     description: "Payments less refunds this month",
+    descriptionAr: "المدفوعات بعد خصم المبالغ المستردة هذا الشهر",
     icon: DollarSign,
     isCurrency: true,
   },
   {
     key: "pendingInvoices" as const,
     label: "Pending Invoices",
+    labelAr: "فواتير معلّقة",
     description: "Sent or overdue",
+    descriptionAr: "مُرسلة أو متأخرة السداد",
     icon: FileText,
     isCurrency: false,
   },
@@ -162,13 +187,33 @@ function AppointmentRowSkeleton() {
     <div className="flex items-center gap-4 rounded-md border border-border p-3 animate-pulse">
       <div className="h-4 w-16 rounded bg-muted" />
       <div className="h-4 w-32 rounded bg-muted" />
-      <div className="ml-auto h-5 w-20 rounded-full bg-muted" />
+      <div className="ms-auto h-5 w-20 rounded-full bg-muted" />
     </div>
+  );
+}
+
+function RetryButton({
+  isAr,
+  onRetry,
+}: {
+  isAr: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onRetry}
+      className="ms-2 font-medium underline underline-offset-2 hover:no-underline"
+    >
+      {isAr ? "إعادة المحاولة" : "Retry"}
+    </button>
   );
 }
 
 export default function DashboardPage() {
   const router = useRouter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const stats = trpc.dashboard.getStats.useQuery();
   const charts = trpc.dashboard.getCharts.useQuery();
   const pendingFollowUps = trpc.encounters.listPendingFollowUps.useQuery();
@@ -270,8 +315,15 @@ export default function DashboardPage() {
       {/* KPI Cards */}
       {statsError || statsDisplayMissing ? (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          Unable to load dashboard metrics.
-          {statsError ? ` ${statsError.message}` : " Please retry."}
+          {isAr ? "تعذّر تحميل مؤشرات لوحة التحكم." : "Unable to load dashboard metrics."}
+          {statsError ? ` ${statsError.message}` : isAr ? " يرجى إعادة المحاولة." : " Please retry."}
+          <RetryButton
+            isAr={isAr}
+            onRetry={() => {
+              void stats.refetch();
+              void taxConfig.refetch();
+            }}
+          />
         </div>
       ) : isStatsLoading ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -294,14 +346,16 @@ export default function DashboardPage() {
                     <Icon className="h-5 w-5" />
                   </div>
                   <div>
-                    <p className="text-sm text-muted-foreground">{kpi.label}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {isAr ? kpi.labelAr : kpi.label}
+                    </p>
                     <p className="font-heading text-2xl font-bold">
-                      {kpi.isCurrency ? fmtMoney(value) : String(value)}
+                      {kpi.isCurrency ? fmtMoney(value) : formatNumber(value, locale)}
                     </p>
                   </div>
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {kpi.description}
+                  {isAr ? kpi.descriptionAr : kpi.description}
                 </p>
               </div>
             );
@@ -319,23 +373,32 @@ export default function DashboardPage() {
               id="pending-follow-ups-heading"
               className="font-heading text-lg font-semibold"
             >
-              Follow-up work queue
+              {isAr ? "قائمة المتابعات" : "Follow-up work queue"}
             </h2>
             <p className="text-sm text-muted-foreground">
-              Signed visit obligations that still need an owner.
+              {isAr
+                ? "متابعات زيارات موقّعة ما زالت تحتاج إلى من يتولاها."
+                : "Signed visit obligations that still need an owner."}
             </p>
           </div>
           {pendingFollowUps.data?.length ? (
             <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-              {pendingFollowUps.data.length} open
+              {isAr
+                ? `${formatNumber(pendingFollowUps.data.length, locale)} مفتوحة`
+                : `${pendingFollowUps.data.length} open`}
             </span>
           ) : null}
         </div>
         <div className="space-y-2 p-4">
           {pendingFollowUps.error ? (
             <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-              Follow-up obligations could not be loaded. Refresh before ending
-              the shift.
+              {isAr
+                ? "تعذّر تحميل المتابعات. حدّث الصفحة قبل نهاية المناوبة."
+                : "Follow-up obligations could not be loaded. Refresh before ending the shift."}
+              <RetryButton
+                isAr={isAr}
+                onRetry={() => void pendingFollowUps.refetch()}
+              />
             </div>
           ) : pendingFollowUps.isLoading ? (
             Array.from({ length: 2 }).map((_, index) => (
@@ -359,13 +422,17 @@ export default function DashboardPage() {
                     />
                     <div className="min-w-0">
                       <p className="font-medium">
-                        {followUp.patientName} · due {formatDueDate(dueDate)}
+                        {followUp.patientName} ·{" "}
+                        {isAr ? "الاستحقاق" : "due"}{" "}
+                        {formatDueDate(dueDate, locale)}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        Owner: {followUp.clientFirstName}{" "}
+                        {isAr ? "المالك:" : "Owner:"} {followUp.clientFirstName}{" "}
                         {followUp.clientLastName}
                         {followUp.assigneeName
-                          ? ` · Assigned to ${followUp.assigneeName}`
+                          ? isAr
+                            ? ` · مُسندة إلى ${followUp.assigneeName}`
+                            : ` · Assigned to ${followUp.assigneeName}`
                           : ""}
                       </p>
                       {followUp.followUpNotes ? (
@@ -379,15 +446,17 @@ export default function DashboardPage() {
                     href={`/encounters/${followUp.appointmentId}#visit-closeout`}
                     className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline"
                   >
-                    Resolve follow-up
-                    <ArrowRight className="h-4 w-4" />
+                    {isAr ? "إنهاء المتابعة" : "Resolve follow-up"}
+                    <ArrowRight className="h-4 w-4 rtl:rotate-180" />
                   </Link>
                 </div>
               );
             })
           ) : (
             <p className="py-4 text-center text-sm text-muted-foreground">
-              No pending follow-up obligations.
+              {isAr
+                ? "لا توجد متابعات معلّقة."
+                : "No pending follow-up obligations."}
             </p>
           )}
         </div>
@@ -397,14 +466,27 @@ export default function DashboardPage() {
       <div className="rounded-lg border border-border bg-card">
         <div className="border-b border-border px-6 py-4">
           <h2 className="font-heading text-lg font-semibold">
-            Upcoming Appointments
+            {isAr ? "المواعيد القادمة" : "Upcoming Appointments"}
           </h2>
         </div>
         <div className="space-y-2 p-4">
           {upcomingError || isUpcomingMissing ? (
             <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-              Unable to load upcoming appointments.
-              {upcomingError ? ` ${upcomingError.message}` : " Please retry."}
+              {isAr
+                ? "تعذّر تحميل المواعيد القادمة."
+                : "Unable to load upcoming appointments."}
+              {upcomingError
+                ? ` ${upcomingError.message}`
+                : isAr
+                  ? " يرجى إعادة المحاولة."
+                  : " Please retry."}
+              <RetryButton
+                isAr={isAr}
+                onRetry={() => {
+                  void calendarSettingsQuery.refetch();
+                  void upcoming.refetch();
+                }}
+              />
             </div>
           ) : isUpcomingLoading ? (
             Array.from({ length: 3 }).map((_, i) => (
@@ -414,10 +496,14 @@ export default function DashboardPage() {
             <EmptyState
               className="border-0 bg-transparent py-8"
               icon={Calendar}
-              title="No visits booked yet"
-              description="Book your first visit and it shows up here."
+              title={isAr ? "لا توجد زيارات محجوزة بعد" : "No visits booked yet"}
+              description={
+                isAr
+                  ? "احجز أول زيارة وستظهر هنا."
+                  : "Book your first visit and it shows up here."
+              }
               action={{
-                label: "Book your first visit",
+                label: isAr ? "احجز أول زيارة" : "Book your first visit",
                 onClick: () => router.push("/schedule"),
                 icon: CalendarPlus,
               }}
@@ -430,7 +516,7 @@ export default function DashboardPage() {
               >
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                   <Clock className="h-3.5 w-3.5" />
-                  <span>{formatTime(appt.startTime, dashboardTimeZone)}</span>
+                  <span>{formatTime(appt.startTime, locale, dashboardTimeZone)}</span>
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">
@@ -439,11 +525,11 @@ export default function DashboardPage() {
                         href={`/patients/${appt.patientId}`}
                         className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                       >
-                        {appt.patientName ?? "Open patient"}
+                        {appt.patientName ?? (isAr ? "فتح ملف المريض" : "Open patient")}
                       </Link>
-                    ) : "Unknown Patient"}
+                    ) : isAr ? "مريض غير معروف" : "Unknown Patient"}
                     {appt.clientLastName && (
-                      <span className="ml-1 font-normal text-muted-foreground">
+                      <span className="ms-1 font-normal text-muted-foreground">
                         ({appt.clientFirstName} {appt.clientLastName})
                       </span>
                     )}
@@ -451,7 +537,11 @@ export default function DashboardPage() {
                   {appt.typeName && (
                     <p className="text-xs text-muted-foreground">
                       {appt.typeName}
-                      {appt.doctorName ? ` with ${appt.doctorName}` : ""}
+                      {appt.doctorName
+                        ? isAr
+                          ? ` مع ${appt.doctorName}`
+                          : ` with ${appt.doctorName}`
+                        : ""}
                     </p>
                   )}
                 </div>
@@ -467,7 +557,10 @@ export default function DashboardPage() {
                           : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {appt.status.replace("_", " ")}
+                  {isAr
+                    ? (APPOINTMENT_STATUS_AR[appt.status] ??
+                      appt.status.replaceAll("_", " "))
+                    : appt.status.replaceAll("_", " ")}
                 </span>
               </div>
             ))
@@ -478,8 +571,15 @@ export default function DashboardPage() {
       {/* Charts */}
       {chartsError || chartsDisplayMissing ? (
         <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          Unable to load dashboard charts.
-          {chartsError ? ` ${chartsError.message}` : " Please retry."}
+          {isAr ? "تعذّر تحميل الرسوم البيانية." : "Unable to load dashboard charts."}
+          {chartsError ? ` ${chartsError.message}` : isAr ? " يرجى إعادة المحاولة." : " Please retry."}
+          <RetryButton
+            isAr={isAr}
+            onRetry={() => {
+              void charts.refetch();
+              void taxConfig.refetch();
+            }}
+          />
         </div>
       ) : isChartsLoading ? (
         <>
@@ -495,8 +595,16 @@ export default function DashboardPage() {
       ) : chartData && !hasChartData ? (
         <EmptyState
           icon={TrendingUp}
-          title="Your charts show up once you start"
-          description="As you book visits and send bills, your trends and totals fill in here."
+          title={
+            isAr
+              ? "ستظهر الرسوم البيانية بمجرد أن تبدأ"
+              : "Your charts show up once you start"
+          }
+          description={
+            isAr
+              ? "مع حجز الزيارات وإصدار الفواتير ستظهر هنا الاتجاهات والإجماليات."
+              : "As you book visits and send bills, your trends and totals fill in here."
+          }
         />
       ) : chartData ? (
         <DashboardCharts

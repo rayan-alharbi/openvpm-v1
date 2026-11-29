@@ -144,6 +144,18 @@ export function MessagingWizard({
     onError: (e) => toast.error(e.message),
   });
 
+  // Full-screen modal: Escape closes it like other dialogs, except while a
+  // number order is in flight.
+  const provisionPending = provision.isPending;
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !provisionPending) onOpenChange(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, provisionPending, onOpenChange]);
+
   if (!open || !location) return null;
   const activeLocation = location;
 
@@ -263,7 +275,8 @@ export function MessagingWizard({
               type="button"
               aria-label="Close texting setup"
               onClick={() => onOpenChange(false)}
-              className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              disabled={provision.isPending}
+              className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
             >
               <X className="h-4 w-4" />
             </button>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 
 type OfferedLine = {
   id: string;
@@ -36,14 +37,27 @@ type ViewState =
   | { kind: "complete" }
   | { kind: "ready"; plan: PendingPlan };
 
-function money(value: string, currency: string): string {
-  return new Intl.NumberFormat(undefined, {
+function money(value: string, currency: string, locale: string): string {
+  const amount = Number(value);
+  // The browser default locale ignored the chosen language; an Arabic owner
+  // on an English-language phone saw "SAR 1,150.00" and vice versa.
+  return new Intl.NumberFormat(intlLocale(locale), {
     style: "currency",
     currency,
-  }).format(Number(value));
+  }).format(Number.isFinite(amount) ? amount : 0);
+}
+
+/** A positive decimal no larger than what the clinic offered. */
+function isAcceptedQuantityValid(value: string, offered: string): boolean {
+  const trimmed = value.trim();
+  if (!/^\d+(\.\d{1,3})?$/.test(trimmed)) return false;
+  const quantity = Number(trimmed);
+  return quantity > 0 && quantity <= Number(offered);
 }
 
 export function TreatmentPlanDecisionClient({ token }: { token: string }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [state, setState] = useState<ViewState>({ kind: "loading" });
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -61,7 +75,7 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
           return;
         }
         if (!response.ok) {
-          setState({ kind: "error", message: "The plan could not be loaded." });
+          setState({ kind: "error", message: "load" });
           return;
         }
         const data = (await response.json()) as
@@ -98,7 +112,7 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
       })
       .catch(() => {
         if (!cancelled) {
-          setState({ kind: "error", message: "The plan could not be loaded." });
+          setState({ kind: "error", message: "load" });
         }
       });
     return () => {
@@ -108,7 +122,11 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
 
   if (state.kind === "loading") {
     return (
-      <div className="space-y-4 py-10 animate-pulse" aria-label="Loading treatment plan">
+      <div
+        className="space-y-4 py-10 animate-pulse"
+        role="status"
+        aria-label={isAr ? "جارٍ تحميل خطة العلاج" : "Loading treatment plan"}
+      >
         <div className="h-20 rounded-xl border border-border bg-card" />
         <div className="h-44 rounded-xl border border-border bg-card" />
       </div>
@@ -118,11 +136,15 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
   if (state.kind === "expired" || state.kind === "error") {
     return (
       <div className="flex flex-col items-center gap-3 py-20 text-center">
-        <AlertCircle className="h-8 w-8 text-amber-500" />
-        <p className="text-sm text-gray-600">
+        <AlertCircle className="h-8 w-8 text-amber-500" aria-hidden="true" />
+        <p className="text-sm text-gray-600" role="alert">
           {state.kind === "expired"
-            ? "This link is no longer available. Ask the clinic for a new link."
-            : state.message}
+            ? isAr
+              ? "هذا الرابط لم يعد متاحًا. اطلب رابطًا جديدًا من العيادة."
+              : "This link is no longer available. Ask the clinic for a new link."
+            : isAr
+              ? "تعذّر تحميل الخطة."
+              : "The plan could not be loaded."}
         </p>
         {state.kind === "error" ? (
           <button
@@ -130,7 +152,7 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
             onClick={() => setReloadNonce((n) => n + 1)}
             className="mt-1 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50"
           >
-            Try again
+            {isAr ? "إعادة المحاولة" : "Try again"}
           </button>
         ) : null}
       </div>
@@ -140,22 +162,36 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
   if (state.kind === "complete") {
     return (
       <div className="flex flex-col items-center gap-3 py-20 text-center">
-        <CheckCircle2 className="h-10 w-10 text-teal-600" />
-        <h1 className="text-lg font-semibold text-gray-900">Plan signed</h1>
+        <CheckCircle2 className="h-10 w-10 text-teal-600" aria-hidden="true" />
+        <h1 className="text-lg font-semibold text-gray-900">
+          {isAr ? "تم توقيع الخطة" : "Plan signed"}
+        </h1>
         <p className="text-sm text-gray-600">
-          The clinic has your decisions and signed document.
+          {isAr
+            ? "وصلت قراراتك والمستند الموقّع إلى العيادة."
+            : "The clinic has your decisions and signed document."}
         </p>
       </div>
     );
   }
 
   const { plan } = state;
-  const allDecided = plan.lines.every(
-    (line) => decisions[line.id]?.decision !== null,
+  // `undefined !== null` is true, so a line with no decision entry used to
+  // count as decided. Require an explicit accept or decline for every line.
+  const allDecided = plan.lines.every((line) =>
+    Boolean(decisions[line.id]?.decision),
   );
+  const quantitiesValid = plan.lines.every((line) => {
+    const choice = decisions[line.id];
+    return (
+      choice?.decision !== "accepted" ||
+      isAcceptedQuantityValid(choice.acceptedQuantity, line.offeredQuantity)
+    );
+  });
+  const canContinue = allDecided && quantitiesValid;
 
   async function continueToSignature() {
-    if (!allDecided) return;
+    if (!canContinue || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -190,12 +226,20 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
         signUrl?: string;
       } | null;
       if (!response.ok || !data?.signUrl) {
-        setSubmitError(data?.error ?? "Decisions could not be saved.");
+        setSubmitError(
+          isAr
+            ? "تعذّر حفظ القرارات. حاول مرة أخرى."
+            : data?.error ?? "Decisions could not be saved.",
+        );
         return;
       }
       window.location.assign(data.signUrl);
     } catch {
-      setSubmitError("Decisions could not be saved. Check your connection.");
+      setSubmitError(
+        isAr
+          ? "تعذّر حفظ القرارات. تحقق من اتصالك."
+          : "Decisions could not be saved. Check your connection.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -206,20 +250,26 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
       <div>
         <h1 className="text-xl font-semibold text-gray-950">{plan.title}</h1>
         <p className="mt-1 text-sm text-gray-600">
-          For {plan.patientName} · Revision {plan.revisionNumber}
+          {isAr
+            ? `لـ ${plan.patientName} · المراجعة ${plan.revisionNumber}`
+            : `For ${plan.patientName} · Revision ${plan.revisionNumber}`}
         </p>
       </div>
 
       <div className="space-y-3">
         {plan.lines.map((line) => {
           const choice = decisions[line.id];
+          const quantityErrorId = `quantity-error-${line.id}`;
+          const quantityInvalid =
+            choice?.decision === "accepted" &&
+            !isAcceptedQuantityValid(choice.acceptedQuantity, line.offeredQuantity);
           return (
             <fieldset
               key={line.id}
               className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
             >
               <legend className="sr-only">
-                Decision for {line.description}
+                {isAr ? `القرار بشأن ${line.description}` : `Decision for ${line.description}`}
               </legend>
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -228,11 +278,11 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
                   </p>
                   <p className="mt-1 text-sm text-gray-500">
                     {line.offeredQuantity} ×{" "}
-                    {money(line.unitPrice, plan.currency)}
+                    {money(line.unitPrice, plan.currency, locale)}
                   </p>
                 </div>
                 <p className="font-semibold tabular-nums text-gray-950">
-                  {money(line.lineTotal, plan.currency)}
+                  {money(line.lineTotal, plan.currency, locale)}
                 </p>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2">
@@ -261,15 +311,25 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
                       }))
                     }
                   >
-                    {decision === "accepted" ? "Accept" : "Decline"}
+                    {decision === "accepted"
+                      ? isAr
+                        ? "قبول"
+                        : "Accept"
+                      : isAr
+                        ? "رفض"
+                        : "Decline"}
                   </button>
                 ))}
               </div>
               {choice?.decision === "accepted" ? (
                 <label className="mt-3 block text-sm text-gray-700">
-                  Accepted quantity (maximum {line.offeredQuantity})
+                  {isAr
+                    ? `الكمية المقبولة (الحد الأقصى ${line.offeredQuantity})`
+                    : `Accepted quantity (maximum ${line.offeredQuantity})`}
                   <input
                     inputMode="decimal"
+                    aria-invalid={quantityInvalid}
+                    aria-describedby={quantityInvalid ? quantityErrorId : undefined}
                     value={choice.acceptedQuantity}
                     onChange={(event) =>
                       setDecisions((current) => ({
@@ -282,11 +342,18 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
                     }
                     className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
                   />
+                  {quantityInvalid ? (
+                    <span id={quantityErrorId} className="mt-1 block text-xs text-red-600">
+                      {isAr
+                        ? `أدخل كمية أكبر من صفر ولا تتجاوز ${line.offeredQuantity}.`
+                        : `Enter a quantity greater than 0 and no more than ${line.offeredQuantity}.`}
+                    </span>
+                  ) : null}
                 </label>
               ) : null}
               {choice?.decision === "declined" ? (
                 <label className="mt-3 block text-sm text-gray-700">
-                  Reason (optional)
+                  {isAr ? "السبب (اختياري)" : "Reason (optional)"}
                   <input
                     maxLength={2_000}
                     value={choice.declineReason}
@@ -311,16 +378,16 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
       <div className="rounded-xl border border-gray-200 bg-white p-4">
         <dl className="space-y-1 text-sm">
           <div className="flex justify-between">
-            <dt className="text-gray-600">Subtotal</dt>
-            <dd>{money(plan.subtotal, plan.currency)}</dd>
+            <dt className="text-gray-600">{isAr ? "المجموع الفرعي" : "Subtotal"}</dt>
+            <dd>{money(plan.subtotal, plan.currency, locale)}</dd>
           </div>
           <div className="flex justify-between">
-            <dt className="text-gray-600">Tax</dt>
-            <dd>{money(plan.tax, plan.currency)}</dd>
+            <dt className="text-gray-600">{isAr ? "الضريبة" : "Tax"}</dt>
+            <dd>{money(plan.tax, plan.currency, locale)}</dd>
           </div>
           <div className="flex justify-between border-t pt-2 font-semibold">
-            <dt>Total offered</dt>
-            <dd>{money(plan.total, plan.currency)}</dd>
+            <dt>{isAr ? "إجمالي العرض" : "Total offered"}</dt>
+            <dd>{money(plan.total, plan.currency, locale)}</dd>
           </div>
         </dl>
       </div>
@@ -332,14 +399,25 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
       ) : null}
       <button
         type="button"
-        disabled={!allDecided || submitting}
+        disabled={!canContinue || submitting}
         onClick={() => void continueToSignature()}
         className="w-full rounded-lg bg-teal-600 px-4 py-3 text-sm font-semibold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {submitting ? "Saving decisions…" : "Continue to signature"}
+        {submitting ? (
+          <span className="inline-flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isAr ? "جارٍ حفظ القرارات…" : "Saving decisions…"}
+          </span>
+        ) : isAr ? (
+          "المتابعة إلى التوقيع"
+        ) : (
+          "Continue to signature"
+        )}
       </button>
       <p className="text-center text-xs text-gray-500">
-        This step records your choices. It does not charge you or schedule care.
+        {isAr
+          ? "تسجّل هذه الخطوة اختياراتك فقط، ولا تخصم أي مبلغ ولا تحجز موعدًا."
+          : "This step records your choices. It does not charge you or schedule care."}
       </p>
     </div>
   );

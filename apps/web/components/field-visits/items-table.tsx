@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import {
   Plus,
   CheckCircle2,
@@ -29,6 +29,7 @@ import {
 } from "./utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -51,6 +52,8 @@ export function ItemsTable({
 }: ItemsTableProps) {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const confirm = useConfirm();
+  const fieldId = useId();
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [itemType, setItemType] = useState<FieldVisitItemType>("service");
   const [selectedCatalogId, setSelectedCatalogId] = useState<string>("");
@@ -79,6 +82,7 @@ export function ItemsTable({
     if (!customName.trim()) return;
 
     const unitCents = Math.round(parseFloat(unitPriceSAR || "0") * 100);
+    if (!Number.isFinite(unitCents) || unitCents < 0) return;
     const parsedHeadCount =
       itemHeadCount.trim() === "" ? null : parseInt(itemHeadCount, 10);
     const totalCents = unitCents * (quantity || 1);
@@ -87,16 +91,22 @@ export function ItemsTable({
       itemType,
       name: customName.trim(),
       catalogItemId: selectedCatalogId || null,
-      headCountCovered: isNaN(parsedHeadCount as number)
-        ? null
-        : parsedHeadCount,
+      // Negative or non-numeric head counts are treated as "not assigned".
+      headCountCovered:
+        parsedHeadCount === null ||
+        !Number.isFinite(parsedHeadCount) ||
+        parsedHeadCount < 0
+          ? null
+          : parsedHeadCount,
       quantity: quantity || 1,
       unitPriceCents: unitCents,
       totalPriceCents: totalCents,
       status: "executed",
       inventoryDeducted: false,
       notes: notes.trim() || null,
-      executionProvenance: "تنفيذ فوري أثناء الزيارة الميدانية",
+      executionProvenance: isAr
+        ? "تنفيذ فوري أثناء الزيارة الميدانية"
+        : "Performed on site during the field visit",
     });
 
     // Reset Form
@@ -179,10 +189,14 @@ export function ItemsTable({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
+              <label
+                htmlFor={`${fieldId}-type`}
+                className="block text-xs font-semibold text-foreground mb-1"
+              >
                 {isAr ? "نوع البند *" : "Item Type *"}
               </label>
               <select
+                id={`${fieldId}-type`}
                 value={itemType}
                 onChange={(e) =>
                   setItemType(e.target.value as FieldVisitItemType)
@@ -197,11 +211,15 @@ export function ItemsTable({
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-foreground mb-1">
+              <label
+                htmlFor={`${fieldId}-name`}
+                className="block text-xs font-semibold text-foreground mb-1"
+              >
                 {isAr ? "اختر من الدليل أو اكتب اسماً مخصصاً *" : "Select from Catalog or Enter Name *"}
               </label>
               <div className="flex gap-2">
                 <select
+                  aria-label={isAr ? "دليل الخدمات" : "Service catalog"}
                   value={selectedCatalogId}
                   onChange={(e) => handleSelectCatalog(e.target.value)}
                   className="w-1/2 h-9 px-2 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
@@ -211,12 +229,13 @@ export function ItemsTable({
                   </option>
                   {MOCK_CATALOG_ITEMS.map((c) => (
                     <option key={c.id} value={c.id}>
-                      [{getItemTypeLabel(c.type)}] {c.name}
+                      [{getItemTypeLabel(c.type, locale)}] {c.name}
                     </option>
                   ))}
                 </select>
 
                 <input
+                  id={`${fieldId}-name`}
                   type="text"
                   required
                   placeholder={isAr ? "اسم الخدمة أو المستهلك..." : "Service or item name..."}
@@ -230,10 +249,14 @@ export function ItemsTable({
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
+              <label
+                htmlFor={`${fieldId}-heads`}
+                className="block text-xs font-semibold text-foreground mb-1"
+              >
                 {isAr ? "عدد الرؤوس للبند" : "Heads Covered"}
               </label>
               <input
+                id={`${fieldId}-heads`}
                 type="number"
                 min="0"
                 placeholder={isAr ? "اتركه فارغاً لغير المحدد" : "Leave blank if N/A"}
@@ -242,15 +265,19 @@ export function ItemsTable({
                 className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
               />
               <span className="text-[10px] text-muted-foreground">
-                مستقل عن إجمالي الزيارة
+                {isAr ? "مستقل عن إجمالي الزيارة" : "Independent of the visit total"}
               </span>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                الكمية *
+              <label
+                htmlFor={`${fieldId}-qty`}
+                className="block text-xs font-semibold text-foreground mb-1"
+              >
+                {isAr ? "الكمية *" : "Quantity *"}
               </label>
               <input
+                id={`${fieldId}-qty`}
                 type="number"
                 min="1"
                 required
@@ -263,10 +290,14 @@ export function ItemsTable({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1">
-                سعر الوحدة (ر.س) *
+              <label
+                htmlFor={`${fieldId}-price`}
+                className="block text-xs font-semibold text-foreground mb-1"
+              >
+                {isAr ? "سعر الوحدة (ر.س) *" : "Unit price (SAR) *"}
               </label>
               <input
+                id={`${fieldId}-price`}
                 type="number"
                 step="0.01"
                 min="0"
@@ -283,7 +314,7 @@ export function ItemsTable({
                 size="sm"
                 className="w-full h-9 bg-primary text-primary-foreground font-semibold"
               >
-                إضافة البند
+                {isAr ? "إضافة البند" : "Add item"}
               </Button>
             </div>
           </div>
@@ -294,30 +325,38 @@ export function ItemsTable({
       {items.length === 0 ? (
         <div className="p-8 text-center rounded-lg border border-dashed border-border/80 text-muted-foreground">
           <Layers className="h-8 w-8 mx-auto mb-2 text-muted-foreground/60" />
-          <p className="text-sm font-semibold">لم يتم إدراج أي بنود في هذه الزيارة بعد</p>
-          <p className="text-xs mt-1">انقر على &ldquo;إضافة خدمة أو مستهلك&rdquo; لتسجيل الفحوصات أو التطعيمات أو المواد المصروفة.</p>
+          <p className="text-sm font-semibold">
+            {isAr ? "لم يتم إدراج أي بنود في هذه الزيارة بعد" : "No items added to this visit yet"}
+          </p>
+          <p className="text-xs mt-1">
+            {isAr ? (
+              <>انقر على &ldquo;إضافة خدمة أو مستهلك&rdquo; لتسجيل الفحوصات أو التطعيمات أو المواد المصروفة.</>
+            ) : (
+              <>Click &ldquo;Add Service or Item&rdquo; to record exams, vaccinations or dispensed supplies.</>
+            )}
+          </p>
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border/70">
           <table className="w-full text-start text-xs border-collapse">
             <thead>
               <tr className="bg-muted/50 border-b border-border/80 text-muted-foreground">
-                <th className="py-2.5 px-3 text-start font-semibold">النوع</th>
-                <th className="py-2.5 px-3 text-start font-semibold">اسم البند / الخدمة</th>
-                <th className="py-2.5 px-3 text-center font-semibold">الرؤوس المشمولة</th>
-                <th className="py-2.5 px-3 text-center font-semibold">الكمية</th>
-                <th className="py-2.5 px-3 text-end font-semibold">سعر الوحدة</th>
-                <th className="py-2.5 px-3 text-end font-semibold">الإجمالي</th>
-                <th className="py-2.5 px-3 text-center font-semibold">حالة التنفيذ</th>
-                <th className="py-2.5 px-3 text-center font-semibold">حالة المخزون</th>
+                <th className="py-2.5 px-3 text-start font-semibold">{isAr ? "النوع" : "Type"}</th>
+                <th className="py-2.5 px-3 text-start font-semibold">{isAr ? "اسم البند / الخدمة" : "Item / service"}</th>
+                <th className="py-2.5 px-3 text-center font-semibold">{isAr ? "الرؤوس المشمولة" : "Heads covered"}</th>
+                <th className="py-2.5 px-3 text-center font-semibold">{isAr ? "الكمية" : "Qty"}</th>
+                <th className="py-2.5 px-3 text-end font-semibold">{isAr ? "سعر الوحدة" : "Unit price"}</th>
+                <th className="py-2.5 px-3 text-end font-semibold">{isAr ? "الإجمالي" : "Total"}</th>
+                <th className="py-2.5 px-3 text-center font-semibold">{isAr ? "حالة التنفيذ" : "Status"}</th>
+                <th className="py-2.5 px-3 text-center font-semibold">{isAr ? "حالة المخزون" : "Inventory"}</th>
                 {!readOnly && (
-                  <th className="py-2.5 px-3 text-center font-semibold">إجراءات</th>
+                  <th className="py-2.5 px-3 text-center font-semibold">{isAr ? "إجراءات" : "Actions"}</th>
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {items.map((item) => {
-                const statusBadge = getItemStatusBadge(item.status);
+                const statusBadge = getItemStatusBadge(item.status, locale);
                 const isCancelled = item.status === "cancelled";
 
                 return (
@@ -333,7 +372,7 @@ export function ItemsTable({
                       <div className="flex items-center gap-1.5">
                         {getItemIcon(item.itemType)}
                         <span className="font-medium">
-                          {getItemTypeLabel(item.itemType)}
+                          {getItemTypeLabel(item.itemType, locale)}
                         </span>
                       </div>
                     </td>
@@ -355,11 +394,11 @@ export function ItemsTable({
                       {item.headCountCovered !== null &&
                       item.headCountCovered !== undefined ? (
                         <span className="font-mono font-bold text-foreground">
-                          {item.headCountCovered} رأس
+                          {item.headCountCovered} {isAr ? "رأس" : "head"}
                         </span>
                       ) : (
                         <span className="text-muted-foreground text-[11px]">
-                          غير مخصص
+                          {isAr ? "غير مخصص" : "Not assigned"}
                         </span>
                       )}
                     </td>
@@ -371,12 +410,12 @@ export function ItemsTable({
 
                     {/* Unit Price */}
                     <td className="py-3 px-3 text-end font-mono whitespace-nowrap text-muted-foreground">
-                      {formatSAR(item.unitPriceCents)}
+                      {formatSAR(item.unitPriceCents, locale)}
                     </td>
 
                     {/* Total Price */}
                     <td className="py-3 px-3 text-end font-mono font-bold text-foreground whitespace-nowrap">
-                      {formatSAR(item.totalPriceCents)}
+                      {formatSAR(item.totalPriceCents, locale)}
                     </td>
 
                     {/* Execution Status */}
@@ -395,7 +434,7 @@ export function ItemsTable({
                             className="text-[10px] gap-1 bg-emerald-100 text-emerald-800"
                           >
                             <Archive className="h-3 w-3" />
-                            <span>مخصوم من المستودع</span>
+                            <span>{isAr ? "مخصوم من المستودع" : "Deducted from stock"}</span>
                           </Badge>
                         ) : (
                           <Badge
@@ -403,7 +442,7 @@ export function ItemsTable({
                             className="text-[10px] gap-1 bg-amber-100 text-amber-800"
                           >
                             <Clock className="h-3 w-3" />
-                            <span>بانتظار الفوترة/الخصم</span>
+                            <span>{isAr ? "بانتظار الفوترة/الخصم" : "Awaiting billing / deduction"}</span>
                           </Badge>
                         )
                       ) : (
@@ -418,7 +457,12 @@ export function ItemsTable({
                           {item.status === "planned" && (
                             <button
                               type="button"
-                              title="تأكيد التنفيذ الميداني"
+                              title={isAr ? "تأكيد التنفيذ الميداني" : "Mark as performed"}
+                              aria-label={
+                                isAr
+                                  ? `تأكيد تنفيذ ${item.name}`
+                                  : `Mark ${item.name} as performed`
+                              }
                               onClick={() =>
                                 onUpdateItemStatus(item.id, "executed")
                               }
@@ -431,7 +475,10 @@ export function ItemsTable({
                           {item.status !== "cancelled" && (
                             <button
                               type="button"
-                              title="إلغاء البند"
+                              title={isAr ? "إلغاء البند" : "Cancel item"}
+                              aria-label={
+                                isAr ? `إلغاء البند ${item.name}` : `Cancel item ${item.name}`
+                              }
                               onClick={() =>
                                 onUpdateItemStatus(item.id, "cancelled")
                               }
@@ -443,8 +490,24 @@ export function ItemsTable({
 
                           <button
                             type="button"
-                            title="حذف البند"
-                            onClick={() => onRemoveItem(item.id)}
+                            title={isAr ? "حذف البند" : "Delete item"}
+                            aria-label={
+                              isAr ? `حذف البند ${item.name}` : `Delete item ${item.name}`
+                            }
+                            onClick={async () => {
+                              if (
+                                !(await confirm({
+                                  title: isAr ? "حذف البند؟" : "Delete this item?",
+                                  description: isAr
+                                    ? `سيُحذف البند "${item.name}" من الزيارة. لإبقائه في السجل استخدم "إلغاء البند" بدلاً من ذلك.`
+                                    : `"${item.name}" will be removed from the visit. To keep it on record, cancel the item instead.`,
+                                  confirmLabel: isAr ? "حذف" : "Delete",
+                                  destructive: true,
+                                }))
+                              )
+                                return;
+                              onRemoveItem(item.id);
+                            }}
                             className="p-1 rounded text-red-500 hover:bg-red-50"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -464,17 +527,17 @@ export function ItemsTable({
       {items.length > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-border/80">
           <div className="text-xs text-muted-foreground">
-            إجمالي البنود: {items.length} (منفذ:{" "}
-            {items.filter((i) => i.status === "executed").length}، ملغي:{" "}
-            {items.filter((i) => i.status === "cancelled").length})
+            {isAr
+              ? `إجمالي البنود: ${items.length} (منفذ: ${items.filter((i) => i.status === "executed").length}، ملغي: ${items.filter((i) => i.status === "cancelled").length})`
+              : `Items: ${items.length} (performed: ${items.filter((i) => i.status === "executed").length}, cancelled: ${items.filter((i) => i.status === "cancelled").length})`}
           </div>
 
           <div className="flex items-center gap-3 self-end sm:self-auto">
             <span className="text-xs font-semibold text-muted-foreground">
-              المجموع الإجمالي للزيارة:
+              {isAr ? "المجموع الإجمالي للزيارة:" : "Visit grand total:"}
             </span>
             <span className="text-base font-bold font-mono text-primary">
-              {formatSAR(totalCents)}
+              {formatSAR(totalCents, locale)}
             </span>
           </div>
         </div>

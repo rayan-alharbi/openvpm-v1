@@ -14,16 +14,16 @@ describe("portal empty states", () => {
     expect(home).toContain(
       'import { EmptyState } from "@/components/common/empty-state"',
     );
-    expect(home).toContain('title="No pets on file yet"');
+    expect(home).toContain('"No pets on file yet"');
     expect(home).toContain('href="/portal/messages"');
     expect(invoices).toContain(
       'import { EmptyState } from "@/components/common/empty-state"',
     );
-    expect(invoices).toContain('title="No invoices yet"');
+    expect(invoices).toContain('"No invoices yet"');
     expect(messages).toContain(
       'import { EmptyState } from "@/components/common/empty-state"',
     );
-    expect(messages).toContain('title="No portal messages yet"');
+    expect(messages).toContain('"No portal messages yet"');
   });
 
   it("uses shared error states for portal load failures", () => {
@@ -39,20 +39,20 @@ describe("portal empty states", () => {
       expect(page).not.toContain('className="text-center py-20"');
     }
 
-    expect(home).toContain('title="Unable to load portal"');
+    expect(home).toContain('"Unable to load portal"');
     expect(home).toContain("This portal link is invalid or has expired.");
     expect(home).toContain("if (error || !data)");
     expect(home).not.toContain("if (!data) return null");
-    expect(appointments).toContain('title="Unable to load appointments"');
+    expect(appointments).toContain('"Unable to load appointments"');
     expect(appointments).toContain("if (error || !data)");
     expect(appointments).not.toContain("data || []");
-    expect(invoices).toContain('title="Unable to load invoices"');
+    expect(invoices).toContain('"Unable to load invoices"');
     expect(invoices).toContain("if (error || !data)");
     expect(invoices).toContain("data.length === 0");
     expect(invoices).not.toContain("!data || data.length === 0");
-    expect(messages).toContain('title="Unable to load messages"');
+    expect(messages).toContain('"Unable to load messages"');
     expect(messages).toContain("if (error || !data)");
-    expect(petDetail).toContain('title="Unable to load pet information"');
+    expect(petDetail).toContain('"Unable to load pet information"');
     expect(petDetail).toContain("if (error || !data)");
     expect(petDetail).not.toContain("if (!data) return null");
     expect(petDetail).toContain("Back to portal");
@@ -100,10 +100,10 @@ describe("portal empty states", () => {
     expect(appointments).not.toContain("Upcoming & Active");
     expect(appointments).toContain("Upcoming");
     expect(appointments).toContain(
-      'title="No upcoming appointments or requests"',
+      '"No upcoming appointments or requests"',
     );
-    expect(appointments).toContain('title="No past appointments"');
-    expect(appointments).toContain('label: "Request appointment"');
+    expect(appointments).toContain('"No past appointments"');
+    expect(appointments).toContain('label: isAr ? "طلب موعد" : "Request appointment"');
     expect(appointments).toContain(
       "formatStatusLabel(status: string, isClientRequest: boolean)",
     );
@@ -157,8 +157,8 @@ describe("portal empty states", () => {
     expect(petDetail).toContain(
       'import { EmptyState } from "@/components/common/empty-state"',
     );
-    expect(petDetail).toContain('title="No vaccination records yet"');
-    expect(petDetail).toContain('title="No active prescriptions"');
-    expect(petDetail).toContain('title="No weight records yet"');
+    expect(petDetail).toContain('"No vaccination records yet"');
+    expect(petDetail).toContain('"No active prescriptions"');
+    expect(petDetail).toContain('"No weight records yet"');
   });
 });

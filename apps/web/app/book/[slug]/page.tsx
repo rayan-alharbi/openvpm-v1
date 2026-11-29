@@ -16,14 +16,39 @@ import {
   PATIENT_SPECIES_OPTIONS,
   type PatientSpecies,
 } from "@/lib/patients/species";
+import { formatDateInputLocal } from "@/lib/date-input";
+import { useTranslation } from "@/lib/i18n";
 
+/**
+ * The visitor's local calendar day. `toISOString()` is UTC, so in Saudi
+ * Arabia (UTC+3) it reported yesterday between midnight and 3am and let the
+ * date picker offer a day that has already passed.
+ */
 function dateInputValue(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return formatDateInputLocal(d);
 }
+
+const SPECIES_LABELS_AR: Partial<Record<PatientSpecies, string>> = {
+  canine: "كلب",
+  feline: "قطة",
+  avian: "طائر",
+  rabbit: "أرنب",
+  reptile: "زاحف",
+  equine: "خيل",
+  bovine: "أبقار",
+  ovine: "أغنام",
+  caprine: "ماعز",
+  porcine: "خنازير",
+  poultry: "دواجن",
+  camelid: "إبل",
+  other: "أخرى",
+};
 
 export default function PublicBookingPage() {
   const params = useParams();
   const slug = (params.slug as string) ?? "";
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const formId = useId();
   const typeFieldId = `${formId}-type`;
   const locationFieldId = `${formId}-location`;
@@ -36,6 +61,7 @@ export default function PublicBookingPage() {
   const petNameFieldId = `${formId}-pet-name`;
   const speciesFieldId = `${formId}-species`;
   const reasonFieldId = `${formId}-reason`;
+  const bookErrorId = `${formId}-book-error`;
 
   const page = trpc.booking.getPage.useQuery({ slug }, { enabled: !!slug });
   const book = trpc.booking.book.useMutation();
@@ -77,7 +103,8 @@ export default function PublicBookingPage() {
 
   if (page.isLoading) {
     return (
-      <div className="space-y-6 animate-pulse" aria-label="Loading booking page">
+      <div className="space-y-6 animate-pulse" role="status"
+        aria-label={isAr ? "جارٍ تحميل صفحة الحجز" : "Loading booking page"}>
         <div className="h-28 rounded-2xl border border-border bg-card" />
         <div className="h-96 rounded-2xl border border-border bg-card" />
       </div>
@@ -89,9 +116,21 @@ export default function PublicBookingPage() {
       <EmptyState
         className="py-16"
         icon={AlertCircle}
-        title="This appointment request page isn't available"
-        description="The link may be incorrect, or online appointment requests may be turned off. Please contact the clinic directly."
-        action={page.error ? { label: "Retry", onClick: () => void page.refetch() } : undefined}
+        title={
+          isAr
+            ? "صفحة طلب المواعيد هذه غير متاحة"
+            : "This appointment request page isn't available"
+        }
+        description={
+          isAr
+            ? "قد يكون الرابط غير صحيح، أو أن طلبات المواعيد الإلكترونية متوقفة. تواصل مع العيادة مباشرة."
+            : "The link may be incorrect, or online appointment requests may be turned off. Please contact the clinic directly."
+        }
+        action={
+          page.error
+            ? { label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void page.refetch() }
+            : undefined
+        }
       />
     );
   }
@@ -147,13 +186,17 @@ export default function PublicBookingPage() {
 
   if (book.data?.success) {
     return (
-      <div className="rounded-2xl border border-border bg-card p-8 shadow-card text-center">
+      <div
+        className="rounded-2xl border border-border bg-card p-8 shadow-card text-center"
+        role="status"
+      >
         <div
           className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full text-white"
           style={{ backgroundColor: accent }}
         >
           <svg
             className="h-6 w-6"
+            aria-hidden="true"
             fill="none"
             viewBox="0 0 24 24"
             strokeWidth={2}
@@ -166,31 +209,33 @@ export default function PublicBookingPage() {
             />
           </svg>
         </div>
-        <h1 className="text-xl font-bold text-foreground mb-2">Request sent!</h1>
+        <h1 className="text-xl font-bold text-foreground mb-2">
+          {isAr ? "تم إرسال الطلب!" : "Request sent!"}
+        </h1>
         <p className="text-muted-foreground max-w-sm mx-auto">{book.data.message}</p>
         <div className="mx-auto mt-5 max-w-sm rounded-xl border border-border bg-surface p-4 text-start text-sm">
           <p className="mb-3 font-semibold text-foreground">
-            Requested — not yet confirmed
+            {isAr ? "طلب — لم يُؤكَّد بعد" : "Requested — not yet confirmed"}
           </p>
           <dl className="space-y-2 text-muted-foreground">
             <div className="flex justify-between gap-4">
-              <dt>Pet</dt>
+              <dt>{isAr ? "الحيوان" : "Pet"}</dt>
               <dd className="font-medium text-foreground">{petName}</dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Visit</dt>
+              <dt>{isAr ? "الزيارة" : "Visit"}</dt>
               <dd className="font-medium text-foreground">
-                {selectedType?.name ?? "Appointment"}
+                {selectedType?.name ?? (isAr ? "موعد" : "Appointment")}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Preferred time</dt>
-              <dd className="font-medium text-foreground tabular-data">
-                {date} at {time}
+              <dt>{isAr ? "الوقت المفضّل" : "Preferred time"}</dt>
+              <dd className="font-medium text-foreground tabular-data" dir="ltr">
+                {date} {isAr ? "–" : "at"} {time}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
-              <dt>Clinic</dt>
+              <dt>{isAr ? "العيادة" : "Clinic"}</dt>
               <dd className="text-end font-medium text-foreground">
                 {selectedLocation?.name ?? data.practice.name}
               </dd>
@@ -198,10 +243,17 @@ export default function PublicBookingPage() {
           </dl>
         </div>
         <p className="text-muted-foreground text-sm mt-4">
-          We sent the details to the clinic. Questions?{" "}
-          {data.practice.phone
-            ? `Call ${data.practice.phone}.`
-            : "Contact the clinic."}
+          {isAr
+            ? `أرسلنا التفاصيل إلى العيادة. لديك أسئلة؟ ${
+                data.practice.phone
+                  ? `اتصل على ${data.practice.phone}.`
+                  : "تواصل مع العيادة."
+              }`
+            : `We sent the details to the clinic. Questions? ${
+                data.practice.phone
+                  ? `Call ${data.practice.phone}.`
+                  : "Contact the clinic."
+              }`}
         </p>
       </div>
     );
@@ -222,6 +274,7 @@ export default function PublicBookingPage() {
             <div
               className="flex h-14 w-14 items-center justify-center rounded-xl text-xl font-bold text-white"
               style={{ backgroundColor: accent }}
+              aria-hidden="true"
             >
               {data.practice.name.charAt(0)}
             </div>
@@ -251,11 +304,12 @@ export default function PublicBookingPage() {
       >
         <div>
           <h2 className="text-base font-semibold text-foreground">
-            Request an appointment
+            {isAr ? "طلب موعد" : "Request an appointment"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Choose a preferred time. The clinic will review your request and
-            confirm the appointment with you.
+            {isAr
+              ? "اختر وقتًا مفضّلًا، وستراجع العيادة طلبك وتؤكد الموعد معك."
+              : "Choose a preferred time. The clinic will review your request and confirm the appointment with you."}
           </p>
         </div>
 
@@ -265,7 +319,7 @@ export default function PublicBookingPage() {
               htmlFor={locationFieldId}
               className="block text-sm font-medium text-foreground mb-1.5"
             >
-              Clinic location
+              {isAr ? "موقع العيادة" : "Clinic location"}
             </label>
             <select
               id={locationFieldId}
@@ -278,7 +332,7 @@ export default function PublicBookingPage() {
               className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="" disabled>
-                Choose a location
+                {isAr ? "اختر الموقع" : "Choose a location"}
               </option>
               {data.locations.map((location) => (
                 <option key={location.id} value={location.id}>
@@ -306,7 +360,7 @@ export default function PublicBookingPage() {
             htmlFor={typeFieldId}
             className="block text-sm font-medium text-foreground mb-1.5"
           >
-            What do you need?
+            {isAr ? "ما الذي تحتاجه؟" : "What do you need?"}
           </label>
           <select
             id={typeFieldId}
@@ -319,11 +373,11 @@ export default function PublicBookingPage() {
             className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
           >
             <option value="" disabled>
-              Choose a visit type
+              {isAr ? "اختر نوع الزيارة" : "Choose a visit type"}
             </option>
             {data.types.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name} ({t.durationMinutes} min)
+                {t.name} ({t.durationMinutes} {isAr ? "دقيقة" : "min"})
               </option>
             ))}
           </select>
@@ -334,7 +388,7 @@ export default function PublicBookingPage() {
             htmlFor={dateFieldId}
             className="block text-sm font-medium text-foreground mb-1.5"
           >
-            Pick a day
+            {isAr ? "اختر اليوم" : "Pick a day"}
           </label>
           <input
             id={dateFieldId}
@@ -354,14 +408,25 @@ export default function PublicBookingPage() {
         {date && typeId && locationId && (
           <fieldset>
             <legend className="text-sm font-medium text-foreground mb-2">
-              Pick a time
+              {isAr ? "اختر الوقت" : "Pick a time"}
             </legend>
             {slots.isLoading && (
-              <p className="text-xs text-muted-foreground">Checking suggested times…</p>
+              <p className="text-xs text-muted-foreground" role="status">
+                {isAr ? "جارٍ التحقق من الأوقات المقترحة…" : "Checking suggested times…"}
+              </p>
             )}
             {!slots.isLoading && slots.error && (
-              <p className="text-xs text-destructive">
-                Suggested times could not be loaded. Please try again.
+              <p className="text-xs text-destructive" role="alert">
+                {isAr
+                  ? "تعذّر تحميل الأوقات المقترحة."
+                  : "Suggested times could not be loaded."}{" "}
+                <button
+                  type="button"
+                  onClick={() => void slots.refetch()}
+                  className="font-medium underline underline-offset-2"
+                >
+                  {isAr ? "إعادة المحاولة" : "Please try again."}
+                </button>
               </p>
             )}
             {!slots.isLoading &&
@@ -369,8 +434,10 @@ export default function PublicBookingPage() {
               slots.data &&
               slots.data.length === 0 && (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <CalendarX2 className="h-4 w-4" />
-                  No suggested request times that day. Try another date.
+                  <CalendarX2 className="h-4 w-4" aria-hidden="true" />
+                  {isAr
+                    ? "لا توجد أوقات مقترحة في ذلك اليوم. جرّب تاريخًا آخر."
+                    : "No suggested request times that day. Try another date."}
                 </div>
               )}
             {!slots.isLoading &&
@@ -414,14 +481,16 @@ export default function PublicBookingPage() {
         )}
 
         <div className="border-t border-border pt-5 space-y-4">
-          <p className="text-sm font-semibold text-foreground">About you</p>
+          <p className="text-sm font-semibold text-foreground">
+            {isAr ? "بياناتك" : "About you"}
+          </p>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label
                 htmlFor={firstNameFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                First name
+                {isAr ? "الاسم الأول" : "First name"}
               </label>
               <input
                 id={firstNameFieldId}
@@ -438,7 +507,7 @@ export default function PublicBookingPage() {
                 htmlFor={lastNameFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Last name
+                {isAr ? "اسم العائلة" : "Last name"}
               </label>
               <input
                 id={lastNameFieldId}
@@ -457,7 +526,7 @@ export default function PublicBookingPage() {
                 htmlFor={emailFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Email
+                {isAr ? "البريد الإلكتروني" : "Email"}
               </label>
               <input
                 id={emailFieldId}
@@ -475,8 +544,10 @@ export default function PublicBookingPage() {
                 htmlFor={phoneFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Phone{" "}
-                <span className="text-muted-foreground font-normal">(optional)</span>
+                {isAr ? "الجوال" : "Phone"}{" "}
+                <span className="text-muted-foreground font-normal">
+                  {isAr ? "(اختياري)" : "(optional)"}
+                </span>
               </label>
               <input
                 id={phoneFieldId}
@@ -491,7 +562,9 @@ export default function PublicBookingPage() {
           </div>
 
           {/* Honeypot: invisible to humans, present for bots. */}
-          <div className="absolute -left-[9999px] top-auto" aria-hidden="true">
+          {/* Logical offset: a physical -left offset becomes scrollable
+              overflow in RTL and gave Arabic visitors a huge sideways scroll. */}
+          <div className="absolute -start-[9999px] top-auto" aria-hidden="true">
             <label htmlFor={websiteFieldId}>
               Website
               <input
@@ -510,7 +583,7 @@ export default function PublicBookingPage() {
                 htmlFor={petNameFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Pet&apos;s name
+                {isAr ? "اسم الحيوان" : "Pet's name"}
               </label>
               <input
                 id={petNameFieldId}
@@ -526,7 +599,7 @@ export default function PublicBookingPage() {
                 htmlFor={speciesFieldId}
                 className="block text-sm font-medium text-foreground mb-1.5"
               >
-                Pet type
+                {isAr ? "نوع الحيوان" : "Pet type"}
               </label>
               <select
                 id={speciesFieldId}
@@ -536,7 +609,7 @@ export default function PublicBookingPage() {
               >
                 {PATIENT_SPECIES_OPTIONS.map((s) => (
                   <option key={s.value} value={s.value}>
-                    {s.label}
+                    {(isAr && SPECIES_LABELS_AR[s.value]) || s.label}
                   </option>
                 ))}
               </select>
@@ -548,7 +621,7 @@ export default function PublicBookingPage() {
               htmlFor={reasonFieldId}
               className="block text-sm font-medium text-foreground mb-1.5"
             >
-              What&apos;s this visit about?
+              {isAr ? "ما سبب الزيارة؟" : "What's this visit about?"}
             </label>
             <textarea
               id={reasonFieldId}
@@ -557,7 +630,12 @@ export default function PublicBookingPage() {
               required
               rows={3}
               maxLength={BOOKING_REASON_MAX_LENGTH}
-              placeholder="Tell us a little about what your pet needs"
+              aria-describedby={book.error ? bookErrorId : undefined}
+              placeholder={
+                isAr
+                  ? "أخبرنا باختصار عمّا يحتاجه حيوانك"
+                  : "Tell us a little about what your pet needs"
+              }
               className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
@@ -576,7 +654,9 @@ export default function PublicBookingPage() {
         </div>
 
         {book.error && (
-          <p className="text-sm text-destructive">{book.error.message}</p>
+          <p id={bookErrorId} className="text-sm text-destructive" role="alert">
+            {book.error.message}
+          </p>
         )}
 
         <button
@@ -586,16 +666,29 @@ export default function PublicBookingPage() {
           style={{ backgroundColor: accent }}
         >
           {book.isPending
-            ? "Sending request…"
+            ? isAr
+              ? "جارٍ إرسال الطلب…"
+              : "Sending request…"
             : selectedType
-              ? `Request ${selectedType.name}`
-              : "Request appointment"}
+              ? isAr
+                ? `طلب ${selectedType.name}`
+                : `Request ${selectedType.name}`
+              : isAr
+                ? "طلب موعد"
+                : "Request appointment"}
         </button>
         <p className="text-center text-xs text-muted-foreground">
-          Prefer to talk to a person?
-          {data.practice.phone
-            ? ` Call ${data.practice.phone}.`
-            : " Contact the clinic."}
+          {isAr
+            ? `تفضّل التحدث مع أحد؟ ${
+                data.practice.phone
+                  ? `اتصل على ${data.practice.phone}.`
+                  : "تواصل مع العيادة."
+              }`
+            : `Prefer to talk to a person? ${
+                data.practice.phone
+                  ? `Call ${data.practice.phone}.`
+                  : "Contact the clinic."
+              }`}
         </p>
       </form>
     </div>

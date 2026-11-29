@@ -142,7 +142,7 @@ describe("dashboard list empty/error states", () => {
       page.indexOf("No patients on the whiteboard")
     );
     expect(page).toContain("<EmptyState");
-    expect(page).toContain('label: "Open schedule"');
+    expect(page).toContain('label: isAr ? "فتح الجدول" : "Open schedule"');
     expect(page).not.toContain("{error && (");
   });
 
@@ -166,7 +166,7 @@ describe("dashboard list empty/error states", () => {
     expect(page).toContain("const upcomingError = calendarSettingsQuery.error ?? upcoming.error");
     expect(page).toContain("const isUpcomingLoading =");
     expect(page).toContain("calendarSettingsQuery.isLoading || upcoming.isLoading");
-    expect(page).toContain("formatTime(appt.startTime, dashboardTimeZone)");
+    expect(page).toContain("formatTime(appt.startTime, locale, dashboardTimeZone)");
     expect(page).not.toContain("today.toISOString().slice(0, 10)");
     expect(page).not.toContain("formatDateInputLocal");
     expect(page).toContain("const statsMissing =");
@@ -186,9 +186,9 @@ describe("dashboard list empty/error states", () => {
     expect(page).not.toContain("stats.data?.");
     expect(page).not.toContain("calendarSettings?.timezone");
     expect(page).not.toContain("const upcomingAppointments = (upcoming.data ?? [])");
-    expect(page).toContain('title="No visits booked yet"');
-    expect(page).toContain('title="Your charts show up once you start"');
-    expect(page).toContain('label: "Book your first visit"');
+    expect(page).toContain('"No visits booked yet"');
+    expect(page).toContain('"Your charts show up once you start"');
+    expect(page).toContain('"Book your first visit"');
   });
 
   it("supports icon-bearing empty-state actions", () => {

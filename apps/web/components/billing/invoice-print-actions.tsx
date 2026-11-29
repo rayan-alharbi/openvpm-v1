@@ -20,6 +20,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { formatTime, useTranslation } from "@/lib/i18n";
 import {
   ThermalReceiptView,
   type ThermalReceiptData,
@@ -46,6 +47,8 @@ export function InvoicePrintActions({
   isDraft = false,
   className = "",
 }: InvoicePrintActionsProps) {
+  const { locale, dir } = useTranslation();
+  const isAr = locale === "ar";
   const [isThermalDialogOpen, setIsThermalDialogOpen] = useState(false);
   const [lastPrintedAt, setLastPrintedAt] = useState<Date | null>(null);
 
@@ -68,7 +71,7 @@ export function InvoicePrintActions({
   };
 
   return (
-    <div className={`flex flex-wrap items-center gap-2 ${className}`} dir="rtl">
+    <div className={`flex flex-wrap items-center gap-2 ${className}`} dir={dir}>
       {/* 1. Standard A4 Print Action */}
       <Button
         type="button"
@@ -76,10 +79,10 @@ export function InvoicePrintActions({
         size="sm"
         onClick={handleA4Print}
         className="gap-1.5 text-xs font-medium border-border hover:bg-muted/80 shadow-xs"
-        title="طباعة الفاتورة الضريبية الرسمية (ورق A4)"
+        title={isAr ? "طباعة الفاتورة الضريبية الرسمية (ورق A4)" : "Print the official tax invoice (A4)"}
       >
         <Printer className="h-3.5 w-3.5 text-muted-foreground" />
-        <span>طباعة A4</span>
+        <span>{isAr ? "طباعة A4" : "Print A4"}</span>
       </Button>
 
       {/* 2. 80mm Thermal Receipt Action (POS) */}
@@ -91,17 +94,21 @@ export function InvoicePrintActions({
               variant="outline"
               size="sm"
               className="gap-1.5 text-xs font-medium border-border hover:bg-muted/80 shadow-xs"
-              title="معاينة وطباعة إيصال حراري 80mm متوافق مع طابعات الكاشير"
+              title={
+                isAr
+                  ? "معاينة وطباعة إيصال حراري 80mm متوافق مع طابعات الكاشير"
+                  : "Preview and print an 80mm thermal receipt for cashier printers"
+              }
             >
               <Receipt className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>إيصال حراري 80mm</span>
+              <span>{isAr ? "إيصال حراري 80mm" : "80mm receipt"}</span>
             </Button>
           </DialogTrigger>
           <DialogContent className="max-w-[420px] p-4 sm:p-6 bg-slate-50 dark:bg-slate-900 border-border max-h-[90vh] overflow-y-auto">
             <DialogHeader className="pb-3 border-b border-border text-start">
               <DialogTitle className="text-sm font-bold flex items-center gap-2">
                 <Receipt className="h-4 w-4 text-primary" />
-                <span>معاينة الإيصال الحراري (80mm POS Receipt)</span>
+                <span>{isAr ? "معاينة الإيصال الحراري (80mm)" : "Thermal receipt preview (80mm)"}</span>
               </DialogTitle>
             </DialogHeader>
 
@@ -128,14 +135,18 @@ export function InvoicePrintActions({
           onClick={onDownloadPdf}
           disabled={isDownloadingPdf}
           className="gap-1.5 text-xs font-medium border-border hover:bg-muted/80 shadow-xs"
-          title="تنزيل الفاتورة الضريبية بصيغة PDF معتمدة ومطابقة لهيئة الزكاة"
+          title={
+            isAr
+              ? "تنزيل الفاتورة الضريبية بصيغة PDF معتمدة ومطابقة لهيئة الزكاة"
+              : "Download the ZATCA-compliant tax invoice as PDF"
+          }
         >
           {isDownloadingPdf ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Download className="h-3.5 w-3.5 text-muted-foreground" />
           )}
-          <span>تنزيل PDF</span>
+          <span>{isAr ? "تنزيل PDF" : "Download PDF"}</span>
         </Button>
       )}
 
@@ -143,7 +154,9 @@ export function InvoicePrintActions({
       {lastPrintedAt && (
         <span className="text-[10px] text-muted-foreground font-mono flex items-center gap-1">
           <Clock className="h-3 w-3" />
-          <span>آخر طباعة: {lastPrintedAt.toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })}</span>
+          <span>
+            {isAr ? "آخر طباعة:" : "Last printed:"} {formatTime(lastPrintedAt, locale)}
+          </span>
         </span>
       )}
     </div>

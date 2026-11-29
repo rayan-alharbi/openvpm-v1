@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import {
   FileText,
   Paperclip,
@@ -15,6 +15,7 @@ import {
 import { FieldVisitAttachment, FieldVisitClinicalStatus } from "./types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 
 interface ClinicalNotesCardProps {
   notes?: string | null;
@@ -39,11 +40,17 @@ export function ClinicalNotesCard({
   clinicalStatus,
   readOnly = false,
 }: ClinicalNotesCardProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fieldId = useId();
   const [newFileName, setNewFileName] = useState("");
   const [newFileNotes, setNewFileNotes] = useState("");
   const [isUploading, setIsUploading] = useState(false);
 
-  const isLocked = clinicalStatus === "finalized" || readOnly;
+  // An amended record is still signed off: further changes must go through
+  // another audited amendment, not direct edits.
+  const isLocked =
+    clinicalStatus === "finalized" || clinicalStatus === "amended" || readOnly;
 
   const handleAddAttachmentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +62,7 @@ export function ClinicalNotesCard({
       fileType: "image/jpeg",
       fileSize: "1.8 MB",
       notes: newFileNotes.trim() || null,
-      uploadedBy: "الطبيب المعالج",
+      uploadedBy: isAr ? "الطبيب المعالج" : "Attending vet",
       createdAt: new Date().toISOString(),
     });
 
@@ -72,22 +79,26 @@ export function ClinicalNotesCard({
           <div className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-primary" />
             <h3 className="text-base font-semibold text-foreground">
-              الملاحظات السريرية والفحوصات الميدانية
+              {isAr ? "الملاحظات السريرية والفحوصات الميدانية" : "Clinical notes and field findings"}
             </h3>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            توثيق الملاحظات الطبية ونتائج الفحص الظاهري والمخبري وإرفاق الصور
+            {isAr
+              ? "توثيق الملاحظات الطبية ونتائج الفحص الظاهري والمخبري وإرفاق الصور"
+              : "Record clinical observations, physical and lab findings, and attach images"}
           </p>
         </div>
 
         {isLocked ? (
           <Badge variant="outline" className="h-7 px-3 text-xs gap-1.5 bg-muted/60 text-muted-foreground">
             <Lock className="h-3.5 w-3.5 text-amber-600" />
-            <span>السجل السريري مقفل (معتمد نهائياً)</span>
+            <span>
+              {isAr ? "السجل السريري مقفل (معتمد نهائياً)" : "Clinical record locked (signed off)"}
+            </span>
           </Badge>
         ) : (
           <Badge variant="secondary" className="h-7 px-3 text-xs gap-1.5">
-            <span>مسودة سريرية مفتوحة للتعديل</span>
+            <span>{isAr ? "مسودة سريرية مفتوحة للتعديل" : "Clinical draft, open for editing"}</span>
           </Badge>
         )}
       </div>
@@ -97,10 +108,12 @@ export function ClinicalNotesCard({
         <ShieldCheck className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
         <div className="space-y-0.5">
           <p className="font-semibold text-blue-900">
-            نطاق التوثيق البيطري السريري المعتمد:
+            {isAr ? "نطاق التوثيق البيطري السريري المعتمد:" : "Scope of clinical documentation:"}
           </p>
           <p className="text-blue-800/90 leading-relaxed">
-            يقتصر التسجيل على الملاحظات العيانية، والفحص السريري، ونتائج الفحوصات التشخيصية وإدارة المرفقات دون توليد توصيات دوائية أو جرعات علاجية آلية.
+            {isAr
+              ? "يقتصر التسجيل على الملاحظات العيانية، والفحص السريري، ونتائج الفحوصات التشخيصية وإدارة المرفقات دون توليد توصيات دوائية أو جرعات علاجية آلية."
+              : "Records are limited to observations, clinical exam, diagnostic results and attachments. No drug recommendations or doses are generated automatically."}
           </p>
         </div>
       </div>
@@ -108,29 +121,45 @@ export function ClinicalNotesCard({
       {/* Notes & Findings Textareas */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="block text-xs font-semibold text-foreground mb-1.5">
-            ملاحظات وسياق الزيارة الميدانية
+          <label
+            htmlFor={`${fieldId}-notes`}
+            className="block text-xs font-semibold text-foreground mb-1.5"
+          >
+            {isAr ? "ملاحظات وسياق الزيارة الميدانية" : "Visit notes and context"}
           </label>
           <textarea
+            id={`${fieldId}-notes`}
             disabled={isLocked}
             rows={4}
             value={notes ?? ""}
             onChange={(e) => onNotesChange(e.target.value)}
-            placeholder="أدخل ملخص أسباب الزيارة والحالة العامة للموقع أو القطيع..."
+            placeholder={
+              isAr
+                ? "أدخل ملخص أسباب الزيارة والحالة العامة للموقع أو القطيع..."
+                : "Summarize the reason for the visit and the general state of the site or herd..."
+            }
             className="w-full p-3 text-xs rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none disabled:opacity-75 disabled:bg-muted/40 leading-relaxed"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-foreground mb-1.5">
-            نتائج الفحص السريري والملاحظات الوبائية
+          <label
+            htmlFor={`${fieldId}-findings`}
+            className="block text-xs font-semibold text-foreground mb-1.5"
+          >
+            {isAr ? "نتائج الفحص السريري والملاحظات الوبائية" : "Clinical exam and epidemiological findings"}
           </label>
           <textarea
+            id={`${fieldId}-findings`}
             disabled={isLocked}
             rows={4}
             value={findings ?? ""}
             onChange={(e) => onFindingsChange(e.target.value)}
-            placeholder="تفاصيل الفحص السريري الظاهري، الحركة، الشهية، الأغشية المخاطية، نتائج السونار..."
+            placeholder={
+              isAr
+                ? "تفاصيل الفحص السريري الظاهري، الحركة، الشهية، الأغشية المخاطية، نتائج السونار..."
+                : "Physical exam, gait, appetite, mucous membranes, ultrasound results..."
+            }
             className="w-full p-3 text-xs rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none disabled:opacity-75 disabled:bg-muted/40 leading-relaxed"
           />
         </div>
@@ -141,7 +170,9 @@ export function ClinicalNotesCard({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <Paperclip className="h-4 w-4 text-muted-foreground" />
-            <span>المرفقات والتقارير المصورة ({attachments.length})</span>
+            <span>
+              {isAr ? "المرفقات والتقارير المصورة" : "Attachments and imaging"} ({attachments.length})
+            </span>
           </div>
 
           {!isLocked && onAddAttachment && (
@@ -150,10 +181,11 @@ export function ClinicalNotesCard({
               variant="outline"
               size="sm"
               onClick={() => setIsUploading(!isUploading)}
+              aria-expanded={isUploading}
               className="h-8 px-2.5 text-xs gap-1.5"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>إرفاق ملف / صورة سونار</span>
+              <span>{isAr ? "إرفاق ملف / صورة سونار" : "Attach file / ultrasound image"}</span>
             </Button>
           )}
         </div>
@@ -166,13 +198,17 @@ export function ClinicalNotesCard({
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-foreground mb-1">
-                  اسم الملف أو الصورة *
+                <label
+                  htmlFor={`${fieldId}-file`}
+                  className="block text-[11px] font-semibold text-foreground mb-1"
+                >
+                  {isAr ? "اسم الملف أو الصورة *" : "File or image name *"}
                 </label>
                 <input
+                  id={`${fieldId}-file`}
                   type="text"
                   required
-                  placeholder="مثال: سونار_الحمل_رقم_4.jpg"
+                  placeholder={isAr ? "مثال: سونار_الحمل_رقم_4.jpg" : "e.g. pregnancy_scan_4.jpg"}
                   value={newFileName}
                   onChange={(e) => setNewFileName(e.target.value)}
                   className="w-full h-8 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
@@ -180,12 +216,16 @@ export function ClinicalNotesCard({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-foreground mb-1">
-                  ملاحظات المرفق
+                <label
+                  htmlFor={`${fieldId}-file-notes`}
+                  className="block text-[11px] font-semibold text-foreground mb-1"
+                >
+                  {isAr ? "ملاحظات المرفق" : "Attachment notes"}
                 </label>
                 <input
+                  id={`${fieldId}-file-notes`}
                   type="text"
-                  placeholder="وصف الصورة أو نتيجة العينة..."
+                  placeholder={isAr ? "وصف الصورة أو نتيجة العينة..." : "Describe the image or sample result..."}
                   value={newFileNotes}
                   onChange={(e) => setNewFileNotes(e.target.value)}
                   className="w-full h-8 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
@@ -201,14 +241,14 @@ export function ClinicalNotesCard({
                 onClick={() => setIsUploading(false)}
                 className="h-8 px-3 text-xs"
               >
-                إلغاء
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 className="h-8 px-3 text-xs bg-primary text-primary-foreground font-semibold"
               >
-                حفظ المرفق
+                {isAr ? "حفظ المرفق" : "Save attachment"}
               </Button>
             </div>
           </form>
@@ -217,7 +257,7 @@ export function ClinicalNotesCard({
         {/* Attachments List */}
         {attachments.length === 0 ? (
           <p className="text-xs text-muted-foreground py-2 text-center border border-dashed rounded-lg">
-            لا توجد مرفقات مصورة مسجلة لهذه الزيارة.
+            {isAr ? "لا توجد مرفقات مصورة مسجلة لهذه الزيارة." : "No attachments recorded for this visit."}
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -240,7 +280,7 @@ export function ClinicalNotesCard({
                       </div>
                     )}
                     <div className="text-[10px] text-muted-foreground/80 mt-1 font-mono">
-                      {att.fileSize} • تم الرفع بواسطة {att.uploadedBy}
+                      {att.fileSize} • {isAr ? "تم الرفع بواسطة" : "Uploaded by"} {att.uploadedBy}
                     </div>
                   </div>
                 </div>
@@ -249,6 +289,9 @@ export function ClinicalNotesCard({
                   <button
                     type="button"
                     onClick={() => onRemoveAttachment(att.id)}
+                    aria-label={
+                      isAr ? `إزالة المرفق ${att.fileName}` : `Remove attachment ${att.fileName}`
+                    }
                     className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

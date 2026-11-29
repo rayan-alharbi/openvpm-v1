@@ -504,11 +504,30 @@ describe("clients mutation safety", () => {
       }),
     ).resolves.toMatchObject({ id: CLIENT_ID, firstName: "Ada" });
 
+    // A blank field clears the stored value (null), instead of being ignored.
     expect(updateSet).toHaveBeenCalledWith({
       firstName: "Ada",
-      address: undefined,
+      address: null,
       notes: "Prefers morning appointments.",
     });
+  });
+
+  it("clears an emptied email without touching fields that were not sent", async () => {
+    const { db, updateSet } = createDb({
+      updatedRows: [{ id: CLIENT_ID, firstName: "Ada" }],
+    });
+
+    await callerWithDb(db).update({ id: CLIENT_ID, email: "", city: "Riyadh" });
+
+    expect(updateSet).toHaveBeenCalledWith({ email: null, city: "Riyadh" });
+  });
+
+  it("still rejects a malformed email on update", async () => {
+    const { db, updateSet } = createDb({ updatedRows: [] });
+    await expect(
+      callerWithDb(db).update({ id: CLIENT_ID, email: "not-an-email" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(updateSet).not.toHaveBeenCalled();
   });
 
   it("updates the reminder preference to SMS only from complete stored consent", async () => {

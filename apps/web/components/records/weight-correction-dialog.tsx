@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { useTranslation } from "@/lib/i18n";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   dateTimeLocalInputUtcInstant,
@@ -37,6 +38,8 @@ export function WeightCorrectionDialog({
   measurementSystem: MeasurementSystem;
   onSaved: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [open, setOpen] = useState(false);
   const [weightKg, setWeightKg] = useState(
     weightDisplayInput(weight.weightKg, measurementSystem),
@@ -45,7 +48,11 @@ export function WeightCorrectionDialog({
   const [reason, setReason] = useState("");
   const correction = trpc.patients.correctWeight.useMutation({
     onSuccess: () => {
-      toast.success("Weight corrected; original preserved in the audit log");
+      toast.success(
+        isAr
+          ? "تم تصحيح الوزن؛ القياس الأصلي محفوظ في سجل التدقيق"
+          : "Weight corrected; original preserved in the audit log",
+      );
       setOpen(false);
       onSaved();
     },
@@ -82,7 +89,7 @@ export function WeightCorrectionDialog({
           setOpen(true);
         }}
       >
-        Correct
+        {isAr ? "تصحيح" : "Correct"}
       </Button>
       <DialogPrimitive.Root
         open={open}
@@ -95,12 +102,12 @@ export function WeightCorrectionDialog({
           <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-background p-6 shadow-lg">
             <div className="mb-4">
               <DialogPrimitive.Title className="text-lg font-semibold">
-                Correct weight
+                {isAr ? "تصحيح الوزن" : "Correct weight"}
               </DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-2 text-sm text-muted-foreground">
-                The original measurement is preserved with your name and
-                correction reason in the audit log. Use the same units as the
-                patient chart.
+                {isAr
+                  ? "يُحفظ القياس الأصلي مع اسمك وسبب التصحيح في سجل التدقيق. استخدم نفس وحدات الملف الطبي للمريض."
+                  : "The original measurement is preserved with your name and correction reason in the audit log. Use the same units as the patient chart."}
               </DialogPrimitive.Description>
             </div>
             <form
@@ -118,8 +125,10 @@ export function WeightCorrectionDialog({
               }}
             >
               <label className="block text-sm font-medium">
-                Corrected weight (
-                {measurementSystem === "us_customary" ? "lb" : "kg"})
+                {isAr ? "الوزن المصحّح" : "Corrected weight"} (
+                {measurementSystem === "us_customary"
+                  ? isAr ? "رطل" : "lb"
+                  : isAr ? "كجم" : "kg"})
                 <input
                   className="mt-1 w-full rounded-md border bg-background p-2"
                   type="number"
@@ -138,7 +147,7 @@ export function WeightCorrectionDialog({
                 />
               </label>
               <label className="block text-sm font-medium">
-                Measured at ({timeZone})
+                {isAr ? "وقت القياس" : "Measured at"} ({timeZone})
                 <input
                   className="mt-1 w-full rounded-md border bg-background p-2"
                   type="datetime-local"
@@ -152,7 +161,7 @@ export function WeightCorrectionDialog({
                 />
               </label>
               <label className="block text-sm font-medium">
-                Reason for correction
+                {isAr ? "سبب التصحيح" : "Reason for correction"}
                 <textarea
                   className="mt-1 w-full rounded-md border bg-background p-2"
                   required
@@ -163,16 +172,18 @@ export function WeightCorrectionDialog({
                 />
               </label>
               <Button type="submit" disabled={!valid || correction.isPending}>
-                {correction.isPending ? "Saving…" : "Save correction"}
+                {correction.isPending
+                  ? isAr ? "جارٍ الحفظ…" : "Saving…"
+                  : isAr ? "حفظ التصحيح" : "Save correction"}
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                className="ml-2"
+                className="ms-2"
                 disabled={correction.isPending}
                 onClick={() => setOpen(false)}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
             </form>
           </DialogPrimitive.Content>

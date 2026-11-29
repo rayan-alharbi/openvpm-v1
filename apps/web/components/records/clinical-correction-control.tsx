@@ -10,6 +10,7 @@ import {
   isClinicalCorrectionReasonValid,
 } from "@/lib/records/clinical-correction-policy";
 import { formatClinicalDateTime } from "@/lib/records/clinical-dates";
+import { useTranslation } from "@/lib/i18n";
 
 type ExistingCorrection = {
   id: string;
@@ -35,6 +36,8 @@ export function ClinicalCorrectionControl({
   triggerLabel?: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
   const reasonId = useId();
@@ -43,19 +46,22 @@ export function ClinicalCorrectionControl({
     const dateLabel = formatClinicalDateTime(
       correction.correctedAt,
       timeZone,
-      "Unknown time",
+      isAr ? "وقت غير معروف" : "Unknown time",
     );
     return (
       <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
         <div className="flex items-center gap-2 font-medium text-destructive">
           <AlertTriangle className="h-4 w-4" />
-          Entered in error — retained in chart history
+          {isAr
+            ? "أُدخل بالخطأ — محفوظ في سجل الملف الطبي"
+            : "Entered in error — retained in chart history"}
         </div>
         <p className="mt-1 whitespace-pre-wrap text-foreground">
           {correction.reason}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Corrected by {correction.correctedByName ?? "Unknown user"} ·{" "}
+          {isAr ? "صحّحه" : "Corrected by"}{" "}
+          {correction.correctedByName ?? (isAr ? "مستخدم غير معروف" : "Unknown user")} ·{" "}
           {dateLabel}
         </p>
       </div>
@@ -84,7 +90,7 @@ export function ClinicalCorrectionControl({
             variant="outline"
             className="text-destructive"
           >
-            {triggerLabel ?? "Mark entered in error"}
+            {triggerLabel ?? (isAr ? "تعليم كمُدخل بالخطأ" : "Mark entered in error")}
           </Button>
         </DialogPrimitive.Trigger>
       </div>
@@ -92,18 +98,20 @@ export function ClinicalCorrectionControl({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <DialogPrimitive.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-background p-6 shadow-lg">
           <DialogPrimitive.Title className="text-lg font-semibold">
-            Mark record entered in error?
+            {isAr ? "تعليم السجل كمُدخل بالخطأ؟" : "Mark record entered in error?"}
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="mt-2 text-sm text-muted-foreground">
             {description ??
-              "The original record will remain visible in staff chart history, but it will no longer be used for current clinical summaries, client portal records, reminders, or certificates."}
+              (isAr
+                ? "سيبقى السجل الأصلي ظاهرًا للفريق في تاريخ الملف الطبي، لكنه لن يُستخدم في الملخصات السريرية الحالية أو سجلات بوابة العميل أو التذكيرات أو الشهادات."
+                : "The original record will remain visible in staff chart history, but it will no longer be used for current clinical summaries, client portal records, reminders, or certificates.")}
           </DialogPrimitive.Description>
           <div className="mt-4">
             <label
               htmlFor={reasonId}
               className="block text-sm font-medium text-foreground"
             >
-              Why is this record incorrect?
+              {isAr ? "لماذا هذا السجل غير صحيح؟" : "Why is this record incorrect?"}
             </label>
             <Textarea
               id={reasonId}
@@ -112,14 +120,18 @@ export function ClinicalCorrectionControl({
               maxLength={CLINICAL_CORRECTION_REASON_MAX_LENGTH}
               rows={4}
               autoFocus
-              placeholder="Required. Be specific; this reason becomes permanent chart history."
+              placeholder={
+                isAr
+                  ? "مطلوب. كن دقيقًا؛ هذا السبب يُحفظ نهائيًا في تاريخ الملف."
+                  : "Required. Be specific; this reason becomes permanent chart history."
+              }
               onChange={(event) => setReason(event.currentTarget.value)}
             />
           </div>
           <div className="mt-5 flex justify-end gap-2">
             <DialogPrimitive.Close asChild>
               <Button type="button" variant="ghost" disabled={isPending}>
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
             </DialogPrimitive.Close>
             <Button
@@ -138,9 +150,9 @@ export function ClinicalCorrectionControl({
               }}
             >
               {isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : null}
-              Confirm correction
+              {isAr ? "تأكيد التصحيح" : "Confirm correction"}
             </Button>
           </div>
         </DialogPrimitive.Content>

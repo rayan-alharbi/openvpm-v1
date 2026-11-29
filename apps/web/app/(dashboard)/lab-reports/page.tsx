@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FormField } from "@/components/ui/form-field";
 import { LabNavigation } from "@/components/labs/lab-navigation";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import { ArrowLeft, FileText, Upload } from "lucide-react";
 import {
   selectManagedUploadFile,
@@ -30,6 +31,13 @@ const REPORT_STATES = {
   matched: "Needs review",
   reviewed: "Reviewed",
   dismissed: "Dismissed",
+};
+
+const REPORT_STATES_AR: Record<keyof typeof REPORT_STATES, string> = {
+  unmatched: "بحاجة لمطابقة المريض",
+  matched: "بحاجة لمراجعة",
+  reviewed: "تمت المراجعة",
+  dismissed: "مستبعد",
 };
 
 function UploadReport({
@@ -167,6 +175,9 @@ function ReportCard({
   expanded: boolean;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const reportStates = isAr ? REPORT_STATES_AR : REPORT_STATES;
   const [search, setSearch] = useState("");
   const [chosen, setChosen] = useState<{ id: string; label: string } | null>(
     null,
@@ -237,11 +248,12 @@ function ReportCard({
           <Badge
             variant={report.state === "reviewed" ? "secondary" : "outline"}
           >
-            {REPORT_STATES[report.state]}
+            {reportStates[report.state]}
           </Badge>
         </div>
         <p className="text-sm text-muted-foreground">
-          Imported {new Date(report.receivedAt).toLocaleString()}
+          {isAr ? "تاريخ الاستيراد" : "Imported"}{" "}
+          {formatDateTime(report.receivedAt, locale)}
           {report.patientName
             ? ` · ${report.patientName} · ${report.ownerFirstName ?? ""} ${report.ownerLastName ?? ""}`
             : ""}
@@ -258,8 +270,8 @@ function ReportCard({
           <p className="text-sm font-medium">
             A newer report was imported.{" "}
             {report.revisionIds.map((id) => (
-              <Link key={id} className="mr-2 underline" href={detailHref(id)}>
-                Open revision
+              <Link key={id} className="me-2 underline" href={detailHref(id)}>
+                {isAr ? "فتح النسخة المعدّلة" : "Open revision"}
               </Link>
             ))}
           </p>
@@ -271,16 +283,16 @@ function ReportCard({
             <Button asChild size="sm">
               <Link href={detailHref(report.id)}>
                 {canManage && report.state === "unmatched"
-                  ? "Match patient"
+                  ? isAr ? "مطابقة المريض" : "Match patient"
                   : canReview && report.state === "matched"
-                    ? "Review report"
-                    : "View report"}
+                    ? isAr ? "مراجعة التقرير" : "Review report"
+                    : isAr ? "عرض التقرير" : "View report"}
               </Link>
             </Button>
           ) : null}
           <Button asChild variant="outline" size="sm">
             <a href={report.fileUrl} target="_blank" rel="noopener noreferrer">
-              Open original PDF
+              {isAr ? "فتح ملف PDF الأصلي" : "Open original PDF"}
             </a>
           </Button>
           {expanded && report.patientId ? (
@@ -340,7 +352,7 @@ function ReportCard({
                       variant={
                         chosen?.id === patient.id ? "secondary" : "ghost"
                       }
-                      className="h-auto justify-start whitespace-normal text-left"
+                      className="h-auto justify-start whitespace-normal text-start"
                       aria-pressed={chosen?.id === patient.id}
                       onClick={() => {
                         setChosen({ id: patient.id, label });
@@ -374,7 +386,7 @@ function ReportCard({
                 }
                 onClick={() => save("matched", chosen!.id)}
               >
-                Confirm patient match
+                {isAr ? "تأكيد مطابقة المريض" : "Confirm patient match"}
               </Button>
             </div>
           </div>
@@ -412,14 +424,14 @@ function ReportCard({
               disabled={decide.isPending || unavailable}
               onClick={() => save("reviewed", report.patientId)}
             >
-              Confirm clinical review
+              {isAr ? "تأكيد المراجعة السريرية" : "Confirm clinical review"}
             </Button>
             <Button
               size="sm"
               variant="ghost"
               onClick={() => setReviewOpen(false)}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         ) : null}
@@ -516,32 +528,48 @@ function ReportCard({
           <p role="alert" className="text-sm text-destructive">
             {decide.error.message}{" "}
             <button
+              type="button"
               className="underline"
-              onClick={() => utils.labReports.list.invalidate()}
+              onClick={() => void utils.labReports.list.invalidate()}
             >
-              Refresh reports
+              {isAr ? "تحديث التقارير" : "Refresh reports"}
             </button>
           </p>
         ) : null}
         {historyOpen ? (
           <div className="space-y-2 border-t pt-3">
-            <h3 className="text-sm font-medium">Decision history</h3>
+            <h3 className="text-sm font-medium">
+              {isAr ? "سجل القرارات" : "Decision history"}
+            </h3>
             {history.isLoading ? (
-              <p className="text-sm">Loading…</p>
+              <p className="text-sm">{isAr ? "جارٍ التحميل…" : "Loading…"}</p>
             ) : history.error ? (
-              <p role="alert">History could not be loaded.</p>
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+                <p>{isAr ? "تعذّر تحميل السجل." : "History could not be loaded."}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={history.isFetching}
+                  onClick={() => void history.refetch()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Try again"}
+                </Button>
+              </div>
             ) : history.data?.length ? (
               history.data.map((event) => (
                 <p key={event.id} className="break-words text-sm">
-                  {REPORT_STATES[event.state]} · {event.actorName}
+                  {reportStates[event.state]} · {event.actorName}
                   {event.patientName ? ` · ${event.patientName}` : ""} ·{" "}
-                  {new Date(event.createdAt).toLocaleString()}
+                  {formatDateTime(event.createdAt, locale)}
                   {event.reason ? ` — ${event.reason}` : ""}
                 </p>
               ))
             ) : (
               <p className="text-sm text-muted-foreground">
-                No decisions yet. The original upload is preserved.
+                {isAr
+                  ? "لا توجد قرارات بعد. الملف الأصلي محفوظ."
+                  : "No decisions yet. The original upload is preserved."}
               </p>
             )}
           </div>
@@ -555,6 +583,8 @@ function ReportInbox() {
   const params = useSearchParams();
   const router = useRouter();
   const { data: session, status: sessionStatus } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const patientId = params.get("patientId") ?? undefined;
   const reportId = params.get("reportId") ?? undefined;
   const filterParam = params.get("filter");
@@ -618,9 +648,13 @@ function ReportInbox() {
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-heading text-2xl font-semibold">Lab Inbox</h1>
+          <h1 className="font-heading text-2xl font-semibold">
+            {isAr ? "تقارير المختبر" : "Lab Inbox"}
+          </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Upload a PDF, confirm the patient, and review the report.
+            {isAr
+              ? "ارفع ملف PDF، وأكّد المريض، ثم راجع التقرير."
+              : "Upload a PDF, confirm the patient, and review the report."}
           </p>
         </div>
         {canManage && !uploadOpen ? (
@@ -632,10 +666,10 @@ function ReportInbox() {
           >
             <Upload
               data-icon="inline-start"
-              className="mr-2 size-4"
+              className="me-2 size-4"
               aria-hidden="true"
             />
-            Upload PDF
+            {isAr ? "رفع ملف PDF" : "Upload PDF"}
           </Button>
         ) : null}
       </div>
@@ -646,13 +680,17 @@ function ReportInbox() {
             className="inline-flex items-center gap-2 underline"
             href={`/patients/${patientId}?tab=documents`}
           >
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {patient.data
-              ? `${patient.data.name}’s documents`
-              : "Patient documents"}
+              ? isAr
+                ? `مستندات ${patient.data.name}`
+                : `${patient.data.name}’s documents`
+              : isAr
+                ? "مستندات المريض"
+                : "Patient documents"}
           </Link>
           <Link className="underline" href="/lab-reports">
-            All clinic reports
+            {isAr ? "كل تقارير العيادة" : "All clinic reports"}
           </Link>
         </div>
       ) : null}
@@ -661,7 +699,8 @@ function ReportInbox() {
           className="inline-flex items-center gap-2 text-sm underline"
           href={inboxHref({ offset })}
         >
-          <ArrowLeft className="size-4" aria-hidden="true" /> Back to reports
+          <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />{" "}
+          {isAr ? "العودة إلى التقارير" : "Back to reports"}
         </Link>
       ) : null}
       {uploadOpen && canManage ? (
@@ -678,17 +717,20 @@ function ReportInbox() {
       ) : null}
       {!reportId ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <nav className="flex flex-wrap gap-2" aria-label="Report filters">
+          <nav
+            className="flex flex-wrap gap-2"
+            aria-label={isAr ? "تصفية التقارير" : "Report filters"}
+          >
             {(
               (patientId
                 ? [
-                    ["all", "All reports"],
-                    ["unreviewed", "Needs review"],
+                    ["all", isAr ? "كل التقارير" : "All reports"],
+                    ["unreviewed", isAr ? "بحاجة لمراجعة" : "Needs review"],
                   ]
                 : [
-                    ["unmatched", "Needs match"],
-                    ["unreviewed", "Needs review"],
-                    ["all", "All reports"],
+                    ["unmatched", isAr ? "بحاجة لمطابقة" : "Needs match"],
+                    ["unreviewed", isAr ? "بحاجة لمراجعة" : "Needs review"],
+                    ["all", isAr ? "كل التقارير" : "All reports"],
                   ]) as Array<[string, string]>
             ).map(([value, label]) => (
               <Button
@@ -712,17 +754,24 @@ function ReportInbox() {
             disabled={reports.isFetching}
             onClick={() => reports.refetch()}
           >
-            {reports.isFetching ? "Refreshing…" : "Refresh"}
+            {reports.isFetching
+              ? isAr ? "جارٍ التحديث…" : "Refreshing…"
+              : isAr ? "تحديث" : "Refresh"}
           </Button>
         </div>
       ) : null}
       {reports.isLoading ? (
-        <p role="status">Loading reports…</p>
+        <p role="status">{isAr ? "جارٍ تحميل التقارير…" : "Loading reports…"}</p>
       ) : reports.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
-          <p>Reports could not be loaded.</p>
-          <Button variant="outline" size="sm" onClick={() => reports.refetch()}>
-            Try again
+          <p>{isAr ? "تعذّر تحميل التقارير." : "Reports could not be loaded."}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reports.isFetching}
+            onClick={() => reports.refetch()}
+          >
+            {isAr ? "إعادة المحاولة" : "Try again"}
           </Button>
         </div>
       ) : !reports.data?.items.length ? (
@@ -773,7 +822,7 @@ function ReportInbox() {
         ))
       )}
       {!reportId && (offset > 0 || reports.data?.hasMore) ? (
-        <nav className="flex gap-2" aria-label="Report pages">
+        <nav className="flex gap-2" aria-label={isAr ? "صفحات التقارير" : "Report pages"}>
           <Button
             variant="outline"
             size="sm"
@@ -782,7 +831,7 @@ function ReportInbox() {
               router.push(inboxHref({ offset: Math.max(0, offset - 25) }))
             }
           >
-            Previous
+            {isAr ? "السابق" : "Previous"}
           </Button>
           <Button
             variant="outline"
@@ -790,7 +839,7 @@ function ReportInbox() {
             disabled={!reports.data?.hasMore}
             onClick={() => router.push(inboxHref({ offset: offset + 25 }))}
           >
-            Next
+            {isAr ? "التالي" : "Next"}
           </Button>
         </nav>
       ) : null}

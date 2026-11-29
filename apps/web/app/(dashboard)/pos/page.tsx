@@ -44,6 +44,7 @@ import {
   type CartLineItem,
   calculateCartTotals,
   type SupervisorApproval,
+  lineChargesVat,
 } from "@/components/pos/cart-view";
 import {
   exceedsCashierDiscountLimit,
@@ -70,11 +71,38 @@ import {
 
 import type { CatalogItem } from "@/lib/catalog/types";
 import { trpc } from "@/lib/trpc";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, formatTime, useTranslation } from "@/lib/i18n";
+
+/** VAT category for checkout: never tax a line the cart priced as non-taxable. */
+function checkoutTaxCategory(item: CartLineItem): "standard_15" | "zero_rated" | "exempt" {
+  if (item.taxable) return item.taxCategory ?? "standard_15";
+  return item.taxCategory && item.taxCategory !== "standard_15" ? item.taxCategory : "exempt";
+}
+
+/** Receipt line amounts that match calculateCartTotals (discount applied, VAT-aware). */
+function receiptLineAmounts(item: CartLineItem): { lineTotal: number; vatAmount: number } {
+  const baseLine = item.unitPrice * item.quantity;
+  const lineDiscount =
+    item.discountPercent > 0
+      ? (baseLine * item.discountPercent) / 100
+      : Math.min(item.discountAmount || 0, baseLine);
+  const discounted = Math.max(0, baseLine - lineDiscount);
+  if (!lineChargesVat(item)) return { lineTotal: round2(discounted), vatAmount: 0 };
+  if (item.isTaxInclusive) {
+    return { lineTotal: round2(discounted), vatAmount: round2(discounted - discounted / 1.15) };
+  }
+  const tax = discounted * 0.15;
+  return { lineTotal: round2(discounted + tax), vatAmount: round2(tax) };
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 export default function PosPage() {
   const { t, locale, dir } = useTranslation();
   const isAr = locale === "ar";
+  const walkInName = isAr ? "عميل نقدي عابر" : t.pos.customer.walkIn;
   const { data: session } = useSession();
   const userRole = (session?.user as any)?.role || "cashier";
   const cashierName = session?.user?.name || t.pos.cashierPharmacy;
@@ -91,7 +119,7 @@ export default function PosPage() {
     if (cartItems.length === 0) setSupervisorApproval(null);
   }, [cartItems.length]);
   const [selectedCustomer, setSelectedCustomer] = useState<SelectedCustomer>({
-    name: isAr ? "عميل نقدي عابر" : t.pos.customer.walkIn,
+    name: walkInName,
     phone: null,
     vatNumber: null,
     isWalkIn: true,
@@ -253,7 +281,10 @@ export default function PosPage() {
           setLastConfirmedReceipt(parsedReceipt);
         }
       }
-    } catch {}
+    } catch {
+      // sessionStorage can be unavailable (private mode) or hold stale JSON;
+      // the POS simply starts with an empty cart in that case.
+    }
   }, []);
 
   // Persist cart and session keys to sessionStorage
@@ -272,7 +303,9 @@ export default function PosPage() {
         sessionStorage.removeItem("openvpm_pos_pending_error");
       }
       sessionStorage.setItem("openvpm_pos_cart", JSON.stringify(cartItems));
-    } catch {}
+    } catch {
+      // Storage full or blocked: persistence is best-effort, the sale still works.
+    }
   }, [checkoutSessionKey, pendingTxKey, lastPendingError, cartItems]);
 
   // tRPC Mutations for Shift & Checkout
@@ -345,18 +378,26 @@ export default function PosPage() {
         if (anyModalOpen && !paymentOpen) return;
         e.preventDefault();
         if (pendingTxKey && pendingResolutionStatus === "unknown") {
-          toast.error("لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم.");
+          toast.error(
+            isAr
+              ? "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
+              : "A previous payment for this cart is still unresolved. Check its status before starting another sale."
+          );
           return;
         }
         if (!currentShift || currentShift.status !== "open") {
-          toast.error("لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً");
+          toast.error(
+            isAr ? "لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً" : "Can't complete the sale: no shift is open"
+          );
           setShiftOpen(true);
           return;
         }
         if (cartItems.length > 0 && !paymentOpen) {
           setPaymentOpen(true);
         } else if (cartItems.length === 0) {
-          toast.error("السلة فارغة. أضف عناصر قبل إتمام الدفع.");
+          toast.error(
+            isAr ? "السلة فارغة. أضف عناصر قبل إتمام الدفع." : "The cart is empty. Add items before checkout."
+          );
         }
       } else if (e.key === "F8") {
         if (anyModalOpen || isEditable) return;
@@ -365,7 +406,7 @@ export default function PosPage() {
         setSelectedCustomer((prev) => ({
           ...prev,
           isWalkIn: !prev.isWalkIn,
-          name: !prev.isWalkIn ? "عميل نقدي عابر" : prev.name,
+          name: !prev.isWalkIn ? walkInName : prev.name,
         }));
       } else if (e.key === "F9") {
         if (anyModalOpen && !shiftOpen) return;
@@ -394,6 +435,8 @@ export default function PosPage() {
     currentShift,
     pendingTxKey,
     pendingResolutionStatus,
+    isAr,
+    walkInName,
   ]);
 
   // Map cart items for fast lookup by item ID
@@ -433,14 +476,18 @@ export default function PosPage() {
         taxable: item.taxable !== false,
         taxRate: 0.15,
         isTaxInclusive: item.isTaxInclusive !== false,
+        taxCategory: item.taxCategory,
         inventoryTracked: item.inventoryTracked !== false && item.itemType === "product",
       };
 
       return [...prev, newLine];
     });
 
-    toast.success(`تمت إضافة: ${item.nameAr || item.name}`, { duration: 1500 });
-  }, []);
+    toast.success(
+      isAr ? `تمت إضافة: ${item.nameAr || item.name}` : `Added: ${item.name || item.nameAr}`,
+      { duration: 1500 }
+    );
+  }, [isAr]);
 
   // Handle barcode scanned from wedge scanner
   const handleBarcodeScanned = useCallback(
@@ -452,17 +499,22 @@ export default function PosPage() {
 
       if (existingInCart) {
         handleUpdateQuantity(existingInCart.id, existingInCart.quantity + 1);
-        toast.success(`زيادة كمية: ${existingInCart.nameAr || existingInCart.name} (+1)`, {
-          duration: 1800,
-        });
+        toast.success(
+          isAr
+            ? `زيادة كمية: ${existingInCart.nameAr || existingInCart.name} (+1)`
+            : `Quantity +1: ${existingInCart.name || existingInCart.nameAr}`,
+          { duration: 1800 }
+        );
         return;
       }
 
       // Look up in item grid via search term
       itemGridRef.current?.setSearchTerm(scannedBarcode);
-      toast.info(`تم مسح الباركود: ${scannedBarcode}`, { duration: 2000 });
+      toast.info(isAr ? `تم مسح الباركود: ${scannedBarcode}` : `Scanned barcode: ${scannedBarcode}`, {
+        duration: 2000,
+      });
     },
-    [cartItems]
+    [cartItems, isAr]
   );
 
   const handleUpdateQuantity = (lineId: string, quantity: number) => {
@@ -492,7 +544,7 @@ export default function PosPage() {
           : item
       )
     );
-    toast.success(`تم تطبيق خصم ${discountPercent}%`);
+    toast.success(isAr ? `تم تطبيق خصم ${discountPercent}%` : `${discountPercent}% discount applied`);
   };
 
   const handleClearCart = () => {
@@ -503,7 +555,7 @@ export default function PosPage() {
   const confirmClearCart = () => {
     setCartItems([]);
     setClearCartOpen(false);
-    toast.info("تم تفريغ السلة");
+    toast.info(isAr ? "تم تفريغ السلة" : "Cart cleared");
   };
 
   // Park Cart (Hold current invoice)
@@ -518,23 +570,46 @@ export default function PosPage() {
     setParkedCarts((prev) => [parked, ...prev]);
     setCartItems([]);
     setSelectedCustomer({
-      name: "عميل نقدي عابر",
+      name: walkInName,
       phone: null,
       vatNumber: null,
       isWalkIn: true,
       type: "individual",
     });
-    toast.success("تم تعليق الفاتورة بنجاح. يمكنك استرجاعها لاحقاً.");
+    toast.success(
+      isAr ? "تم تعليق الفاتورة بنجاح. يمكنك استرجاعها لاحقاً." : "Cart parked. You can resume it later."
+    );
   };
 
   const handleRestoreParked = (parkedId: string) => {
     const found = parkedCarts.find((p) => p.id === parkedId);
     if (!found) return;
+    // Resuming must not throw away a cart that is in progress: park it in its place.
+    const current =
+      cartItems.length > 0
+        ? {
+            id: `parked-${Date.now()}`,
+            savedAt: new Date(),
+            customer: { ...selectedCustomer },
+            items: [...cartItems],
+          }
+        : null;
     setCartItems(found.items);
     setSelectedCustomer(found.customer);
-    setParkedCarts((prev) => prev.filter((p) => p.id !== parkedId));
+    setParkedCarts((prev) => {
+      const rest = prev.filter((p) => p.id !== parkedId);
+      return current ? [current, ...rest] : rest;
+    });
     setShowParkedModal(false);
-    toast.success("تمت استعادة الفاتورة المعلقة إلى السلة.");
+    toast.success(
+      current
+        ? isAr
+          ? "تمت استعادة الفاتورة المعلقة، وعُلّقت السلة الحالية مكانها."
+          : "Parked cart resumed; your current cart was parked in its place."
+        : isAr
+          ? "تمت استعادة الفاتورة المعلقة إلى السلة."
+          : "Parked cart resumed."
+    );
   };
 
   // Resolve transaction status with PostgreSQL / Idempotency Store
@@ -563,9 +638,10 @@ export default function PosPage() {
                 branding?.name ||
                 "عيادة الرعاية البيطرية المتطورة",
               vatNumber: (branding as any)?.vatNumber || "300012345600003",
-              crNumber: (branding as any)?.crNumber || "1010889922",
-              address: "المملكة العربية السعودية - الرياض",
-              phone: "920000000",
+              // Only the clinic's own registration details; never a placeholder.
+              crNumber: (branding as any)?.crNumber || undefined,
+              address: (branding as any)?.address || undefined,
+              phone: (branding as any)?.phone || undefined,
             },
             buyer: {
               name: selectedCustomer.name,
@@ -582,8 +658,7 @@ export default function PosPage() {
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               discountPercent: item.discountPercent,
-              lineTotal: item.unitPrice * item.quantity,
-              vatAmount: item.unitPrice * item.quantity * 0.15,
+              ...receiptLineAmounts(item),
               sku: item.sku,
               barcode: item.barcode,
             })),
@@ -607,6 +682,14 @@ export default function PosPage() {
           setLastConfirmedReceipt(receiptData);
           setPaymentOpen(false);
           setCartItems([]);
+          // The recovered sale is done; the next sale starts as a walk-in, as after checkout.
+          setSelectedCustomer({
+            name: walkInName,
+            phone: null,
+            vatNumber: null,
+            isWalkIn: true,
+            type: "individual",
+          });
           setLastPendingError(null);
           setPendingTxKey(null);
           setPendingResolutionStatus(null);
@@ -622,23 +705,37 @@ export default function PosPage() {
           await Promise.all([refetchShiftDetails(), refetchRegisters()]);
           setReceiptOpen(true);
           toast.success(
-            `تم استرجاع المعاملة وتأكيد إصدار الفاتورة: ${res.invoiceNumber}`
+            isAr
+              ? `تم استرجاع المعاملة وتأكيد إصدار الفاتورة: ${res.invoiceNumber}`
+              : `Transaction recovered and invoice confirmed: ${res.invoiceNumber}`
           );
         } else if (res.status === "failed") {
           setPendingResolutionStatus("failed");
-          setLastPendingError(res.error || "فشلت العملية قبل تسجيل الفاتورة في النظام");
+          setLastPendingError(
+            res.error ||
+              (isAr
+                ? "فشلت العملية قبل تسجيل الفاتورة في النظام"
+                : "The payment failed before the invoice was recorded")
+          );
           toast.info(
-            "أكد الخادم فشل المعاملة قبل تسجيلها. يمكنك المتابعة أو تغيير طريقة الدفع بأمان."
+            isAr
+              ? "أكد الخادم فشل المعاملة قبل تسجيلها. يمكنك المتابعة أو تغيير طريقة الدفع بأمان."
+              : "The server confirmed the payment failed before it was recorded. You can safely continue or change the payment method."
           );
         } else {
           setPendingResolutionStatus("unknown");
           toast.warning(
-            "حالة العملية لا تزال غير محسومة في الخادم. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم لتفادي تكرار الخصم."
+            isAr
+              ? "حالة العملية لا تزال غير محسومة في الخادم. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم لتفادي تكرار الخصم."
+              : "The payment is still unresolved on the server. Another sale for this cart stays blocked to avoid charging twice."
           );
         }
       } catch (err: any) {
         setPendingResolutionStatus("unknown");
-        toast.error(err.message || "تعذر التحقق من حالة المعاملة لدى الخادم");
+        toast.error(
+          err.message ||
+            (isAr ? "تعذر التحقق من حالة المعاملة لدى الخادم" : "Couldn't check the payment status with the server")
+        );
       } finally {
         setIsResolvingPending(false);
       }
@@ -654,13 +751,17 @@ export default function PosPage() {
       utils,
       refetchShiftDetails,
       refetchRegisters,
+      isAr,
+      walkInName,
     ]
   );
 
   // Payment Confirmation & Checkout via Server
   const handleConfirmPayment = async (payload: CheckoutPaymentPayload) => {
     if (!currentShift || currentShift.status !== "open") {
-      toast.error("لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً");
+      toast.error(
+        isAr ? "لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً" : "Can't complete the sale: no shift is open"
+      );
       return;
     }
 
@@ -683,7 +784,7 @@ export default function PosPage() {
           productName: item.nameAr || item.name,
           quantity: item.quantity,
           unitPriceHalalas: Math.round(item.unitPrice * 100),
-          taxCategory: "standard_15",
+          taxCategory: checkoutTaxCategory(item),
           isTaxInclusive: Boolean(item.isTaxInclusive),
           lineDiscountHalalas: lineDiscountHalalasForPercent(
             Math.round(item.unitPrice * 100),
@@ -721,9 +822,10 @@ export default function PosPage() {
           name: branding?.name || "Veterinary Medical Clinic",
           arabicName: (branding as any)?.nameAr || branding?.name || "عيادة الرعاية البيطرية المتطورة",
           vatNumber: (branding as any)?.vatNumber || "300012345600003",
-          crNumber: (branding as any)?.crNumber || "1010889922",
-          address: "المملكة العربية السعودية - الرياض",
-          phone: "920000000",
+          // Only the clinic's own registration details; never a placeholder.
+          crNumber: (branding as any)?.crNumber || undefined,
+          address: (branding as any)?.address || undefined,
+          phone: (branding as any)?.phone || undefined,
         },
         buyer: {
           name: selectedCustomer.name,
@@ -740,8 +842,7 @@ export default function PosPage() {
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           discountPercent: item.discountPercent,
-          lineTotal: item.unitPrice * item.quantity,
-          vatAmount: item.unitPrice * item.quantity * 0.15,
+          ...receiptLineAmounts(item),
           sku: item.sku,
           barcode: item.barcode,
         })),
@@ -764,7 +865,7 @@ export default function PosPage() {
       setPaymentOpen(false);
       setCartItems([]);
       setSelectedCustomer({
-        name: "عميل نقدي عابر",
+        name: walkInName,
         phone: null,
         vatNumber: null,
         isWalkIn: true,
@@ -789,20 +890,27 @@ export default function PosPage() {
       await Promise.all([refetchShiftDetails(), refetchRegisters()]);
 
       setReceiptOpen(true);
-      toast.success(`تم تأكيد الدفع وإصدار الفاتورة بنجاح: ${result.invoiceNumber}`);
+      toast.success(
+        isAr
+          ? `تم تأكيد الدفع وإصدار الفاتورة بنجاح: ${result.invoiceNumber}`
+          : `Payment confirmed and invoice issued: ${result.invoiceNumber}`
+      );
     } catch (err: any) {
       // Preserve key on error/timeout and close payment dialog to show pending transaction recovery banner
+      const connectionError = isAr ? "حدث خطأ أثناء الاتصال بالخادم" : "Couldn't reach the server";
       setPaymentOpen(false);
-      setLastPendingError(err.message || "حدث خطأ أثناء الاتصال بالخادم");
+      setLastPendingError(err.message || connectionError);
       setPendingTxKey(activeKey);
       setPendingResolutionStatus("unknown");
       if (typeof window !== "undefined") {
         sessionStorage.setItem("openvpm_pos_pending_key", activeKey);
-        sessionStorage.setItem("openvpm_pos_pending_error", err.message || "حدث خطأ أثناء الاتصال بالخادم");
+        sessionStorage.setItem("openvpm_pos_pending_error", err.message || connectionError);
       }
       toast.error(
         err.message ||
-          "حدث خطأ أثناء الاتصال بالخادم. مفتاح العملية محفوظ ويمكنك استعلام حالته أو إعادة المحاولة بأمان دون تكرار الخصم."
+          (isAr
+            ? "حدث خطأ أثناء الاتصال بالخادم. مفتاح العملية محفوظ ويمكنك استعلام حالته أو إعادة المحاولة بأمان دون تكرار الخصم."
+            : "Couldn't reach the server. The transaction key is saved, so you can check its status or retry safely without charging twice.")
       );
     } finally {
       setIsCheckingOut(false);
@@ -821,7 +929,9 @@ export default function PosPage() {
           ? params.registerId
           : selectedRegister?.id) || availableRegisters[0]?.register?.id;
       if (!regId) {
-        throw new Error("لا توجد نقطة بيع مسجلة لفتح الوردية");
+        throw new Error(
+          isAr ? "لا توجد نقطة بيع مسجلة لفتح الوردية" : "No register is set up to open a shift on"
+        );
       }
       const opened = await openShiftMutation.mutateAsync({
         registerId: regId,
@@ -832,7 +942,7 @@ export default function PosPage() {
       setShiftOpen(false);
       refetchRegisters();
       refetchShiftDetails();
-      toast.success("تم فتح الوردية وتثبيت العهدة النقدية بنجاح على الخادم");
+      toast.success(isAr ? "تم فتح الوردية وتثبيت العهدة النقدية بنجاح على الخادم" : "Shift opened with the cash float recorded");
     } catch (err: any) {
       if (
         err.message?.includes("already") ||
@@ -842,10 +952,10 @@ export default function PosPage() {
         setShiftOpen(false);
         refetchRegisters();
         refetchShiftDetails();
-        toast.info("الوردية مفتوحة بالفعل على هذه النقطة");
+        toast.info(isAr ? "الوردية مفتوحة بالفعل على هذه النقطة" : "A shift is already open on this register");
         return;
       }
-      toast.error(err.message || "فشل فتح الوردية على الخادم");
+      toast.error(err.message || (isAr ? "فشل فتح الوردية على الخادم" : "Couldn't open the shift"));
     }
   };
 
@@ -858,13 +968,13 @@ export default function PosPage() {
       const opened = await openShiftMutation.mutateAsync({
         registerId: regId,
         openingFloatHalalas: 50000,
-        notes: "فتح سريع بعهدة 500 ر.س",
+        notes: isAr ? "فتح سريع بعهدة 500 ر.س" : "Quick open with 500 SAR float",
       });
       setOptimisticShift(opened);
       setShiftOpen(false);
       refetchRegisters();
       refetchShiftDetails();
-      toast.success("تم فتح الوردية وتثبيت العهدة النقدية (500 ر.س) بنجاح");
+      toast.success(isAr ? "تم فتح الوردية وتثبيت العهدة النقدية (500 ر.س) بنجاح" : "Shift opened with a 500 SAR float");
       return opened;
     } catch (err: any) {
       if (
@@ -877,10 +987,11 @@ export default function PosPage() {
         refetchShiftDetails();
         return null;
       }
-      toast.error(err.message || "تعذر فتح الوردية تلقائياً");
+      toast.error(err.message || (isAr ? "تعذر فتح الوردية تلقائياً" : "Couldn't open the shift automatically"));
       throw err;
     }
   }, [
+    isAr,
     selectedRegister,
     availableRegisters,
     openShiftMutation,
@@ -905,9 +1016,13 @@ export default function PosPage() {
       setShiftOpen(false);
       refetchRegisters();
       refetchShiftDetails();
-      toast.success("تم إغلاق الوردية وحفظ تقرير مطابقة الصندوق (Z-Report) على الخادم");
+      toast.success(
+        isAr
+          ? "تم إغلاق الوردية وحفظ تقرير مطابقة الصندوق (Z-Report) على الخادم"
+          : "Shift closed and the Z-Report saved"
+      );
     } catch (err: any) {
-      toast.error(err.message || "فشل إغلاق الوردية على الخادم");
+      toast.error(err.message || (isAr ? "فشل إغلاق الوردية على الخادم" : "Couldn't close the shift"));
     }
   };
 
@@ -944,7 +1059,9 @@ export default function PosPage() {
               <span className="h-2 w-2 rounded-full bg-success" />
               <span>{isAr ? `الوردية مفتوحة: ${cashierName}` : `Shift Open: ${cashierName}`}</span>
               <span className="text-[11px] opacity-80 tabular-data">
-                ({isAr ? "عهدة:" : "Float:"} {(currentShift.openingFloatHalalas / 100).toFixed(0)} {isAr ? "ر.س" : "SAR"})
+                ({isAr ? "عهدة:" : "Float:"}{" "}
+                {formatNumber(currentShift.openingFloatHalalas / 100, locale, { maximumFractionDigits: 2 })}{" "}
+                {isAr ? "ر.س" : "SAR"})
               </span>
             </button>
           ) : (
@@ -1103,21 +1220,29 @@ export default function PosPage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-sm">
                     {pendingResolutionStatus === "failed"
-                      ? "فشل مؤكد قبل التسجيل"
-                      : "تنبيه معاملة معلقة - حماية من تكرار الخصم"}
+                      ? isAr
+                        ? "فشل مؤكد قبل التسجيل"
+                        : "Confirmed failure before recording"
+                      : isAr
+                        ? "تنبيه معاملة معلقة - حماية من تكرار الخصم"
+                        : "Pending transaction - double-charge protection"}
                   </span>
                   <Badge
                     variant={pendingResolutionStatus === "failed" ? "destructive" : "outline"}
                     className="font-mono text-[11px] px-2 py-0.5"
                   >
-                    مفتاح: {pendingTxKey || checkoutSessionKey}
+                    {isAr ? "مفتاح:" : "Key:"} {pendingTxKey || checkoutSessionKey}
                   </Badge>
                 </div>
                 <p className="text-muted-foreground dark:text-amber-200/80 leading-relaxed">
                   {pendingResolutionStatus === "failed"
-                    ? "أكد الخادم أن العملية لم تُسجل ولم يُخصم أي مبلغ. يمكنك المتابعة بأمان واختيار طريقة دفع بديلة."
+                    ? isAr
+                      ? "أكد الخادم أن العملية لم تُسجل ولم يُخصم أي مبلغ. يمكنك المتابعة بأمان واختيار طريقة دفع بديلة."
+                      : "The server confirmed nothing was recorded or charged. You can safely continue with another payment method."
                     : lastPendingError ||
-                      "انقطع الرد من الخادم أو لم تتأكد النتيجة. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم حالة العملية لتفادي تكرار الخصم على العميل."}
+                      (isAr
+                        ? "انقطع الرد من الخادم أو لم تتأكد النتيجة. تم حظر بدء بيع بديل لهذه السلة حتى تُحسم حالة العملية لتفادي تكرار الخصم على العميل."
+                        : "The server didn't respond or the result is unconfirmed. Another sale for this cart is blocked until it resolves, so the customer isn't charged twice.")}
                 </p>
               </div>
             </div>
@@ -1133,7 +1258,15 @@ export default function PosPage() {
                 className="min-h-[44px] px-4 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5 shadow-sm"
               >
                 <RefreshCw className={`h-4 w-4 ${isResolvingPending ? "animate-spin" : ""}`} />
-                <span>{isResolvingPending ? "جاري الاستعلام..." : "استعلام حالة المعاملة"}</span>
+                <span>
+                  {isResolvingPending
+                    ? isAr
+                      ? "جاري الاستعلام..."
+                      : "Checking..."
+                    : isAr
+                      ? "استعلام حالة المعاملة"
+                      : "Check transaction status"}
+                </span>
               </Button>
 
               {/* Button 2: Safe retry with same idempotency key */}
@@ -1145,7 +1278,7 @@ export default function PosPage() {
                 onClick={() => setPaymentOpen(true)}
                 className="min-h-[44px] px-4 text-xs font-semibold border-amber-600/40 hover:bg-amber-500/20"
               >
-                إعادة المحاولة بنفس المفتاح
+                {isAr ? "إعادة المحاولة بنفس المفتاح" : "Retry with the same key"}
               </Button>
 
               {/* Button 3: Proceed with cart if failure confirmed */}
@@ -1164,7 +1297,7 @@ export default function PosPage() {
                   }}
                   className="min-h-[44px] px-4 text-xs font-semibold"
                 >
-                  المتابعة واختيار طريقة دفع أخرى
+                  {isAr ? "المتابعة واختيار طريقة دفع أخرى" : "Continue with another payment method"}
                 </Button>
               ) : (
                 /* Disabled button explaining alternate sale protection */
@@ -1173,11 +1306,15 @@ export default function PosPage() {
                   size="sm"
                   variant="ghost"
                   disabled={true}
-                  title="محظور: لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم العملية لدى الخادم لتجنب تكرار الخصم"
+                  title={
+                    isAr
+                      ? "محظور: لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم العملية لدى الخادم لتجنب تكرار الخصم"
+                      : "Blocked: another sale for this cart can't start until the server resolves this payment, to avoid charging twice"
+                  }
                   className="min-h-[44px] px-3 text-xs text-muted-foreground opacity-60 cursor-not-allowed flex items-center gap-1"
                 >
                   <Ban className="h-3.5 w-3.5" />
-                  <span>بدء بيع بديل (محظور حتى تُحسم)</span>
+                  <span>{isAr ? "بدء بيع بديل (محظور حتى تُحسم)" : "New sale (blocked until resolved)"}</span>
                 </Button>
               )}
 
@@ -1199,11 +1336,11 @@ export default function PosPage() {
                     sessionStorage.removeItem("openvpm_pos_cart");
                     sessionStorage.setItem("openvpm_pos_session_key", freshKey);
                   }
-                  toast.info("تم تفريغ السلة وإلغاء المعاملة بالكامل.");
+                  toast.info(isAr ? "تم تفريغ السلة وإلغاء المعاملة بالكامل." : "Cart cleared and the transaction cancelled.");
                 }}
                 className="min-h-[44px] px-3 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
               >
-                تفريغ السلة وإلغاء المعاملة
+                {isAr ? "تفريغ السلة وإلغاء المعاملة" : "Clear cart and cancel"}
               </Button>
             </div>
           </div>
@@ -1306,18 +1443,27 @@ export default function PosPage() {
               }
               if (pendingTxKey && pendingResolutionStatus === "unknown") {
                 toast.error(
-                  "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
+                  isAr
+                    ? "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
+                    : "A previous payment for this cart is still unresolved. Check its status before starting another sale."
                 );
                 return;
               }
               if (!currentShift || currentShift.status !== "open") {
-                toast.info("جارٍ فتح الوردية بعهدة 500 ر.س تلقائياً للمتابعة...");
+                if (openShiftMutation.isPending) return;
+                toast.info(
+                  isAr
+                    ? "جارٍ فتح الوردية بعهدة 500 ر.س تلقائياً للمتابعة..."
+                    : "Opening a shift with a 500 SAR float to continue..."
+                );
                 handleQuickOpenShift()
                   .then(() => {
                     setPaymentOpen(true);
                   })
                   .catch(() => {
-                    toast.error("لا يمكن إتمام البيع: يجب فتح الوردية أولاً");
+                    toast.error(
+                      isAr ? "لا يمكن إتمام البيع: يجب فتح الوردية أولاً" : "Can't complete the sale: open a shift first"
+                    );
                     setShiftOpen(true);
                   });
                 return;
@@ -1427,7 +1573,7 @@ export default function PosPage() {
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
                         {isAr ? "عُلقت في:" : "Parked at:"}{" "}
-                        {new Date(p.savedAt).toLocaleTimeString(isAr ? "ar-SA" : "en-SA")}
+                        {formatTime(p.savedAt, locale)}
                       </div>
                     </div>
 

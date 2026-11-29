@@ -108,6 +108,8 @@ export interface SaudiInvoiceViewProps {
   practiceVatNumber?: string;
   practiceAddress?: string;
   practicePhone?: string;
+  /** Commercial registration (CR) number; omitted from documents when unknown. */
+  practiceCrNumber?: string | null;
   branchName?: string;
   taxRegistrationStatus?: "registered" | "unregistered";
   canManageBilling?: boolean;
@@ -192,6 +194,7 @@ export function SaudiInvoiceView({
   practiceVatNumber = "300000000000003",
   practiceAddress = "طريق الملك فهد، الرياض، المملكة العربية السعودية",
   practicePhone = "+966 11 234 5678",
+  practiceCrNumber,
   branchName = "الفرع الرئيسي",
   taxRegistrationStatus = "registered",
   canManageBilling = true,
@@ -342,7 +345,7 @@ export function SaudiInvoiceView({
         name: practiceName,
         arabicName: practiceArabicName || practiceName,
         vatNumber: isClinicRegistered ? practiceVatNumber : null,
-        crNumber: "1010123456",
+        crNumber: practiceCrNumber || undefined,
         branchName: branchName || "الفرع الرئيسي",
         address: practiceAddress,
         phone: practicePhone,
@@ -415,6 +418,7 @@ export function SaudiInvoiceView({
     branchName,
     practiceAddress,
     practicePhone,
+    practiceCrNumber,
     clientFullName,
     items,
     subtotalNumber,
@@ -439,6 +443,18 @@ export function SaudiInvoiceView({
           invoiceId: invoice.id,
         });
       } catch (e: any) {
+        // A ZATCA rejection (missing data, wrong status, no permission) must be
+        // shown; marking the invoice "sent" would skip issuance and the line lock.
+        const code = e?.data?.code;
+        if (
+          code === "BAD_REQUEST" ||
+          code === "CONFLICT" ||
+          code === "FORBIDDEN" ||
+          code === "UNAUTHORIZED" ||
+          code === "PRECONDITION_FAILED"
+        ) {
+          throw e;
+        }
         await updateStatusMutation.mutateAsync({
           id: invoice.id,
           status: "sent",
@@ -482,7 +498,7 @@ export function SaudiInvoiceView({
         vatNumber: isClinicRegistered ? practiceVatNumber : undefined,
         taxRegistrationStatus: isClinicRegistered ? "registered" : "unregistered",
         isTaxRegistered: isClinicRegistered,
-        crNumber: "1010123456",
+        crNumber: practiceCrNumber || undefined,
         practiceAddress,
         practicePhone,
         clientName: clientFullName || (isStandardInvoice ? "شركة العميل" : "عميل عام"),
@@ -552,7 +568,7 @@ export function SaudiInvoiceView({
         vatNumber: isClinicRegistered ? practiceVatNumber : undefined,
         taxRegistrationStatus: isClinicRegistered ? ("registered" as const) : ("unregistered" as const),
         isTaxRegistered: isClinicRegistered,
-        crNumber: "1010123456",
+        crNumber: practiceCrNumber || undefined,
         practiceAddress,
         practicePhone,
         clientName: clientFullName || "عميل",

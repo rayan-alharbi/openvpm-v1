@@ -26,6 +26,7 @@ function canManageClientsRole(role?: string | null): boolean {
 export default function ClientsPage() {
   const router = useRouter();
   const { t, tPlural, locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data: session } = useSession();
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
@@ -70,6 +71,7 @@ export default function ClientsPage() {
           <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={t.clients.searchClients}
+            aria-label={t.clients.searchClients}
             value={search}
             maxLength={CLIENT_SEARCH_MAX_LENGTH}
             onChange={(e) => {
@@ -88,9 +90,14 @@ export default function ClientsPage() {
 
       {error || clientsMissing ? (
         <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span>{error?.message ?? "Unable to load clients. Please retry."}</span>
+          <span>
+            {error?.message ??
+              (isAr
+                ? "تعذّر تحميل العملاء. يرجى إعادة المحاولة."
+                : "Unable to load clients. Please retry.")}
+          </span>
           <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
-            Retry
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       ) : isLoading ? (
@@ -106,7 +113,7 @@ export default function ClientsPage() {
                   key={client.id}
                   type="button"
                   onClick={() => router.push(`/clients/${client.id}`)}
-                  aria-label={`Open client ${fullName}`}
+                  aria-label={isAr ? `فتح ملف العميل ${fullName}` : `Open client ${fullName}`}
                   className="min-h-11 w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 text-start transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                 >
                   <span className="block truncate text-sm font-semibold text-foreground">
@@ -132,7 +139,8 @@ export default function ClientsPage() {
                         {formatClinicalDate(
                           client.createdAt,
                           clientListTimeZone,
-                          "—"
+                          "—",
+                          locale
                         )}
                       </span>
                     </span>
@@ -192,7 +200,8 @@ export default function ClientsPage() {
                     {formatClinicalDate(
                       client.createdAt,
                       clientListTimeZone,
-                      "\u2014"
+                      "\u2014",
+                      locale
                     )}
                   </td>
                 </tr>

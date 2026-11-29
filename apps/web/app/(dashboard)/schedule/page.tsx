@@ -23,7 +23,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { PrepareFieldVisitLink } from "@/components/patients/prepare-field-visit-link";
 import { Button } from "@/components/ui/button";
-import { useTranslation } from "@/lib/i18n";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 import { Bdi } from "@/lib/i18n/bdi";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -154,7 +154,8 @@ function canSendAppointmentRemindersRole(role?: string | null): boolean {
 // --- Helpers ---
 
 function formatDate(date: Date, locale: string = "en-US"): string {
-  const loc = locale === "ar" ? "ar-SA" : "en-US";
+  // Plain "ar-SA" renders Hijri dates; intlLocale keeps Gregorian + Latin digits.
+  const loc = intlLocale(locale);
   return date.toLocaleDateString(loc, {
     weekday: "long",
     year: "numeric",
@@ -163,8 +164,8 @@ function formatDate(date: Date, locale: string = "en-US"): string {
   });
 }
 
-function formatTime(date: Date, timeZone?: string | null): string {
-  return date.toLocaleTimeString("en-US", {
+function formatTime(date: Date, timeZone?: string | null, locale?: string): string {
+  return date.toLocaleTimeString(intlLocale(locale), {
     hour: "numeric",
     minute: "2-digit",
     hour12: true,
@@ -305,7 +306,7 @@ function formatToolbarDate(
   view: CalendarView,
   locale: string = "en-US"
 ): string {
-  const loc = locale === "ar" ? "ar-SA" : "en-US";
+  const loc = intlLocale(locale);
   if (view === "month") {
     return date.toLocaleDateString(loc, {
       month: "long",
@@ -497,6 +498,7 @@ function AppointmentBlock({
   canDrag?: boolean;
   onDragStart?: (e: React.PointerEvent, appointment: Appointment, cardTop: number) => void;
 }) {
+  const { locale } = useTranslation();
   const start = new Date(appointment.startTime);
   const end = new Date(appointment.endTime);
   const { top, height } = getAppointmentLayout(start, end, timeZone);
@@ -549,7 +551,7 @@ function AppointmentBlock({
       {height >= 36 && (
         <div className="text-muted-foreground truncate mt-0.5">
           {appointment.typeName || "Appointment"} &middot;{" "}
-          {formatTime(start, timeZone)} - {formatTime(end, timeZone)}
+          {formatTime(start, timeZone, locale)} - {formatTime(end, timeZone, locale)}
           {appointment.locationName ? ` · ${appointment.locationName}` : ""}
         </div>
       )}
@@ -984,6 +986,7 @@ function PhoneAgenda({
   view: CalendarView;
   onAppointmentClick: (appointment: Appointment) => void;
 }) {
+  const { locale } = useTranslation();
   const appointmentsByDay = new Map<string, Appointment[]>();
 
   for (const appointment of appointments) {
@@ -1028,7 +1031,7 @@ function PhoneAgenda({
                 <h5 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   {new Date(
                     dayAppointments[0]!.startTime
-                  ).toLocaleDateString("en-US", {
+                  ).toLocaleDateString(intlLocale(locale), {
                     weekday: "long",
                     month: "short",
                     day: "numeric",
@@ -1063,18 +1066,18 @@ function PhoneAgenda({
                     key={appointment.id}
                     type="button"
                     onClick={() => onAppointmentClick(appointment)}
-                    aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone)}`}
-                    className="min-h-11 w-full overflow-hidden rounded-lg border border-border bg-card p-3 text-left transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                    aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`}
+                    className="min-h-11 w-full overflow-hidden rounded-lg border border-border bg-card p-3 text-start transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                     style={{
-                      borderLeftColor: getAppointmentColor(appointment),
-                      borderLeftWidth: 3,
+                      borderInlineStartColor: getAppointmentColor(appointment),
+                      borderInlineStartWidth: 3,
                     }}
                   >
                     <span className="flex min-w-0 items-start justify-between gap-3">
                       <span className="min-w-0">
                         <span className="block text-xs font-medium text-muted-foreground">
-                          {formatTime(start, timeZone)}–
-                          {formatTime(end, timeZone)}
+                          {formatTime(start, timeZone, locale)}–
+                          {formatTime(end, timeZone, locale)}
                         </span>
                         <span className="mt-0.5 block truncate text-sm font-semibold text-foreground">
                           {patientName}
@@ -1136,6 +1139,7 @@ function WeekCalendar({
   onSlotClick?: (date: Date, y: number) => void;
   onAppointmentClick: (appointment: Appointment) => void;
 }) {
+  const { locale } = useTranslation();
   return (
     <div className="mt-4 overflow-hidden rounded-lg border border-border bg-card">
       <div className="overflow-auto">
@@ -1159,7 +1163,7 @@ function WeekCalendar({
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-medium uppercase text-muted-foreground">
-                          {day.toLocaleDateString("en-US", { weekday: "short" })}
+                          {day.toLocaleDateString(intlLocale(locale), { weekday: "short" })}
                         </p>
                         <p
                           className={cn(
@@ -1243,6 +1247,7 @@ function AppointmentChip({
   timeZone?: string | null;
   onClick: () => void;
 }) {
+  const { locale } = useTranslation();
   const start = new Date(appointment.startTime);
   const color = getAppointmentColor(appointment);
 
@@ -1250,7 +1255,7 @@ function AppointmentChip({
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-6 w-full items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[11px] leading-tight transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
+      className="flex min-h-6 w-full items-center gap-1.5 rounded-md border px-2 py-1 text-start text-[11px] leading-tight transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
       style={{
         backgroundColor: `${color}18`,
         borderColor: `${color}55`,
@@ -1261,7 +1266,7 @@ function AppointmentChip({
         style={{ backgroundColor: color }}
       />
       <span className="min-w-0 flex-1 truncate">
-        {formatTime(start, timeZone)} {appointment.patientName || "Unknown"}
+        {formatTime(start, timeZone, locale)} {appointment.patientName || "Unknown"}
         {appointment.locationName ? ` · ${appointment.locationName}` : ""}
       </span>
     </button>
@@ -1289,8 +1294,9 @@ function MonthCalendar({
   onDayOpen: (date: Date) => void;
   onAppointmentClick: (appointment: Appointment) => void;
 }) {
+  const { locale } = useTranslation();
   const weekLabels = buildWeekDays(currentDate).map((day) =>
-    day.toLocaleDateString("en-US", { weekday: "short" })
+    day.toLocaleDateString(intlLocale(locale), { weekday: "short" })
   );
 
   return (
@@ -1341,9 +1347,11 @@ function MonthCalendar({
                     type="button"
                     className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                     onClick={() => onCreateClick(day.date)}
-                    aria-label={`Create appointment on ${day.date.toLocaleDateString(
-                      "en-US"
-                    )}`}
+                    aria-label={
+                      locale === "ar"
+                        ? `إنشاء موعد في ${day.date.toLocaleDateString(intlLocale(locale))}`
+                        : `Create appointment on ${day.date.toLocaleDateString(intlLocale(locale))}`
+                    }
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
@@ -1419,6 +1427,7 @@ function AppointmentDetailPopover({
   isRescheduling: boolean;
   isCancellingSeries: boolean;
 }) {
+  const { locale } = useTranslation();
   const [deleteReason, setDeleteReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -1702,7 +1711,7 @@ function AppointmentDetailPopover({
             <div className="flex items-center gap-2 text-muted-foreground">
               <Clock className="h-3.5 w-3.5" />
               <span>
-                {formatTime(start, timeZone)} - {formatTime(end, timeZone)}
+                {formatTime(start, timeZone, locale)} - {formatTime(end, timeZone, locale)}
               </span>
             </div>
             {appointment.doctorName && (

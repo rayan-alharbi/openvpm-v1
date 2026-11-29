@@ -60,11 +60,13 @@ import { clientSearchContainsPattern } from "@/lib/clients/search";
 
 const clientNameInput = z.string().trim().min(1).max(CLIENT_NAME_MAX_LENGTH);
 const clientEmailInput = z
-  .string()
-  .trim()
-  .email()
-  .max(CLIENT_EMAIL_MAX_LENGTH)
-  .optional();
+  .union([
+    z.literal(""),
+    z.string().trim().email().max(CLIENT_EMAIL_MAX_LENGTH),
+  ])
+  .optional()
+  // An empty field means "no email": clears it on update, omits it on create.
+  .transform((value) => value || undefined);
 const clientSearchInput = z
   .string()
   .trim()
@@ -83,6 +85,14 @@ const optionalClientString = (maxLength: number) =>
     .optional()
     .transform((value) => value || undefined);
 const clientAddressInput = optionalClientString(CLIENT_ADDRESS_MAX_LENGTH);
+const CLEARABLE_CLIENT_FIELDS = [
+  "email",
+  "address",
+  "city",
+  "state",
+  "zip",
+  "notes",
+] as const;
 const clientNotesInput = optionalClientString(2000);
 const clientPreferredContactInput = z.enum(CLIENT_CONTACT_METHODS);
 const normalizedClientPhoneInput = z
@@ -521,6 +531,16 @@ export const clientsRouter = createRouter({
           // Drizzle ignores undefined values. Use null so an explicitly cleared
           // phone field is actually removed from the client record.
           data.phone = phone ?? null;
+        }
+        // The same applies to the other optional contact fields: a field sent
+        // empty is cleared instead of silently keeping the old value.
+        for (const field of CLEARABLE_CLIENT_FIELDS) {
+          if (
+            Object.prototype.hasOwnProperty.call(input, field) &&
+            input[field] === undefined
+          ) {
+            data[field] = null;
+          }
         }
 
         if (

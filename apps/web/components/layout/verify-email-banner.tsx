@@ -3,8 +3,28 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Mail, X, Loader2, Check } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 
 const DISMISS_KEY = "ovpm_verify_email_dismissed";
+
+// sessionStorage throws in some privacy modes and sandboxed frames. This banner
+// renders in the dashboard shell, so an uncaught throw here would take the
+// whole app down; treat storage as best-effort.
+function readDismissed(): boolean {
+  try {
+    return sessionStorage.getItem(DISMISS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDismissed() {
+  try {
+    sessionStorage.setItem(DISMISS_KEY, "1");
+  } catch {
+    // Dismissal still applies for this page view.
+  }
+}
 
 /**
  * Soft email-verification nudge. Verification is NOT a gate (signup lands
@@ -13,6 +33,9 @@ const DISMISS_KEY = "ovpm_verify_email_dismissed";
  * for the session, with a one-click resend.
  */
 export function VerifyEmailBanner() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const dismissLabel = isAr ? "إخفاء" : "Dismiss";
   const [dismissed, setDismissed] = useState(true);
   const { data, isLoading, error, refetch } = trpc.auth.me.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
@@ -20,11 +43,11 @@ export function VerifyEmailBanner() {
   const resend = trpc.auth.resendVerification.useMutation();
 
   useEffect(() => {
-    setDismissed(sessionStorage.getItem(DISMISS_KEY) === "1");
+    setDismissed(readDismissed());
   }, []);
 
   function dismiss() {
-    sessionStorage.setItem(DISMISS_KEY, "1");
+    writeDismissed();
     setDismissed(true);
   }
 
@@ -34,11 +57,15 @@ export function VerifyEmailBanner() {
     return (
       <div className="flex items-center gap-3 border-b border-warning/25 bg-warning-subtle px-6 py-2.5 text-sm text-warning-subtle-foreground">
         <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-        <p className="flex-1">Checking email verification status...</p>
+        <p className="flex-1">
+          {isAr
+            ? "جارٍ التحقق من حالة توثيق البريد الإلكتروني..."
+            : "Checking email verification status..."}
+        </p>
         <button
           type="button"
           onClick={dismiss}
-          aria-label="Dismiss"
+          aria-label={dismissLabel}
           className="rounded p-1 hover:bg-black/5"
         >
           <X className="h-4 w-4" />
@@ -51,18 +78,22 @@ export function VerifyEmailBanner() {
     return (
       <div className="flex items-center gap-3 border-b border-destructive/25 bg-destructive-subtle px-6 py-2.5 text-sm text-destructive-subtle-foreground">
         <AlertTriangle className="h-4 w-4 shrink-0" />
-        <p className="flex-1">Unable to check email verification status.</p>
+        <p className="flex-1">
+          {isAr
+            ? "تعذّر التحقق من حالة توثيق البريد الإلكتروني."
+            : "Unable to check email verification status."}
+        </p>
         <button
           type="button"
           onClick={() => void refetch()}
           className="inline-flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
         >
-          Retry
+          {isAr ? "إعادة المحاولة" : "Retry"}
         </button>
         <button
           type="button"
           onClick={dismiss}
-          aria-label="Dismiss"
+          aria-label={dismissLabel}
           className="rounded p-1 hover:bg-black/5"
         >
           <X className="h-4 w-4" />
@@ -99,8 +130,9 @@ export function VerifyEmailBanner() {
           </span>
         ) : (
           <>
-            Verify your email{data.email ? ` (${data.email})` : ""} to secure
-            your account and keep reminders deliverable.
+            {isAr
+              ? `وثّق بريدك الإلكتروني${data.email ? ` (${data.email})` : ""} لحماية حسابك وضمان وصول التذكيرات.`
+              : `Verify your email${data.email ? ` (${data.email})` : ""} to secure your account and keep reminders deliverable.`}
           </>
         )}
         {resend.error ? (
@@ -119,13 +151,13 @@ export function VerifyEmailBanner() {
           {resend.isPending ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : null}
-          Resend email
+          {isAr ? "إعادة إرسال الرسالة" : "Resend email"}
         </button>
       )}
       <button
         type="button"
         onClick={dismiss}
-        aria-label="Dismiss"
+        aria-label={dismissLabel}
         className="shrink-0 rounded p-1 hover:bg-black/5"
       >
         <X className="h-4 w-4" />

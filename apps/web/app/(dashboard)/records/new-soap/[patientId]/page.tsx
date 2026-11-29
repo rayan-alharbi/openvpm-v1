@@ -22,6 +22,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/common/empty-state";
 import { CapturePhotos } from "@/components/records/capture-photos";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { formatDateTime, formatTime, useTranslation } from "@/lib/i18n";
 import {
   hasSoapContent,
   normalizeSoapSection,
@@ -132,6 +134,9 @@ export default function NewSoapNotePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const userRole = session?.user?.role;
   const canCreateSoapNote = canCreateSoapNoteRole(userRole);
   const accessDenied = status !== "loading" && !canCreateSoapNote;
@@ -401,12 +406,16 @@ export default function NewSoapNotePage() {
       setObjective(draftTextToHtml(draft.objective));
       setAssessment(draftTextToHtml(draft.assessment));
       setPlan(draftTextToHtml(draft.plan));
-      toast.success("Draft ready. Please review and edit before you save.");
+      toast.success(
+        isAr
+          ? "المسودة جاهزة. راجعها وعدّلها قبل الحفظ."
+          : "Draft ready. Please review and edit before you save.",
+      );
     },
     onError: (err) => toast.error(err.message),
   });
 
-  function handleDraftWithAi() {
+  async function handleDraftWithAi() {
     if (
       finalizedElsewhereRef.current ||
       !params.patientId ||
@@ -415,10 +424,20 @@ export default function NewSoapNotePage() {
       return;
     if (
       canSave &&
-      !window.confirm("Replace what you typed with the AI draft?")
+      !(await confirm({
+        title: isAr
+          ? "استبدال ما كتبته بمسودة الذكاء الاصطناعي؟"
+          : "Replace what you typed with the AI draft?",
+        description: isAr
+          ? "سيُستبدل محتوى الأقسام الأربعة الحالي بالمسودة المقترحة."
+          : "The current text in all four SOAP sections will be replaced by the suggested draft.",
+        confirmLabel: isAr ? "استبدال" : "Replace",
+        destructive: true,
+      }))
     ) {
       return;
     }
+    if (finalizedElsewhereRef.current || draftWithAi.isPending) return;
     draftWithAi.mutate({ patientId: params.patientId });
   }
 
@@ -443,12 +462,17 @@ export default function NewSoapNotePage() {
     const saved = await persistDraft();
     if (!saved) return;
     if (
-      !window.confirm(
-        "Finalize this SOAP note? The signed note cannot be edited; later clarification must be an attributed addendum.",
-      )
+      !(await confirm({
+        title: isAr ? "اعتماد ملاحظة SOAP؟" : "Finalize this SOAP note?",
+        description: isAr
+          ? "لا يمكن تعديل الملاحظة بعد توقيعها؛ أي توضيح لاحق يُضاف كملحق موقّع باسم كاتبه."
+          : "The signed note cannot be edited; later clarification must be an attributed addendum.",
+        confirmLabel: isAr ? "اعتماد وتوقيع" : "Finalize",
+      }))
     ) {
       return;
     }
+    if (finalizedElsewhereRef.current) return;
     try {
       const result = await finalizeMutation.mutateAsync({
         patientId: params.patientId,
@@ -505,11 +529,19 @@ export default function NewSoapNotePage() {
   async function overwriteServerDraft() {
     if (finalizedElsewhereRef.current || !conflictDraft) return;
     if (
-      !window.confirm(
-        "Replace the newer server draft with the version in this editor?",
-      )
+      !(await confirm({
+        title: isAr
+          ? "استبدال المسودة الأحدث على الخادم؟"
+          : "Replace the newer server draft with the version in this editor?",
+        description: isAr
+          ? "ستحل النسخة الموجودة في هذا المحرر محل المسودة المحفوظة من الجلسة الأخرى."
+          : "The version in this editor will replace the draft saved from the other session.",
+        confirmLabel: isAr ? "استبدال بنسختي" : "Overwrite",
+        destructive: true,
+      }))
     )
       return;
+    if (finalizedElsewhereRef.current || !conflictRef.current) return;
     draftIdRef.current = conflictDraft.id;
     revisionRef.current = conflictDraft.revision;
     lastSavedFingerprintRef.current = soapDraftFingerprint({
@@ -528,11 +560,19 @@ export default function NewSoapNotePage() {
     if (finalizedElsewhereRef.current || !appointmentId || !draftIdRef.current)
       return;
     if (
-      !window.confirm(
-        "Discard this unfinished SOAP draft? This cannot be undone.",
-      )
+      !(await confirm({
+        title: isAr
+          ? "حذف مسودة SOAP غير المكتملة؟"
+          : "Discard this unfinished SOAP draft?",
+        description: isAr
+          ? "لا يمكن التراجع عن هذا الإجراء."
+          : "This cannot be undone.",
+        confirmLabel: isAr ? "حذف المسودة" : "Discard draft",
+        destructive: true,
+      }))
     )
       return;
+    if (finalizedElsewhereRef.current || !draftIdRef.current) return;
     try {
       const result = await discardMutation.mutateAsync({
         patientId: params.patientId,
@@ -597,13 +637,23 @@ export default function NewSoapNotePage() {
         }),
         persistDraft,
         confirmFinalizedLocalTextLeave: () =>
-          window.confirm(
-            "Your local SOAP text was not included in the finalized note and has not been copied. Leave anyway?",
-          ),
+          confirm({
+            title: isAr ? "مغادرة دون نسخ النص؟" : "Leave without copying?",
+            description: isAr
+              ? "نص SOAP المحلي لم يُضمَّن في الملاحظة المعتمدة ولم يُنسخ بعد. هل تريد المغادرة على أي حال؟"
+              : "Your local SOAP text was not included in the finalized note and has not been copied. Leave anyway?",
+            confirmLabel: isAr ? "مغادرة" : "Leave",
+            destructive: true,
+          }),
         confirmUnsavedLeave: () =>
-          window.confirm(
-            "The latest draft changes could not be saved. Leave the editor anyway?",
-          ),
+          confirm({
+            title: isAr ? "مغادرة دون حفظ؟" : "Leave without saving?",
+            description: isAr
+              ? "تعذّر حفظ آخر تعديلات المسودة. هل تريد مغادرة المحرر على أي حال؟"
+              : "The latest draft changes could not be saved. Leave the editor anyway?",
+            confirmLabel: isAr ? "مغادرة" : "Leave",
+            destructive: true,
+          }),
         navigate: () => router.push(destination),
       });
 
@@ -615,28 +665,30 @@ export default function NewSoapNotePage() {
       });
       return attempt;
     },
-    [editorNeedsLeaveGuard, persistDraft, router],
+    [confirm, editorNeedsLeaveGuard, isAr, persistDraft, router],
   );
 
   const copyLocalSoapText = useCallback(async () => {
     const text = localSoapTextForClipboard(sectionsRef.current);
     if (!text) {
-      toast.error("There is no local SOAP text to copy");
+      toast.error(isAr ? "لا يوجد نص SOAP محلي لنسخه" : "There is no local SOAP text to copy");
       return;
     }
     try {
       await copyTextToClipboard(text);
       localTextCopiedRef.current = true;
       setLocalTextCopied(true);
-      toast.success("Local SOAP text copied");
+      toast.success(isAr ? "تم نسخ نص SOAP المحلي" : "Local SOAP text copied");
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Local SOAP text could not be copied",
+          : isAr
+            ? "تعذّر نسخ نص SOAP المحلي"
+            : "Local SOAP text could not be copied",
       );
     }
-  }, []);
+  }, [isAr]);
 
   useEffect(() => {
     const handleDocumentClick = (event: MouseEvent) => {
@@ -901,7 +953,7 @@ export default function NewSoapNotePage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={handleDraftWithAi}
+              onClick={() => void handleDraftWithAi()}
               disabled={
                 !isOnline || !aiConfigured || !canUseAi || draftWithAi.isPending
               }
@@ -911,7 +963,9 @@ export default function NewSoapNotePage() {
               ) : (
                 <Sparkles className="mr-2 h-4 w-4" />
               )}
-              {draftWithAi.isPending ? "Drafting..." : "Draft with AI"}
+              {draftWithAi.isPending
+                ? isAr ? "جارٍ الصياغة..." : "Drafting..."
+                : isAr ? "صياغة بالذكاء الاصطناعي" : "Draft with AI"}
             </Button>
           </div>
           {needsAiBillingSetup && !agentStatus.isLoading ? (
@@ -961,18 +1015,20 @@ export default function NewSoapNotePage() {
             )}
             <span>
               {saveState === "saving"
-                ? "Saving draft..."
+                ? isAr ? "جارٍ حفظ المسودة..." : "Saving draft..."
                 : saveState === "offline"
-                  ? "Offline — autosave is paused"
+                  ? isAr ? "غير متصل — الحفظ التلقائي متوقف" : "Offline — autosave is paused"
                   : saveState === "saved"
-                    ? `Draft saved${lastSavedAt ? ` at ${lastSavedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}`
+                    ? isAr
+                      ? `تم حفظ المسودة${lastSavedAt ? ` الساعة ${formatTime(lastSavedAt, locale, { hour: "numeric", minute: "2-digit" })}` : ""}`
+                      : `Draft saved${lastSavedAt ? ` at ${formatTime(lastSavedAt, locale, { hour: "numeric", minute: "2-digit" })}` : ""}`
                     : saveState === "error"
-                      ? "Draft could not be saved"
+                      ? isAr ? "تعذّر حفظ المسودة" : "Draft could not be saved"
                       : saveState === "conflict"
-                        ? "A newer draft exists in another session"
+                        ? isAr ? "توجد مسودة أحدث في جلسة أخرى" : "A newer draft exists in another session"
                         : saveState === "unsaved"
-                          ? "Changes not saved yet"
-                          : "Draft will save after you begin typing"}
+                          ? isAr ? "لم تُحفظ التغييرات بعد" : "Changes not saved yet"
+                          : isAr ? "ستُحفظ المسودة بعد أن تبدأ الكتابة" : "Draft will save after you begin typing"}
             </span>
           </div>
           <div className="flex gap-2">
@@ -983,7 +1039,7 @@ export default function NewSoapNotePage() {
                 size="sm"
                 onClick={() => void persistDraft()}
               >
-                Retry save
+                {isAr ? "إعادة محاولة الحفظ" : "Retry save"}
               </Button>
             ) : null}
             {draftIdRef.current ? (
@@ -999,7 +1055,9 @@ export default function NewSoapNotePage() {
                 }
                 onClick={() => void handleDiscardDraft()}
               >
-                {discardMutation.isPending ? "Discarding..." : "Discard draft"}
+                {discardMutation.isPending
+                  ? isAr ? "جارٍ الحذف..." : "Discarding..."
+                  : isAr ? "حذف المسودة" : "Discard draft"}
               </Button>
             ) : null}
           </div>
@@ -1026,7 +1084,7 @@ export default function NewSoapNotePage() {
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
               The saved draft was updated in another session at{" "}
-              {conflictDraft.updatedAt.toLocaleString()}. Your editor content
+              {formatDateTime(conflictDraft.updatedAt, locale)}. Your editor content
               has been kept unchanged.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -1047,10 +1105,14 @@ export default function NewSoapNotePage() {
         <div className="rounded-lg border border-border bg-card p-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
             <div className="w-full lg:max-w-sm">
-              <label className="mb-1 block text-sm font-medium">
-                SOAP Template
+              <label
+                htmlFor="soap-template-select"
+                className="mb-1 block text-sm font-medium"
+              >
+                {isAr ? "قالب SOAP" : "SOAP Template"}
               </label>
               <select
+                id="soap-template-select"
                 value={selectedTemplateId}
                 onChange={(event) => setSelectedTemplateId(event.target.value)}
                 className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-primary/30"
@@ -1175,8 +1237,8 @@ export default function NewSoapNotePage() {
           >
             <Save className="mr-2 h-4 w-4" />
             {finalizeMutation.isPending
-              ? "Finalizing..."
-              : "Finalize SOAP note"}
+              ? isAr ? "جارٍ الاعتماد..." : "Finalizing..."
+              : isAr ? "اعتماد ملاحظة SOAP" : "Finalize SOAP note"}
           </Button>
           {!canSave ? (
             <p className="text-sm text-muted-foreground">

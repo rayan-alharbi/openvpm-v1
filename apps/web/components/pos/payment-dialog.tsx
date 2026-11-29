@@ -84,12 +84,14 @@ export function PaymentDialog({
   onOpenChange,
   totalAmount,
   onConfirmPayment,
-  customerName = "عميل نقدي عابر",
+  customerName,
   isSubmitting = false,
   sessionIdempotencyKey,
 }: PaymentDialogProps) {
-  const { locale } = useTranslation();
+  const { locale, dir } = useTranslation();
   const isAr = locale === "ar";
+  const sar = isAr ? "ر.س" : "SAR";
+  const displayCustomerName = customerName || (isAr ? "عميل نقدي عابر" : "Walk-in customer");
   const [activeTab, setActiveTab] = useState<PaymentMethodType>("cash");
 
   // Cash state
@@ -138,8 +140,15 @@ export function PaymentDialog({
   const cashRemaining = Math.max(0, totalAmount - parsedCash);
 
   // Split calculations
-  const splitTotal = splitLines.reduce((acc, curr) => acc + (curr.amount || 0), 0);
-  const splitRemaining = Math.round((totalAmount - splitTotal) * 100) / 100;
+  // Compare in halalas: a float tolerance of 0.01 SAR let a split fall one halala short.
+  const totalHalalas = Math.round(totalAmount * 100);
+  const splitTotalHalalas = splitLines.reduce(
+    (acc, curr) => acc + Math.round((curr.amount || 0) * 100),
+    0
+  );
+  const splitRemaining = (totalHalalas - splitTotalHalalas) / 100;
+  const splitHasInvalidLine = splitLines.some((l) => !(l.amount > 0));
+  const splitBalanced = splitTotalHalalas === totalHalalas && !splitHasInvalidLine;
 
   const handleQuickCash = (added: number) => {
     const current = parseFloat(cashTendered) || 0;
@@ -203,8 +212,8 @@ export function PaymentDialog({
         },
       ];
     } else if (activeTab === "split") {
-      if (Math.abs(splitRemaining) > 0.01) {
-        return; // total split must match grand total
+      if (!splitBalanced) {
+        return; // split lines must be positive and add up to the grand total exactly
       }
       payments = splitLines.map((l) => ({
         method: l.method === "cash" ? "cash" : l.method === "card" ? "card_manual" : "bank_transfer",
@@ -227,15 +236,15 @@ export function PaymentDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir="rtl">
+      <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir={dir}>
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Receipt className="h-5 w-5 text-emerald-600" />
-              <span>تحصيل الفاتورة والدفع</span>
+              <span>{isAr ? "تحصيل الفاتورة والدفع" : "Collect payment"}</span>
             </div>
             <Badge variant="outline" className="text-xs font-mono font-normal">
-              {customerName}
+              {displayCustomerName}
             </Badge>
           </DialogTitle>
         </DialogHeader>
@@ -244,11 +253,11 @@ export function PaymentDialog({
         <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
           <div>
             <div className="text-xs text-emerald-800 dark:text-emerald-300 font-medium">
-              المبلغ الإجمالي المستحق (شامل 15% ضريبة):
+              {isAr ? "المبلغ الإجمالي المستحق (شامل 15% ضريبة):" : "Total due (incl. 15% VAT):"}
             </div>
             <div className="text-3xl font-extrabold tabular-data text-emerald-700 dark:text-emerald-300 mt-1">
               {totalAmount.toFixed(2)}{" "}
-              <span className="text-sm font-normal text-muted-foreground">ر.س</span>
+              <span className="text-sm font-normal text-muted-foreground">{sar}</span>
             </div>
           </div>
           <div className="text-end">
@@ -267,39 +276,41 @@ export function PaymentDialog({
           <TabsList className="grid grid-cols-5 h-11 bg-muted p-1">
             <TabsTrigger value="cash" className="text-xs font-semibold flex items-center gap-1">
               <Banknote className="h-3.5 w-3.5" />
-              نقداً
+              {isAr ? "نقداً" : "Cash"}
             </TabsTrigger>
             <TabsTrigger value="card_manual" className="text-xs font-semibold flex items-center gap-1">
               <CreditCard className="h-3.5 w-3.5" />
-              بطاقة
+              {isAr ? "بطاقة" : "Card"}
             </TabsTrigger>
             <TabsTrigger
               value="external_terminal"
               className="text-xs font-semibold flex items-center gap-1"
-              title="تسجيل عملية تمت على جهاز الشبكة البنكي"
+              title={isAr ? "تسجيل عملية تمت على جهاز الشبكة البنكي" : "Record a payment taken on a bank terminal"}
             >
               <Terminal className="h-3.5 w-3.5" />
-              جهاز خارجي
+              {isAr ? "جهاز خارجي" : "Terminal"}
             </TabsTrigger>
             <TabsTrigger value="bank_transfer" className="text-xs font-semibold flex items-center gap-1">
               <Building className="h-3.5 w-3.5" />
-              تحويل
+              {isAr ? "تحويل" : "Transfer"}
             </TabsTrigger>
             <TabsTrigger value="split" className="text-xs font-semibold flex items-center gap-1">
               <Layers className="h-3.5 w-3.5" />
-              مقسم
+              {isAr ? "مقسم" : "Split"}
             </TabsTrigger>
           </TabsList>
 
           {/* 1. CASH TAB */}
           <TabsContent value="cash" className="space-y-4 pt-3">
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                المبلغ المستلم من العميل (ر.س):
+              <label htmlFor="pos-cash-tendered" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "المبلغ المستلم من العميل (ر.س):" : "Cash received (SAR):"}
               </label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="pos-cash-tendered"
                   type="number"
+                  min="0"
                   step="0.01"
                   value={cashTendered}
                   onChange={(e) => setCashTendered(e.target.value)}
@@ -312,7 +323,7 @@ export function PaymentDialog({
                   onClick={handleExactCash}
                   className="h-12 px-3 text-xs font-bold shrink-0"
                 >
-                  المبلغ بالضبط
+                  {isAr ? "المبلغ بالضبط" : "Exact amount"}
                 </Button>
               </div>
             </div>
@@ -328,7 +339,7 @@ export function PaymentDialog({
                   onClick={() => handleQuickCash(denom)}
                   className="min-h-[40px] text-xs font-bold font-mono"
                 >
-                  +{denom} ر.س
+                  +{denom} {sar}
                 </Button>
               ))}
               <Button
@@ -338,7 +349,7 @@ export function PaymentDialog({
                 onClick={() => setCashTendered(totalAmount.toFixed(2))}
                 className="min-h-[40px] text-xs font-bold"
               >
-                المبلغ بالضبط
+                {isAr ? "المبلغ بالضبط" : "Exact amount"}
               </Button>
             </div>
 
@@ -360,10 +371,16 @@ export function PaymentDialog({
                 )}
                 <div>
                   <div className="text-xs font-semibold">
-                    {cashRemaining > 0 ? "المبلغ المتبقي للتحصيل:" : "الباقي النقدي للعميل:"}
+                    {cashRemaining > 0
+                      ? isAr
+                        ? "المبلغ المتبقي للتحصيل:"
+                        : "Still to collect:"
+                      : isAr
+                        ? "الباقي النقدي للعميل:"
+                        : "Change due:"}
                   </div>
                   <div className="text-xl font-extrabold font-mono mt-0.5">
-                    {cashRemaining > 0 ? cashRemaining.toFixed(2) : cashChange.toFixed(2)} ر.س
+                    {cashRemaining > 0 ? cashRemaining.toFixed(2) : cashChange.toFixed(2)} {sar}
                   </div>
                 </div>
               </div>
@@ -375,7 +392,7 @@ export function PaymentDialog({
                     : "border-destructive text-destructive"
                 }`}
               >
-                {cashRemaining > 0 ? "غير مكتمل" : "جاهز للتسليم"}
+                {cashRemaining > 0 ? (isAr ? "غير مكتمل" : "Incomplete") : isAr ? "جاهز للتسليم" : "Ready"}
               </Badge>
             </div>
           </TabsContent>
@@ -384,13 +401,13 @@ export function PaymentDialog({
           <TabsContent value="card_manual" className="space-y-4 pt-3">
             <div>
               <label className="text-xs font-semibold text-foreground mb-1.5 block">
-                شبكة البطاقة:
+                {isAr ? "شبكة البطاقة:" : "Card network:"}
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
                   { id: "mada", label: isAr ? "مدى" : "mada" },
                   { id: "visa", label: "Visa / Mastercard" },
-                  { id: "credit", label: "بطاقة ائتمان أخرى" },
+                  { id: "credit", label: isAr ? "بطاقة ائتمان أخرى" : "Other credit card" },
                 ].map((s) => (
                   <Button
                     key={s.id}
@@ -406,20 +423,23 @@ export function PaymentDialog({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                الرقم المرجعي للعملية أو آخر 4 أرقام (اختياري):
+              <label htmlFor="pos-card-ref" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "الرقم المرجعي للعملية أو آخر 4 أرقام (اختياري):" : "Transaction reference or last 4 digits (optional):"}
               </label>
               <Input
+                id="pos-card-ref"
                 type="text"
                 value={cardRef}
                 onChange={(e) => setCardRef(e.target.value)}
-                placeholder="مثال: AUTH-8823 أو آخر 4 أرقام 4242"
+                placeholder={isAr ? "مثال: AUTH-8823 أو آخر 4 أرقام 4242" : "e.g. AUTH-8823 or last 4 digits 4242"}
                 className="h-10 font-mono text-sm"
               />
             </div>
 
             <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs text-muted-foreground">
-              يتم تسجيل العملية كدفع إلكتروني مباشر وتضمين مرجع العملية في الإيصال الضريبي.
+              {isAr
+                ? "يتم تسجيل العملية كدفع إلكتروني مباشر وتضمين مرجع العملية في الإيصال الضريبي."
+                : "Recorded as a direct electronic payment; the reference is printed on the tax receipt."}
             </div>
           </TabsContent>
 
@@ -439,27 +459,29 @@ export function PaymentDialog({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-foreground mb-1 block">
+                <label htmlFor="pos-ext-rrn" className="text-xs font-semibold text-foreground mb-1 block">
                   {isAr ? "رقم المرجع المصرفي (RRN):" : "Bank reference (RRN):"}
                 </label>
                 <Input
+                  id="pos-ext-rrn"
                   type="text"
                   value={extRrn}
                   onChange={(e) => setExtRrn(e.target.value)}
-                  placeholder="مثال: 94827103948"
+                  placeholder={isAr ? "مثال: 94827103948" : "e.g. 94827103948"}
                   className="h-9 font-mono text-xs"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-foreground mb-1 block">
+                <label htmlFor="pos-ext-auth" className="text-xs font-semibold text-foreground mb-1 block">
                   {isAr ? "رمز الموافقة:" : "Approval code:"}
                 </label>
                 <Input
+                  id="pos-ext-auth"
                   type="text"
                   value={extAuthCode}
                   onChange={(e) => setExtAuthCode(e.target.value)}
-                  placeholder="مثال: 049281"
+                  placeholder={isAr ? "مثال: 049281" : "e.g. 049281"}
                   className="h-9 font-mono text-xs"
                 />
               </div>
@@ -467,10 +489,11 @@ export function PaymentDialog({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-foreground mb-1 block">
+                <label htmlFor="pos-ext-tid" className="text-xs font-semibold text-foreground mb-1 block">
                   {isAr ? "معرف جهاز نقطة البيع (TID):" : "Terminal ID (TID):"}
                 </label>
                 <Input
+                  id="pos-ext-tid"
                   type="text"
                   value={extTerminalId}
                   onChange={(e) => setExtTerminalId(e.target.value)}
@@ -480,10 +503,11 @@ export function PaymentDialog({
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-foreground mb-1 block">
+                <label htmlFor="pos-ext-scheme" className="text-xs font-semibold text-foreground mb-1 block">
                   {isAr ? "نوع البطاقة:" : "Card type:"}
                 </label>
                 <select
+                  id="pos-ext-scheme"
                   value={extCardScheme}
                   onChange={(e) => setExtCardScheme(e.target.value)}
                   className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
@@ -500,10 +524,11 @@ export function PaymentDialog({
           {/* 4. BANK TRANSFER TAB */}
           <TabsContent value="bank_transfer" className="space-y-3 pt-3">
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                الحساب البنكي المحول إليه:
+              <label htmlFor="pos-transfer-bank" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "الحساب البنكي المحول إليه:" : "Receiving bank account:"}
               </label>
               <select
+                id="pos-transfer-bank"
                 value={selectedBank}
                 onChange={(e) => setSelectedBank(e.target.value)}
                 className="w-full h-10 rounded-md border border-input bg-background px-3 text-xs font-medium"
@@ -517,14 +542,15 @@ export function PaymentDialog({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                رقم الحوالة أو اسم المحول:
+              <label htmlFor="pos-transfer-ref" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "رقم الحوالة أو اسم المحول:" : "Transfer number or sender name:"}
               </label>
               <Input
+                id="pos-transfer-ref"
                 type="text"
                 value={transferRef}
                 onChange={(e) => setTransferRef(e.target.value)}
-                placeholder="مثال: تحويل سريع - إبراهيم الخالدي"
+                placeholder={isAr ? "مثال: تحويل سريع - إبراهيم الخالدي" : "e.g. instant transfer - sender name"}
                 className="h-10 text-xs"
               />
             </div>
@@ -533,7 +559,7 @@ export function PaymentDialog({
           {/* 5. SPLIT PAYMENTS TAB */}
           <TabsContent value="split" className="space-y-3 pt-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">دفعات مجزأة:</span>
+              <span className="text-xs font-semibold text-foreground">{isAr ? "دفعات مجزأة:" : "Split payments:"}</span>
               <Button
                 type="button"
                 variant="outline"
@@ -551,7 +577,7 @@ export function PaymentDialog({
                 className="h-7 text-xs"
               >
                 <Plus className="h-3 w-3 me-1" />
-                إضافة دفعة
+                {isAr ? "إضافة دفعة" : "Add payment"}
               </Button>
             </div>
 
@@ -571,16 +597,20 @@ export function PaymentDialog({
                         )
                       );
                     }}
+                    aria-label={isAr ? `طريقة الدفعة ${idx + 1}` : `Payment ${idx + 1} method`}
                     className="h-8 rounded border border-input bg-background px-2 text-xs"
                   >
-                    <option value="cash">نقداً</option>
-                    <option value="card">بطاقة مدى</option>
-                    <option value="transfer">تحويل بنكي</option>
+                    <option value="cash">{isAr ? "نقداً" : "Cash"}</option>
+                    <option value="card">{isAr ? "بطاقة مدى" : "mada card"}</option>
+                    <option value="transfer">{isAr ? "تحويل بنكي" : "Bank transfer"}</option>
                   </select>
 
                   <Input
                     type="number"
                     step="0.01"
+                    min="0.01"
+                    aria-label={isAr ? `مبلغ الدفعة ${idx + 1} (ر.س)` : `Payment ${idx + 1} amount (SAR)`}
+                    aria-invalid={!(line.amount > 0)}
                     value={line.amount}
                     onChange={(e) => {
                       const val = parseFloat(e.target.value) || 0;
@@ -602,6 +632,7 @@ export function PaymentDialog({
                         setSplitLines((prev) => prev.filter((i) => i.id !== line.id))
                       }
                       className="h-7 w-7 text-destructive"
+                      aria-label={isAr ? `حذف الدفعة ${idx + 1}` : `Remove payment ${idx + 1}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -611,13 +642,21 @@ export function PaymentDialog({
             </div>
 
             <div className="flex justify-between items-center text-xs pt-2 border-t border-border">
-              <span>المتبقي للتسوية:</span>
+              <span>
+                {splitHasInvalidLine
+                  ? isAr
+                    ? "كل دفعة يجب أن تكون أكبر من صفر"
+                    : "Each payment must be more than zero"
+                  : isAr
+                    ? "المتبقي للتسوية:"
+                    : "Remaining to allocate:"}
+              </span>
               <span
                 className={`font-mono font-bold ${
-                  Math.abs(splitRemaining) < 0.01 ? "text-emerald-600" : "text-destructive"
+                  splitBalanced ? "text-emerald-600" : "text-destructive"
                 }`}
               >
-                {splitRemaining.toFixed(2)} ر.س
+                {splitRemaining.toFixed(2)} {sar}
               </span>
             </div>
           </TabsContent>
@@ -631,7 +670,7 @@ export function PaymentDialog({
             disabled={isSubmitting}
             className="text-xs"
           >
-            إلغاء [Esc]
+            {isAr ? "إلغاء [Esc]" : "Cancel [Esc]"}
           </Button>
 
           <Button
@@ -640,7 +679,7 @@ export function PaymentDialog({
             disabled={
               isSubmitting ||
               (activeTab === "cash" && parsedCash < totalAmount) ||
-              (activeTab === "split" && Math.abs(splitRemaining) > 0.01)
+              (activeTab === "split" && !splitBalanced)
             }
             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 h-10 flex items-center gap-1.5"
           >
@@ -649,7 +688,15 @@ export function PaymentDialog({
             ) : (
               <ShieldCheck className="h-4 w-4" />
             )}
-            <span>{isSubmitting ? "جاري إصدار الفاتورة..." : "تأكيد الدفع وطباعة الفاتورة"}</span>
+            <span>
+              {isSubmitting
+                ? isAr
+                  ? "جاري إصدار الفاتورة..."
+                  : "Issuing invoice..."
+                : isAr
+                  ? "تأكيد الدفع وطباعة الفاتورة"
+                  : "Confirm payment & print"}
+            </span>
           </Button>
         </DialogFooter>
       </DialogContent>

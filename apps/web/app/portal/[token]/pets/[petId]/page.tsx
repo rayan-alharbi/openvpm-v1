@@ -12,6 +12,7 @@ import {
   formatPortalDate,
   portalCalendarDayDifference,
 } from "@/lib/portal/date";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
@@ -43,6 +44,8 @@ function certificateFilename(patientName: string, vaccineName: string): string {
 
 export default function PetDetailPage() {
   const params = useParams();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const petId = params.petId as string;
   const [activeTab, setActiveTab] = useState<Tab>("vaccinations");
   const [certificatePendingId, setCertificatePendingId] = useState<
@@ -51,13 +54,17 @@ export default function PetDetailPage() {
   const [certificateError, setCertificateError] = useState<string | null>(null);
   const utils = trpc.useUtils();
 
-  const { data, isLoading, error } = trpc.portal.getPetDetail.useQuery({
+  const { data, isLoading, error, refetch } = trpc.portal.getPetDetail.useQuery({
     patientId: petId,
   });
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div
+        className="flex items-center justify-center py-20"
+        role="status"
+        aria-label={isAr ? "جارٍ تحميل بيانات الحيوان" : "Loading pet information"}
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
       </div>
     );
@@ -69,14 +76,19 @@ export default function PetDetailPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Unable to load pet information"
-          description="Please refresh this page or return to the portal home."
+          title={isAr ? "تعذّر تحميل بيانات الحيوان" : "Unable to load pet information"}
+          description={
+            isAr
+              ? "حدّث الصفحة أو عُد إلى الصفحة الرئيسية للبوابة."
+              : "Please refresh this page or return to the portal home."
+          }
+          action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void refetch() }}
         />
         <Link
           href="/portal"
           className="mt-4 inline-block text-sm font-medium text-primary hover:text-primary/80"
         >
-          Back to portal
+          {isAr ? "العودة إلى البوابة" : "Back to portal"}
         </Link>
       </div>
     );
@@ -139,7 +151,9 @@ export default function PetDetailPage() {
       );
     } catch {
       setCertificateError(
-        "This certificate is no longer available. Refresh to see current vaccination records."
+        isAr
+          ? "هذه الشهادة لم تعد متاحة. حدّث الصفحة لعرض سجلات التطعيم الحالية."
+          : "This certificate is no longer available. Refresh to see current vaccination records."
       );
       await utils.portal.getPetDetail.invalidate({
         patientId: petId,
@@ -150,27 +164,28 @@ export default function PetDetailPage() {
   }
 
   const tabs: { key: Tab; label: string; count: number }[] = [
-    { key: "vaccinations", label: "Vaccinations", count: data.vaccinations.length },
-    { key: "prescriptions", label: "Prescriptions", count: data.prescriptions.length },
-    { key: "weights", label: "Weight History", count: data.weights.length },
+    { key: "vaccinations", label: isAr ? "التطعيمات" : "Vaccinations", count: data.vaccinations.length },
+    { key: "prescriptions", label: isAr ? "الوصفات" : "Prescriptions", count: data.prescriptions.length },
+    { key: "weights", label: isAr ? "سجل الوزن" : "Weight History", count: data.weights.length },
   ];
 
   function vaccinationStatus(nextDue: string | null): {
     label: string;
     className: string;
   } {
-    if (!nextDue) return { label: "No due date", className: "bg-muted text-muted-foreground" };
+    const noDueDate = isAr ? "لا يوجد موعد استحقاق" : "No due date";
+    if (!nextDue) return { label: noDueDate, className: "bg-muted text-muted-foreground" };
     const daysUntil = portalCalendarDayDifference(
       nextDue,
       new Date(),
       practiceTimeZone
     );
     if (daysUntil === null) {
-      return { label: "No due date", className: "bg-muted text-muted-foreground" };
+      return { label: noDueDate, className: "bg-muted text-muted-foreground" };
     }
-    if (daysUntil < 0) return { label: "Overdue", className: "bg-destructive-subtle text-destructive-subtle-foreground" };
-    if (daysUntil <= 30) return { label: "Due soon", className: "bg-warning-subtle text-warning-subtle-foreground" };
-    return { label: "Up to date", className: "bg-success-subtle text-success-subtle-foreground" };
+    if (daysUntil < 0) return { label: isAr ? "متأخر" : "Overdue", className: "bg-destructive-subtle text-destructive-subtle-foreground" };
+    if (daysUntil <= 30) return { label: isAr ? "مستحق قريبًا" : "Due soon", className: "bg-warning-subtle text-warning-subtle-foreground" };
+    return { label: isAr ? "محدَّث" : "Up to date", className: "bg-success-subtle text-success-subtle-foreground" };
   }
 
   return (
@@ -180,10 +195,10 @@ export default function PetDetailPage() {
         href="/portal"
         className="mb-6 inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80"
       >
-        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+        <svg className="h-4 w-4 rtl:rotate-180" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
         </svg>
-        Back to all pets
+        {isAr ? "العودة إلى كل الحيوانات" : "Back to all pets"}
       </Link>
 
       {/* Pet Header */}
@@ -194,8 +209,9 @@ export default function PetDetailPage() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">{data.name}</h1>
           <p className="text-muted-foreground">
-            {data.breed || data.species} &middot; {data.color || ""} &middot;{" "}
-            {calculatePortalAge(data.dob)}
+            {[data.breed || data.species, data.color, calculatePortalAge(data.dob)]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
           <p className="text-sm text-muted-foreground/80 capitalize">
             {data.sex?.replace("_", " ")}
@@ -207,10 +223,10 @@ export default function PetDetailPage() {
       {data.allergies.length > 0 && (
         <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive-subtle p-4">
           <h3 className="font-semibold text-destructive-subtle-foreground mb-2 flex items-center gap-2">
-            <svg className="h-5 w-5 text-destructive" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+            <svg className="h-5 w-5 text-destructive" aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
             </svg>
-            Allergy Alerts
+            {isAr ? "تنبيهات الحساسية" : "Allergy Alerts"}
           </h3>
           <ul className="space-y-1">
             {data.allergies.map((a) => (
@@ -224,7 +240,9 @@ export default function PetDetailPage() {
                       : "bg-warning-subtle text-warning-subtle-foreground"
                   }`}
                 >
-                  {a.severity}
+                  {isAr
+                    ? ({ mild: "خفيفة", moderate: "متوسطة", severe: "شديدة" } as Record<string, string>)[a.severity] ?? a.severity
+                    : a.severity}
                 </span>
               </li>
             ))}
@@ -234,10 +252,12 @@ export default function PetDetailPage() {
 
       {/* Tabs */}
       <div className="border-b border-border mb-6">
-        <nav className="flex gap-6">
+        <nav className="flex gap-6" aria-label={isAr ? "سجلات الحيوان" : "Pet records"}>
           {tabs.map((tab) => (
             <button
               key={tab.key}
+              type="button"
+              aria-pressed={activeTab === tab.key}
               onClick={() => setActiveTab(tab.key)}
               className={`pb-3 text-sm font-medium border-b-2 transition-colors ${
                 activeTab === tab.key
@@ -248,7 +268,7 @@ export default function PetDetailPage() {
               {tab.label}
               {tab.count > 0 && (
                 <span className="ms-1.5 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-data">
-                  {tab.count}
+                  {formatNumber(tab.count, locale)}
                 </span>
               )}
             </button>
@@ -271,18 +291,18 @@ export default function PetDetailPage() {
             <EmptyState
               className="py-10"
               icon={Shield}
-              title="No vaccination records yet"
+              title={isAr ? "لا توجد سجلات تطعيم بعد" : "No vaccination records yet"}
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted-foreground">
-                    <th className="pb-2 font-medium">Vaccine</th>
-                    <th className="pb-2 font-medium">Given</th>
-                    <th className="pb-2 font-medium">Next Due</th>
-                    <th className="pb-2 font-medium">Status</th>
-                    <th className="pb-2 font-medium">Certificate</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "اللقاح" : "Vaccine"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "تاريخ الإعطاء" : "Given"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "الموعد التالي" : "Next Due"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "الحالة" : "Status"}</th>
+                    <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الشهادة" : "Certificate"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -307,12 +327,21 @@ export default function PetDetailPage() {
                             type="button"
                             onClick={() => void downloadVaccinationCertificate(v)}
                             disabled={certificatePendingId !== null}
+                            aria-label={
+                              isAr
+                                ? `تنزيل شهادة ${v.vaccineName}`
+                                : `Download ${v.vaccineName} certificate`
+                            }
                             className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             {certificatePendingId === v.id
-                              ? "Checking..."
-                              : "Download"}
+                              ? isAr
+                                ? "جارٍ التحقق..."
+                                : "Checking..."
+                              : isAr
+                                ? "تنزيل"
+                                : "Download"}
                           </button>
                         </td>
                       </tr>
@@ -332,18 +361,18 @@ export default function PetDetailPage() {
             <EmptyState
               className="py-10"
               icon={Pill}
-              title="No active prescriptions"
+              title={isAr ? "لا توجد وصفات نشطة" : "No active prescriptions"}
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-start text-muted-foreground">
-                    <th className="pb-2 font-medium">Medication</th>
-                    <th className="pb-2 font-medium">Dosage</th>
-                    <th className="pb-2 font-medium">Frequency</th>
-                    <th className="pb-2 font-medium">Refills</th>
-                    <th className="pb-2 font-medium">End Date</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "الدواء" : "Medication"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "الجرعة" : "Dosage"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "التكرار" : "Frequency"}</th>
+                    <th scope="col" className="pb-2 pe-4 text-start font-medium">{isAr ? "إعادات الصرف" : "Refills"}</th>
+                    <th scope="col" className="pb-2 text-start font-medium">{isAr ? "تاريخ الانتهاء" : "End Date"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -384,7 +413,7 @@ export default function PetDetailPage() {
             <EmptyState
               className="py-10"
               icon={Activity}
-              title="No weight records yet"
+              title={isAr ? "لا توجد سجلات وزن بعد" : "No weight records yet"}
             />
           ) : (
             <div className="space-y-3">
@@ -402,9 +431,11 @@ export default function PetDetailPage() {
                   >
                     <div>
                       <p className="font-medium text-foreground tabular-data">
-                        {currentWeight.toFixed(1)} kg
+                        {formatNumber(currentWeight, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{" "}
+                        {isAr ? "كجم" : "kg"}
                         <span className="ms-1 text-muted-foreground text-sm">
-                          ({(currentWeight * 2.205).toFixed(1)} lbs)
+                          ({formatNumber(currentWeight * 2.205, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{" "}
+                          {isAr ? "رطل" : "lbs"})
                         </span>
                       </p>
                       <p className="text-xs text-muted-foreground">
@@ -422,7 +453,8 @@ export default function PetDetailPage() {
                         }`}
                       >
                         {diff > 0 ? "+" : ""}
-                        {diff.toFixed(1)} kg
+                        {formatNumber(diff, locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{" "}
+                        {isAr ? "كجم" : "kg"}
                       </span>
                     )}
                   </div>

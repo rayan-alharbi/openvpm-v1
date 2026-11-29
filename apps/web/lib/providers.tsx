@@ -12,6 +12,7 @@ import { filterVercelAnalyticsEvent } from "./analytics-privacy";
 import { createAppQueryClient } from "./query-client";
 import { trpc } from "./trpc";
 import { I18nProvider } from "./i18n";
+import { ConfirmProvider } from "@/components/ui/confirm-dialog";
 import type { Locale } from "./i18n";
 
 export const ACTIVE_THEME = "light";
@@ -81,7 +82,7 @@ export function Providers({
             enableSystem={false}
           >
             <I18nProvider initialLocale={initialLocale}>
-              {children}
+              <ConfirmProvider>{children}</ConfirmProvider>
             </I18nProvider>
             <Toaster richColors position="bottom-right" />
             {analyticsEnabled ? (

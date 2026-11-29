@@ -25,7 +25,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
 import { formatCurrency } from "@/lib/locale/format";
 import { toast } from "sonner";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import {
   BatchItem,
   BatchStatusBadge,
@@ -203,7 +203,7 @@ export function BatchTable({
             <Package className="h-3.5 w-3.5 text-primary" />
           </div>
           <div className="mt-1 text-lg font-bold tabular-nums">
-            {stats.totalUnits.toLocaleString("en-US", { maximumFractionDigits: 1 })}
+            {formatNumber(stats.totalUnits, locale, { maximumFractionDigits: 1 })}
           </div>
           <p className="text-[11px] text-muted-foreground">{isAr ? "الدفعات النشطة" : "Active batches"}</p>
         </div>
@@ -395,7 +395,7 @@ export function BatchTable({
                     {/* Expiry Date */}
                     <td className="px-4 py-3 align-middle">
                       <div className="text-xs font-medium text-foreground">
-                        {formatClinicalDate(batch.expirationDate, "Asia/Riyadh")}
+                        {formatClinicalDate(batch.expirationDate, "Asia/Riyadh", undefined, locale)}
                       </div>
                       <div
                         className={cn(

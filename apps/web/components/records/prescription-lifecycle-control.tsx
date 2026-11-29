@@ -19,6 +19,7 @@ import {
   prescriptionLifecycleHistoryLabel,
   type PrescriptionStatus,
 } from "@/lib/records/prescription-lifecycle";
+import { intlLocale, useTranslation } from "@/lib/i18n";
 
 type ActionMode = "refill" | "complete" | "cancel";
 
@@ -35,16 +36,20 @@ export interface PrescriptionLifecycleControlProps {
   onChanged: () => void | Promise<void>;
 }
 
-function formatEventTime(value: Date | string, timeZone?: string | null) {
+function formatEventTime(
+  value: Date | string,
+  timeZone?: string | null,
+  locale?: string,
+) {
   const date = value instanceof Date ? value : new Date(value);
   try {
-    return date.toLocaleString("en-US", {
+    return date.toLocaleString(intlLocale(locale), {
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: timeZone ?? undefined,
     });
   } catch {
-    return date.toLocaleString("en-US", {
+    return date.toLocaleString(intlLocale(locale), {
       dateStyle: "medium",
       timeStyle: "short",
     });
@@ -57,6 +62,8 @@ export function PrescriptionLifecycleControl({
   timeZone,
   onChanged,
 }: PrescriptionLifecycleControlProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mode, setMode] = useState<ActionMode | null>(null);
   const [reason, setReason] = useState("");
@@ -80,17 +87,23 @@ export function PrescriptionLifecycleControl({
     onSuccess: (result) =>
       finishAction(
         result.event.eventType === "refill_dispensed"
-          ? "Clinic-stock refill dispensed; billing work created"
-          : "External refill authorized",
+          ? isAr
+            ? "صُرفت إعادة التعبئة من مخزون العيادة؛ وأُنشئ بند فوترة"
+            : "Clinic-stock refill dispensed; billing work created"
+          : isAr
+            ? "تم اعتماد إعادة التعبئة من صيدلية خارجية"
+            : "External refill authorized",
       ),
     onError: (error) => toast.error(error.message),
   });
   const complete = trpc.records.completePrescription.useMutation({
-    onSuccess: () => finishAction("Prescription completed"),
+    onSuccess: () =>
+      finishAction(isAr ? "اكتملت الوصفة" : "Prescription completed"),
     onError: (error) => toast.error(error.message),
   });
   const cancel = trpc.records.cancelPrescription.useMutation({
-    onSuccess: () => finishAction("Prescription cancelled"),
+    onSuccess: () =>
+      finishAction(isAr ? "أُلغيت الوصفة" : "Prescription cancelled"),
     onError: (error) => toast.error(error.message),
   });
   const isPending = refill.isPending || complete.isPending || cancel.isPending;
@@ -130,20 +143,21 @@ export function PrescriptionLifecycleControl({
   };
 
   return (
-    <div className="min-w-[18rem] space-y-2 text-left">
+    <div className="min-w-[18rem] space-y-2 text-start">
       <div className="flex flex-wrap justify-end gap-1">
         <Button
           type="button"
           variant="ghost"
           size="sm"
+          aria-expanded={historyOpen}
           onClick={() => setHistoryOpen((open) => !open)}
         >
           {historyOpen ? (
-            <ChevronUp className="mr-1 h-3.5 w-3.5" />
+            <ChevronUp className="me-1 h-3.5 w-3.5" />
           ) : (
-            <ChevronDown className="mr-1 h-3.5 w-3.5" />
+            <ChevronDown className="me-1 h-3.5 w-3.5" />
           )}
-          History
+          {isAr ? "السجل" : "History"}
         </Button>
         {canManage && isActive ? (
           <>
@@ -155,16 +169,26 @@ export function PrescriptionLifecycleControl({
               title={
                 canRefill
                   ? isExternalPrescription
-                    ? "Authorize one external-pharmacy refill"
-                    : "Dispense one clinic-stock refill"
+                    ? isAr
+                      ? "اعتماد إعادة تعبئة واحدة من صيدلية خارجية"
+                      : "Authorize one external-pharmacy refill"
+                    : isAr
+                      ? "صرف إعادة تعبئة واحدة من مخزون العيادة"
+                      : "Dispense one clinic-stock refill"
                   : hasInvalidInventoryLink
-                    ? "The linked inventory prescription is missing a positive dispensing quantity"
-                    : "This prescription has no remaining refills"
+                    ? isAr
+                      ? "الوصفة المرتبطة بالمخزون لا تحتوي على كمية صرف موجبة"
+                      : "The linked inventory prescription is missing a positive dispensing quantity"
+                    : isAr
+                      ? "لا توجد إعادات تعبئة متبقية لهذه الوصفة"
+                      : "This prescription has no remaining refills"
               }
               onClick={() => openAction("refill")}
             >
-              <RotateCcw className="mr-1 h-3.5 w-3.5" />
-              {isExternalPrescription ? "Authorize refill" : "Refill"}
+              <RotateCcw className="me-1 h-3.5 w-3.5" />
+              {isExternalPrescription
+                ? isAr ? "اعتماد إعادة التعبئة" : "Authorize refill"
+                : isAr ? "إعادة تعبئة" : "Refill"}
             </Button>
             <Button
               type="button"
@@ -173,8 +197,8 @@ export function PrescriptionLifecycleControl({
               disabled={isPending}
               onClick={() => openAction("complete")}
             >
-              <Check className="mr-1 h-3.5 w-3.5" />
-              Complete
+              <Check className="me-1 h-3.5 w-3.5" />
+              {isAr ? "إكمال" : "Complete"}
             </Button>
             <Button
               type="button"
@@ -183,36 +207,48 @@ export function PrescriptionLifecycleControl({
               disabled={isPending}
               onClick={() => openAction("cancel")}
             >
-              <X className="mr-1 h-3.5 w-3.5" />
-              Cancel
+              <X className="me-1 h-3.5 w-3.5" />
+              {isAr ? "إلغاء الوصفة" : "Cancel"}
             </Button>
           </>
         ) : null}
       </div>
 
       {mode ? (
-        <div className="ml-auto max-w-sm rounded-md border border-border bg-background p-3">
+        <div className="ms-auto max-w-sm rounded-md border border-border bg-background p-3">
           <p className="text-sm font-medium">
             {mode === "refill"
               ? isExternalPrescription
-                ? "Authorize external-pharmacy refill"
-                : `Dispense ${prescription.quantity ?? "--"} from inventory`
+                ? isAr ? "اعتماد إعادة التعبئة من صيدلية خارجية" : "Authorize external-pharmacy refill"
+                : isAr
+                  ? `صرف ${prescription.quantity ?? "--"} من المخزون`
+                  : `Dispense ${prescription.quantity ?? "--"} from inventory`
               : mode === "complete"
-                ? "Complete prescription"
-                : "Cancel prescription"}
+                ? isAr ? "إكمال الوصفة" : "Complete prescription"
+                : isAr ? "إلغاء الوصفة" : "Cancel prescription"}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {mode === "refill"
               ? isExternalPrescription
-                ? "This records authorization and uses one refill. It does not dispense stock or contact the pharmacy. An optional note is retained in history."
-                : "This deducts the original quantity from stock, records the refill, uses one refill, and creates an unbilled dispense in Billing. Billing staff still confirm the draft invoice or an admin records a no-charge reason."
-              : "Enter a clinical reason (at least 5 characters). The status change is permanent and audited."}
+                ? isAr
+                  ? "يسجّل هذا الاعتماد ويستهلك إعادة تعبئة واحدة، دون صرف من المخزون أو التواصل مع الصيدلية. تُحفظ الملاحظة الاختيارية في السجل."
+                  : "This records authorization and uses one refill. It does not dispense stock or contact the pharmacy. An optional note is retained in history."
+                : isAr
+                  ? "يخصم هذا الكمية الأصلية من المخزون، ويسجّل إعادة التعبئة، ويستهلك إعادة تعبئة واحدة، وينشئ صرفًا غير مفوتر في الفوترة. يؤكد موظفو الفوترة مسودة الفاتورة أو يسجّل المسؤول سبب عدم الاحتساب."
+                  : "This deducts the original quantity from stock, records the refill, uses one refill, and creates an unbilled dispense in Billing. Billing staff still confirm the draft invoice or an admin records a no-charge reason."
+              : isAr
+                ? "أدخل سببًا سريريًا (5 أحرف على الأقل). تغيير الحالة نهائي ومُدقَّق."
+                : "Enter a clinical reason (at least 5 characters). The status change is permanent and audited."}
           </p>
           <Textarea
             className="mt-2 min-h-16"
             value={reason}
             maxLength={PRESCRIPTION_LIFECYCLE_REASON_MAX_LENGTH}
-            aria-label={mode === "refill" ? "Refill note" : "Clinical reason"}
+            aria-label={
+              mode === "refill"
+                ? isAr ? "ملاحظة إعادة التعبئة" : "Refill note"
+                : isAr ? "السبب السريري" : "Clinical reason"
+            }
             aria-invalid={
               mode !== "refill" &&
               reason.length > 0 &&
@@ -220,8 +256,8 @@ export function PrescriptionLifecycleControl({
             }
             placeholder={
               mode === "refill"
-                ? "Optional dispensing note"
-                : "Required clinical reason"
+                ? isAr ? "ملاحظة صرف اختيارية" : "Optional dispensing note"
+                : isAr ? "سبب سريري مطلوب" : "Required clinical reason"
             }
             onChange={(event) => {
               setReason(event.target.value);
@@ -243,7 +279,7 @@ export function PrescriptionLifecycleControl({
               disabled={isPending}
               onClick={resetAction}
             >
-              Back
+              {isAr ? "رجوع" : "Back"}
             </Button>
             <Button
               type="button"
@@ -256,45 +292,49 @@ export function PrescriptionLifecycleControl({
               onClick={submitAction}
             >
               {isPending ? (
-                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />
               ) : null}
-              Confirm
+              {isAr ? "تأكيد" : "Confirm"}
             </Button>
           </div>
         </div>
       ) : null}
 
       {historyOpen ? (
-        <div className="ml-auto max-w-sm rounded-md border border-border bg-muted/30 p-3">
+        <div className="ms-auto max-w-sm rounded-md border border-border bg-muted/30 p-3">
           {history.isLoading ? (
             <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading history…
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
+              {isAr ? "جارٍ تحميل السجل…" : "Loading history…"}
             </p>
           ) : history.error || !history.data ? (
             <div className="space-y-2">
               <p className="text-xs text-destructive">
                 {history.error?.message ??
-                  "Unable to load prescription history."}
+                  (isAr
+                    ? "تعذّر تحميل سجل الوصفة."
+                    : "Unable to load prescription history.")}
               </p>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={history.isFetching}
                 onClick={() => history.refetch()}
               >
-                Retry
+                {isAr ? "إعادة المحاولة" : "Retry"}
               </Button>
             </div>
           ) : history.data.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              No lifecycle history recorded.
+              {isAr ? "لا يوجد سجل لدورة حياة الوصفة." : "No lifecycle history recorded."}
             </p>
           ) : (
             <ol className="space-y-3">
               {history.data.map((event) => (
                 <li
                   key={event.id}
-                  className="border-l-2 border-border pl-3 text-xs"
+                  className="border-s-2 border-border ps-3 text-xs"
                 >
                   <p className="font-medium">
                     {prescriptionLifecycleHistoryLabel({
@@ -304,7 +344,7 @@ export function PrescriptionLifecycleControl({
                     })}
                   </p>
                   <p className="text-muted-foreground">
-                    {formatEventTime(event.createdAt, timeZone)} ·{" "}
+                    {formatEventTime(event.createdAt, timeZone, locale)} ·{" "}
                     {event.actorName}
                   </p>
                   {event.eventType === "refill_dispensed" ? (

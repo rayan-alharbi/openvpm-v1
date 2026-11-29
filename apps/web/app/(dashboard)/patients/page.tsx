@@ -35,6 +35,7 @@ function canManagePatientsRole(role?: string | null): boolean {
 export default function PatientsPage() {
   const router = useRouter();
   const { t, tPlural, locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data: session } = useSession();
   const [search, setSearch] = useState("");
   const [species, setSpecies] = useState<SpeciesFilter>("");
@@ -110,6 +111,7 @@ export default function PatientsPage() {
           <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={t.patients.searchPatients}
+            aria-label={t.patients.searchPatients}
             value={search}
             maxLength={PATIENT_SEARCH_MAX_LENGTH}
             onChange={(e) => {
@@ -143,9 +145,14 @@ export default function PatientsPage() {
 
       {error || patientsMissing ? (
         <div className="mt-6 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span>{error?.message ?? "Unable to load patients. Please retry."}</span>
+          <span>
+            {error?.message ??
+              (isAr
+                ? "تعذّر تحميل المرضى. يرجى إعادة المحاولة."
+                : "Unable to load patients. Please retry.")}
+          </span>
           <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
-            Retry
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       ) : isLoading ? (
@@ -154,18 +161,22 @@ export default function PatientsPage() {
         <>
           <div className="mt-6 space-y-3 sm:hidden">
             {data.items.map((patient) => {
+              // A client with only a first or last name on file is still the owner.
               const ownerName =
-                patient.clientFirstName && patient.clientLastName
-                  ? `${patient.clientFirstName} ${patient.clientLastName}`
-                  : "Owner not listed";
+                [patient.clientFirstName, patient.clientLastName]
+                  .filter(Boolean)
+                  .join(" ") ||
+                (isAr
+                  ? "المالك غير مسجل"
+                  : "Owner not listed");
 
               return (
                 <button
                   key={patient.id}
                   type="button"
                   onClick={() => router.push(`/patients/${patient.id}`)}
-                  aria-label={`Open patient ${patient.name}`}
-                  className="min-h-11 w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                  aria-label={isAr ? `فتح ملف المريض ${patient.name}` : `Open patient ${patient.name}`}
+                  className="min-h-11 w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card p-4 text-start transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                 >
                   <span className="flex min-w-0 items-start justify-between gap-3">
                     <span className="min-w-0 truncate text-sm font-semibold text-foreground">
@@ -247,9 +258,9 @@ export default function PatientsPage() {
                       {patient.breed || "\u2014"}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      {patient.clientFirstName && patient.clientLastName
-                        ? `${patient.clientFirstName} ${patient.clientLastName}`
-                        : "\u2014"}
+                      {[patient.clientFirstName, patient.clientLastName]
+                        .filter(Boolean)
+                        .join(" ") || "\u2014"}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {formatSex(patient.sex)}

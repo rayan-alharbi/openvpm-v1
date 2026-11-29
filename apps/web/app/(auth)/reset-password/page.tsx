@@ -13,7 +13,8 @@ import { useTranslation } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 function ResetPasswordInner() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const params = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
@@ -21,14 +22,25 @@ function ResetPasswordInner() {
 
   const reset = trpc.auth.resetPassword.useMutation({
     onSuccess: () => setDone(true),
-    onError: (err) => toast.error(err.message),
+    onError: (err) =>
+      toast.error(
+        isAr
+          ? "تعذّر إعادة تعيين كلمة المرور. قد يكون الرابط منتهي الصلاحية."
+          : err.message,
+      ),
   });
   const canSubmit =
     password.length >= AUTH_PASSWORD_MIN_LENGTH &&
     password.length <= AUTH_PASSWORD_MAX_LENGTH;
+  const passwordHint = isAr
+    ? `استخدم من ${AUTH_PASSWORD_MIN_LENGTH} إلى ${AUTH_PASSWORD_MAX_LENGTH} حرفًا.`
+    : `Use ${AUTH_PASSWORD_MIN_LENGTH}-${AUTH_PASSWORD_MAX_LENGTH} characters.`;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface p-4">
+    <main
+      id="main-content"
+      className="flex min-h-screen items-center justify-center bg-surface p-4"
+    >
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-8">
         <div className="flex justify-end mb-2">
           <LanguageSwitcher variant="minimal" />
@@ -53,7 +65,7 @@ function ResetPasswordInner() {
             </Link>
           </div>
         ) : !token ? (
-          <p className="text-center text-sm text-destructive">
+          <p className="text-center text-sm text-destructive" role="alert">
             {t.auth.invalidResetLink}
           </p>
         ) : (
@@ -61,9 +73,7 @@ function ResetPasswordInner() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!canSubmit) {
-                toast.error(
-                  `Use ${AUTH_PASSWORD_MIN_LENGTH}-${AUTH_PASSWORD_MAX_LENGTH} characters.`
-                );
+                toast.error(passwordHint);
                 return;
               }
               reset.mutate({ token, password });
@@ -83,8 +93,21 @@ function ResetPasswordInner() {
                 minLength={AUTH_PASSWORD_MIN_LENGTH}
                 maxLength={AUTH_PASSWORD_MAX_LENGTH}
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                placeholder={`At least ${AUTH_PASSWORD_MIN_LENGTH} characters`}
+                autoComplete="new-password"
+                aria-describedby="password-hint"
+                aria-invalid={password.length > 0 && !canSubmit}
+                autoFocus
               />
+              <p
+                id="password-hint"
+                className={`mt-1.5 text-xs ${
+                  password.length > 0 && !canSubmit
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+                }`}
+              >
+                {passwordHint}
+              </p>
             </div>
             <button
               type="submit"
@@ -96,7 +119,7 @@ function ResetPasswordInner() {
           </form>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

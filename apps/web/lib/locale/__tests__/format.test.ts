@@ -179,3 +179,14 @@ describe("localeForCountry", () => {
     expect(localeForCountry(null)).toBe("en-US");
   });
 });
+
+describe("Saudi dates default to the Gregorian calendar", () => {
+  it("formats SA dates as Gregorian unless Hijri is requested", async () => {
+    const { formatDate } = await import("../format");
+    const date = new Date("2026-03-15T00:00:00Z");
+    const gregorian = formatDate(date, "SA");
+    expect(gregorian.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))).toContain("2026");
+    const hijri = formatDate(date, "SA", { hijri: true });
+    expect(hijri).not.toEqual(gregorian);
+  });
+});

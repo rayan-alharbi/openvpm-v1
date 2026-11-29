@@ -89,6 +89,7 @@ export function ShiftDialog({
   const { locale, dir } = useTranslation();
   const isAr = locale === "ar";
   const resolvedCashierName = cashierName || (isAr ? "الكاشير المناوب" : "Duty Cashier");
+  const sar = isAr ? "ر.س" : "SAR";
   const isShiftOpen = Boolean(currentShift && currentShift.status === "open");
 
   // Open Shift Form State
@@ -146,15 +147,21 @@ export function ShiftDialog({
   const refundsSarVal = currentShift
     ? (currentShift.totalRefundsHalalas ?? 0) / 100
     : 0;
-  const expectedCashSar = Math.max(0, openingFloatSarVal + cashSalesSarVal - refundsSarVal);
+  // Prefer the server's reconciled figure so the drawer is checked against the
+  // same expected cash the Z-Report records.
+  const expectedCashSar =
+    currentShift?.expectedCashHalalas != null
+      ? currentShift.expectedCashHalalas / 100
+      : Math.max(0, openingFloatSarVal + cashSalesSarVal - refundsSarVal);
 
-  // Variance calculation
+  // Variance calculation (in halalas, so a one-halala difference still needs a reason)
   const parsedActualCash = parseFloat(actualCashSar);
   const hasEnteredActual = !isNaN(parsedActualCash);
-  const varianceSar = hasEnteredActual
-    ? Math.round((parsedActualCash - expectedCashSar) * 100) / 100
+  const varianceHalalas = hasEnteredActual
+    ? Math.round(parsedActualCash * 100) - Math.round(expectedCashSar * 100)
     : 0;
-  const hasVariance = hasEnteredActual && Math.abs(varianceSar) > 0.01;
+  const varianceSar = varianceHalalas / 100;
+  const hasVariance = hasEnteredActual && varianceHalalas !== 0;
 
   useEffect(() => {
     if (open) {
@@ -169,7 +176,7 @@ export function ShiftDialog({
     setValidationError(null);
     const floatNum = parseFloat(openingFloatSar);
     if (isNaN(floatNum) || floatNum < 0) {
-      setValidationError("يرجى إدخال عهدة نقدية افتتاحية صحيحة");
+      setValidationError(isAr ? "يرجى إدخال عهدة نقدية افتتاحية صحيحة" : "Enter a valid opening cash float");
       return;
     }
     const floatHalalas = Math.round(floatNum * 100);
@@ -185,12 +192,16 @@ export function ShiftDialog({
     if (!currentShift) return;
 
     if (!hasEnteredActual || parsedActualCash < 0) {
-      setValidationError("يرجى إدخال النقد الفعلي المعدود في الصندوق");
+      setValidationError(isAr ? "يرجى إدخال النقد الفعلي المعدود في الصندوق" : "Enter the cash counted in the drawer");
       return;
     }
 
     if (hasVariance && !differenceReason.trim()) {
-      setValidationError("يوجد فارق في الصندوق (عجز أو زيادة). يجب تحديد سبب الفارق.");
+      setValidationError(
+        isAr
+          ? "يوجد فارق في الصندوق (عجز أو زيادة). يجب تحديد سبب الفارق."
+          : "The drawer is over or short. Give a reason for the difference."
+      );
       return;
     }
 
@@ -239,10 +250,11 @@ export function ShiftDialog({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
+              <label htmlFor="shift-register" className="text-xs font-semibold text-foreground mb-1 block">
                 {isAr ? "اختر نقطة البيع / الكاشير:" : "Select POS Register:"}
               </label>
               <select
+                id="shift-register"
                 value={selectedRegisterId}
                 onChange={(e) => setSelectedRegisterId(e.target.value)}
                 className="w-full h-10 rounded-md border border-input bg-background px-3 text-xs font-medium"
@@ -256,12 +268,14 @@ export function ShiftDialog({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                العهدة النقدية الافتتاحية (ر.س):
+              <label htmlFor="shift-opening-float" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "العهدة النقدية الافتتاحية (ر.س):" : "Opening cash float (SAR):"}
               </label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="shift-opening-float"
                   type="number"
+                  min="0"
                   step="0.01"
                   value={openingFloatSar}
                   onChange={(e) => setOpeningFloatSar(e.target.value)}
@@ -285,19 +299,22 @@ export function ShiftDialog({
                 </div>
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                المبلغ النقدي المسلم للكاشير في بداية الدوام كصرافة (الفكة).
+                {isAr
+                  ? "المبلغ النقدي المسلم للكاشير في بداية الدوام كصرافة (الفكة)."
+                  : "Cash handed to the cashier at the start of the shift for change."}
               </p>
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                ملاحظات الفتح (اختياري):
+              <label htmlFor="shift-open-notes" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "ملاحظات الفتح (اختياري):" : "Opening notes (optional):"}
               </label>
               <Input
+                id="shift-open-notes"
                 type="text"
                 value={openNotes}
                 onChange={(e) => setOpenNotes(e.target.value)}
-                placeholder="مثال: استلام وردية صباحية"
+                placeholder={isAr ? "مثال: استلام وردية صباحية" : "e.g. morning shift handover"}
                 className="h-9 text-xs"
               />
             </div>
@@ -317,7 +334,7 @@ export function ShiftDialog({
                 disabled={isSubmitting}
                 className="text-xs"
               >
-                إلغاء
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="button"
@@ -330,7 +347,15 @@ export function ShiftDialog({
                 ) : (
                   <Unlock className="h-4 w-4" />
                 )}
-                <span>{isSubmitting ? "جاري الفتح..." : "تأكيد وفتح الوردية"}</span>
+                <span>
+                  {isSubmitting
+                    ? isAr
+                      ? "جاري الفتح..."
+                      : "Opening..."
+                    : isAr
+                      ? "تأكيد وفتح الوردية"
+                      : "Confirm & open shift"}
+                </span>
               </Button>
             </DialogFooter>
           </div>
@@ -340,51 +365,51 @@ export function ShiftDialog({
             {/* Shift Financial Summary */}
             <div className="rounded-xl border border-border bg-card p-3.5 space-y-2 text-xs">
               <div className="flex justify-between items-center pb-2 border-b border-border">
-                <span className="font-semibold text-muted-foreground">نقطة البيع:</span>
+                <span className="font-semibold text-muted-foreground">{isAr ? "نقطة البيع:" : "Register:"}</span>
                 <span className="font-bold text-foreground">
-                  {currentShift?.registerName || "نقطة البيع الرئيسية"}
+                  {currentShift?.registerName || (isAr ? "نقطة البيع الرئيسية" : "Main register")}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
                 <div className="p-2 rounded-lg bg-muted/30">
-                  <span className="text-muted-foreground block text-[11px]">العهدة الافتتاحية:</span>
+                  <span className="text-muted-foreground block text-[11px]">{isAr ? "العهدة الافتتاحية:" : "Opening float:"}</span>
                   <span className="font-mono font-bold text-foreground text-sm">
-                    {openingFloatSarVal.toFixed(2)} ر.س
+                    {openingFloatSarVal.toFixed(2)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
-                  <span className="text-emerald-800 dark:text-emerald-300 block text-[11px]">مبيعات نقدية:</span>
+                  <span className="text-emerald-800 dark:text-emerald-300 block text-[11px]">{isAr ? "مبيعات نقدية:" : "Cash sales:"}</span>
                   <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                    {cashSalesSarVal.toFixed(2)} ر.س
+                    {cashSalesSarVal.toFixed(2)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-sky-50/50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
-                  <span className="text-sky-800 dark:text-sky-300 block text-[11px]">مبيعات بطاقة ومدى:</span>
+                  <span className="text-sky-800 dark:text-sky-300 block text-[11px]">{isAr ? "مبيعات بطاقة ومدى:" : "Card & mada sales:"}</span>
                   <span className="font-mono font-bold text-sky-700 dark:text-sky-300 text-sm">
-                    {((currentShift?.totalCardSalesHalalas ?? 0) / 100).toFixed(2)} ر.س
+                    {((currentShift?.totalCardSalesHalalas ?? 0) / 100).toFixed(2)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800">
-                  <span className="text-purple-800 dark:text-purple-300 block text-[11px]">تحويلات بنكية:</span>
+                  <span className="text-purple-800 dark:text-purple-300 block text-[11px]">{isAr ? "تحويلات بنكية:" : "Bank transfers:"}</span>
                   <span className="font-mono font-bold text-purple-700 dark:text-purple-300 text-sm">
-                    {((currentShift?.totalTransferSalesHalalas ?? 0) / 100).toFixed(2)} ر.س
+                    {((currentShift?.totalTransferSalesHalalas ?? 0) / 100).toFixed(2)} {sar}
                   </span>
                 </div>
               </div>
 
               {refundsSarVal > 0 && (
                 <div className="flex justify-between text-red-600 font-medium pt-1">
-                  <span>مرتجعات نقدية منصرفة:</span>
-                  <span className="font-mono">-{refundsSarVal.toFixed(2)} ر.س</span>
+                  <span>{isAr ? "مرتجعات نقدية منصرفة:" : "Cash refunds paid out:"}</span>
+                  <span className="font-mono">-{refundsSarVal.toFixed(2)} {sar}</span>
                 </div>
               )}
 
               {/* Expected cash highlight */}
               <div className="flex justify-between items-baseline pt-2 border-t border-border font-bold">
-                <span className="text-foreground">النقد المتوقع في الدرج:</span>
+                <span className="text-foreground">{isAr ? "النقد المتوقع في الدرج:" : "Expected cash in drawer:"}</span>
                 <span className="text-lg font-mono text-emerald-600 dark:text-emerald-400">
-                  {expectedCashSar.toFixed(2)} ر.س
+                  {expectedCashSar.toFixed(2)} {sar}
                 </span>
               </div>
             </div>
@@ -392,8 +417,8 @@ export function ShiftDialog({
             {/* Actual Counted Cash Input */}
             <div>
               <div className="flex justify-between items-center mb-1">
-                <label className="text-xs font-semibold text-foreground">
-                  النقد الفعلي المعدود في الصندوق (ر.س):
+                <label htmlFor="shift-actual-cash" className="text-xs font-semibold text-foreground">
+                  {isAr ? "النقد الفعلي المعدود في الصندوق (ر.س):" : "Cash counted in drawer (SAR):"}
                 </label>
                 <Button
                   type="button"
@@ -403,12 +428,20 @@ export function ShiftDialog({
                   className="h-6 text-[11px] text-emerald-600 hover:text-emerald-700"
                 >
                   <Calculator className="h-3 w-3 me-1" />
-                  {showDenomHelper ? "إخفاء عداد الفئات" : "حاسبة فئات النقد"}
+                  {showDenomHelper
+                    ? isAr
+                      ? "إخفاء عداد الفئات"
+                      : "Hide denomination counter"
+                    : isAr
+                      ? "حاسبة فئات النقد"
+                      : "Denomination counter"}
                 </Button>
               </div>
 
               <Input
+                id="shift-actual-cash"
                 type="number"
+                min="0"
                 step="0.01"
                 value={actualCashSar}
                 onChange={(e) => setActualCashSar(e.target.value)}
@@ -422,20 +455,25 @@ export function ShiftDialog({
             {showDenomHelper && (
               <div className="p-3 rounded-lg border border-border bg-muted/30 space-y-2 animate-in fade-in">
                 <div className="text-[11px] font-bold text-muted-foreground">
-                  أدخل عدد الأوراق لكل فئة:
+                  {isAr ? "أدخل عدد الأوراق لكل فئة:" : "Enter the count for each denomination:"}
                 </div>
                 <div className="grid grid-cols-4 gap-2 text-xs">
                   {[500, 200, 100, 50, 20, 10, 5, 1].map((denom) => (
                     <div key={denom} className="space-y-0.5">
                       <span className="text-[10px] text-muted-foreground block text-center font-mono">
-                        {denom} ر.س
+                        {denom} {sar}
                       </span>
                       <Input
                         type="number"
                         min="0"
+                        step="1"
+                        aria-label={isAr ? `عدد فئة ${denom} ر.س` : `Count of ${denom} SAR`}
                         value={denoms[denom] || ""}
                         onChange={(e) =>
-                          setDenoms({ ...denoms, [denom]: parseInt(e.target.value) || 0 })
+                          setDenoms({
+                            ...denoms,
+                            [denom]: Math.max(0, parseInt(e.target.value, 10) || 0),
+                          })
                         }
                         className="h-7 text-center font-mono text-xs px-1"
                       />
@@ -443,16 +481,16 @@ export function ShiftDialog({
                   ))}
                 </div>
                 <div className="flex justify-between items-center pt-2 border-t border-border">
-                  <span className="text-xs font-semibold">المجموع المحسوب:</span>
+                  <span className="text-xs font-semibold">{isAr ? "المجموع المحسوب:" : "Counted total:"}</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-xs">{countedDenomTotal.toFixed(2)} ر.س</span>
+                    <span className="font-mono font-bold text-xs">{countedDenomTotal.toFixed(2)} {sar}</span>
                     <Button
                       type="button"
                       size="sm"
                       onClick={applyDenomTotal}
                       className="h-6 text-[10px] px-2 bg-emerald-600 text-white"
                     >
-                      اعتماد المجموع
+                      {isAr ? "اعتماد المجموع" : "Use total"}
                     </Button>
                   </div>
                 </div>
@@ -479,13 +517,19 @@ export function ShiftDialog({
                   <div>
                     <div className="text-xs font-semibold">
                       {!hasVariance
-                        ? "الصندوق متطابق تماماً!"
+                        ? isAr
+                          ? "الصندوق متطابق تماماً!"
+                          : "Drawer balances exactly!"
                         : varianceSar > 0
-                        ? "يوجد زيادة نقدية في الصندوق:"
-                        : "يوجد عجز نقدي في الصندوق:"}
+                        ? isAr
+                          ? "يوجد زيادة نقدية في الصندوق:"
+                          : "Drawer is over by:"
+                        : isAr
+                          ? "يوجد عجز نقدي في الصندوق:"
+                          : "Drawer is short by:"}
                     </div>
                     <div className="text-base font-extrabold font-mono mt-0.5">
-                      {Math.abs(varianceSar).toFixed(2)} ر.س
+                      {Math.abs(varianceSar).toFixed(2)} {sar}
                     </div>
                   </div>
                 </div>
@@ -497,7 +541,17 @@ export function ShiftDialog({
                       : "border-destructive text-destructive"
                   }
                 >
-                  {!hasVariance ? "مطابق" : varianceSar > 0 ? "زيادة" : "عجز"}
+                  {!hasVariance
+                    ? isAr
+                      ? "مطابق"
+                      : "Balanced"
+                    : varianceSar > 0
+                      ? isAr
+                        ? "زيادة"
+                        : "Over"
+                      : isAr
+                        ? "عجز"
+                        : "Short"}
                 </Badge>
               </div>
             )}
@@ -505,25 +559,41 @@ export function ShiftDialog({
             {/* Difference reason (MANDATORY if variance != 0) */}
             {hasVariance && (
               <div className="space-y-1.5 animate-in fade-in">
-                <label className="text-xs font-bold text-destructive block">
-                  سبب الفارق (إلزامي للتوثيق والاعتماد):
+                <label htmlFor="shift-difference-reason" className="text-xs font-bold text-destructive block">
+                  {isAr ? "سبب الفارق (إلزامي للتوثيق والاعتماد):" : "Reason for the difference (required):"}
                 </label>
                 <select
+                  aria-label={isAr ? "أسباب شائعة للفارق" : "Common reasons"}
                   value={differenceReason}
                   onChange={(e) => setDifferenceReason(e.target.value)}
                   className="w-full h-9 rounded-md border border-destructive/60 bg-background px-3 text-xs mb-1"
                 >
-                  <option value="">-- اختر سبب الفارق --</option>
-                  <option value="خطأ في إرجاع باقي النقود للعميل">خطأ في إرجاع باقي النقود للعميل</option>
-                  <option value="صرف عهدة أو نثريات غير مقيدة">صرف عهدة أو نثريات غير مقيدة</option>
-                  <option value="فارق في استلام العهدة الافتتاحية">فارق في استلام العهدة الافتتاحية</option>
-                  <option value="أخرى (مذكورة بالملاحظات)">أخرى (مذكورة بالملاحظات)</option>
+                  <option value="">{isAr ? "-- اختر سبب الفارق --" : "-- Choose a reason --"}</option>
+                  {(isAr
+                    ? [
+                        "خطأ في إرجاع باقي النقود للعميل",
+                        "صرف عهدة أو نثريات غير مقيدة",
+                        "فارق في استلام العهدة الافتتاحية",
+                        "أخرى (مذكورة بالملاحظات)",
+                      ]
+                    : [
+                        "Wrong change given to a client",
+                        "Unrecorded petty-cash payout",
+                        "Opening float handed over incorrectly",
+                        "Other (see notes)",
+                      ]
+                  ).map((reason) => (
+                    <option key={reason} value={reason}>
+                      {reason}
+                    </option>
+                  ))}
                 </select>
                 <Input
+                  id="shift-difference-reason"
                   type="text"
                   value={differenceReason}
                   onChange={(e) => setDifferenceReason(e.target.value)}
-                  placeholder="أو اكتب تفاصيل السبب يدوياً..."
+                  placeholder={isAr ? "أو اكتب تفاصيل السبب يدوياً..." : "Or type the reason..."}
                   className="h-8 text-xs font-medium"
                 />
               </div>
@@ -531,13 +601,14 @@ export function ShiftDialog({
 
             {/* Supervisor Notes */}
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
-                ملاحظات المشرف واعتماد الإغلاق:
+              <label htmlFor="shift-supervisor-notes" className="text-xs font-semibold text-foreground mb-1 block">
+                {isAr ? "ملاحظات المشرف واعتماد الإغلاق:" : "Supervisor notes & sign-off:"}
               </label>
               <Textarea
+                id="shift-supervisor-notes"
                 value={supervisorNotes}
                 onChange={(e) => setSupervisorNotes(e.target.value)}
-                placeholder="أية ملاحظات إشرافية حول الوردية..."
+                placeholder={isAr ? "أية ملاحظات إشرافية حول الوردية..." : "Any supervisor notes about this shift..."}
                 className="text-xs h-16 resize-none"
               />
             </div>
@@ -557,7 +628,7 @@ export function ShiftDialog({
                 disabled={isSubmitting}
                 className="text-xs"
               >
-                إلغاء
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="button"
@@ -570,7 +641,15 @@ export function ShiftDialog({
                 ) : (
                   <Lock className="h-4 w-4" />
                 )}
-                <span>{isSubmitting ? "جاري الإغلاق..." : "إغلاق الوردية واعتماد التقرير"}</span>
+                <span>
+                  {isSubmitting
+                    ? isAr
+                      ? "جاري الإغلاق..."
+                      : "Closing..."
+                    : isAr
+                      ? "إغلاق الوردية واعتماد التقرير"
+                      : "Close shift & sign off report"}
+                </span>
               </Button>
             </DialogFooter>
           </div>

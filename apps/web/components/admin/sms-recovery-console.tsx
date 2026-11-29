@@ -12,6 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 
 const EMPTY_UUID = "00000000-0000-4000-8000-000000000000";
@@ -80,10 +82,11 @@ function operationId() {
   return window.crypto.randomUUID();
 }
 
-function formatTimestamp(value: Date | string | null | undefined) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+function formatTimestamp(
+  value: Date | string | null | undefined,
+  locale: string,
+) {
+  return formatDateTime(value, locale);
 }
 
 function label(value: string | null | undefined) {
@@ -251,6 +254,9 @@ function deliveryReasons(
 
 export function SmsRecoveryConsole() {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const attemptQueue = trpc.admin.smsSendAttemptQueue.useQuery(
     { staleMinutes: 15, limit: QUEUE_LIMIT },
     { retry: false },
@@ -645,7 +651,7 @@ export function SmsRecoveryConsole() {
                       key={`${item.eventId}:${item.conflictId ?? item.state}:${index}`}
                     >
                       <td className="px-3 py-2 align-top">
-                        <p>{formatTimestamp(item.receivedAt)}</p>
+                        <p>{formatTimestamp(item.receivedAt, locale)}</p>
                         {item.stale ? (
                           <p className="text-xs font-medium text-amber-700">
                             Stale
@@ -888,7 +894,7 @@ export function SmsRecoveryConsole() {
             type="button"
             className="mt-3"
             disabled={!canResolveProviderEvent}
-            onClick={() => {
+            onClick={async () => {
               if (
                 !providerEventOperationId ||
                 !providerEventResolution ||
@@ -897,9 +903,16 @@ export function SmsRecoveryConsole() {
                 return;
               }
               if (
-                !window.confirm(
-                  `Apply ${label(providerEventResolution)} to exact provider event ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` and conflict ${providerEventSelection.conflictId}` : ""}? This appends immutable audited evidence.`,
-                )
+                !(await confirm({
+                  title: isAr
+                    ? "تطبيق المعالجة على حدث المزوّد؟"
+                    : "Apply provider event resolution?",
+                  description: isAr
+                    ? `سيتم تطبيق ${label(providerEventResolution)} على حدث المزوّد ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` والتعارض ${providerEventSelection.conflictId}` : ""}. تُضاف أدلة مدققة لا يمكن تعديلها.`
+                    : `Apply ${label(providerEventResolution)} to exact provider event ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` and conflict ${providerEventSelection.conflictId}` : ""}? This appends immutable audited evidence.`,
+                  confirmLabel: isAr ? "تطبيق" : "Apply",
+                  destructive: true,
+                }))
               ) {
                 return;
               }
@@ -977,7 +990,7 @@ export function SmsRecoveryConsole() {
                   {providerEventResolutionHistory.data.events.map((item) => (
                     <tr key={item.resolutionId}>
                       <td className="px-3 py-2 align-top">
-                        {formatTimestamp(item.resolvedAt)}
+                        {formatTimestamp(item.resolvedAt, locale)}
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p className="break-all font-mono">
@@ -1059,7 +1072,7 @@ export function SmsRecoveryConsole() {
                       key={`${item.practiceId}:${item.attemptId ?? item.communicationId}`}
                     >
                       <td className="px-3 py-2 align-top">
-                        <p>{formatTimestamp(item.createdAt)}</p>
+                        <p>{formatTimestamp(item.createdAt, locale)}</p>
                         <p className="text-xs capitalize text-muted-foreground">
                           {item.provider ?? "No attempt"} ·{" "}
                           {label(item.classification)}
@@ -1147,7 +1160,7 @@ export function SmsRecoveryConsole() {
                   {deliveryQueue.data.items.map((item) => (
                     <tr key={item.eventId}>
                       <td className="px-3 py-2 align-top">
-                        <p>{formatTimestamp(item.receivedAt)}</p>
+                        <p>{formatTimestamp(item.receivedAt, locale)}</p>
                         <p className="text-xs capitalize text-muted-foreground">
                           {item.provider} · {label(item.queueReason)}
                         </p>
@@ -1253,7 +1266,7 @@ export function SmsRecoveryConsole() {
                 />
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">
-                Created {formatTimestamp(attemptDetail.data.attempt.createdAt)}{" "}
+                Created {formatTimestamp(attemptDetail.data.attempt.createdAt, locale)}{" "}
                 · provider {attemptDetail.data.attempt.provider} · source{" "}
                 {label(attemptDetail.data.attempt.source)}
               </p>
@@ -1272,7 +1285,7 @@ export function SmsRecoveryConsole() {
                     {attemptDetail.data.events.map((event) => (
                       <tr key={event.id}>
                         <td className="px-3 py-2 align-top">
-                          {formatTimestamp(event.createdAt)}
+                          {formatTimestamp(event.createdAt, locale)}
                         </td>
                         <td className="px-3 py-2 align-top capitalize">
                           {label(event.kind)} · {label(event.outcome)}
@@ -1414,7 +1427,7 @@ export function SmsRecoveryConsole() {
                     type="button"
                     className="mt-3"
                     disabled={!canReconcileAttempt}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
                         !attemptSelection ||
                         !attemptReconciliationId ||
@@ -1428,9 +1441,16 @@ export function SmsRecoveryConsole() {
                           ? reviewedProviderMessageId
                           : undefined;
                       if (
-                        !window.confirm(
-                          `Record ${label(reviewedAttemptOutcome)} for exact attempt ${attemptSelection.attemptId}? This writes immutable reconciliation evidence.`,
-                        )
+                        !(await confirm({
+                          title: isAr
+                            ? "تسجيل النتيجة المراجَعة؟"
+                            : "Record reviewed outcome?",
+                          description: isAr
+                            ? `سيتم تسجيل ${label(reviewedAttemptOutcome)} للمحاولة ${attemptSelection.attemptId}. تُكتب أدلة تسوية لا يمكن تعديلها.`
+                            : `Record ${label(reviewedAttemptOutcome)} for exact attempt ${attemptSelection.attemptId}? This writes immutable reconciliation evidence.`,
+                          confirmLabel: isAr ? "تسجيل" : "Record",
+                          destructive: true,
+                        }))
                       ) {
                         return;
                       }
@@ -1494,12 +1514,19 @@ export function SmsRecoveryConsole() {
                       resendCompleted ||
                       resendAttempt.isPending
                     }
-                    onClick={() => {
+                    onClick={async () => {
                       if (!resendId) return;
                       if (
-                        !window.confirm(
-                          `Send one new SMS for definitively failed attempt ${attemptSelection.attemptId}? This is an external side effect.`,
-                        )
+                        !(await confirm({
+                          title: isAr
+                            ? "إرسال رسالة نصية جديدة؟"
+                            : "Send one new SMS?",
+                          description: isAr
+                            ? `سيتم إرسال رسالة نصية جديدة واحدة بدل المحاولة الفاشلة ${attemptSelection.attemptId}. هذا إجراء خارجي لا يمكن التراجع عنه.`
+                            : `Send one new SMS for definitively failed attempt ${attemptSelection.attemptId}? This is an external side effect.`,
+                          confirmLabel: isAr ? "إرسال" : "Send",
+                          destructive: true,
+                        }))
                       ) {
                         return;
                       }
@@ -1573,7 +1600,7 @@ export function SmsRecoveryConsole() {
                 />
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">
-                Received {formatTimestamp(deliveryDetail.data.event.receivedAt)}{" "}
+                Received {formatTimestamp(deliveryDetail.data.event.receivedAt, locale)}{" "}
                 · provider {deliveryDetail.data.event.provider} · event{" "}
                 {label(deliveryDetail.data.event.providerEventType)} · observed{" "}
                 {label(deliveryDetail.data.event.providerStatus)} · classified{" "}
@@ -1595,7 +1622,7 @@ export function SmsRecoveryConsole() {
                     {deliveryDetail.data.history.map((history) => (
                       <tr key={history.id}>
                         <td className="px-3 py-2 align-top">
-                          {formatTimestamp(history.createdAt)}
+                          {formatTimestamp(history.createdAt, locale)}
                         </td>
                         <td className="px-3 py-2 align-top capitalize">
                           {label(history.kind)} · {label(history.result)} ·{" "}
@@ -1744,7 +1771,7 @@ export function SmsRecoveryConsole() {
                     !canReconcileDelivery ||
                     deliveryDetail.data.candidateAttemptsTruncated
                   }
-                  onClick={() => {
+                  onClick={async () => {
                     if (
                       !deliveryReason ||
                       !deliveryReconciliationId ||
@@ -1753,9 +1780,16 @@ export function SmsRecoveryConsole() {
                       return;
                     }
                     if (
-                      !window.confirm(
-                        `Apply ${label(deliveryReason)} to exact delivery event ${deliverySelection.eventId}? This appends immutable operator evidence.`,
-                      )
+                      !(await confirm({
+                        title: isAr
+                          ? "تطبيق إجراء التسليم؟"
+                          : "Apply delivery action?",
+                        description: isAr
+                          ? `سيتم تطبيق ${label(deliveryReason)} على حدث التسليم ${deliverySelection.eventId}. تُضاف أدلة مشغّل لا يمكن تعديلها.`
+                          : `Apply ${label(deliveryReason)} to exact delivery event ${deliverySelection.eventId}? This appends immutable operator evidence.`,
+                        confirmLabel: isAr ? "تطبيق" : "Apply",
+                        destructive: true,
+                      }))
                     ) {
                       return;
                     }

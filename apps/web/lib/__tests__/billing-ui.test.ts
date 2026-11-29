@@ -348,10 +348,10 @@ describe("billing invoice payment actions", () => {
     expect(source).toContain("billingTimeZone={billingTimeZone}");
     expect(source).toContain("settingsReady={billingSettingsReady}");
     expect(source).toContain(
-      "formatBillingDateInput(invoice.dueDate, billingTimeZone)",
+      "formatBillingDateInput(invoice.dueDate, billingTimeZone, locale)",
     );
     expect(source).toContain(
-      "formatBillingInstantDate(invoice.createdAt, billingTimeZone)",
+      "formatBillingInstantDate(invoice.createdAt, billingTimeZone, locale)",
     );
     expect(source).toMatch(/formatBillingDateInput\(\s*row\.nextBillingDate/);
     expect(source).toMatch(

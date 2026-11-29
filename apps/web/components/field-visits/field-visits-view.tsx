@@ -28,6 +28,7 @@ import {
   formatRiyadhDateTime,
   formatRiyadhTime,
   formatSAR,
+  getBillingStatusBadge,
   getClinicalStatusBadge,
   getStageStatusBadge,
 } from "./utils";
@@ -443,7 +444,7 @@ export function FieldVisitsView() {
   const addItemMutation = trpc.fieldVisits.addItem.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تمت إضافة البند بنجاح.");
+      toast.success(isAr ? "تمت إضافة البند بنجاح." : "Item added.");
     },
     onError: (err) => toast.error(err.message),
   });
@@ -458,7 +459,7 @@ export function FieldVisitsView() {
   const removeItemMutation = trpc.fieldVisits.removeItem.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تم حذف البند بنجاح.");
+      toast.success(isAr ? "تم حذف البند بنجاح." : "Item removed.");
     },
     onError: (err) => toast.error(err.message),
   });
@@ -466,7 +467,7 @@ export function FieldVisitsView() {
   const addAttachmentMutation = trpc.fieldVisits.addAttachment.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تم إرفاق الملف بنجاح.");
+      toast.success(isAr ? "تم إرفاق الملف بنجاح." : "File attached.");
     },
     onError: (err) => toast.error(err.message),
   });
@@ -474,7 +475,9 @@ export function FieldVisitsView() {
   const closeClinicalMutation = trpc.fieldVisits.closeClinical.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تم إنهاء العمل السريري واعتماده بنجاح.");
+      toast.success(
+        isAr ? "تم إنهاء العمل السريري واعتماده بنجاح." : "Clinical work finalized."
+      );
     },
     onError: (err) => toast.error(err.message),
   });
@@ -482,7 +485,11 @@ export function FieldVisitsView() {
   const closeBillingMutation = trpc.fieldVisits.closeBilling.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تم إصدار الفاتورة وخصم المستهلكات من المخزون.");
+      toast.success(
+        isAr
+          ? "تم إصدار الفاتورة وخصم المستهلكات من المخزون."
+          : "Invoice issued and consumables deducted from stock."
+      );
     },
     onError: (err) => toast.error(err.message),
   });
@@ -490,7 +497,11 @@ export function FieldVisitsView() {
   const reopenMutation = trpc.fieldVisits.reopen.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق.");
+      toast.success(
+        isAr
+          ? "تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق."
+          : "Visit reopened and the reason recorded in the audit log."
+      );
     },
     onError: (err) => toast.error(err.message),
   });
@@ -498,7 +509,11 @@ export function FieldVisitsView() {
   const amendMutation = trpc.fieldVisits.amend.useMutation({
     onSuccess: async () => {
       await invalidateVisits();
-      toast.success("تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي.");
+      toast.success(
+        isAr
+          ? "تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي."
+          : "Amendment saved as a formal addendum."
+      );
     },
     onError: (err) => toast.error(err.message),
   });
@@ -634,7 +649,11 @@ export function FieldVisitsView() {
         },
         {
           onSuccess: () =>
-            showToast("تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ."),
+            showToast(
+              isAr
+                ? "تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ."
+                : "Field visit started; status is now In progress."
+            ),
         }
       );
       return;
@@ -646,7 +665,11 @@ export function FieldVisitsView() {
       actualStartTime: new Date().toISOString(),
       version: prev.version + 1,
     }));
-    showToast("تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ.");
+    showToast(
+      isAr
+        ? "تم بدء الزيارة الميدانية وتحديث الحالة إلى: قيد التنفيذ."
+        : "Field visit started; status is now In progress."
+    );
   };
 
   const handleCloseClinical = () => {
@@ -669,7 +692,9 @@ export function FieldVisitsView() {
       clinicalFinalizedByName: actorName,
       version: prev.version + 1,
     }));
-    showToast("تم إنهاء العمل السريري واعتماده بنجاح.");
+    showToast(
+      isAr ? "تم إنهاء العمل السريري واعتماده بنجاح." : "Clinical work finalized."
+    );
   };
 
   const handleCloseBilling = () => {
@@ -709,7 +734,11 @@ export function FieldVisitsView() {
         version: prev.version + 1,
       };
     });
-    showToast(`تم إصدار الفاتورة (${invNum}) وخصم المستهلكات من المخزون.`);
+    showToast(
+      isAr
+        ? `تم إصدار الفاتورة (${invNum}) وخصم المستهلكات من المخزون.`
+        : `Invoice ${invNum} issued and consumables deducted from stock.`
+    );
   };
 
   const handleConfirmReopen = (reason: string) => {
@@ -744,7 +773,11 @@ export function FieldVisitsView() {
         corrections: [...(prev.corrections || []), correction],
       };
     });
-    showToast("تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق.");
+    showToast(
+      isAr
+        ? "تمت إعادة فتح الزيارة بنجاح وتسجيل السبب في سجل التدقيق."
+        : "Visit reopened and the reason recorded in the audit log."
+    );
   };
 
   const handleConfirmAmend = (reason: string, notesDelta?: string) => {
@@ -789,12 +822,19 @@ export function FieldVisitsView() {
         corrections: [...(prev.corrections || []), correction],
       };
     });
-    showToast("تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي.");
+    showToast(
+      isAr
+        ? "تم حفظ التعديل السريري المدقق وإدراجه كملحق رسمي."
+        : "Amendment saved as a formal addendum."
+    );
   };
 
   const handleManualSync = async () => {
-    if (offlineDrafts.length === 0) return;
+    if (offlineDrafts.length === 0 || isSyncing) return;
     setIsSyncing(true);
+    // Drafts that reached the server are dropped even if a later one fails,
+    // so a retry never re-sends (and duplicates) an already-synced visit.
+    const syncedIds = new Set<string>();
     try {
       for (const draft of offlineDrafts) {
         await syncOfflineMutation.mutateAsync({
@@ -815,10 +855,19 @@ export function FieldVisitsView() {
             actualEndTime: draft.actualEndTime ?? undefined,
           },
         });
+        syncedIds.add(draft.id);
       }
-      setOfflineDrafts([]);
-      showToast("تمت مزامنة جميع المسودات المحلية مع الخادم بنجاح.");
+      showToast(
+        isAr
+          ? "تمت مزامنة جميع المسودات المحلية مع الخادم بنجاح."
+          : "All local drafts synced to the server."
+      );
     } finally {
+      // A failure is toasted by syncOfflineMutation.onError and rethrown so
+      // the indicator does not report success.
+      if (syncedIds.size > 0) {
+        setOfflineDrafts((prev) => prev.filter((d) => !syncedIds.has(d.id)));
+      }
       setIsSyncing(false);
     }
   };
@@ -827,14 +876,20 @@ export function FieldVisitsView() {
   const handleCreateVisitSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newVisitForm.clientId) {
-      toast.error("يرجى اختيار المربي / العميل أولاً.");
+      toast.error(isAr ? "يرجى اختيار المربي / العميل أولاً." : "Select a breeder / client first.");
       return;
     }
 
-    const parsedHeadCount =
+    const rawHeadCount =
       newVisitForm.headCountCovered.trim() === ""
         ? null
         : parseInt(newVisitForm.headCountCovered, 10);
+    // A non-numeric or negative entry must not reach the server or an offline
+    // draft as NaN / a negative herd size.
+    const parsedHeadCount =
+      rawHeadCount !== null && Number.isFinite(rawHeadCount) && rawHeadCount >= 0
+        ? rawHeadCount
+        : null;
 
     if (!isOffline) {
       try {
@@ -879,7 +934,7 @@ export function FieldVisitsView() {
           headCountCovered: "",
           notes: "",
         });
-        showToast("تم إنشاء زيارة ميدانية جديدة بنجاح.");
+        showToast(isAr ? "تم إنشاء زيارة ميدانية جديدة بنجاح." : "New field visit created.");
       } catch {
         // Error surfaced by startMutation.onError
       }
@@ -934,7 +989,11 @@ export function FieldVisitsView() {
     setOfflineDrafts((prev) => [draft, ...prev]);
     setSelectedVisitId(draftId);
     setCreateDialogOpen(false);
-    showToast("تم حفظ مسودة الزيارة الميدانية محلياً للمزامنة لاحقاً.");
+    showToast(
+      isAr
+        ? "تم حفظ مسودة الزيارة الميدانية محلياً للمزامنة لاحقاً."
+        : "Field visit draft saved locally; it will sync later."
+    );
   };
 
   return (
@@ -1071,6 +1130,7 @@ export function FieldVisitsView() {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={stageFilter === tab.id}
                   onClick={() => setStageFilter(tab.id)}
                   className={cn(
                     "px-2.5 py-1 text-xs rounded-md font-semibold transition-all flex items-center gap-1",
@@ -1097,6 +1157,7 @@ export function FieldVisitsView() {
                     ? "بحث بالمربي، الحيازة، القطيع، أو المعرف..."
                     : "Search breeder, holding, herd, or ID..."
                 }
+                aria-label={isAr ? "بحث في الزيارات الميدانية" : "Search field visits"}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full h-8 ps-8 pe-3 text-xs rounded-lg border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
@@ -1113,8 +1174,8 @@ export function FieldVisitsView() {
             ) : (
               filteredVisits.map((visit) => {
                 const isSelected = visit.id === selectedVisitId;
-                const stageBadge = getStageStatusBadge(visit.stageStatus);
-                const clinicalBadge = getClinicalStatusBadge(visit.clinicalStatus);
+                const stageBadge = getStageStatusBadge(visit.stageStatus, locale);
+                const clinicalBadge = getClinicalStatusBadge(visit.clinicalStatus, locale);
                 const isHerdMode = visit.referenceMode === "herd";
 
                 const totalSAR = visit.items.reduce(
@@ -1126,7 +1187,16 @@ export function FieldVisitsView() {
                 return (
                   <div
                     key={visit.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedVisitId(visit.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedVisitId(visit.id);
+                      }
+                    }}
                     className={cn(
                       "p-3.5 rounded-xl border text-start cursor-pointer transition-all space-y-2.5",
                       isSelected
@@ -1142,7 +1212,7 @@ export function FieldVisitsView() {
                         </span>
                         <span>•</span>
                         <span>
-                          {formatRiyadhDate(visit.scheduledStartTime)}
+                          {formatRiyadhDate(visit.scheduledStartTime, locale)}
                         </span>
                       </div>
                       <Badge
@@ -1160,10 +1230,12 @@ export function FieldVisitsView() {
                       </h4>
                       <p className="text-xs text-muted-foreground truncate mt-0.5">
                         {isHerdMode
-                          ? `${visit.holdingName || "حيازة"} • ${
-                              visit.herdName || "قطيع"
+                          ? `${visit.holdingName || (isAr ? "حيازة" : "Holding")} • ${
+                              visit.herdName || (isAr ? "قطيع" : "Herd")
                             }`
-                          : `حيوان فردي: ${visit.patientName || "كشف خاص"}`}
+                          : `${isAr ? "حيوان فردي" : "Individual animal"}: ${
+                              visit.patientName || (isAr ? "كشف خاص" : "Private exam")
+                            }`}
                       </p>
                     </div>
 
@@ -1172,9 +1244,9 @@ export function FieldVisitsView() {
                       <div className="flex items-center gap-1.5 text-muted-foreground">
                         <Users className="h-3.5 w-3.5 text-primary shrink-0" />
                         <span className="font-semibold text-foreground font-mono">
-                          {formatHeadCount(visit.headCountCovered)}
+                          {formatHeadCount(visit.headCountCovered, locale)}
                         </span>
-                        {isHerdMode && visit.herdSnapshotCount && (
+                        {isHerdMode && visit.herdSnapshotCount != null && visit.herdSnapshotCount > 0 && (
                           <span className="text-[10px] text-muted-foreground/70">
                             / {visit.herdSnapshotCount}
                           </span>
@@ -1182,19 +1254,17 @@ export function FieldVisitsView() {
                       </div>
 
                       <span className="font-mono font-bold text-foreground text-xs">
-                        {formatSAR(totalSAR)}
+                        {formatSAR(totalSAR, locale)}
                       </span>
                     </div>
 
                     {/* Decoupled Statuses Footer */}
                     <div className="flex items-center justify-between text-[10px] text-muted-foreground pt-1">
                       <span className="truncate">
-                        سريري: {clinicalBadge.label}
+                        {isAr ? "سريري:" : "Clinical:"} {clinicalBadge.label}
                       </span>
                       <span>
-                        {visit.billingStatus === "invoiced"
-                          ? "تمت الفوترة"
-                          : "بانتظار الفوترة"}
+                        {getBillingStatusBadge(visit.billingStatus, locale).label}
                       </span>
                     </div>
                   </div>
@@ -1213,7 +1283,7 @@ export function FieldVisitsView() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <h2 className="text-lg font-bold text-foreground">
-                      زيارة ميدانية #{currentVisit.id}
+                      {isAr ? "زيارة ميدانية" : "Field visit"} #{currentVisit.id}
                     </h2>
                     <Badge variant="outline" className="font-mono text-xs">
                       v{currentVisit.version}
@@ -1222,13 +1292,13 @@ export function FieldVisitsView() {
                   <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1">
                       <Calendar className="h-3.5 w-3.5 text-primary" />
-                      <span>{formatRiyadhDate(currentVisit.scheduledStartTime)}</span>
+                      <span>{formatRiyadhDate(currentVisit.scheduledStartTime, locale)}</span>
                     </span>
                     <span className="flex items-center gap-1">
                       <Clock className="h-3.5 w-3.5 text-primary" />
                       <span>
-                        {formatRiyadhTime(currentVisit.scheduledStartTime)} -{" "}
-                        {formatRiyadhTime(currentVisit.scheduledEndTime)}
+                        {formatRiyadhTime(currentVisit.scheduledStartTime, locale)} -{" "}
+                        {formatRiyadhTime(currentVisit.scheduledEndTime, locale)}
                       </span>
                     </span>
                     <span className="flex items-center gap-1">
@@ -1240,10 +1310,11 @@ export function FieldVisitsView() {
 
                 <div className="flex items-center gap-2 self-start sm:self-auto">
                   <Badge
-                    variant={getStageStatusBadge(currentVisit.stageStatus).variant}
+                    variant={getStageStatusBadge(currentVisit.stageStatus, locale).variant}
                     className="h-8 px-3 text-xs"
                   >
-                    الحالة: {getStageStatusBadge(currentVisit.stageStatus).label}
+                    {isAr ? "الحالة:" : "Status:"}{" "}
+                    {getStageStatusBadge(currentVisit.stageStatus, locale).label}
                   </Badge>
                 </div>
               </div>
@@ -1255,7 +1326,9 @@ export function FieldVisitsView() {
                 actualStartTime={currentVisit.actualStartTime}
                 actualEndTime={currentVisit.actualEndTime}
                 onStartVisit={handleStartVisit}
-                canTransition={currentVisit.stageStatus === "scheduled"}
+                canTransition={
+                  currentVisit.stageStatus === "scheduled" && !startMutation.isPending
+                }
               />
 
               {/* 2. Reference Selector (Herd/Holding vs Individual Patient) */}
@@ -1505,7 +1578,11 @@ export function FieldVisitsView() {
                   <div className="rounded-xl border border-warning/30 bg-warning-subtle p-4 space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-bold text-warning-subtle-foreground">
                       <ShieldCheck className="h-4 w-4 text-warning" />
-                      <span>سجل تدقيق التعديلات وإعادة الفتح (Audit Trail)</span>
+                      <span>
+                        {isAr
+                          ? "سجل تدقيق التعديلات وإعادة الفتح (Audit Trail)"
+                          : "Amendments and reopen audit trail"}
+                      </span>
                     </div>
                     <div className="space-y-2">
                       {currentVisit.corrections.map((corr) => (
@@ -1514,13 +1591,15 @@ export function FieldVisitsView() {
                           className="p-2.5 rounded-lg bg-card border border-warning/25 text-xs text-foreground space-y-1"
                         >
                           <div className="flex items-center justify-between font-semibold">
-                            <span>بواسطة: {corr.correctedByName}</span>
+                            <span>
+                              {isAr ? "بواسطة:" : "By:"} {corr.correctedByName}
+                            </span>
                             <span className="text-[10px] text-muted-foreground font-mono">
-                              {formatRiyadhDateTime(corr.createdAt)}
+                              {formatRiyadhDateTime(corr.createdAt, locale)}
                             </span>
                           </div>
                           <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            السبب: {corr.reason}
+                            {isAr ? "السبب:" : "Reason:"} {corr.reason}
                           </p>
                         </div>
                       ))}
@@ -1556,11 +1635,19 @@ export function FieldVisitsView() {
                 onCloseBilling={handleCloseBilling}
                 onOpenReopenDialog={() => setReopenOpen(true)}
                 onOpenAmendDialog={() => setAmendOpen(true)}
+                isSubmitting={
+                  closeClinicalMutation.isPending ||
+                  closeBillingMutation.isPending ||
+                  reopenMutation.isPending ||
+                  amendMutation.isPending
+                }
               />
             </>
           ) : (
             <div className="p-12 text-center rounded-xl border border-dashed text-muted-foreground">
-              اختر زيارة ميدانية من القائمة لاستعراض التفاصيل وإدارتها.
+              {isAr
+                ? "اختر زيارة ميدانية من القائمة لاستعراض التفاصيل وإدارتها."
+                : "Select a field visit from the list to view and manage it."}
             </div>
           )}
         </div>

@@ -37,7 +37,8 @@ export default function LoginPage() {
 function PracticeLogin() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const checkoutState = searchParams.get("checkout");
   const nextPath = safeAuthNextPath(
     searchParams.get("next"),
@@ -89,7 +90,10 @@ function PracticeLogin() {
           <LanguageSwitcher variant="minimal" />
         </div>
         <div className="mb-6 text-center">
-          <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+          <span
+            className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground"
+            aria-hidden="true"
+          >
             <PawMark className="h-6 w-6" />
           </span>
           <h1 className="font-heading text-2xl font-bold text-foreground">
@@ -159,7 +163,16 @@ function PracticeLogin() {
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={
+                  showPassword
+                    ? isAr
+                      ? "إخفاء كلمة المرور"
+                      : "Hide password"
+                    : isAr
+                      ? "إظهار كلمة المرور"
+                      : "Show password"
+                }
+                aria-pressed={showPassword}
                 className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-1.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {showPassword ? (

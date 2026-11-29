@@ -39,6 +39,7 @@ import {
 } from "@/lib/import/sources";
 import { getOnboardingIntentOption } from "@/lib/onboarding/intent";
 import { trpc } from "@/lib/trpc";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { StepProps } from "../journey-types";
 import { MigrationHelpRequest } from "../migration-help-request";
@@ -131,6 +132,7 @@ function downloadIssueReport(errors: string[], fileName: string) {
  * dependency order and gets its own server preview before an explicit commit.
  */
 export function BringDataStep({ register, state, setState }: StepProps) {
+  const { locale } = useTranslation();
   const pathway = getOnboardingIntentOption(state.onboardingIntent);
   const utils = trpc.useUtils();
   const importClientsCsv = trpc.data.importClientsCsv.useMutation();
@@ -392,7 +394,7 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     const changeCount = onboardingImportChangeCount(summary);
     toast.success(
       changeCount > 0
-        ? `${changeCount.toLocaleString()} clinic record changes completed`
+        ? `${formatNumber(changeCount, locale)} clinic record changes completed`
         : "Import review complete",
     );
   }
@@ -422,7 +424,7 @@ export function BringDataStep({ register, state, setState }: StepProps) {
         : !activePreview
           ? `Check ${activeStep.shortLabel} file`
           : previewChangeCount > 0
-            ? `Import ${previewChangeCount.toLocaleString()} ${activeStep.shortLabel} ${previewChangeCount === 1 ? "change" : "changes"}`
+            ? `Import ${formatNumber(previewChangeCount, locale)} ${activeStep.shortLabel} ${previewChangeCount === 1 ? "change" : "changes"}`
             : activePreview.total === 0
               ? `Skip ${activeStep.shortLabel} file`
               : `Confirm no ${activeStep.shortLabel} changes`;
@@ -770,9 +772,9 @@ export function BringDataStep({ register, state, setState }: StepProps) {
                 <CsvPreviewCard mode={activeMode} preview={activePreview} />
                 {previewChangeCount > 0 && activePreview.errors.length > 0 ? (
                   <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                    {previewChangeCount.toLocaleString()} valid changes can
+                    {formatNumber(previewChangeCount, locale)} valid changes can
                     import. Review{" "}
-                    {activePreview.errors.length.toLocaleString()}{" "}
+                    {formatNumber(activePreview.errors.length, locale)}{" "}
                     {activePreview.errors.length === 1 ? "issue" : "issues"}.
                     Some affected rows may be skipped or imported without an
                     optional field. Edit the file above to fix them, or import
@@ -1088,7 +1090,7 @@ function ImportResultCard({ result }: { result: OnboardingImportSummary }) {
           <Link
             href="/settings?tab=data"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="mt-3 inline-flex items-center gap-1 font-medium text-amber-950 underline underline-offset-2"
           >
             Fix skipped records in Settings, then Data
@@ -1131,11 +1133,12 @@ function ImportIssues({
 }
 
 function ImportStat({ label, value }: { label: string; value: number }) {
+  const { locale } = useTranslation();
   return (
     <div className="rounded bg-slate-100 px-2 py-1.5">
       <p className="text-[11px] text-slate-500">{label}</p>
       <p className="text-sm font-semibold text-slate-900">
-        {value.toLocaleString()}
+        {formatNumber(value, locale)}
       </p>
     </div>
   );

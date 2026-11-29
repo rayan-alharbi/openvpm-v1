@@ -13,6 +13,7 @@ import {
   portalPaymentBanner,
 } from "@/lib/portal/payments";
 import { fetchWithClientTimeout } from "@/lib/client-fetch";
+import { useTranslation } from "@/lib/i18n";
 
 const statusStyles: Record<string, string> = {
   draft: "bg-muted text-muted-foreground",
@@ -22,6 +23,21 @@ const statusStyles: Record<string, string> = {
   void: "bg-muted text-muted-foreground/70",
   estimate: "bg-primary/10 text-primary",
 };
+
+const statusLabels: Record<string, { en: string; ar: string }> = {
+  draft: { en: "Draft", ar: "مسودة" },
+  sent: { en: "Sent", ar: "مُرسلة" },
+  paid: { en: "Paid", ar: "مدفوعة" },
+  overdue: { en: "Overdue", ar: "متأخرة" },
+  void: { en: "Void", ar: "ملغاة" },
+  estimate: { en: "Estimate", ar: "تقدير" },
+};
+
+function statusLabel(status: string, isAr: boolean): string {
+  const label = statusLabels[status];
+  if (!label) return status;
+  return isAr ? label.ar : label.en;
+}
 
 function formatDate(
   d: string | Date | null,
@@ -39,11 +55,16 @@ function formatCurrency(
   return formatCurrencyBase(amount, currency, country);
 }
 
-function PayButton({ invoiceId }: { invoiceId: string }) {
+function PayButton({ invoiceId, isAr }: { invoiceId: string; isAr: boolean }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fallbackError = isAr
+    ? "تعذّر بدء الدفع. حاول مرة أخرى أو تواصل مع العيادة."
+    : "Unable to start payment";
+
   const handlePay = async () => {
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
@@ -52,13 +73,20 @@ function PayButton({ invoiceId }: { invoiceId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ invoiceId }),
       });
-      const data = await res.json();
+      // A proxy or gateway error can return HTML; never surface a JSON
+      // parse error ("Unexpected token <") to the pet owner.
+      const data = (await res.json().catch(() => ({}))) as {
+        url?: unknown;
+        error?: string;
+      };
       if (!res.ok || !isSafePortalCheckoutRedirectUrl(data.url)) {
-        throw new Error(data.error ?? "Unable to start payment");
+        throw new Error(isAr ? fallbackError : data.error ?? fallbackError);
       }
       window.location.href = data.url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to start payment");
+      setError(
+        !isAr && err instanceof Error && err.message ? err.message : fallbackError,
+      );
       setLoading(false);
     }
   };
@@ -66,14 +94,23 @@ function PayButton({ invoiceId }: { invoiceId: string }) {
   return (
     <div className="flex w-full flex-col items-start gap-1 sm:w-auto">
       <button
+        type="button"
         onClick={handlePay}
         disabled={loading}
         className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:w-auto"
       >
         <CreditCard className="h-4 w-4" aria-hidden="true" />
-        {loading ? "Opening secure checkout..." : "Pay securely online"}
+        {loading
+          ? isAr
+            ? "جارٍ فتح صفحة الدفع الآمنة..."
+            : "Opening secure checkout..."
+          : isAr
+            ? "ادفع بأمان عبر الإنترنت"
+            : "Pay securely online"}
       </button>
-      <span className="text-xs text-muted-foreground">Powered by Stripe</span>
+      <span className="text-xs text-muted-foreground">
+        {isAr ? "بواسطة Stripe" : "Powered by Stripe"}
+      </span>
       {error && (
         <span role="alert" className="text-xs text-destructive">
           {error}
@@ -83,16 +120,19 @@ function PayButton({ invoiceId }: { invoiceId: string }) {
   );
 }
 
-function PaymentUnavailable() {
+function PaymentUnavailable({ isAr }: { isAr: boolean }) {
   return (
     <p className="text-sm text-muted-foreground">
-      Online payment is temporarily unavailable. Please contact the clinic to
-      pay.
+      {isAr
+        ? "الدفع الإلكتروني غير متاح مؤقتًا. تواصل مع العيادة لإتمام الدفع."
+        : "Online payment is temporarily unavailable. Please contact the clinic to pay."}
     </p>
   );
 }
 
 export default function InvoicesPage() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const searchParams = useSearchParams();
   const returnedInvoiceId = searchParams.get("invoice");
   const paymentBanner = portalPaymentBanner(
@@ -104,7 +144,7 @@ export default function InvoicesPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-4 animate-pulse" aria-label="Loading invoices">
+      <div className="space-y-4 animate-pulse" role="status" aria-label={isAr ? "جارٍ تحميل الفواتير" : "Loading invoices"}>
         <div className="h-10 w-40 rounded-lg bg-muted" />
         <div className="h-28 rounded-xl border border-border bg-card" />
         <div className="h-28 rounded-xl border border-border bg-card" />
@@ -118,9 +158,13 @@ export default function InvoicesPage() {
         <EmptyState
           className="py-12"
           icon={AlertCircle}
-          title="Unable to load invoices"
-          description="Please refresh this page or contact your clinic if the portal link has expired."
-          action={{ label: "Retry", onClick: () => void refetch() }}
+          title={isAr ? "تعذّر تحميل الفواتير" : "Unable to load invoices"}
+          description={
+            isAr
+              ? "حدّث الصفحة أو تواصل مع عيادتك إذا انتهت صلاحية رابط البوابة."
+              : "Please refresh this page or contact your clinic if the portal link has expired."
+          }
+          action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => void refetch() }}
         />
       </div>
     );
@@ -133,7 +177,8 @@ export default function InvoicesPage() {
         className="mb-6 inline-flex items-center gap-1 text-sm text-primary hover:text-primary/80"
       >
         <svg
-          className="h-4 w-4"
+          className="h-4 w-4 rtl:rotate-180"
+          aria-hidden="true"
           fill="none"
           viewBox="0 0 24 24"
           strokeWidth={1.5}
@@ -145,20 +190,29 @@ export default function InvoicesPage() {
             d="M15.75 19.5L8.25 12l7.5-7.5"
           />
         </svg>
-        Back to portal
+        {isAr ? "العودة إلى البوابة" : "Back to portal"}
       </Link>
 
-      <h1 className="text-2xl font-bold text-foreground mb-8">Invoices</h1>
+      <h1 className="text-2xl font-bold text-foreground mb-8">
+        {isAr ? "الفواتير" : "Invoices"}
+      </h1>
 
       {paymentBanner && (
         <div
+          role="status"
           className={`mb-6 rounded-lg border p-4 text-sm ${
             paymentBanner.kind === "success"
               ? "border-success/30 bg-success-subtle text-success-subtle-foreground"
               : "border-info/30 bg-info-subtle text-info-subtle-foreground"
           }`}
         >
-          {paymentBanner.message}
+          {isAr
+            ? paymentBanner.kind === "success"
+              ? returnedInvoiceId
+                ? "تم استلام الدفع للفاتورة المحددة. سيُحدَّث الرصيد عند اكتمال المعالجة."
+                : "تم استلام الدفع. ستُحدَّث قائمة الفواتير عند اكتمال معالجة الدفع."
+              : "تم إلغاء الدفع. لم يتم خصم أي مبلغ."
+            : paymentBanner.message}
         </div>
       )}
 
@@ -166,8 +220,12 @@ export default function InvoicesPage() {
         <EmptyState
           className="py-12"
           icon={Receipt}
-          title="No invoices yet"
-          description="Invoices and estimates from your clinic will appear here."
+          title={isAr ? "لا توجد فواتير بعد" : "No invoices yet"}
+          description={
+            isAr
+              ? "ستظهر هنا الفواتير والتقديرات من عيادتك."
+              : "Invoices and estimates from your clinic will appear here."
+          }
         />
       ) : (
         <>
@@ -206,17 +264,17 @@ export default function InvoicesPage() {
                         statusStyles[status] || "bg-muted text-muted-foreground"
                       }`}
                     >
-                      {status}
+                      {statusLabel(status, isAr)}
                     </span>
                   </div>
                   {inv.patientName && (
                     <p className="text-sm text-muted-foreground">
-                      Patient: {inv.patientName}
+                      {isAr ? "الحيوان:" : "Patient:"} {inv.patientName}
                     </p>
                   )}
                   <div className="flex justify-between mt-2 text-sm tabular-data">
                     <span className="text-muted-foreground">
-                      Paid:{" "}
+                      {isAr ? "المدفوع:" : "Paid:"}{" "}
                       {formatCurrency(
                         inv.paidAmount,
                         inv.currency,
@@ -225,7 +283,7 @@ export default function InvoicesPage() {
                     </span>
                     {adjusted > 0 && (
                       <span className="text-muted-foreground">
-                        Adjusted:{" "}
+                        {isAr ? "المعدَّل:" : "Adjusted:"}{" "}
                         {formatCurrency(
                           inv.adjustedAmount,
                           inv.currency,
@@ -235,24 +293,25 @@ export default function InvoicesPage() {
                     )}
                     {balance > 0 && (
                       <span className="font-medium text-destructive">
-                        Balance:{" "}
+                        {isAr ? "الرصيد:" : "Balance:"}{" "}
                         {formatCurrency(balance, inv.currency, inv.country)}
                       </span>
                     )}
                   </div>
                   {inv.dueDate && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      Due: {formatDate(inv.dueDate, inv.country, inv.timezone)}
+                      {isAr ? "الاستحقاق:" : "Due:"}{" "}
+                      {formatDate(inv.dueDate, inv.country, inv.timezone)}
                     </p>
                   )}
                   {canPay && (
                     <div className="mt-3">
-                      <PayButton invoiceId={inv.id} />
+                      <PayButton invoiceId={inv.id} isAr={isAr} />
                     </div>
                   )}
                   {isPayable && !inv.onlinePaymentsEnabled && (
                     <div className="mt-3">
-                      <PaymentUnavailable />
+                      <PaymentUnavailable isAr={isAr} />
                     </div>
                   )}
                 </div>
@@ -265,14 +324,30 @@ export default function InvoicesPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-start text-muted-foreground">
-                  <th className="pb-2 pe-4 font-medium">Date</th>
-                  <th className="pb-2 pe-4 font-medium">Patient</th>
-                  <th className="pb-2 pe-4 font-medium text-end">Total</th>
-                  <th className="pb-2 pe-4 font-medium text-end">Paid</th>
-                  <th className="pb-2 font-medium text-end">Balance</th>
-                  <th className="pb-2 ps-6 pe-4 font-medium">Status</th>
-                  <th className="pb-2 pe-4 font-medium">Due Date</th>
-                  <th className="pb-2 font-medium" />
+                  <th scope="col" className="pb-2 pe-4 text-start font-medium">
+                    {isAr ? "التاريخ" : "Date"}
+                  </th>
+                  <th scope="col" className="pb-2 pe-4 text-start font-medium">
+                    {isAr ? "الحيوان" : "Patient"}
+                  </th>
+                  <th scope="col" className="pb-2 pe-4 font-medium text-end">
+                    {isAr ? "الإجمالي" : "Total"}
+                  </th>
+                  <th scope="col" className="pb-2 pe-4 font-medium text-end">
+                    {isAr ? "المدفوع" : "Paid"}
+                  </th>
+                  <th scope="col" className="pb-2 font-medium text-end">
+                    {isAr ? "الرصيد" : "Balance"}
+                  </th>
+                  <th scope="col" className="pb-2 ps-6 pe-4 text-start font-medium">
+                    {isAr ? "الحالة" : "Status"}
+                  </th>
+                  <th scope="col" className="pb-2 pe-4 text-start font-medium">
+                    {isAr ? "تاريخ الاستحقاق" : "Due Date"}
+                  </th>
+                  <th scope="col" className="pb-2 font-medium">
+                    <span className="sr-only">{isAr ? "الدفع" : "Payment"}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -310,7 +385,7 @@ export default function InvoicesPage() {
                         )}
                         {adjusted > 0 && (
                           <span className="block text-xs text-muted-foreground/80">
-                            Adj{" "}
+                            {isAr ? "معدَّل" : "Adj"}{" "}
                             {formatCurrency(
                               inv.adjustedAmount,
                               inv.currency,
@@ -330,7 +405,7 @@ export default function InvoicesPage() {
                             statusStyles[status] || "bg-muted text-muted-foreground"
                           }`}
                         >
-                          {status}
+                          {statusLabel(status, isAr)}
                         </span>
                       </td>
                       <td className="py-3 pe-4 text-muted-foreground tabular-data">
@@ -338,10 +413,10 @@ export default function InvoicesPage() {
                       </td>
                       <td className="py-3">
                         {canPay && (
-                          <PayButton invoiceId={inv.id} />
+                          <PayButton invoiceId={inv.id} isAr={isAr} />
                         )}
                         {isPayable && !inv.onlinePaymentsEnabled && (
-                          <PaymentUnavailable />
+                          <PaymentUnavailable isAr={isAr} />
                         )}
                       </td>
                     </tr>

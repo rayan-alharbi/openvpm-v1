@@ -96,7 +96,7 @@ describe("inbox UI states", () => {
     expect(source).toContain(
       "relativeTime(\n                          selectedUnmatched.createdAt,\n                          inboxTimeZone",
     );
-    expect(source).toContain("relativeTime(msg.createdAt, inboxTimeZone)");
+    expect(source).toContain("relativeTime(msg.createdAt, inboxTimeZone, locale)");
     expect(source).not.toContain("inboxSettings?.timezone");
     expect(source).not.toContain("return d.toLocaleDateString();");
   });
@@ -145,14 +145,14 @@ describe("inbox UI states", () => {
     );
     expect(source).toContain("Unable to search clients. Please retry.");
     expect(source.indexOf("inboxListError || inboxListMissing")).toBeLessThan(
-      source.indexOf('title="No messages yet"'),
+      source.indexOf('"No messages yet"'),
     );
     expect(source.indexOf("searchError || searchMissing")).toBeLessThan(
-      source.indexOf('title="No clients found"'),
+      source.indexOf('"No clients found"'),
     );
     expect(
       source.indexOf("timelineDisplayError || timelineDisplayMissing"),
-    ).toBeLessThan(source.indexOf('title="No messages with this client yet"'));
+    ).toBeLessThan(source.indexOf('"No messages with this client yet"'));
   });
 
   it("surfaces SMS setup status failures before hiding the inbox setup prompt", () => {
@@ -166,7 +166,7 @@ describe("inbox UI states", () => {
     expect(source).toContain("Unable to check texting setup");
     expect(source).toContain("SMS status unavailable");
     expect(source).toContain("onClick={() => void refetchMessagingStatus()}");
-    expect(source).toContain('aria-label="Dismiss SMS status warning"');
+    expect(source).toContain('"Dismiss SMS status warning"');
     expect(source.indexOf("{showSmsStatusError ? (")).toBeLessThan(
       source.indexOf(") : showSmsBanner && smsSummary ? ("),
     );
@@ -209,11 +209,11 @@ describe("inbox UI states", () => {
   });
 
   it("uses shared empty states for inbox empty panels", () => {
-    expect(source).toContain('title="No messages yet"');
-    expect(source).toContain('title="No clients found"');
-    expect(source).toContain('title="Type to search for a client"');
-    expect(source).toContain('title="No messages with this client yet"');
-    expect(source).toContain('label: "New message"');
+    expect(source).toContain('"No messages yet"');
+    expect(source).toContain('"No clients found"');
+    expect(source).toContain('"Type to search for a client"');
+    expect(source).toContain('"No messages with this client yet"');
+    expect(source).toContain('"New message"');
   });
 
   it("bounds compose inputs with the shared communications policy", () => {
@@ -250,7 +250,7 @@ describe("inbox UI states", () => {
     expect(source).toContain(
       "const composeContentMaxLength = communicationContentMaxLength(",
     );
-    expect(source).toContain('<option value="portal">Portal</option>');
+    expect(source).toContain('<option value="portal">{isAr ? "البوابة" : "Portal"}</option>');
     expect(source).not.toContain('<option value="email">Email</option>');
     expect(source).toContain('useState<Channel>("portal")');
     expect(source).toContain('composeChannel === "portal"');
@@ -309,7 +309,7 @@ describe("inbox UI states", () => {
       "selectedClientId || selectedUnmatched || newMessageMode",
     );
     expect(source).toContain('"hidden"');
-    expect(source).toContain("md:w-80 md:border-r");
+    expect(source).toContain("md:w-80 md:border-e");
     expect(source).toContain("Back to conversations");
     expect(source).toContain("setSelectedUnmatched(null);");
   });

@@ -33,7 +33,8 @@ export function NewsletterConfirmation() {
       const response = await fetch("/api/growth/newsletter/confirm", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
       });
-      const result = await response.json();
+      // Gateway errors return HTML; keep the friendly message instead of a parser error.
+      const result = (await response.json().catch(() => ({}))) as { error?: string };
       if (activeToken.current !== token) return;
       if (!response.ok) throw new Error(result.error || "Please try again.");
       setState("confirmed"); setToken(null); activeToken.current = null;

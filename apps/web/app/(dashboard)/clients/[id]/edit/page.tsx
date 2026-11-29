@@ -24,6 +24,7 @@ import {
   isRequiredClientTextValid,
 } from "@/lib/clients/policy";
 import { normalizeE164 } from "@/lib/messaging/phone";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import {
   phoneNumbersMatchForConsent,
   SMS_CONSENT_DISCLOSURE,
@@ -90,6 +91,7 @@ function canManageClientFormRole(role?: string | null): boolean {
 }
 
 function EditClientForm() {
+  const { locale } = useTranslation();
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [form, setForm] = useState({
@@ -225,12 +227,13 @@ function EditClientForm() {
       id: params.id,
       firstName: form.firstName.trim(),
       lastName: form.lastName.trim(),
-      email: form.email.trim() || undefined,
-      phone: form.phone.trim() || undefined,
-      address: form.address.trim() || undefined,
-      city: form.city.trim() || undefined,
-      state: form.state.trim() || undefined,
-      zip: form.zip.trim() || undefined,
+      // Empty strings are sent on purpose so the server clears the field.
+      email: form.email.trim(),
+      phone: form.phone.trim(),
+      address: form.address.trim(),
+      city: form.city.trim(),
+      state: form.state.trim(),
+      zip: form.zip.trim(),
       ...(preferredContactTouched ? { preferredContactMethod } : {}),
       ...(smsConsentTouched ? { smsConsent } : {}),
     });
@@ -488,7 +491,7 @@ function EditClientForm() {
                     {` · ${event.destinationE164}`}
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
-                    {new Date(event.occurredAt).toLocaleString()} ·{" "}
+                    {formatDateTime(event.occurredAt, locale)} ·{" "}
                     {event.source}
                     {event.actorName
                       ? ` · ${event.actorName}`

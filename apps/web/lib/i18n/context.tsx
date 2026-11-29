@@ -178,3 +178,11 @@ export function useTranslation(): I18nContextValue {
   }
   return ctx;
 }
+
+/**
+ * Current locale without requiring a provider. Shared UI primitives use this
+ * so they still render (in English) in isolated tests and standalone pages.
+ */
+export function useOptionalLocale(): Locale {
+  return useContext(I18nContext)?.locale ?? "en";
+}

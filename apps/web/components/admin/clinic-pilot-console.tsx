@@ -7,6 +7,7 @@ import {
   Circle,
   FlaskConical,
 } from "lucide-react";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 
 type PracticeOption = {
@@ -323,6 +324,7 @@ export function ClinicPilotConsole({
   practices: PracticeOption[];
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
   const {
     data: pilots,
     error,
@@ -337,6 +339,9 @@ export function ClinicPilotConsole({
         utils.admin.activationRecovery.invalidate(),
       ]);
       setDraft(null);
+      // The saved clinic is now enrolled and drops out of the candidate list;
+      // clear the stale selection so "Review for pilot" is not a dead button.
+      setCandidateId("");
     },
   });
 
@@ -542,12 +547,12 @@ export function ClinicPilotConsole({
                   <span>
                     Review:{" "}
                     {pilot.nextReviewAt
-                      ? new Date(pilot.nextReviewAt).toLocaleString()
+                      ? formatDateTime(pilot.nextReviewAt, locale)
                       : "closed"}
                   </span>
                   <span>Blockers: {pilot.blockerCodes.length}</span>
                   <span>
-                    Audit: {new Date(pilot.lastChangedAt).toLocaleString()} by{" "}
+                    Audit: {formatDateTime(pilot.lastChangedAt, locale)} by{" "}
                     {pilot.lastChangedBy}
                   </span>
                   <span>Owner: {pilot.ownerIdentity}</span>
