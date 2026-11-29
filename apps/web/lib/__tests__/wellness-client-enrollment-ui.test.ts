@@ -27,8 +27,10 @@ describe("wellness client enrollment UI", () => {
     expect(source).toContain("canManageWellnessMemberships={canManageWellnessMemberships}");
     expect(source).toContain("canManageWellnessMemberships &&");
     expect(source).toContain(
-      "{canManageWellnessMemberships ? \"Actions\" : \"Access\"}"
+      "{canManageWellnessMemberships\n                    ? isAr"
     );
+    expect(source).toContain(': "Actions"');
+    expect(source).toContain(': "Access"}');
     expect(source).toContain("Read-only");
     expect(source).toContain("canManageClientDetails\n                ? {");
 
@@ -87,8 +89,8 @@ describe("wellness client enrollment UI", () => {
     const source = readFileSync("app/(dashboard)/clients/[id]/page.tsx", "utf8");
 
     expect(source).toContain('import { EmptyState } from "@/components/common/empty-state"');
-    expect(source).toContain('title="No patients for this client yet"');
-    expect(source).toContain('label: "Add patient"');
+    expect(source).toContain(': "No patients for this client yet"');
+    expect(source).toContain('label: isAr ? "إضافة مريض" : "Add patient"');
     expect(source).toContain("const plansMissing =");
     expect(source).toContain("const enrollmentsMissing =");
     expect(source).toContain(

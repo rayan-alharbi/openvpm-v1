@@ -515,12 +515,12 @@ describe("clinical correction consumers", () => {
       );
     }
     expect(patientPage).toContain("Allergy correction history");
-    expect(patientPage).toContain(
-      'triggerLabel="Mark allergy entered in error"',
+    expect(patientPage).toMatch(
+      /triggerLabel=(?:"Mark allergy entered in error"|\{\s*isAr\s*\?\s*"[^"]+"\s*:\s*"Mark allergy entered in error"\s*\})/,
     );
     for (const source of [patientPage, encounterPage]) {
-      expect(source).toContain(
-        'Reaction: {allergy.reaction || "Not documented"}',
+      expect(source).toMatch(
+        /Reaction: \{allergy\.reaction \|\| "Not documented"\}|allergy\.reaction \|\| \(isAr \? "[^"]+" : "Not documented"\)/,
       );
     }
     expect(backup).toContain('"patientAllergyId"');

@@ -44,7 +44,8 @@ export function BreederLivestockPanel({
   clientName,
   clientCity,
 }: BreederLivestockPanelProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
   const router = useRouter();
   const utils = trpc.useUtils();
 
@@ -70,11 +71,18 @@ export function BreederLivestockPanel({
   const upsertProfile = trpc.herds.upsertBreederProfile.useMutation({
     onSuccess: () => {
       utils.herds.getBreeder.invalidate({ clientId });
-      toast.success("تم تسجيل العميل كمربي ماشية بنجاح");
+      toast.success(
+        isAr
+          ? "تم تسجيل العميل كمربي ماشية بنجاح"
+          : "Client registered as a livestock breeder"
+      );
       setRegisterModalOpen(false);
     },
     onError: (err) => {
-      toast.error(err.message || "تعذر تسجيل ملف المربي");
+      toast.error(
+        err.message ||
+          (isAr ? "تعذر تسجيل ملف المربي" : "Could not register the breeder profile")
+      );
     },
   });
 
@@ -96,7 +104,11 @@ export function BreederLivestockPanel({
       <div className="mt-6 rounded-lg border border-border bg-card p-6">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <RefreshCw className="h-4 w-4 animate-spin text-primary" />
-          <span>جارٍ فحص بيانات المربي والحيازات...</span>
+          <span>
+            {isAr
+              ? "جارٍ فحص بيانات المربي والحيازات..."
+              : "Checking breeder and holdings data..."}
+          </span>
         </div>
       </div>
     );
@@ -124,7 +136,9 @@ export function BreederLivestockPanel({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-heading text-lg font-semibold text-foreground">
-                ملف مربي الماشية والحيازات (MEWA)
+                {isAr
+                  ? "ملف مربي الماشية والحيازات (MEWA)"
+                  : "Livestock breeder & holdings profile (MEWA)"}
               </h3>
               {isRegisteredBreeder && (
                 <Badge
@@ -150,7 +164,9 @@ export function BreederLivestockPanel({
               )}
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              سجل الحيازات الزراعية، أرقام MEWA، وتتبع تعداد قطعان المواشي
+              {isAr
+                ? "سجل الحيازات الزراعية، أرقام MEWA، وتتبع تعداد قطعان المواشي"
+                : "Agricultural holdings register, MEWA numbers, and herd headcount tracking"}
             </p>
           </div>
         </div>
@@ -160,7 +176,7 @@ export function BreederLivestockPanel({
             onClick={() => router.push(`/farms?breederId=${clientId}`)}
             className="gap-2 shrink-0"
           >
-            <span>إدارة الحيازات والقطعان</span>
+            <span>{isAr ? "إدارة الحيازات والقطعان" : "Manage holdings & herds"}</span>
             <ArrowIcon className="h-4 w-4" />
           </Button>
         ) : (
@@ -170,7 +186,7 @@ export function BreederLivestockPanel({
             className="border-primary/40 text-primary hover:bg-primary/5 gap-2 shrink-0"
           >
             <Plus className="h-4 w-4" />
-            <span>تسجيل كمربي ماشية</span>
+            <span>{isAr ? "تسجيل كمربي ماشية" : "Register as livestock breeder"}</span>
           </Button>
         )}
       </div>
@@ -197,7 +213,7 @@ export function BreederLivestockPanel({
             </div>
             <div className="rounded-lg border border-border bg-muted/20 p-3">
               <span className="text-muted-foreground block text-[11px]">
-                إجمالي رؤوس الماشية
+                {isAr ? "إجمالي رؤوس الماشية" : "Total livestock head"}
               </span>
               <span className="text-lg font-bold text-primary block mt-0.5">
                 {totalLivestockHeads} {t.farms.badges.headCount}
@@ -222,7 +238,7 @@ export function BreederLivestockPanel({
           {holdings.length > 0 && (
             <div className="space-y-2 mt-3">
               <span className="text-xs font-semibold text-muted-foreground block">
-                الحيازات المسجلة ({holdings.length})
+                {isAr ? "الحيازات المسجلة" : "Registered holdings"} ({holdings.length})
               </span>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {holdings.map((h) => (
@@ -268,9 +284,9 @@ export function BreederLivestockPanel({
         /* Empty / Not Registered Prompt */
         <div className="mt-4 rounded-lg bg-muted/20 p-4 border border-border/60 text-xs text-muted-foreground flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="leading-relaxed">
-            هذا العميل غير مسجل كمربي ماشية حتى الآن. عند التسجيل، يمكنك توثيق
-            الحيازات الزراعية وأرقام MEWA ومتابعة حركة القطعان والتطعيمات
-            الميدانية.
+            {isAr
+              ? "هذا العميل غير مسجل كمربي ماشية حتى الآن. عند التسجيل، يمكنك توثيق الحيازات الزراعية وأرقام MEWA ومتابعة حركة القطعان والتطعيمات الميدانية."
+              : "This client is not registered as a livestock breeder yet. Once registered, you can record agricultural holdings and MEWA numbers and track herd movements and field vaccinations."}
           </p>
           <Button
             size="sm"
@@ -278,7 +294,7 @@ export function BreederLivestockPanel({
             className="shrink-0 gap-1.5"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>تسجيل كمربي ماشية</span>
+            <span>{isAr ? "تسجيل كمربي ماشية" : "Register as livestock breeder"}</span>
           </Button>
         </div>
       )}
@@ -289,10 +305,16 @@ export function BreederLivestockPanel({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Tractor className="h-5 w-5 text-primary" />
-              <span>تسجيل العميل كمربي ماشية</span>
+              <span>
+                {isAr
+                  ? "تسجيل العميل كمربي ماشية"
+                  : "Register client as livestock breeder"}
+              </span>
             </DialogTitle>
             <DialogDescription>
-              إنشاء الملف الزراعي لـ ({clientName}) لربط الحيازات والقطعان
+              {isAr
+                ? `إنشاء الملف الزراعي لـ (${clientName}) لربط الحيازات والقطعان`
+                : `Create the agricultural profile for (${clientName}) to link holdings and herds`}
             </DialogDescription>
           </DialogHeader>
 
@@ -300,7 +322,7 @@ export function BreederLivestockPanel({
             {/* Breeder Type */}
             <div>
               <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
-                نوع المربي *
+                {isAr ? "نوع المربي *" : "Breeder type *"}
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -357,7 +379,8 @@ export function BreederLivestockPanel({
             {/* Agricultural Registry Number */}
             <div>
               <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
-                {t.farms.fields.agriculturalRegistry} (رقم السجل الزراعي MEWA)
+                {t.farms.fields.agriculturalRegistry}{" "}
+                {isAr ? "(رقم السجل الزراعي MEWA)" : "(MEWA agricultural registry number)"}
               </label>
               <Input
                 value={agriculturalRegistryNumber}
@@ -376,7 +399,11 @@ export function BreederLivestockPanel({
               <Textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="ملاحظات حول النشاط الزراعي أو التراخيص..."
+                placeholder={
+                  isAr
+                    ? "ملاحظات حول النشاط الزراعي أو التراخيص..."
+                    : "Notes about farming activity or licences..."
+                }
                 rows={2}
               />
             </div>
@@ -396,7 +423,7 @@ export function BreederLivestockPanel({
                 {upsertProfile.isPending ? (
                   <RefreshCw className="h-4 w-4 animate-spin me-2" />
                 ) : null}
-                <span>حفظ وتسجيل المربي</span>
+                <span>{isAr ? "حفظ وتسجيل المربي" : "Save & register breeder"}</span>
               </Button>
             </DialogFooter>
           </form>

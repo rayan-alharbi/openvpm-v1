@@ -51,6 +51,36 @@ const communicationChannelLabels = {
   portal: "Portal",
 } as const;
 
+const communicationChannelLabelsAr: Record<
+  keyof typeof communicationChannelLabels,
+  string
+> = {
+  phone: "هاتف",
+  sms: "رسالة نصية",
+  email: "بريد إلكتروني",
+  portal: "البوابة",
+};
+
+// Arabic for the English labels returned by communicationStatusLabel().
+const communicationStatusLabelsAr: Record<string, string> = {
+  Pending: "قيد الانتظار",
+  Sent: "مُرسلة",
+  Delivered: "تم التسليم",
+  Read: "مقروءة",
+  Failed: "فشلت",
+  "Delivery unknown": "حالة التسليم غير معروفة",
+  "Read by clinic": "قرأتها العيادة",
+  Unread: "غير مقروءة",
+  "Read by client": "قرأها العميل",
+  "Delivered to portal": "سُلّمت إلى البوابة",
+};
+
+const patientStatusLabels: Record<string, { en: string; ar: string }> = {
+  active: { en: "active", ar: "نشط" },
+  inactive: { en: "inactive", ar: "غير نشط" },
+  deceased: { en: "deceased", ar: "متوفى" },
+};
+
 function canManageClientDetailsRole(role?: string | null): boolean {
   return (
     role === "admin" ||
@@ -81,8 +111,13 @@ function CommunicationChannelIcon({
 }
 
 function ClientDetailLoadingPanel() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
-    <div className="space-y-4 animate-pulse" aria-label="Loading client">
+    <div
+      className="space-y-4 animate-pulse"
+      aria-label={isAr ? "جارٍ تحميل العميل" : "Loading client"}
+    >
       <div className="h-32 rounded-lg border border-border bg-card p-6" />
       <div className="h-28 rounded-lg border border-border bg-card p-6" />
       <div className="h-44 rounded-lg border border-border bg-card p-6" />
@@ -95,6 +130,8 @@ export default function ClientDetailPage() {
   const router = useRouter();
   const utils = trpc.useUtils();
   const { data: session } = useSession();
+  const { locale, t } = useTranslation();
+  const isAr = locale === "ar";
   const [confirmRotatePortal, setConfirmRotatePortal] = useState(false);
   const [issuedPortalToken, setIssuedPortalToken] = useState<string | null>(
     null,
@@ -115,7 +152,9 @@ export default function ClientDetailPage() {
       setIssuedPortalToken(result.accessToken);
       utils.clients.getById.invalidate({ id: params.id });
       setConfirmRotatePortal(false);
-      toast.success("One-time portal link created");
+      toast.success(
+        isAr ? "تم إنشاء رابط البوابة لمرة واحدة" : "One-time portal link created"
+      );
     },
     onError: (err) => {
       toast.error(err.message);
@@ -130,13 +169,15 @@ export default function ClientDetailPage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Unable to load client"
+        title={isAr ? "تعذّر تحميل العميل" : "Unable to load client"}
         description={
           error?.message ??
-          "Choose a client from the Clients list before opening the detail page."
+          (isAr
+            ? "اختر عميلاً من قائمة العملاء قبل فتح صفحة التفاصيل."
+            : "Choose a client from the Clients list before opening the detail page.")
         }
         action={{
-          label: "Back to Clients",
+          label: isAr ? "العودة إلى العملاء" : "Back to Clients",
           onClick: () => router.push("/clients"),
           icon: ArrowLeft,
         }}
@@ -157,10 +198,10 @@ export default function ClientDetailPage() {
       await navigator.clipboard.writeText(
         `${window.location.origin}${portalPath}`
       );
-      toast.success("Portal link copied");
+      toast.success(isAr ? "تم نسخ رابط البوابة" : "Portal link copied");
       emitGuideSignal(GUIDE_SIGNALS.portalLinkCopied);
     } catch {
-      toast.error("Could not copy portal link");
+      toast.error(isAr ? "تعذّر نسخ رابط البوابة" : "Could not copy portal link");
     }
   };
 
@@ -181,8 +222,8 @@ export default function ClientDetailPage() {
         onClick={() => router.push("/clients")}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Clients
+        <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
+        {isAr ? "العودة إلى العملاء" : "Back to Clients"}
       </Button>
 
       <div className="rounded-lg border border-border bg-card p-6">
@@ -218,7 +259,7 @@ export default function ClientDetailPage() {
               size="sm"
               onClick={() => router.push(`/clients/${client.id}/edit`)}
             >
-              Edit
+              {isAr ? "تعديل" : "Edit"}
             </Button>
           )}
         </div>
@@ -231,15 +272,18 @@ export default function ClientDetailPage() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h3 className="font-heading text-lg font-semibold">
-              Client Portal
+              {isAr ? "بوابة العميل" : "Client Portal"}
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Create a private, one-time link so the client can start a secure
-              portal session. Links expire after 15 minutes.
+              {isAr
+                ? "أنشئ رابطاً خاصاً لمرة واحدة ليبدأ العميل جلسة آمنة في البوابة. تنتهي صلاحية الروابط بعد 15 دقيقة."
+                : "Create a private, one-time link so the client can start a secure portal session. Links expire after 15 minutes."}
             </p>
             {!canManageClientDetails ? (
               <p className="mt-3 text-sm text-muted-foreground">
-                Portal links are available to staff with client write access.
+                {isAr
+                  ? "روابط البوابة متاحة للموظفين الذين يملكون صلاحية تعديل بيانات العملاء."
+                  : "Portal links are available to staff with client write access."}
               </p>
             ) : portalPath ? (
               <div className="mt-3 break-all rounded-md border border-border bg-muted px-3 py-2 text-sm">
@@ -248,18 +292,27 @@ export default function ClientDetailPage() {
             ) : (
               <p className="mt-3 text-sm text-muted-foreground">
                 {client.portalAccessState === "ready"
-                  ? "A one-time link is active, but its secret is no longer displayed. Reset access to create another."
+                  ? isAr
+                    ? "يوجد رابط لمرة واحدة نشط، لكن رمزه السري لم يعد معروضاً. أعد ضبط الوصول لإنشاء رابط آخر."
+                    : "A one-time link is active, but its secret is no longer displayed. Reset access to create another."
                   : client.portalAccessState === "consumed"
-                    ? "The client has used their latest link. Reset access only if they need a new session."
+                    ? isAr
+                      ? "استخدم العميل أحدث رابط له. أعد ضبط الوصول فقط إذا احتاج إلى جلسة جديدة."
+                      : "The client has used their latest link. Reset access only if they need a new session."
                     : client.portalAccessState === "expired"
-                      ? "The latest one-time link has expired."
-                      : "No portal link has been issued for this client yet."}
+                      ? isAr
+                        ? "انتهت صلاحية أحدث رابط لمرة واحدة."
+                        : "The latest one-time link has expired."
+                      : isAr
+                        ? "لم يُصدر أي رابط بوابة لهذا العميل حتى الآن."
+                        : "No portal link has been issued for this client yet."}
               </p>
             )}
             {confirmRotatePortal ? (
               <p className="mt-2 text-xs text-amber-700">
-                Resetting access invalidates the previous link and signs this
-                client out of every active portal session.
+                {isAr
+                  ? "إعادة ضبط الوصول تُبطل الرابط السابق وتُخرج هذا العميل من جميع جلسات البوابة النشطة."
+                  : "Resetting access invalidates the previous link and signs this client out of every active portal session."}
               </p>
             ) : null}
           </div>
@@ -273,7 +326,7 @@ export default function ClientDetailPage() {
                   className="gap-2"
                 >
                   <Copy className="h-4 w-4" />
-                  Copy
+                  {isAr ? "نسخ" : "Copy"}
                 </Button>
                 <Button
                   variant="outline"
@@ -283,7 +336,7 @@ export default function ClientDetailPage() {
                 >
                   <a href={portalPath} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="h-4 w-4" />
-                    Open
+                    {isAr ? "فتح" : "Open"}
                   </a>
                 </Button>
               </>
@@ -298,12 +351,20 @@ export default function ClientDetailPage() {
               >
                 <RefreshCw className="h-4 w-4" />
                 {rotatePortalToken.isPending
-                  ? "Updating..."
+                  ? isAr
+                    ? "جارٍ التحديث..."
+                    : "Updating..."
                   : client.portalAccessState !== "not_issued"
                     ? confirmRotatePortal
-                      ? "Confirm Reset"
-                      : "Reset Access"
-                    : "Create Link"}
+                      ? isAr
+                        ? "تأكيد إعادة الضبط"
+                        : "Confirm Reset"
+                      : isAr
+                        ? "إعادة ضبط الوصول"
+                        : "Reset Access"
+                    : isAr
+                      ? "إنشاء رابط"
+                      : "Create Link"}
               </Button>
             )}
             {canManageClientDetails && confirmRotatePortal ? (
@@ -312,7 +373,7 @@ export default function ClientDetailPage() {
                 size="sm"
                 onClick={() => setConfirmRotatePortal(false)}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
             ) : null}
           </div>
@@ -334,7 +395,7 @@ export default function ClientDetailPage() {
 
       <div className="mt-6">
         <h3 className="font-heading text-lg font-semibold mb-4">
-          Patients ({client.patients.length})
+          {isAr ? "المرضى" : "Patients"} ({client.patients.length})
         </h3>
         {client.patients.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -352,8 +413,10 @@ export default function ClientDetailPage() {
                 </div>
                 <div className="mt-1 text-sm text-muted-foreground">
                   {patient.species &&
-                    patient.species.charAt(0).toUpperCase() +
-                      patient.species.slice(1)}
+                    (isAr
+                      ? t(`patients.speciesLabels.${patient.species}`)
+                      : patient.species.charAt(0).toUpperCase() +
+                        patient.species.slice(1))}
                   {patient.breed ? ` \u00B7 ${patient.breed}` : ""}
                 </div>
                 <div className="mt-1">
@@ -366,7 +429,11 @@ export default function ClientDetailPage() {
                           : "bg-amber-100 text-amber-700"
                     }`}
                   >
-                    {patient.status ?? "active"}
+                    {(() => {
+                      const status = patient.status ?? "active";
+                      const label = patientStatusLabels[status];
+                      return label ? (isAr ? label.ar : label.en) : status;
+                    })()}
                   </span>
                 </div>
               </div>
@@ -375,11 +442,15 @@ export default function ClientDetailPage() {
         ) : (
           <EmptyState
             icon={PawPrint}
-            title="No patients for this client yet"
+            title={
+              isAr
+                ? "لا يوجد مرضى لهذا العميل حتى الآن"
+                : "No patients for this client yet"
+            }
             action={
               canManageClientDetails
                 ? {
-                    label: "Add patient",
+                    label: isAr ? "إضافة مريض" : "Add patient",
                     onClick: () => {
                       const ownerName = `${client.firstName} ${client.lastName}`;
                       router.push(
@@ -399,6 +470,7 @@ export default function ClientDetailPage() {
 
 function CommunicationLogPanel({ clientId }: { clientId: string }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const {
     data: communicationSettings,
     isLoading: settingsLoading,
@@ -430,22 +502,26 @@ function CommunicationLogPanel({ clientId }: { clientId: string }) {
     <div className="mt-6 rounded-lg border border-border bg-card p-6">
       <div>
         <h3 className="font-heading text-lg font-semibold">
-          Communication Log
+          {isAr ? "سجل التواصل" : "Communication Log"}
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Calls, texts, emails, and portal requests linked to this client.
+          {isAr
+            ? "المكالمات والرسائل النصية ورسائل البريد الإلكتروني وطلبات البوابة المرتبطة بهذا العميل."
+            : "Calls, texts, emails, and portal requests linked to this client."}
         </p>
       </div>
 
       {communicationLogError || communicationLogMissing ? (
         <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
           {communicationLogError?.message ??
-            "Unable to load communication log. Please retry."}
+            (isAr
+              ? "تعذّر تحميل سجل التواصل. يرجى إعادة المحاولة."
+              : "Unable to load communication log. Please retry.")}
         </div>
       ) : isCommunicationLogLoading ? (
         <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading communication log...
+          {isAr ? "جارٍ تحميل سجل التواصل..." : "Loading communication log..."}
         </div>
       ) : verifiedCommunicationSettings &&
         communications &&
@@ -455,8 +531,17 @@ function CommunicationLogPanel({ clientId }: { clientId: string }) {
             const channel =
               message.channel as keyof typeof communicationChannelLabels;
             const directionLabel =
-              message.direction === "outbound" ? "Outbound" : "Inbound";
+              message.direction === "outbound"
+                ? isAr
+                  ? "صادرة"
+                  : "Outbound"
+                : isAr
+                  ? "واردة"
+                  : "Inbound";
             const statusLabel = communicationStatusLabel(message);
+            const displayStatusLabel = isAr
+              ? communicationStatusLabelsAr[statusLabel] ?? statusLabel
+              : statusLabel;
 
             return (
               <article key={message.id} className="p-4">
@@ -465,20 +550,24 @@ function CommunicationLogPanel({ clientId }: { clientId: string }) {
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline" className="gap-1.5">
                         <CommunicationChannelIcon channel={channel} />
-                        {communicationChannelLabels[channel]}
+                        {isAr
+                          ? communicationChannelLabelsAr[channel] ??
+                            communicationChannelLabels[channel]
+                          : communicationChannelLabels[channel]}
                       </Badge>
                       <span className="text-xs font-medium uppercase text-muted-foreground">
                         {directionLabel}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {statusLabel}
+                        {displayStatusLabel}
                       </span>
                     </div>
                     {message.subject ? (
                       <p className="text-sm font-medium">{message.subject}</p>
                     ) : null}
                     <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                      {message.content?.trim() || "No content"}
+                      {message.content?.trim() ||
+                        (isAr ? "لا يوجد محتوى" : "No content")}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -499,8 +588,12 @@ function CommunicationLogPanel({ clientId }: { clientId: string }) {
         <EmptyState
           className="mt-4"
           icon={MessageSquare}
-          title="No communication log yet"
-          description="Messages, calls, and portal requests linked to this client will appear here."
+          title={isAr ? "لا يوجد سجل تواصل حتى الآن" : "No communication log yet"}
+          description={
+            isAr
+              ? "ستظهر هنا الرسائل والمكالمات وطلبات البوابة المرتبطة بهذا العميل."
+              : "Messages, calls, and portal requests linked to this client will appear here."
+          }
         />
       )}
     </div>
@@ -564,7 +657,9 @@ function WellnessEnrollmentPanel({
   );
   const enroll = trpc.wellness.enroll.useMutation({
     onSuccess: () => {
-      toast.success("Wellness enrollment created");
+      toast.success(
+        isAr ? "تم إنشاء الاشتراك في خطة العافية" : "Wellness enrollment created"
+      );
       utils.wellness.listEnrollments.invalidate({
         clientId: client.id,
         status: "active",
@@ -578,7 +673,9 @@ function WellnessEnrollmentPanel({
   });
   const cancelEnrollment = trpc.wellness.cancel.useMutation({
     onSuccess: () => {
-      toast.success("Wellness enrollment cancelled");
+      toast.success(
+        isAr ? "تم إلغاء الاشتراك في خطة العافية" : "Wellness enrollment cancelled"
+      );
       utils.wellness.listEnrollments.invalidate({
         clientId: client.id,
         status: "active",
@@ -609,19 +706,33 @@ function WellnessEnrollmentPanel({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-heading text-lg font-semibold">
-                Wellness Membership
+                {isAr ? "عضوية العافية" : "Wellness Membership"}
               </h3>
-              <Badge variant="secondary">Invoice schedule</Badge>
+              <Badge variant="secondary">
+                {isAr ? "جدول الفواتير" : "Invoice schedule"}
+              </Badge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               {isLoading
-                ? "Loading plans..."
+                ? isAr
+                  ? "جارٍ تحميل الخطط..."
+                  : "Loading plans..."
                 : error
                 ? error.message
                 : plansMissing
-                ? "Unable to load wellness plans. Please retry."
+                ? isAr
+                  ? "تعذّر تحميل خطط العافية. يرجى إعادة المحاولة."
+                  : "Unable to load wellness plans. Please retry."
                 : activePlans.length === 0
-                ? "No active wellness plans configured."
+                ? isAr
+                  ? "لا توجد خطط عافية نشطة مُعدّة."
+                  : "No active wellness plans configured."
+                : isAr
+                ? activePlans.length === 1
+                  ? "خطة نشطة واحدة"
+                  : activePlans.length === 2
+                  ? "خطتان نشطتان"
+                  : `${activePlans.length} خطط نشطة`
                 : `${activePlans.length} active plan${activePlans.length === 1 ? "" : "s"}`}
             </p>
             {error || plansMissing ? (
@@ -635,8 +746,9 @@ function WellnessEnrollmentPanel({
               </Button>
             ) : null}
             <p className="mt-1 text-xs text-muted-foreground">
-              Enrollment creates scheduled invoices; saved cards are not
-              auto-charged.
+              {isAr
+                ? "ينشئ الاشتراك فواتير مجدولة؛ ولا تُخصم المبالغ تلقائياً من البطاقات المحفوظة."
+                : "Enrollment creates scheduled invoices; saved cards are not auto-charged."}
             </p>
           </div>
         </div>
@@ -650,7 +762,7 @@ function WellnessEnrollmentPanel({
               disabled={enroll.isPending || !enrollmentsReady}
               aria-label={isAr ? "خطة العافية" : "Wellness plan"}
             >
-              <option value="">Select plan</option>
+              <option value="">{isAr ? "اختر خطة" : "Select plan"}</option>
               {activePlans.map((plan) => (
                 <option key={plan.id} value={plan.id}>
                   {plan.name}
@@ -664,7 +776,7 @@ function WellnessEnrollmentPanel({
               disabled={enroll.isPending || !enrollmentsReady}
               aria-label={isAr ? "المريض المشمول بالخطة" : "Patient covered by the plan"}
             >
-              <option value="">Client account</option>
+              <option value="">{isAr ? "حساب العميل" : "Client account"}</option>
               {activePatients.map((patient) => (
                 <option key={patient.id} value={patient.id}>
                   {patient.name}
@@ -683,11 +795,11 @@ function WellnessEnrollmentPanel({
               }
             >
               {enroll.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <HeartPulse className="mr-2 h-4 w-4" />
+                <HeartPulse className="me-2 h-4 w-4" />
               )}
-              Enroll
+              {isAr ? "اشتراك" : "Enroll"}
             </Button>
           </div>
         )}
@@ -701,7 +813,11 @@ function WellnessEnrollmentPanel({
         </div>
       ) : enrollmentsMissing ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          <span>Unable to load wellness memberships. Please retry.</span>
+          <span>
+            {isAr
+              ? "تعذّر تحميل عضويات العافية. يرجى إعادة المحاولة."
+              : "Unable to load wellness memberships. Please retry."}
+          </span>
           <Button size="sm" variant="outline" onClick={() => enrollmentsQuery.refetch()}>
             {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
@@ -709,21 +825,33 @@ function WellnessEnrollmentPanel({
       ) : enrollmentsQuery.isLoading ? (
         <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading memberships...
+          {isAr ? "جارٍ تحميل العضويات..." : "Loading memberships..."}
         </div>
       ) : activeEnrollments.length > 0 ? (
         <div className="mt-4 overflow-x-auto rounded-lg border border-border">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/50">
-                <th className="px-4 py-3 text-left font-medium">Plan</th>
-                <th className="px-4 py-3 text-left font-medium">Patient</th>
-                <th className="px-4 py-3 text-left font-medium">
-                  Next Invoice
+                <th className="px-4 py-3 text-start font-medium">
+                  {isAr ? "الخطة" : "Plan"}
                 </th>
-                <th className="px-4 py-3 text-right font-medium">Price</th>
-                <th className="px-4 py-3 text-right font-medium">
-                  {canManageWellnessMemberships ? "Actions" : "Access"}
+                <th className="px-4 py-3 text-start font-medium">
+                  {isAr ? "المريض" : "Patient"}
+                </th>
+                <th className="px-4 py-3 text-start font-medium">
+                  {isAr ? "الفاتورة التالية" : "Next Invoice"}
+                </th>
+                <th className="px-4 py-3 text-end font-medium">
+                  {isAr ? "السعر" : "Price"}
+                </th>
+                <th className="px-4 py-3 text-end font-medium">
+                  {canManageWellnessMemberships
+                    ? isAr
+                      ? "الإجراءات"
+                      : "Actions"
+                    : isAr
+                      ? "الصلاحية"
+                      : "Access"}
                 </th>
               </tr>
             </thead>
@@ -737,7 +865,8 @@ function WellnessEnrollmentPanel({
                     {enrollment.planName}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {enrollment.patientName || "Client account"}
+                    {enrollment.patientName ||
+                      (isAr ? "حساب العميل" : "Client account")}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {formatClinicalDate(
@@ -747,10 +876,10 @@ function WellnessEnrollmentPanel({
                       locale
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums">
+                  <td className="px-4 py-3 text-end tabular-nums">
                     {formatCurrency(enrollment.price)}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-end">
                     {canManageWellnessMemberships ? (
                       <Button
                         size="sm"
@@ -774,7 +903,7 @@ function WellnessEnrollmentPanel({
                       </Button>
                     ) : (
                       <span className="text-xs text-muted-foreground">
-                        Read-only
+                        {isAr ? "للقراءة فقط" : "Read-only"}
                       </span>
                     )}
                   </td>
@@ -787,9 +916,13 @@ function WellnessEnrollmentPanel({
 
       <ActionConfirmationDialog
         open={Boolean(pendingCancelEnrollmentId)}
-        title="Cancel wellness enrollment"
-        description="Cancel this wellness enrollment? Future scheduled invoices will stop, while already-issued invoices remain in billing history."
-        confirmLabel="Cancel enrollment"
+        title={isAr ? "إلغاء الاشتراك في خطة العافية" : "Cancel wellness enrollment"}
+        description={
+          isAr
+            ? "هل تريد إلغاء هذا الاشتراك في خطة العافية؟ ستتوقف الفواتير المجدولة مستقبلاً، بينما تبقى الفواتير الصادرة مسبقاً في سجل الفوترة."
+            : "Cancel this wellness enrollment? Future scheduled invoices will stop, while already-issued invoices remain in billing history."
+        }
+        confirmLabel={isAr ? "إلغاء الاشتراك" : "Cancel enrollment"}
         confirmVariant="destructive"
         isPending={cancelEnrollment.isPending}
         onCancel={() => setPendingCancelEnrollmentId(null)}

@@ -89,18 +89,18 @@ export default function TransfersPage() {
     return raw.map((t: any) => ({
       id: t.id,
       transferNumber: t.transferNumber ?? t.id?.slice?.(0, 8) ?? "TRF",
-      fromLocationName: t.fromLocationName ?? "Origin",
-      toLocationName: t.toLocationName ?? "Destination",
+      fromLocationName: t.fromLocationName ?? (isAr ? "المصدر" : "Origin"),
+      toLocationName: t.toLocationName ?? (isAr ? "الوجهة" : "Destination"),
       status: t.status ?? "pending",
       itemCount: Number(t.itemCount ?? t.items?.length ?? 0),
       totalQuantity: Number(t.totalQuantity ?? 0),
       totalValueSar: Number(t.totalValueSar ?? 0),
-      createdBy: t.createdBy ?? t.creatorName ?? "Staff",
+      createdBy: t.createdBy ?? t.creatorName ?? (isAr ? "موظف" : "Staff"),
       createdAt: t.createdAt ?? new Date().toISOString(),
       completedAt: t.completedAt ?? null,
       items: Array.isArray(t.items) ? t.items : [],
     }));
-  }, [transfersQuery?.data]);
+  }, [transfersQuery?.data, isAr]);
 
   const filteredTransfers = useMemo(() => {
     return transfers.filter((t) => {
@@ -315,7 +315,7 @@ export default function TransfersPage() {
                   <td className="px-3 py-3 align-middle font-semibold text-foreground">
                     <div className="font-mono text-xs">{t.transferNumber}</div>
                     <div className="text-[10px] text-muted-foreground font-normal">
-                      By: {t.createdBy}
+                      {isAr ? `بواسطة: ${t.createdBy}` : `By: ${t.createdBy}`}
                     </div>
                   </td>
 
@@ -341,10 +341,12 @@ export default function TransfersPage() {
                   {/* Items / Units */}
                   <td className="px-3 py-3 align-middle text-end tabular-nums">
                     <div className="font-semibold text-foreground">
-                      {t.totalQuantity} units
+                      {isAr ? `${t.totalQuantity} وحدة` : `${t.totalQuantity} units`}
                     </div>
                     <div className="text-[10px] text-muted-foreground">
-                      ({t.itemCount} {t.itemCount === 1 ? "line item" : "line items"})
+                      {isAr
+                        ? `(${t.itemCount} ${t.itemCount === 1 ? "بند" : "بنود"})`
+                        : `(${t.itemCount} ${t.itemCount === 1 ? "line item" : "line items"})`}
                     </div>
                   </td>
 
@@ -422,7 +424,7 @@ export default function TransfersPage() {
 
             <div className="divide-y divide-border rounded-lg border border-border bg-card overflow-hidden">
               <div className="p-3 bg-muted/40 text-xs font-semibold flex justify-between">
-                <span>{isAr ? "الصنف والتشغيلة" : "Product & Batch Item"}</span>
+                <span>{isAr ? "الصنف والدفعة" : "Product & Batch Item"}</span>
                 <span>{isAr ? "الكمية" : "Quantity"}</span>
               </div>
               {selectedTransfer.items.map((item, idx) => (
@@ -431,7 +433,7 @@ export default function TransfersPage() {
                     <div className="font-semibold text-foreground">{item.productName}</div>
                     {item.batchNumber && (
                       <div className="font-mono text-[10px] text-muted-foreground">
-                        {isAr ? "التشغيلة:" : "Batch:"} #{item.batchNumber}
+                        {isAr ? "الدفعة:" : "Batch:"} #{item.batchNumber}
                       </div>
                     )}
                   </div>

@@ -207,7 +207,7 @@ export function CycleCountModal({
       onSessionSaved?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to submit cycle count");
+      toast.error(err?.message || (isAr ? "تعذّر إرسال الجرد" : "Failed to submit cycle count"));
     },
   });
 
@@ -220,7 +220,7 @@ export function CycleCountModal({
       onSessionSaved?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to approve cycle count");
+      toast.error(err?.message || (isAr ? "تعذّر اعتماد الجرد" : "Failed to approve cycle count"));
     },
   });
 
@@ -236,8 +236,12 @@ export function CycleCountModal({
     } else {
       toast.success(
         action === "approve"
-          ? "Cycle count approved & ledger adjustments posted! (Reconciled in SAR)"
-          : "Cycle count session recorded successfully."
+          ? isAr
+            ? "تم اعتماد الجرد وترحيل قيود التسوية (بالريال السعودي)"
+            : "Cycle count approved & ledger adjustments posted! (Reconciled in SAR)"
+          : isAr
+            ? "تم حفظ جلسة الجرد بنجاح."
+            : "Cycle count session recorded successfully."
       );
       onOpenChange(false);
       onSessionSaved?.();
@@ -255,8 +259,9 @@ export function CycleCountModal({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            Verify physical quantities against ledger balances. Discrepancies generate automatic
-            adjustment entries upon approval in Saudi Riyals (SAR).
+            {isAr
+              ? "طابق الكميات الفعلية مع أرصدة السجل. تُنشأ قيود تسوية تلقائية للفروقات عند الاعتماد بالريال السعودي."
+              : "Verify physical quantities against ledger balances. Discrepancies generate automatic adjustment entries upon approval in Saudi Riyals (SAR)."}
           </DialogDescription>
         </DialogHeader>
 
@@ -264,20 +269,20 @@ export function CycleCountModal({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3 text-xs">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-muted-foreground" />
-            <span className="font-semibold text-foreground">Location:</span>
+            <span className="font-semibold text-foreground">{isAr ? "الموقع:" : "Location:"}</span>
             <span>{locationName}</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-muted-foreground">
-              Total Count Items: <strong className="text-foreground">{summary.totalItems}</strong>
+              {isAr ? "إجمالي الأصناف:" : "Total Count Items:"} <strong className="text-foreground">{summary.totalItems}</strong>
             </span>
             <span className="text-border">•</span>
             <span className="text-muted-foreground">
-              Matched: <strong className="text-emerald-700 dark:text-emerald-400">{summary.matchedCount}</strong>
+              {isAr ? "مطابق:" : "Matched:"} <strong className="text-emerald-700 dark:text-emerald-400">{summary.matchedCount}</strong>
             </span>
             <span className="text-border">•</span>
             <span className="text-muted-foreground">
-              Discrepancies:{" "}
+              {isAr ? "الفروقات:" : "Discrepancies:"}{" "}
               <strong className={summary.hasDiscrepancies ? "text-red-700 dark:text-red-400" : "text-muted-foreground"}>
                 {summary.surplusCount + summary.deficitCount}
               </strong>
@@ -295,7 +300,9 @@ export function CycleCountModal({
           )}
         >
           <div>
-            <span className="text-muted-foreground block text-[11px]">Net Discrepancy (Units)</span>
+            <span className="text-muted-foreground block text-[11px]">
+              {isAr ? "صافي الفارق (وحدات)" : "Net Discrepancy (Units)"}
+            </span>
             <div className="flex items-center gap-1.5 mt-0.5">
               {summary.totalVarianceUnits > 0 ? (
                 <TrendingUp className="h-4 w-4 text-blue-600" />
@@ -305,13 +312,16 @@ export function CycleCountModal({
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               )}
               <span className="text-sm font-bold tabular-nums">
-                {summary.totalVarianceUnits > 0 ? `+${summary.totalVarianceUnits}` : summary.totalVarianceUnits} units
+                {summary.totalVarianceUnits > 0 ? `+${summary.totalVarianceUnits}` : summary.totalVarianceUnits}{" "}
+                {isAr ? "وحدة" : "units"}
               </span>
             </div>
           </div>
 
           <div>
-            <span className="text-muted-foreground block text-[11px]">Financial Variance Impact</span>
+            <span className="text-muted-foreground block text-[11px]">
+              {isAr ? "الأثر المالي للفروقات" : "Financial Variance Impact"}
+            </span>
             <div className="flex items-center gap-1.5 mt-0.5">
               <span
                 className={cn(
@@ -325,7 +335,7 @@ export function CycleCountModal({
               >
                 {formatCurrency(summary.netVarianceValueSar, "SAR", "SA")}
               </span>
-              <span className="text-[10px] text-muted-foreground">(ر.س)</span>
+              <span className="text-[10px] text-muted-foreground">{isAr ? "(ر.س)" : "(SAR)"}</span>
             </div>
           </div>
 
@@ -349,7 +359,9 @@ export function CycleCountModal({
           <div className="relative flex-1 max-w-sm">
             <Search className="absolute start-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Search counted product or batch #..."
+              placeholder={
+                isAr ? "ابحث عن صنف أو رقم دفعة..." : "Search counted product or batch #..."
+              }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="ps-8 h-8 text-xs"
@@ -365,7 +377,9 @@ export function CycleCountModal({
           >
             <Filter className="h-3.5 w-3.5" />
             <span>
-              {filterDiscrepanciesOnly ? "Showing Discrepancies Only" : "Show All Items"}
+              {filterDiscrepanciesOnly
+                ? isAr ? "عرض الفروقات فقط" : "Showing Discrepancies Only"
+                : isAr ? "عرض كل الأصناف" : "Show All Items"}
             </span>
             {summary.hasDiscrepancies && (
               <span className="ms-1 rounded-full bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200 px-1.5 py-0.2 text-[10px] font-bold">
@@ -378,29 +392,29 @@ export function CycleCountModal({
         {/* Count Table with TableScroll wrapper */}
         <div className="flex-1 min-h-0 overflow-hidden">
           <TableScroll className="rounded-lg border border-border bg-card max-h-[380px]">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="sticky top-0 z-10 border-b border-border bg-muted text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th scope="col" className="px-3 py-2">
-                    Product / SKU
+                    {isAr ? "المنتج / رمز الصنف" : "Product / SKU"}
                   </th>
                   <th scope="col" className="px-3 py-2">
-                    Batch #
+                    {isAr ? "رقم الدفعة" : "Batch #"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    System Qty
+                    {isAr ? "كمية النظام" : "System Qty"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-center w-36">
-                    Physical Count
+                    {isAr ? "العد الفعلي" : "Physical Count"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    Variance
+                    {isAr ? "الفارق" : "Variance"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    Unit Cost
+                    {isAr ? "تكلفة الوحدة" : "Unit Cost"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    Impact (SAR)
+                    {isAr ? "الأثر (ر.س)" : "Impact (SAR)"}
                   </th>
                 </tr>
               </thead>
@@ -408,7 +422,9 @@ export function CycleCountModal({
                 {filteredItems.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-6 text-center text-muted-foreground">
-                      No items found matching the selected filter.
+                      {isAr
+                        ? "لا توجد أصناف مطابقة للفلتر المحدد."
+                        : "No items found matching the selected filter."}
                     </td>
                   </tr>
                 ) : (
@@ -446,7 +462,7 @@ export function CycleCountModal({
                               #{item.batchNumber}
                             </span>
                           ) : (
-                            <span className="text-muted-foreground italic">Bulk / General</span>
+                            <span className="text-muted-foreground italic">{isAr ? "عام / بدون دفعة" : "Bulk / General"}</span>
                           )}
                         </td>
 
@@ -463,6 +479,7 @@ export function CycleCountModal({
                               variant="outline"
                               size="icon"
                               className="h-6 w-6"
+                              aria-label={isAr ? "إنقاص العدد" : "Decrease count"}
                               onClick={() => handleUpdateCount(idx, item.countedQuantity - 1)}
                             >
                               <Minus className="h-3 w-3" />
@@ -475,12 +492,14 @@ export function CycleCountModal({
                                 handleUpdateCount(idx, parseInt(e.target.value, 10) || 0)
                               }
                               className="h-7 w-16 text-center text-xs font-bold tabular-nums"
+                              aria-label={isAr ? `العد الفعلي: ${item.productName}` : `Physical count: ${item.productName}`}
                             />
                             <Button
                               type="button"
                               variant="outline"
                               size="icon"
                               className="h-6 w-6"
+                              aria-label={isAr ? "زيادة العدد" : "Increase count"}
                               onClick={() => handleUpdateCount(idx, item.countedQuantity + 1)}
                             >
                               <Plus className="h-3 w-3" />
@@ -535,7 +554,11 @@ export function CycleCountModal({
             {isAr ? "ملاحظات الجرد والتسوية" : "Stocktake notes"}
           </label>
           <Input
-            placeholder="e.g. Annual pharmacy audit, breakage reported in shelf B..."
+            placeholder={
+              isAr
+                ? "مثال: تدقيق الصيدلية السنوي، كسر مُبلغ عنه في الرف B..."
+                : "e.g. Annual pharmacy audit, breakage reported in shelf B..."
+            }
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             className="h-8 text-xs"

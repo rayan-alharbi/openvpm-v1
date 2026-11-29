@@ -97,20 +97,24 @@ export default function BatchesPage() {
       (utils as any).inventory?.invalidate?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to create batch");
+      toast.error(err?.message || (isAr ? "تعذّر إنشاء الدفعة" : "Failed to create batch"));
     },
   });
 
   const handleCreateBatch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBatch.productId || !newBatch.batchNumber || !newBatch.expirationDate) {
-      toast.error("Please fill in required fields (Product, Batch #, Expiration Date)");
+      toast.error(
+        isAr
+          ? "يرجى تعبئة الحقول المطلوبة (المنتج، رقم الدفعة، تاريخ الانتهاء)"
+          : "Please fill in required fields (Product, Batch #, Expiration Date)"
+      );
       return;
     }
 
     const qty = parseFloat(newBatch.quantity);
     if (!Number.isFinite(qty) || qty <= 0) {
-      toast.error("Quantity must be greater than 0");
+      toast.error(isAr ? "يجب أن تكون الكمية أكبر من صفر" : "Quantity must be greater than 0");
       return;
     }
 
@@ -128,7 +132,11 @@ export default function BatchesPage() {
         notes: newBatch.notes.trim() || undefined,
       });
     } else {
-      toast.success(`Batch #${newBatch.batchNumber} created (Demo Mode)`);
+      toast.success(
+        isAr
+          ? `تم إنشاء الدفعة #${newBatch.batchNumber} (وضع العرض التجريبي)`
+          : `Batch #${newBatch.batchNumber} created (Demo Mode)`
+      );
       setShowAddBatch(false);
     }
   };
@@ -140,15 +148,13 @@ export default function BatchesPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="font-heading text-xl font-bold tracking-tight">
-              Inventory Batches & FEFO Expiry
+              {isAr ? "دفعات المخزون وتواريخ الانتهاء (FEFO)" : "Inventory Batches & FEFO Expiry"}
             </h1>
-            <span className="text-sm font-arabic font-medium text-muted-foreground">
-              (الدفعات وتواريخ الصلاحية)
-            </span>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Strict First-Expired, First-Out (FEFO) tracking, Asia/Riyadh expiry validation, and
-            quarantine management.
+            {isAr
+              ? "تتبع صارم لمبدأ ما ينتهي أولاً يُصرف أولاً (FEFO)، والتحقق من تواريخ الانتهاء بتوقيت الرياض، وإدارة الحجر."
+              : "Strict First-Expired, First-Out (FEFO) tracking, Asia/Riyadh expiry validation, and quarantine management."}
           </p>
         </div>
 
@@ -160,7 +166,11 @@ export default function BatchesPage() {
             className="text-xs gap-1.5"
           >
             <Sparkles className="h-3.5 w-3.5 text-primary" />
-            <span>{showFefoSummary ? "Hide FEFO Order" : "Show FEFO Order"}</span>
+            <span>
+              {showFefoSummary
+                ? isAr ? "إخفاء ترتيب FEFO" : "Hide FEFO Order"
+                : isAr ? "عرض ترتيب FEFO" : "Show FEFO Order"}
+            </span>
           </Button>
 
           <Button
@@ -209,8 +219,9 @@ export default function BatchesPage() {
               </DialogTitle>
             </div>
             <DialogDescription className="text-xs text-muted-foreground">
-              Add a manufacturer lot with expiration date. Initial stock will be posted to the
-              inventory ledger automatically.
+              {isAr
+                ? "أضف دفعة المصنّع مع تاريخ انتهائها. سيُرحَّل الرصيد الافتتاحي إلى سجل حركات المخزون تلقائياً."
+                : "Add a manufacturer lot with expiration date. Initial stock will be posted to the inventory ledger automatically."}
             </DialogDescription>
           </DialogHeader>
 
@@ -242,7 +253,7 @@ export default function BatchesPage() {
                   {isAr ? "رقم الدفعة *" : "Batch / lot number *"}
                 </label>
                 <Input
-                  placeholder="e.g. LOT-2026-99"
+                  placeholder={isAr ? "مثال: LOT-2026-99" : "e.g. LOT-2026-99"}
                   value={newBatch.batchNumber}
                   onChange={(e) => setNewBatch({ ...newBatch, batchNumber: e.target.value })}
                   className="h-8 text-xs font-mono"
@@ -275,7 +286,7 @@ export default function BatchesPage() {
                   type="number"
                   min={0.001}
                   step="any"
-                  placeholder="e.g. 50"
+                  placeholder={isAr ? "مثال: 50" : "e.g. 50"}
                   value={newBatch.quantity}
                   onChange={(e) => setNewBatch({ ...newBatch, quantity: e.target.value })}
                   className="h-8 text-xs font-bold tabular-nums"
@@ -288,7 +299,7 @@ export default function BatchesPage() {
                   {isAr ? "وحدة القياس" : "Unit of measure"}
                 </label>
                 <Input
-                  placeholder="vials, boxes..."
+                  placeholder={isAr ? "قوارير، علب..." : "vials, boxes..."}
                   value={newBatch.unitOfMeasure}
                   onChange={(e) => setNewBatch({ ...newBatch, unitOfMeasure: e.target.value })}
                   className="h-8 text-xs"
@@ -361,7 +372,11 @@ export default function BatchesPage() {
                 {isAr ? "ملاحظات ومرجع" : "Notes & reference"}
               </label>
               <Input
-                placeholder="Purchase invoice #, delivery note reference..."
+                placeholder={
+                  isAr
+                    ? "رقم فاتورة الشراء، مرجع إشعار التسليم..."
+                    : "Purchase invoice #, delivery note reference..."
+                }
                 value={newBatch.notes}
                 onChange={(e) => setNewBatch({ ...newBatch, notes: e.target.value })}
                 className="h-8 text-xs"

@@ -89,8 +89,45 @@ function formatTimestamp(
   return formatDateTime(value, locale);
 }
 
-function label(value: string | null | undefined) {
-  return value ? value.replaceAll("_", " ") : "—";
+// Arabic display labels for enum values shown in this console. Values sent
+// to the server are unchanged; unknown values fall back to the raw value.
+const ENUM_LABELS_AR: Record<string, string> = {
+  inbound: "وارد",
+  delivery: "تسليم",
+  a2p: "تسجيل A2P",
+  pending: "قيد الانتظار",
+  retry: "إعادة المحاولة",
+  blocked_recovery: "استرداد محظور",
+  quarantined: "معزول",
+  identity_conflict: "تعارض هوية",
+  missing_provider_result: "نتيجة المزوّد مفقودة",
+  outcome_unknown: "النتيجة مجهولة",
+  terminal_projection_pending: "الإسقاط النهائي معلّق",
+  unmatched: "غير مطابق",
+  unknown_status: "حالة مجهولة",
+  projection_miss: "إسقاط مفقود",
+  accepted: "مقبول",
+  definite_failure: "إخفاق مؤكد",
+  sent: "مُرسل",
+  failed: "فشل",
+  delivered: "تم التسليم",
+  authoritative_projection: "إسقاط موثوق",
+  conservative_opt_out: "إلغاء اشتراك احترازي",
+  carrier_state_reconciled: "مطابقة حالة المشغّل",
+  provider_attested_no_projection: "بلا إسقاط بإقرار المزوّد",
+  exact_attribution_retry: "إعادة محاولة الإسناد الدقيق",
+  provider_portal_status_review: "مراجعة الحالة في بوابة المزوّد",
+  projection_repair: "إصلاح الإسقاط",
+  identity_conflict_review: "مراجعة تعارض الهوية",
+  unmatched_evidence_review: "مراجعة الأدلة غير المطابقة",
+  reconciliation: "تسوية",
+  provider_result: "نتيجة المزوّد",
+};
+
+function label(value: string | null | undefined, isAr = false) {
+  if (!value) return "—";
+  if (isAr && ENUM_LABELS_AR[value]) return ENUM_LABELS_AR[value];
+  return value.replaceAll("_", " ");
 }
 
 function looksLikePhoneNumber(value: string) {
@@ -106,6 +143,7 @@ function safeProviderEvidenceId(value: string | null | undefined) {
 
 function providerEventResolutionOptions(
   selection: ProviderEventSelection | null,
+  isAr = false,
 ): Array<{ value: ProviderEventResolution; text: string }> {
   if (!selection) return [];
   const isConflict = Boolean(selection.conflictId);
@@ -116,7 +154,9 @@ function providerEventResolutionOptions(
         ? [
             {
               value: "conservative_opt_out",
-              text: "Conservative opt-out for conflicting inbound evidence",
+              text: isAr
+          ? "إلغاء اشتراك احترازي لأدلة واردة متعارضة"
+          : "Conservative opt-out for conflicting inbound evidence",
             },
           ]
         : [];
@@ -128,7 +168,9 @@ function providerEventResolutionOptions(
     }> = [
       {
         value: "authoritative_projection",
-        text: "Repair and verify inbound projection",
+        text: isAr
+          ? "إصلاح إسقاط الوارد والتحقق منه"
+          : "Repair and verify inbound projection",
       },
     ];
     if (
@@ -139,7 +181,9 @@ function providerEventResolutionOptions(
     ) {
       options.push({
         value: "conservative_opt_out",
-        text: "Conservative opt-out after sender identity drift",
+        text: isAr
+          ? "إلغاء اشتراك احترازي بعد انحراف هوية المُرسل"
+          : "Conservative opt-out after sender identity drift",
       });
     }
     return options;
@@ -149,7 +193,9 @@ function providerEventResolutionOptions(
       ? [
           {
             value: "carrier_state_reconciled",
-            text: "Read back and reconcile current carrier state",
+            text: isAr
+          ? "قراءة حالة المشغّل الحالية ومطابقتها"
+          : "Read back and reconcile current carrier state",
           },
         ]
       : [];
@@ -159,13 +205,17 @@ function providerEventResolutionOptions(
       ? [
           {
             value: "authoritative_projection" as const,
-            text: "Repair and verify delivery projection",
+            text: isAr
+          ? "إصلاح إسقاط التسليم والتحقق منه"
+          : "Repair and verify delivery projection",
           },
         ]
       : []),
     {
       value: "provider_attested_no_projection",
-      text: "Provider-attested invalid or duplicate callback",
+      text: isAr
+          ? "استدعاء غير صالح أو مكرر بإقرار المزوّد"
+          : "Provider-attested invalid or duplicate callback",
     },
   ];
 }
@@ -219,12 +269,15 @@ function ActionNotice({
 
 function deliveryReasons(
   queueReason: DeliverySelection["queueReason"],
+  isAr = false,
 ): Array<{ value: DeliveryReason; text: string }> {
   if (queueReason === "identity_conflict") {
     return [
       {
         value: "identity_conflict_review",
-        text: "Quarantine exact identity conflict after review",
+        text: isAr
+          ? "عزل تعارض الهوية المحدد بعد المراجعة"
+          : "Quarantine exact identity conflict after review",
       },
     ];
   }
@@ -232,22 +285,30 @@ function deliveryReasons(
     return [
       {
         value: "unmatched_evidence_review",
-        text: "Quarantine exact unmatched evidence after review",
+        text: isAr
+          ? "عزل الأدلة غير المطابقة المحددة بعد المراجعة"
+          : "Quarantine exact unmatched evidence after review",
       },
     ];
   }
   return [
     {
       value: "exact_attribution_retry",
-      text: "Retry exact attribution and projection",
+      text: isAr
+          ? "إعادة محاولة الإسناد والإسقاط الدقيقين"
+          : "Retry exact attribution and projection",
     },
     {
       value: "projection_repair",
-      text: "Repair a verified projection miss",
+      text: isAr
+          ? "إصلاح إسقاط مفقود مُتحقق منه"
+          : "Repair a verified projection miss",
     },
     {
       value: "provider_portal_status_review",
-      text: "Record status verified in provider portal",
+      text: isAr
+          ? "تسجيل حالة مُتحقق منها في بوابة المزوّد"
+          : "Record status verified in provider portal",
     },
   ];
 }
@@ -357,14 +418,20 @@ export function SmsRecoveryConsole() {
         result.outcome === variables.outcome;
       if (!expectedRecorded) {
         setActionError(
-          "The backend did not confirm the reviewed outcome. No resend is enabled.",
+          isAr
+            ? "لم يؤكد الخادم النتيجة المراجَعة. لم يُفعَّل أي إعادة إرسال."
+            : "The backend did not confirm the reviewed outcome. No resend is enabled.",
         );
       } else {
         setActionError(null);
         setActionMessage(
           variables.outcome === "definite_failure"
-            ? "Definite failure recorded. Refreshing the immutable attempt history before resend is enabled."
-            : "Provider acceptance recorded and projected from the reviewed evidence.",
+            ? isAr
+              ? "سُجّل الإخفاق المؤكد. جارٍ تحديث سجل المحاولة غير القابل للتعديل قبل تفعيل إعادة الإرسال."
+              : "Definite failure recorded. Refreshing the immutable attempt history before resend is enabled."
+            : isAr
+              ? "سُجّل قبول المزوّد وأُسقط من الأدلة المراجَعة."
+              : "Provider acceptance recorded and projected from the reviewed evidence.",
         );
         setAttemptReviewed(false);
         setAttemptReconciliationId(operationId());
@@ -389,14 +456,21 @@ export function SmsRecoveryConsole() {
         newAttemptRecorded
           ? null
           : "error" in result
-            ? (result.error ?? "Resend was blocked.")
-            : "Resend was blocked.",
+            ? (result.error ??
+              (isAr ? "تم حظر إعادة الإرسال." : "Resend was blocked."))
+            : isAr
+              ? "تم حظر إعادة الإرسال."
+              : "Resend was blocked.",
       );
       setActionMessage(
         newAttemptRecorded
           ? result.success
-            ? `Explicit resend accepted as new attempt ${result.attemptId}.`
-            : `Explicit resend created attempt ${result.attemptId}; provider outcome: ${label(result.outcome)}.`
+            ? isAr
+              ? `قُبلت إعادة الإرسال الصريحة كمحاولة جديدة ${result.attemptId}.`
+              : `Explicit resend accepted as new attempt ${result.attemptId}.`
+            : isAr
+              ? `أنشأت إعادة الإرسال الصريحة المحاولة ${result.attemptId}؛ نتيجة المزوّد: ${label(result.outcome, true)}.`
+              : `Explicit resend created attempt ${result.attemptId}; provider outcome: ${label(result.outcome)}.`
           : null,
       );
       refreshQueues();
@@ -410,7 +484,9 @@ export function SmsRecoveryConsole() {
     onSuccess: (result) => {
       setActionError(null);
       setActionMessage(
-        `Delivery evidence reconciled as ${label(result.classification)} (${label(result.result)}).`,
+        isAr
+          ? `تمت تسوية أدلة التسليم بوصفها ${label(result.classification, true)} (${label(result.result, true)}).`
+          : `Delivery evidence reconciled as ${label(result.classification)} (${label(result.result)}).`,
       );
       setDeliveryReviewed(false);
       setDeliveryReconciliationId(operationId());
@@ -431,7 +507,9 @@ export function SmsRecoveryConsole() {
     onSuccess: (result) => {
       setActionError(null);
       setActionMessage(
-        `${result.duplicate ? "Existing" : "New"} audited ${label(result.resolution)} evidence is recorded for the exact provider incident.`,
+        isAr
+          ? `سُجّلت أدلة ${label(result.resolution, true)} المدققة (${result.duplicate ? "موجودة مسبقًا" : "جديدة"}) لحادثة المزوّد المحددة.`
+          : `${result.duplicate ? "Existing" : "New"} audited ${label(result.resolution)} evidence is recorded for the exact provider incident.`,
       );
       setProviderEventReviewed(false);
       setProviderAttestationConfirmed(false);
@@ -448,7 +526,9 @@ export function SmsRecoveryConsole() {
       onSuccess: (result) => {
         setActionError(null);
         setActionMessage(
-          `Current carrier state was read back and ${result.resolutionId ? "audited resolution evidence was recorded" : "reconciliation evidence was recorded"}.`,
+          isAr
+            ? `تمت قراءة حالة المشغّل الحالية و${result.resolutionId ? "سُجّلت أدلة معالجة مدققة" : "سُجّلت أدلة تسوية"}.`
+            : `Current carrier state was read back and ${result.resolutionId ? "audited resolution evidence was recorded" : "reconciliation evidence was recorded"}.`,
         );
         setProviderEventReviewed(false);
         setProviderEventOperationId(operationId());
@@ -529,7 +609,7 @@ export function SmsRecoveryConsole() {
   );
 
   const deliveryReasonOptions = deliverySelection
-    ? deliveryReasons(deliverySelection.queueReason)
+    ? deliveryReasons(deliverySelection.queueReason, isAr)
     : [];
   const reviewedHistory =
     deliverySelection?.pendingHistoryId && deliveryDetail.data
@@ -559,7 +639,7 @@ export function SmsRecoveryConsole() {
     !reconcileDelivery.isPending,
   );
   const providerEventResolutionOptionsForSelection =
-    providerEventResolutionOptions(providerEventSelection);
+    providerEventResolutionOptions(providerEventSelection, isAr);
   const providerSupportReferenceInvalid = Boolean(
     providerSupportReference &&
     (!PROVIDER_SUPPORT_REFERENCE.test(providerSupportReference) ||
@@ -587,13 +667,14 @@ export function SmsRecoveryConsole() {
         <div>
           <div className="flex items-center gap-2 text-muted-foreground">
             <ShieldCheck className="h-4 w-4" />
-            <span className="text-sm">SMS evidence recovery</span>
+            <span className="text-sm">
+              {isAr ? "استرداد أدلة الرسائل النصية" : "SMS evidence recovery"}
+            </span>
           </div>
           <p className="mt-2 max-w-3xl text-xs text-muted-foreground">
-            Bounded, oldest-first operational evidence only. Phone numbers,
-            message bodies, free-text provider payloads, and clinic PHI are
-            never rendered here. Every write requires exact history review and a
-            fresh UUID operation key.
+            {isAr
+              ? "أدلة تشغيلية محدودة فقط مرتّبة من الأقدم. لا تُعرض هنا أبدًا أرقام الهواتف أو نصوص الرسائل أو حمولات المزوّد النصية أو المعلومات الصحية المحمية للعيادة. تتطلب كل عملية كتابة مراجعة دقيقة للسجل ومفتاح عملية UUID جديدًا."
+              : "Bounded, oldest-first operational evidence only. Phone numbers, message bodies, free-text provider payloads, and clinic PHI are never rendered here. Every write requires exact history review and a fresh UUID operation key."}
           </p>
         </div>
         <Button
@@ -607,42 +688,44 @@ export function SmsRecoveryConsole() {
           }
           onClick={refreshQueues}
         >
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh evidence
+          <RefreshCw className="me-2 h-4 w-4" />
+          {isAr ? "تحديث الأدلة" : "Refresh evidence"}
         </Button>
       </div>
 
       <ActionNotice message={actionMessage} error={actionError} />
 
       <div className="mt-5">
-        <h3 className="text-sm font-semibold">Provider-event projection</h3>
+        <h3 className="text-sm font-semibold">
+          {isAr ? "إسقاط أحداث المزوّد" : "Provider-event projection"}
+        </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          Redacted lifecycle state only. Message bodies, phone numbers, and raw
-          provider detail never leave the server boundary.
+          {isAr
+            ? "حالة دورة حياة منقّحة فقط. لا تغادر نصوص الرسائل وأرقام الهواتف وتفاصيل المزوّد الخام حدود الخادم أبدًا."
+            : "Redacted lifecycle state only. Message bodies, phone numbers, and raw provider detail never leave the server boundary."}
         </p>
         {providerEventQueue.error ? (
           <QueueError>
-            Could not load the provider-event projection queue.
+            {isAr
+              ? "تعذّر تحميل قائمة إسقاط أحداث المزوّد."
+              : "Could not load the provider-event projection queue."}
           </QueueError>
         ) : providerEventQueue.data ? (
           <>
             <p className="mt-2 text-xs text-muted-foreground">
-              Pending {providerEventQueue.data.counts.pending} · retry{" "}
-              {providerEventQueue.data.counts.retry} · recovery-blocked{" "}
-              {providerEventQueue.data.counts.blockedRecovery} · quarantined{" "}
-              {providerEventQueue.data.counts.quarantined} · identity conflicts{" "}
-              {providerEventQueue.data.counts.conflicts} · stale{" "}
-              {providerEventQueue.data.counts.stale}
+              {isAr
+                ? `قيد الانتظار ${providerEventQueue.data.counts.pending} · إعادة المحاولة ${providerEventQueue.data.counts.retry} · استرداد محظور ${providerEventQueue.data.counts.blockedRecovery} · معزول ${providerEventQueue.data.counts.quarantined} · تعارضات الهوية ${providerEventQueue.data.counts.conflicts} · متقادم ${providerEventQueue.data.counts.stale}`
+                : `Pending ${providerEventQueue.data.counts.pending} · retry ${providerEventQueue.data.counts.retry} · recovery-blocked ${providerEventQueue.data.counts.blockedRecovery} · quarantined ${providerEventQueue.data.counts.quarantined} · identity conflicts ${providerEventQueue.data.counts.conflicts} · stale ${providerEventQueue.data.counts.stale}`}
             </p>
             <div className="mt-3 overflow-x-auto rounded-md border border-border">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Received</th>
-                    <th className="px-3 py-2 font-medium">Clinic / location</th>
-                    <th className="px-3 py-2 font-medium">Kind / state</th>
-                    <th className="px-3 py-2 font-medium">Redacted evidence</th>
-                    <th className="px-3 py-2 font-medium">Action</th>
+                  <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">{isAr ? "وقت الاستلام" : "Received"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "العيادة / الفرع" : "Clinic / location"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "النوع / الحالة" : "Kind / state"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الأدلة المنقّحة" : "Redacted evidence"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الإجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -654,33 +737,37 @@ export function SmsRecoveryConsole() {
                         <p>{formatTimestamp(item.receivedAt, locale)}</p>
                         {item.stale ? (
                           <p className="text-xs font-medium text-amber-700">
-                            Stale
+                            {isAr ? "متقادم" : "Stale"}
                           </p>
                         ) : null}
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p>{item.practiceName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {item.locationName ?? "Practice-wide / unresolved"}
+                          {item.locationName ??
+                            (isAr
+                              ? "على مستوى العيادة / غير محدد"
+                              : "Practice-wide / unresolved")}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top capitalize">
-                        {label(item.kind)} · {label(item.state)}
+                        {label(item.kind, isAr)} · {label(item.state, isAr)}
                         <p className="text-xs text-muted-foreground">
-                          {item.provider} · attempt {item.attemptCount}
+                          {item.provider} · {isAr ? "المحاولة" : "attempt"}{" "}
+                          {item.attemptCount}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p className="break-all font-mono text-xs">
-                          event {item.eventId}
+                          {isAr ? "الحدث" : "event"} {item.eventId}
                         </p>
                         {item.conflictId ? (
                           <p className="mt-1 break-all font-mono text-xs">
-                            conflict {item.conflictId}
+                            {isAr ? "التعارض" : "conflict"} {item.conflictId}
                           </p>
                         ) : null}
                         <p className="mt-1 text-xs text-muted-foreground">
-                          reason {item.lastErrorCode ?? "—"}
+                          {isAr ? "السبب" : "reason"} {item.lastErrorCode ?? "—"}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
@@ -711,12 +798,14 @@ export function SmsRecoveryConsole() {
                               })
                             }
                           >
-                            Review incident
-                            <ChevronRight className="ml-1 h-4 w-4" />
+                            {isAr ? "مراجعة الحادثة" : "Review incident"}
+                            <ChevronRight className="ms-1 h-4 w-4 rtl:rotate-180" />
                           </Button>
                         ) : (
                           <span className="text-xs font-medium text-amber-700">
-                            Projection or attribution required
+                            {isAr
+                              ? "يلزم إسقاط أو إسناد"
+                              : "Projection or attribution required"}
                           </span>
                         )}
                       </td>
@@ -728,7 +817,9 @@ export function SmsRecoveryConsole() {
                         colSpan={5}
                         className="px-3 py-6 text-center text-muted-foreground"
                       >
-                        No provider events need projection or operator review.
+                        {isAr
+                          ? "لا توجد أحداث مزوّد تحتاج إسقاطًا أو مراجعة من المشغّل."
+                          : "No provider events need projection or operator review."}
                       </td>
                     </tr>
                   ) : null}
@@ -737,13 +828,15 @@ export function SmsRecoveryConsole() {
             </div>
             {providerEventQueue.data.truncated ? (
               <p className="mt-2 text-xs font-medium text-amber-700">
-                Queue is bounded. Resolve the oldest items, then refresh.
+                {isAr
+                  ? "القائمة محدودة. عالج أقدم العناصر ثم حدّث."
+                  : "Queue is bounded. Resolve the oldest items, then refresh."}
               </p>
             ) : null}
           </>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
-            Loading provider-event evidence…
+            {isAr ? "جارٍ تحميل أدلة أحداث المزوّد…" : "Loading provider-event evidence…"}
           </p>
         )}
       </div>
@@ -753,14 +846,14 @@ export function SmsRecoveryConsole() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="font-semibold text-amber-950">
-                Exact provider-event incident
+                {isAr ? "حادثة حدث المزوّد المحددة" : "Exact provider-event incident"}
               </h3>
               <p className="mt-1 break-all font-mono text-xs text-amber-900">
-                event {providerEventSelection.eventId}
+                {isAr ? "الحدث" : "event"} {providerEventSelection.eventId}
               </p>
               {providerEventSelection.conflictId ? (
                 <p className="mt-1 break-all font-mono text-xs text-amber-900">
-                  conflict {providerEventSelection.conflictId}
+                  {isAr ? "التعارض" : "conflict"} {providerEventSelection.conflictId}
                 </p>
               ) : null}
             </div>
@@ -770,19 +863,16 @@ export function SmsRecoveryConsole() {
               variant="ghost"
               onClick={() => setProviderEventSelection(null)}
             >
-              Close
+              {isAr ? "إغلاق" : "Close"}
             </Button>
           </div>
           <p className="mt-3 text-xs text-amber-950">
-            {label(providerEventSelection.kind)} ·{" "}
-            {providerEventSelection.provider} ·{" "}
-            {label(providerEventSelection.state)} · reason{" "}
-            {providerEventSelection.lastErrorCode ?? "—"}. Only modes permitted
-            for this exact incident are shown. The backend re-locks and
-            revalidates attribution and evidence before recording a resolution.
+            {isAr
+              ? `${label(providerEventSelection.kind, true)} · ${providerEventSelection.provider} · ${label(providerEventSelection.state, true)} · السبب ${providerEventSelection.lastErrorCode ?? "—"}. تُعرض فقط الأوضاع المسموح بها لهذه الحادثة تحديدًا. يعيد الخادم القفل ويتحقق من الإسناد والأدلة مجددًا قبل تسجيل أي معالجة.`
+              : `${label(providerEventSelection.kind)} · ${providerEventSelection.provider} · ${label(providerEventSelection.state)} · reason ${providerEventSelection.lastErrorCode ?? "—"}. Only modes permitted for this exact incident are shown. The backend re-locks and revalidates attribution and evidence before recording a resolution.`}
           </p>
           <label className="mt-4 block text-xs font-medium text-amber-950">
-            Audited resolution
+            {isAr ? "المعالجة المدققة" : "Audited resolution"}
             <select
               className={`${selectClassName} mt-1 bg-background`}
               value={providerEventResolution}
@@ -794,7 +884,9 @@ export function SmsRecoveryConsole() {
                 setProviderAttestationConfirmed(false);
               }}
             >
-              <option value="">Choose an allowed resolution</option>
+              <option value="">
+                {isAr ? "اختر معالجة مسموحًا بها" : "Choose an allowed resolution"}
+              </option>
               {providerEventResolutionOptionsForSelection.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.text}
@@ -805,17 +897,18 @@ export function SmsRecoveryConsole() {
 
           {providerEventResolution === "carrier_state_reconciled" ? (
             <p className="mt-3 rounded-md border border-amber-300 bg-background px-3 py-2 text-xs text-amber-950">
-              This performs a current carrier readback while the exact clinic is
-              recovery-locked, appends registration evidence under this
-              operation UUID, and keeps the sender disabled until ordinary
-              readiness checks pass.
+              {isAr
+                ? "يُجري هذا قراءة حالية لحالة المشغّل أثناء قفل الاسترداد للعيادة المحددة، ويضيف أدلة التسجيل تحت معرّف UUID لهذه العملية، ويُبقي المُرسل معطّلاً حتى تنجح فحوص الجاهزية المعتادة."
+                : "This performs a current carrier readback while the exact clinic is recovery-locked, appends registration evidence under this operation UUID, and keeps the sender disabled until ordinary readiness checks pass."}
             </p>
           ) : null}
 
           {providerEventResolution === "provider_attested_no_projection" ? (
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               <label className="text-xs font-medium text-amber-950">
-                Provider support ticket/reference
+                {isAr
+                  ? "تذكرة/مرجع دعم المزوّد"
+                  : "Provider support ticket/reference"}
                 <Input
                   className="mt-1 bg-background font-mono"
                   value={providerSupportReference}
@@ -830,7 +923,7 @@ export function SmsRecoveryConsole() {
                 />
               </label>
               <label className="text-xs font-medium text-amber-950">
-                Provider-supported finding
+                {isAr ? "النتيجة المؤكدة من المزوّد" : "Provider-supported finding"}
                 <select
                   className={`${selectClassName} mt-1 bg-background`}
                   value={providerSupportReason}
@@ -841,18 +934,26 @@ export function SmsRecoveryConsole() {
                     setProviderAttestationConfirmed(false);
                   }}
                 >
-                  <option value="">Choose provider finding</option>
+                  <option value="">
+                    {isAr ? "اختر نتيجة المزوّد" : "Choose provider finding"}
+                  </option>
                   <option value="provider_support_invalid_callback">
-                    Invalid callback; no tenant projection
+                    {isAr
+                      ? "استدعاء غير صالح؛ بلا إسقاط على العيادة"
+                      : "Invalid callback; no tenant projection"}
                   </option>
                   <option value="provider_support_duplicate_callback">
-                    Duplicate callback; no new tenant projection
+                    {isAr
+                      ? "استدعاء مكرر؛ بلا إسقاط جديد على العيادة"
+                      : "Duplicate callback; no new tenant projection"}
                   </option>
                 </select>
               </label>
               {providerSupportReferenceInvalid ? (
                 <p className="text-xs font-medium text-destructive md:col-span-2">
-                  Phone-like values cannot be used as provider support evidence.
+                  {isAr
+                    ? "لا يمكن استخدام قيم تشبه أرقام الهواتف كأدلة دعم من المزوّد."
+                    : "Phone-like values cannot be used as provider support evidence."}
                 </p>
               ) : null}
               <label className="flex items-start gap-2 text-xs text-amber-950 md:col-span-2">
@@ -863,10 +964,9 @@ export function SmsRecoveryConsole() {
                   }
                 />
                 <span>
-                  I explicitly attest that provider support verified this exact
-                  delivery callback requires no tenant projection, and the
-                  reference contains no phone number, message, client name, or
-                  PHI.
+                  {isAr
+                    ? "أُقرّ صراحةً بأن دعم المزوّد تحقق من أن استدعاء التسليم هذا تحديدًا لا يتطلب إسقاطًا على العيادة، وأن المرجع لا يحتوي على رقم هاتف أو رسالة أو اسم عميل أو معلومات صحية محمية."
+                    : "I explicitly attest that provider support verified this exact delivery callback requires no tenant projection, and the reference contains no phone number, message, client name, or PHI."}
                 </span>
               </label>
             </div>
@@ -880,15 +980,14 @@ export function SmsRecoveryConsole() {
               }
             />
             <span>
-              I selected this exact event
-              {providerEventSelection.conflictId ? " and conflict" : ""},
-              reviewed the redacted incident state, and understand this appends
-              immutable resolution evidence. Conflict review alone does not
-              clear the incident.
+              {isAr
+                ? `اخترت هذا الحدث تحديدًا${providerEventSelection.conflictId ? " والتعارض" : ""}، وراجعت حالة الحادثة المنقّحة، وأفهم أن ذلك يضيف أدلة معالجة لا يمكن تعديلها. مراجعة التعارض وحدها لا تُغلق الحادثة.`
+                : `I selected this exact event${providerEventSelection.conflictId ? " and conflict" : ""}, reviewed the redacted incident state, and understand this appends immutable resolution evidence. Conflict review alone does not clear the incident.`}
             </span>
           </label>
           <p className="mt-3 break-all font-mono text-[11px] text-amber-900">
-            Resolution UUID: {providerEventOperationId}
+            {isAr ? "معرّف UUID للمعالجة: " : "Resolution UUID: "}
+            {providerEventOperationId}
           </p>
           <Button
             type="button"
@@ -908,7 +1007,7 @@ export function SmsRecoveryConsole() {
                     ? "تطبيق المعالجة على حدث المزوّد؟"
                     : "Apply provider event resolution?",
                   description: isAr
-                    ? `سيتم تطبيق ${label(providerEventResolution)} على حدث المزوّد ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` والتعارض ${providerEventSelection.conflictId}` : ""}. تُضاف أدلة مدققة لا يمكن تعديلها.`
+                    ? `سيتم تطبيق ${label(providerEventResolution, true)} على حدث المزوّد ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` والتعارض ${providerEventSelection.conflictId}` : ""}. تُضاف أدلة مدققة لا يمكن تعديلها.`
                     : `Apply ${label(providerEventResolution)} to exact provider event ${providerEventSelection.eventId}${providerEventSelection.conflictId ? ` and conflict ${providerEventSelection.conflictId}` : ""}? This appends immutable audited evidence.`,
                   confirmLabel: isAr ? "تطبيق" : "Apply",
                   destructive: true,
@@ -953,37 +1052,41 @@ export function SmsRecoveryConsole() {
               });
             }}
           >
-            <ShieldCheck className="mr-2 h-4 w-4" />
-            Apply audited resolution
+            <ShieldCheck className="me-2 h-4 w-4" />
+            {isAr ? "تطبيق المعالجة المدققة" : "Apply audited resolution"}
           </Button>
         </div>
       ) : null}
 
       <div className="mt-5">
         <h3 className="text-sm font-semibold">
-          Provider-event resolution history
+          {isAr
+            ? "سجل معالجة أحداث المزوّد"
+            : "Provider-event resolution history"}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          Newest {QUEUE_LIMIT} immutable resolution records. This view contains
-          operational UUIDs and resolution classifications only; message,
-          sender, provider detail, and PHI fields are excluded server-side.
+          {isAr
+            ? `أحدث ${QUEUE_LIMIT} سجل معالجة غير قابل للتعديل. يحتوي هذا العرض على معرّفات UUID التشغيلية وتصنيفات المعالجة فقط؛ وتُستبعد حقول الرسالة والمُرسل وتفاصيل المزوّد والمعلومات الصحية المحمية من جهة الخادم.`
+            : `Newest ${QUEUE_LIMIT} immutable resolution records. This view contains operational UUIDs and resolution classifications only; message, sender, provider detail, and PHI fields are excluded server-side.`}
         </p>
         {providerEventResolutionHistory.error ? (
           <QueueError>
-            Could not load provider-event resolution history.
+            {isAr
+              ? "تعذّر تحميل سجل معالجة أحداث المزوّد."
+              : "Could not load provider-event resolution history."}
           </QueueError>
         ) : providerEventResolutionHistory.data ? (
           <>
             <div className="mt-3 overflow-x-auto rounded-md border border-border">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Resolved</th>
-                    <th className="px-3 py-2 font-medium">Incident</th>
+                  <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">{isAr ? "وقت المعالجة" : "Resolved"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الحادثة" : "Incident"}</th>
                     <th className="px-3 py-2 font-medium">
-                      Resolution / evidence
+                      {isAr ? "المعالجة / الأدلة" : "Resolution / evidence"}
                     </th>
-                    <th className="px-3 py-2 font-medium">Operator</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "المشغّل" : "Operator"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -994,20 +1097,20 @@ export function SmsRecoveryConsole() {
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p className="break-all font-mono">
-                          event {item.eventId}
+                          {isAr ? "الحدث" : "event"} {item.eventId}
                         </p>
                         <p className="mt-1 break-all font-mono text-muted-foreground">
-                          conflict {item.conflictId ?? "—"}
+                          {isAr ? "التعارض" : "conflict"} {item.conflictId ?? "—"}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top capitalize">
-                        {label(item.kind)} · {label(item.resolution)}
+                        {label(item.kind, isAr)} · {label(item.resolution, isAr)}
                         <p className="mt-1 text-muted-foreground">
                           {label(item.reasonCode)} · {label(item.evidenceType)}
                         </p>
                         {item.externalEvidenceReference ? (
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            reference{" "}
+                            {isAr ? "المرجع" : "reference"}{" "}
                             {safeProviderEvidenceId(
                               item.externalEvidenceReference,
                             )}
@@ -1025,7 +1128,9 @@ export function SmsRecoveryConsole() {
                         colSpan={4}
                         className="px-3 py-5 text-center text-muted-foreground"
                       >
-                        No provider-event resolutions are recorded.
+                        {isAr
+                          ? "لا توجد معالجات مسجّلة لأحداث المزوّد."
+                          : "No provider-event resolutions are recorded."}
                       </td>
                     </tr>
                   ) : null}
@@ -1034,36 +1139,45 @@ export function SmsRecoveryConsole() {
             </div>
             {providerEventResolutionHistory.data.truncated ? (
               <p className="mt-2 text-xs font-medium text-amber-700">
-                Resolution history is bounded to the newest {QUEUE_LIMIT} rows.
+                {isAr
+                  ? `سجل المعالجة محدود بأحدث ${QUEUE_LIMIT} صفًا.`
+                  : `Resolution history is bounded to the newest ${QUEUE_LIMIT} rows.`}
               </p>
             ) : null}
           </>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
-            Loading provider-event resolution history…
+            {isAr
+              ? "جارٍ تحميل سجل معالجة أحداث المزوّد…"
+              : "Loading provider-event resolution history…"}
           </p>
         )}
       </div>
 
       <div className="mt-5 grid gap-5 xl:grid-cols-2">
         <div>
-          <h3 className="text-sm font-semibold">Send-attempt exceptions</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "استثناءات محاولات الإرسال" : "Send-attempt exceptions"}
+          </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            At most {QUEUE_LIMIT} rows. Orphan communication claims are visible
-            for investigation but have no unsafe repair shortcut.
+            {isAr
+              ? `${QUEUE_LIMIT} صفًا كحد أقصى. مطالبات الاتصال اليتيمة ظاهرة للتحقيق لكن لا يوجد لها اختصار إصلاح غير آمن.`
+              : `At most ${QUEUE_LIMIT} rows. Orphan communication claims are visible for investigation but have no unsafe repair shortcut.`}
           </p>
           {attemptQueue.error ? (
             <QueueError>
-              Could not load the send-attempt recovery queue.
+              {isAr
+                ? "تعذّر تحميل قائمة استرداد محاولات الإرسال."
+                : "Could not load the send-attempt recovery queue."}
             </QueueError>
           ) : attemptQueue.data ? (
             <div className="mt-3 overflow-x-auto rounded-md border border-border">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Age / provider</th>
-                    <th className="px-3 py-2 font-medium">Evidence</th>
-                    <th className="px-3 py-2 font-medium">Action</th>
+                  <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">{isAr ? "العمر / المزوّد" : "Age / provider"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الأدلة" : "Evidence"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الإجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -1074,18 +1188,18 @@ export function SmsRecoveryConsole() {
                       <td className="px-3 py-2 align-top">
                         <p>{formatTimestamp(item.createdAt, locale)}</p>
                         <p className="text-xs capitalize text-muted-foreground">
-                          {item.provider ?? "No attempt"} ·{" "}
-                          {label(item.classification)}
+                          {item.provider ?? (isAr ? "لا توجد محاولة" : "No attempt")} ·{" "}
+                          {label(item.classification, isAr)}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p className="break-all font-mono text-xs">
-                          practice {item.practiceId}
+                          {isAr ? "العيادة" : "practice"} {item.practiceId}
                         </p>
                         <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
                           {item.attemptId
-                            ? `attempt ${item.attemptId}`
-                            : `communication ${item.communicationId ?? "unavailable"}`}
+                            ? `${isAr ? "المحاولة" : "attempt"} ${item.attemptId}`
+                            : `${isAr ? "الاتصال" : "communication"} ${item.communicationId ?? (isAr ? "غير متاح" : "unavailable")}`}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
@@ -1103,12 +1217,12 @@ export function SmsRecoveryConsole() {
                               })
                             }
                           >
-                            Inspect history
-                            <ChevronRight className="ml-1 h-4 w-4" />
+                            {isAr ? "فحص السجل" : "Inspect history"}
+                            <ChevronRight className="ms-1 h-4 w-4 rtl:rotate-180" />
                           </Button>
                         ) : (
                           <span className="text-xs font-medium text-amber-700">
-                            Manual investigation only
+                            {isAr ? "تحقيق يدوي فقط" : "Manual investigation only"}
                           </span>
                         )}
                       </td>
@@ -1120,7 +1234,9 @@ export function SmsRecoveryConsole() {
                         colSpan={3}
                         className="px-3 py-6 text-center text-muted-foreground"
                       >
-                        No stale send attempts need recovery.
+                        {isAr
+                          ? "لا توجد محاولات إرسال متقادمة تحتاج إلى استرداد."
+                          : "No stale send attempts need recovery."}
                       </td>
                     </tr>
                   ) : null}
@@ -1129,31 +1245,36 @@ export function SmsRecoveryConsole() {
             </div>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
-              Loading send evidence…
+              {isAr ? "جارٍ تحميل أدلة الإرسال…" : "Loading send evidence…"}
             </p>
           )}
         </div>
 
         <div>
-          <h3 className="text-sm font-semibold">Delivery-event exceptions</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "استثناءات أحداث التسليم" : "Delivery-event exceptions"}
+          </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            At most {QUEUE_LIMIT} actionable events. Stale accepted sends
-            without a final callback remain monitor-only.
+            {isAr
+              ? `${QUEUE_LIMIT} حدثًا قابلاً للإجراء كحد أقصى. تبقى عمليات الإرسال المقبولة المتقادمة دون استدعاء نهائي للمراقبة فقط.`
+              : `At most ${QUEUE_LIMIT} actionable events. Stale accepted sends without a final callback remain monitor-only.`}
           </p>
           {deliveryQueue.error ? (
             <QueueError>
-              Could not load the delivery-event recovery queue.
+              {isAr
+                ? "تعذّر تحميل قائمة استرداد أحداث التسليم."
+                : "Could not load the delivery-event recovery queue."}
             </QueueError>
           ) : deliveryQueue.data ? (
             <div className="mt-3 overflow-x-auto rounded-md border border-border">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
+                  <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
                     <th className="px-3 py-2 font-medium">
-                      Received / provider
+                      {isAr ? "الاستلام / المزوّد" : "Received / provider"}
                     </th>
-                    <th className="px-3 py-2 font-medium">Evidence</th>
-                    <th className="px-3 py-2 font-medium">Action</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الأدلة" : "Evidence"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "الإجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -1162,16 +1283,17 @@ export function SmsRecoveryConsole() {
                       <td className="px-3 py-2 align-top">
                         <p>{formatTimestamp(item.receivedAt, locale)}</p>
                         <p className="text-xs capitalize text-muted-foreground">
-                          {item.provider} · {label(item.queueReason)}
+                          {item.provider} · {label(item.queueReason, isAr)}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
                         <p className="break-all font-mono text-xs">
-                          event {item.eventId}
+                          {isAr ? "الحدث" : "event"} {item.eventId}
                         </p>
                         <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                          incident{" "}
-                          {item.pendingHistoryId ?? "derived status/projection"}
+                          {isAr ? "الحادثة" : "incident"}{" "}
+                          {item.pendingHistoryId ??
+                            (isAr ? "حالة/إسقاط مشتق" : "derived status/projection")}
                         </p>
                       </td>
                       <td className="px-3 py-2 align-top">
@@ -1188,8 +1310,8 @@ export function SmsRecoveryConsole() {
                             })
                           }
                         >
-                          Inspect history
-                          <ChevronRight className="ml-1 h-4 w-4" />
+                          {isAr ? "فحص السجل" : "Inspect history"}
+                          <ChevronRight className="ms-1 h-4 w-4 rtl:rotate-180" />
                         </Button>
                       </td>
                     </tr>
@@ -1200,7 +1322,9 @@ export function SmsRecoveryConsole() {
                         colSpan={3}
                         className="px-3 py-6 text-center text-muted-foreground"
                       >
-                        No delivery events need reconciliation.
+                        {isAr
+                          ? "لا توجد أحداث تسليم تحتاج إلى تسوية."
+                          : "No delivery events need reconciliation."}
                       </td>
                     </tr>
                   ) : null}
@@ -1209,15 +1333,14 @@ export function SmsRecoveryConsole() {
             </div>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
-              Loading delivery evidence…
+              {isAr ? "جارٍ تحميل أدلة التسليم…" : "Loading delivery evidence…"}
             </p>
           )}
           {deliveryQueue.data?.staleAcceptedWithoutFinalDelivery.length ? (
             <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              {deliveryQueue.data.staleAcceptedWithoutFinalDelivery.length}{" "}
-              accepted send(s) have no final callback. Monitor provider delivery
-              evidence; this console intentionally offers no resend or status
-              override.
+              {isAr
+                ? `${deliveryQueue.data.staleAcceptedWithoutFinalDelivery.length} عملية إرسال مقبولة بلا استدعاء نهائي. راقب أدلة التسليم لدى المزوّد؛ لا تتيح هذه الشاشة عن قصد إعادة الإرسال أو تجاوز الحالة.`
+                : `${deliveryQueue.data.staleAcceptedWithoutFinalDelivery.length} accepted send(s) have no final callback. Monitor provider delivery evidence; this console intentionally offers no resend or status override.`}
             </div>
           ) : null}
         </div>
@@ -1227,7 +1350,9 @@ export function SmsRecoveryConsole() {
         <div className="mt-6 rounded-md border border-border p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-semibold">Exact send-attempt history</h3>
+              <h3 className="font-semibold">
+                {isAr ? "سجل محاولة الإرسال المحددة" : "Exact send-attempt history"}
+              </h3>
               <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
                 {attemptSelection.practiceId}:{attemptSelection.attemptId}
               </p>
@@ -1238,47 +1363,49 @@ export function SmsRecoveryConsole() {
               variant="ghost"
               onClick={() => setAttemptSelection(null)}
             >
-              Close
+              {isAr ? "إغلاق" : "Close"}
             </Button>
           </div>
           {attemptDetail.error ? (
             <QueueError>
-              Could not load this exact send-attempt history.
+              {isAr
+                ? "تعذّر تحميل سجل محاولة الإرسال هذه."
+                : "Could not load this exact send-attempt history."}
             </QueueError>
           ) : attemptDetail.data ? (
             <>
               <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <EvidenceId
-                  label="Attempt"
+                  label={isAr ? "المحاولة" : "Attempt"}
                   value={attemptDetail.data.attempt.id}
                 />
                 <EvidenceId
-                  label="Practice"
+                  label={isAr ? "العيادة" : "Practice"}
                   value={attemptDetail.data.attempt.practiceId}
                 />
                 <EvidenceId
-                  label="Location"
+                  label={isAr ? "الفرع" : "Location"}
                   value={attemptDetail.data.attempt.locationId}
                 />
                 <EvidenceId
-                  label="Communication"
+                  label={isAr ? "الاتصال" : "Communication"}
                   value={attemptDetail.data.attempt.communicationId}
                 />
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">
-                Created {formatTimestamp(attemptDetail.data.attempt.createdAt, locale)}{" "}
-                · provider {attemptDetail.data.attempt.provider} · source{" "}
-                {label(attemptDetail.data.attempt.source)}
+                {isAr
+                  ? `أُنشئت ${formatTimestamp(attemptDetail.data.attempt.createdAt, locale)} · المزوّد ${attemptDetail.data.attempt.provider} · المصدر ${label(attemptDetail.data.attempt.source, true)}`
+                  : `Created ${formatTimestamp(attemptDetail.data.attempt.createdAt, locale)} · provider ${attemptDetail.data.attempt.provider} · source ${label(attemptDetail.data.attempt.source)}`}
               </p>
               <div className="mt-4 overflow-x-auto rounded-md border border-border">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                      <th className="px-3 py-2 font-medium">Recorded</th>
-                      <th className="px-3 py-2 font-medium">Kind / outcome</th>
+                    <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">{isAr ? "وقت التسجيل" : "Recorded"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "النوع / النتيجة" : "Kind / outcome"}</th>
                       <th className="px-3 py-2 font-medium">
-                        Immutable evidence IDs
-                      </th>
+                      {isAr ? "معرّفات الأدلة غير القابلة للتعديل" : "Immutable evidence IDs"}
+                    </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -1288,18 +1415,18 @@ export function SmsRecoveryConsole() {
                           {formatTimestamp(event.createdAt, locale)}
                         </td>
                         <td className="px-3 py-2 align-top capitalize">
-                          {label(event.kind)} · {label(event.outcome)}
+                          {label(event.kind, isAr)} · {label(event.outcome, isAr)}
                         </td>
                         <td className="px-3 py-2 align-top">
                           <p className="break-all font-mono">
-                            event {event.id}
+                            {isAr ? "الحدث" : "event"} {event.id}
                           </p>
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            provider message{" "}
+                            {isAr ? "رسالة المزوّد" : "provider message"}{" "}
                             {safeProviderEvidenceId(event.providerMessageId)}
                           </p>
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            key {event.eventKey}
+                            {isAr ? "المفتاح" : "key"} {event.eventKey}
                           </p>
                         </td>
                       </tr>
@@ -1310,7 +1437,9 @@ export function SmsRecoveryConsole() {
                           colSpan={3}
                           className="px-3 py-5 text-center text-muted-foreground"
                         >
-                          No provider-result evidence has been recorded.
+                          {isAr
+                            ? "لم تُسجَّل أي أدلة لنتيجة المزوّد."
+                            : "No provider-result evidence has been recorded."}
                         </td>
                       </tr>
                     ) : null}
@@ -1318,8 +1447,9 @@ export function SmsRecoveryConsole() {
                 </table>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Free-text event detail and operator identity are omitted at the
-                server boundary because they can contain sensitive data.
+                {isAr
+                  ? "تُحذف تفاصيل الحدث النصية وهوية المشغّل عند حدود الخادم لأنها قد تحتوي على بيانات حساسة."
+                  : "Free-text event detail and operator identity are omitted at the server boundary because they can contain sensitive data."}
               </p>
 
               {!effectiveAttemptEvent ||
@@ -1327,15 +1457,17 @@ export function SmsRecoveryConsole() {
               terminalProjectionOutcome ? (
                 <div className="mt-5 rounded-md border border-amber-300 bg-amber-50 p-4">
                   <h4 className="text-sm font-semibold text-amber-950">
-                    Reconcile reviewed provider outcome
+                    {isAr
+                      ? "تسوية نتيجة المزوّد المراجَعة"
+                      : "Reconcile reviewed provider outcome"}
                   </h4>
                   <div className="mt-3 grid gap-3 md:grid-cols-2">
                     <label className="text-xs font-medium">
-                      Reviewed outcome
+                      {isAr ? "النتيجة المراجَعة" : "Reviewed outcome"}
                       {terminalProjectionOutcome ? (
                         <Input
                           className="mt-1 capitalize"
-                          value={label(terminalProjectionOutcome)}
+                          value={label(terminalProjectionOutcome, isAr)}
                           readOnly
                         />
                       ) : (
@@ -1351,16 +1483,20 @@ export function SmsRecoveryConsole() {
                             setAttemptReviewed(false);
                           }}
                         >
-                          <option value="">Choose reviewed outcome</option>
-                          <option value="accepted">Accepted by provider</option>
+                          <option value="">
+                            {isAr ? "اختر النتيجة المراجَعة" : "Choose reviewed outcome"}
+                          </option>
+                          <option value="accepted">
+                            {isAr ? "قبِلها المزوّد" : "Accepted by provider"}
+                          </option>
                           <option value="definite_failure">
-                            Definite failure
+                            {isAr ? "إخفاق مؤكد" : "Definite failure"}
                           </option>
                         </select>
                       )}
                     </label>
                     <label className="text-xs font-medium">
-                      Evidence source
+                      {isAr ? "مصدر الأدلة" : "Evidence source"}
                       <select
                         className={`${selectClassName} mt-1`}
                         value={attemptEvidence}
@@ -1369,15 +1505,21 @@ export function SmsRecoveryConsole() {
                           setAttemptReviewed(false);
                         }}
                       >
-                        <option value="">Choose evidence reviewed</option>
+                        <option value="">
+                          {isAr ? "اختر الأدلة المراجَعة" : "Choose evidence reviewed"}
+                        </option>
                         <option value="provider_portal_status">
-                          Provider portal status
+                          {isAr ? "الحالة في بوابة المزوّد" : "Provider portal status"}
                         </option>
                         <option value="provider_support_confirmation">
-                          Provider support confirmation
+                          {isAr
+                            ? "تأكيد من دعم المزوّد"
+                            : "Provider support confirmation"}
                         </option>
                         <option value="durable_provider_audit">
-                          Durable provider audit record
+                          {isAr
+                            ? "سجل تدقيق دائم لدى المزوّد"
+                            : "Durable provider audit record"}
                         </option>
                       </select>
                     </label>
@@ -1385,14 +1527,16 @@ export function SmsRecoveryConsole() {
                   {reviewedAttemptOutcome === "accepted" &&
                   !terminalProjectionOutcome ? (
                     <label className="mt-3 block text-xs font-medium">
-                      Exact provider message ID
+                      {isAr ? "معرّف رسالة المزوّد الدقيق" : "Exact provider message ID"}
                       <Input
                         className="mt-1 font-mono"
                         value={providerMessageId}
                         maxLength={255}
                         autoComplete="off"
                         aria-invalid={providerIdLooksSensitive}
-                        placeholder="Provider evidence ID only"
+                        placeholder={
+                          isAr ? "معرّف أدلة المزوّد فقط" : "Provider evidence ID only"
+                        }
                         onChange={(event) => {
                           setProviderMessageId(event.target.value);
                           setAttemptReviewed(false);
@@ -1402,8 +1546,9 @@ export function SmsRecoveryConsole() {
                   ) : null}
                   {providerIdLooksSensitive ? (
                     <p className="mt-2 text-xs font-medium text-destructive">
-                      This value is phone-like or was withheld by the server. It
-                      cannot be used as recovery evidence.
+                      {isAr
+                        ? "هذه القيمة تشبه رقم هاتف أو حجبها الخادم. لا يمكن استخدامها كدليل استرداد."
+                        : "This value is phone-like or was withheld by the server. It cannot be used as recovery evidence."}
                     </p>
                   ) : null}
                   <label className="mt-3 flex items-start gap-2 text-xs text-amber-950">
@@ -1414,14 +1559,14 @@ export function SmsRecoveryConsole() {
                       }
                     />
                     <span>
-                      I reviewed this exact attempt and its immutable event
-                      history, confirmed the selected outcome against the
-                      evidence source, and did not copy a phone number, message
-                      body, client name, or PHI.
+                      {isAr
+                        ? "راجعت هذه المحاولة تحديدًا وسجل أحداثها غير القابل للتعديل، وتأكدت من النتيجة المختارة مقابل مصدر الأدلة، ولم أنسخ رقم هاتف أو نص رسالة أو اسم عميل أو معلومات صحية محمية."
+                        : "I reviewed this exact attempt and its immutable event history, confirmed the selected outcome against the evidence source, and did not copy a phone number, message body, client name, or PHI."}
                     </span>
                   </label>
                   <p className="mt-3 break-all font-mono text-[11px] text-amber-900">
-                    Reconciliation UUID: {attemptReconciliationId}
+                    {isAr ? "معرّف UUID للتسوية: " : "Reconciliation UUID: "}
+                    {attemptReconciliationId}
                   </p>
                   <Button
                     type="button"
@@ -1446,7 +1591,7 @@ export function SmsRecoveryConsole() {
                             ? "تسجيل النتيجة المراجَعة؟"
                             : "Record reviewed outcome?",
                           description: isAr
-                            ? `سيتم تسجيل ${label(reviewedAttemptOutcome)} للمحاولة ${attemptSelection.attemptId}. تُكتب أدلة تسوية لا يمكن تعديلها.`
+                            ? `سيتم تسجيل ${label(reviewedAttemptOutcome, true)} للمحاولة ${attemptSelection.attemptId}. تُكتب أدلة تسوية لا يمكن تعديلها.`
                             : `Record ${label(reviewedAttemptOutcome)} for exact attempt ${attemptSelection.attemptId}? This writes immutable reconciliation evidence.`,
                           confirmLabel: isAr ? "تسجيل" : "Record",
                           destructive: true,
@@ -1466,26 +1611,30 @@ export function SmsRecoveryConsole() {
                       });
                     }}
                   >
-                    <CheckCircle2 className="mr-2 h-4 w-4" />
-                    Record reviewed outcome
+                    <CheckCircle2 className="me-2 h-4 w-4" />
+                    {isAr ? "تسجيل النتيجة المراجَعة" : "Record reviewed outcome"}
                   </Button>
                 </div>
               ) : (
                 <div className="mt-5 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">
-                  Backend-confirmed terminal outcome:{" "}
-                  {label(effectiveAttemptEvent.outcome)}.
+                  {isAr
+                    ? "النتيجة النهائية المؤكدة من الخادم: "
+                    : "Backend-confirmed terminal outcome: "}
+                  {label(effectiveAttemptEvent.outcome, isAr)}.
                 </div>
               )}
 
               {backendConfirmedFailure ? (
                 <div className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 p-4">
                   <h4 className="text-sm font-semibold">
-                    Explicit resend after definite failure
+                    {isAr
+                      ? "إعادة إرسال صريحة بعد إخفاق مؤكد"
+                      : "Explicit resend after definite failure"}
                   </h4>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    The backend ledger confirms a definite failure. The backend
-                    will still re-check the failed communication, provider
-                    window, clinic identity, and prior resend before sending.
+                    {isAr
+                      ? "يؤكد سجل الخادم وجود إخفاق مؤكد. سيعيد الخادم مع ذلك التحقق من الاتصال الفاشل ونافذة المزوّد وهوية العيادة وأي إعادة إرسال سابقة قبل الإرسال."
+                      : "The backend ledger confirms a definite failure. The backend will still re-check the failed communication, provider window, clinic identity, and prior resend before sending."}
                   </p>
                   <label className="mt-3 flex items-start gap-2 text-xs">
                     <Checkbox
@@ -1496,13 +1645,14 @@ export function SmsRecoveryConsole() {
                       }
                     />
                     <span>
-                      I confirm this is the exact failed attempt and authorize
-                      one new provider send. I understand duplicate outreach is
-                      possible if external evidence was reviewed incorrectly.
+                      {isAr
+                        ? "أؤكد أن هذه هي المحاولة الفاشلة المحددة وأفوّض بإرسال جديد واحد عبر المزوّد. أفهم أن التواصل المكرر ممكن إذا رُوجعت الأدلة الخارجية بشكل خاطئ."
+                        : "I confirm this is the exact failed attempt and authorize one new provider send. I understand duplicate outreach is possible if external evidence was reviewed incorrectly."}
                     </span>
                   </label>
                   <p className="mt-3 break-all font-mono text-[11px] text-muted-foreground">
-                    Resend UUID: {resendId}
+                    {isAr ? "معرّف UUID لإعادة الإرسال: " : "Resend UUID: "}
+                    {resendId}
                   </p>
                   <Button
                     type="button"
@@ -1539,17 +1689,21 @@ export function SmsRecoveryConsole() {
                       });
                     }}
                   >
-                    <RotateCcw className="mr-2 h-4 w-4" />
+                    <RotateCcw className="me-2 h-4 w-4" />
                     {resendCompleted
-                      ? "Resend already requested"
-                      : "Confirm one resend"}
+                      ? isAr
+                        ? "طُلبت إعادة الإرسال مسبقًا"
+                        : "Resend already requested"
+                      : isAr
+                        ? "تأكيد إعادة إرسال واحدة"
+                        : "Confirm one resend"}
                   </Button>
                 </div>
               ) : null}
             </>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
-              Loading exact attempt history…
+              {isAr ? "جارٍ تحميل سجل المحاولة…" : "Loading exact attempt history…"}
             </p>
           )}
         </div>
@@ -1559,7 +1713,9 @@ export function SmsRecoveryConsole() {
         <div className="mt-6 rounded-md border border-border p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-semibold">Exact delivery-event history</h3>
+              <h3 className="font-semibold">
+                {isAr ? "سجل حدث التسليم المحدد" : "Exact delivery-event history"}
+              </h3>
               <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
                 {deliverySelection.eventId}
               </p>
@@ -1570,52 +1726,51 @@ export function SmsRecoveryConsole() {
               variant="ghost"
               onClick={() => setDeliverySelection(null)}
             >
-              Close
+              {isAr ? "إغلاق" : "Close"}
             </Button>
           </div>
           {deliveryDetail.error ? (
             <QueueError>
-              Could not load this exact delivery-event history.
+              {isAr
+                ? "تعذّر تحميل سجل حدث التسليم هذا."
+                : "Could not load this exact delivery-event history."}
             </QueueError>
           ) : deliveryDetail.data ? (
             <>
               <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <EvidenceId
-                  label="Event"
+                  label={isAr ? "الحدث" : "Event"}
                   value={deliveryDetail.data.event.id}
                 />
                 <EvidenceId
-                  label="Provider event"
+                  label={isAr ? "حدث المزوّد" : "Provider event"}
                   value={deliveryDetail.data.event.providerEventId}
                 />
                 <EvidenceId
-                  label="Provider message"
+                  label={isAr ? "رسالة المزوّد" : "Provider message"}
                   value={safeProviderEvidenceId(
                     deliveryDetail.data.event.providerMessageId,
                   )}
                 />
                 <EvidenceId
-                  label="Payload fingerprint"
+                  label={isAr ? "بصمة الحمولة" : "Payload fingerprint"}
                   value={deliveryDetail.data.event.payloadFingerprintSha256}
                 />
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">
-                Received {formatTimestamp(deliveryDetail.data.event.receivedAt, locale)}{" "}
-                · provider {deliveryDetail.data.event.provider} · event{" "}
-                {label(deliveryDetail.data.event.providerEventType)} · observed{" "}
-                {label(deliveryDetail.data.event.providerStatus)} · classified{" "}
-                {label(deliveryDetail.data.event.classification)} · error code{" "}
-                {deliveryDetail.data.event.providerErrorCode ?? "—"}
+                {isAr
+                  ? `استُلم ${formatTimestamp(deliveryDetail.data.event.receivedAt, locale)} · المزوّد ${deliveryDetail.data.event.provider} · الحدث ${label(deliveryDetail.data.event.providerEventType)} · الحالة المرصودة ${label(deliveryDetail.data.event.providerStatus)} · التصنيف ${label(deliveryDetail.data.event.classification, true)} · رمز الخطأ ${deliveryDetail.data.event.providerErrorCode ?? "—"}`
+                  : `Received ${formatTimestamp(deliveryDetail.data.event.receivedAt, locale)} · provider ${deliveryDetail.data.event.provider} · event ${label(deliveryDetail.data.event.providerEventType)} · observed ${label(deliveryDetail.data.event.providerStatus)} · classified ${label(deliveryDetail.data.event.classification)} · error code ${deliveryDetail.data.event.providerErrorCode ?? "—"}`}
               </p>
               <div className="mt-4 overflow-x-auto rounded-md border border-border">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                      <th className="px-3 py-2 font-medium">Recorded</th>
-                      <th className="px-3 py-2 font-medium">Kind / result</th>
+                    <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">{isAr ? "وقت التسجيل" : "Recorded"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "النوع / النتيجة" : "Kind / result"}</th>
                       <th className="px-3 py-2 font-medium">
-                        Exact evidence links
-                      </th>
+                      {isAr ? "روابط الأدلة الدقيقة" : "Exact evidence links"}
+                    </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -1625,22 +1780,23 @@ export function SmsRecoveryConsole() {
                           {formatTimestamp(history.createdAt, locale)}
                         </td>
                         <td className="px-3 py-2 align-top capitalize">
-                          {label(history.kind)} · {label(history.result)} ·{" "}
-                          {label(history.classification)}
+                          {label(history.kind, isAr)} · {label(history.result, isAr)} ·{" "}
+                          {label(history.classification, isAr)}
                         </td>
                         <td className="px-3 py-2 align-top">
                           <p className="break-all font-mono">
-                            history {history.id}
+                            {isAr ? "السجل" : "history"} {history.id}
                           </p>
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            reviewed {history.reviewedHistoryId ?? "—"}
+                            {isAr ? "المراجَع" : "reviewed"} {history.reviewedHistoryId ?? "—"}
                           </p>
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            practice {history.practiceId ?? "—"} · attempt{" "}
-                            {history.attemptId ?? "—"}
+                            {isAr
+                              ? `العيادة ${history.practiceId ?? "—"} · المحاولة ${history.attemptId ?? "—"}`
+                              : `practice ${history.practiceId ?? "—"} · attempt ${history.attemptId ?? "—"}`}
                           </p>
                           <p className="mt-1 break-all font-mono text-muted-foreground">
-                            key {history.eventKey}
+                            {isAr ? "المفتاح" : "key"} {history.eventKey}
                           </p>
                         </td>
                       </tr>
@@ -1649,20 +1805,21 @@ export function SmsRecoveryConsole() {
                 </table>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Free-text history detail and operator identity are omitted at
-                the server boundary. Candidate attribution is shown only as
-                tenant and attempt UUID pairs.
+                {isAr
+                  ? "تُحذف تفاصيل السجل النصية وهوية المشغّل عند حدود الخادم. يُعرض الإسناد المرشّح فقط كأزواج من معرّفات UUID للعيادة والمحاولة."
+                  : "Free-text history detail and operator identity are omitted at the server boundary. Candidate attribution is shown only as tenant and attempt UUID pairs."}
               </p>
               {deliveryDetail.data.truncated ? (
                 <p className="mt-2 text-xs font-medium text-destructive">
-                  This event has more history than the bounded view can show. Do
-                  not reconcile it from this console.
+                  {isAr
+                    ? "لهذا الحدث سجل أطول مما يمكن للعرض المحدود إظهاره. لا تقم بتسويته من هذه الشاشة."
+                    : "This event has more history than the bounded view can show. Do not reconcile it from this console."}
                 </p>
               ) : null}
               {deliveryDetail.data.candidateAttempts.length ? (
                 <div className="mt-3 rounded-md border border-border p-3">
                   <p className="text-xs font-semibold">
-                    Exact attribution candidates
+                    {isAr ? "مرشّحو الإسناد الدقيق" : "Exact attribution candidates"}
                   </p>
                   <ul className="mt-2 space-y-1 font-mono text-xs">
                     {deliveryDetail.data.candidateAttempts.map((candidate) => (
@@ -1676,8 +1833,9 @@ export function SmsRecoveryConsole() {
                   </ul>
                   {deliveryDetail.data.candidateAttemptsTruncated ? (
                     <p className="mt-2 text-xs font-medium text-amber-700">
-                      Candidate evidence is truncated; do not reconcile from
-                      this view.
+                      {isAr
+                        ? "أدلة المرشّحين مقتطعة؛ لا تقم بالتسوية من هذا العرض."
+                        : "Candidate evidence is truncated; do not reconcile from this view."}
                     </p>
                   ) : null}
                 </div>
@@ -1685,11 +1843,13 @@ export function SmsRecoveryConsole() {
 
               <div className="mt-5 rounded-md border border-amber-300 bg-amber-50 p-4">
                 <h4 className="text-sm font-semibold text-amber-950">
-                  Reconcile reviewed delivery evidence
+                  {isAr
+                    ? "تسوية أدلة التسليم المراجَعة"
+                    : "Reconcile reviewed delivery evidence"}
                 </h4>
                 <div className="mt-3 grid gap-3 md:grid-cols-2">
                   <label className="text-xs font-medium">
-                    Reason
+                    {isAr ? "السبب" : "Reason"}
                     <select
                       className={`${selectClassName} mt-1`}
                       value={deliveryReason}
@@ -1702,7 +1862,9 @@ export function SmsRecoveryConsole() {
                         setDeliveryReviewed(false);
                       }}
                     >
-                      <option value="">Choose exact recovery reason</option>
+                      <option value="">
+                        {isAr ? "اختر سبب الاسترداد الدقيق" : "Choose exact recovery reason"}
+                      </option>
                       {deliveryReasonOptions.map((reason) => (
                         <option key={reason.value} value={reason.value}>
                           {reason.text}
@@ -1711,7 +1873,7 @@ export function SmsRecoveryConsole() {
                     </select>
                   </label>
                   <label className="text-xs font-medium">
-                    Reviewed classification
+                    {isAr ? "التصنيف المراجَع" : "Reviewed classification"}
                     <select
                       className={`${selectClassName} mt-1`}
                       value={deliveryClassification}
@@ -1727,25 +1889,32 @@ export function SmsRecoveryConsole() {
                     >
                       <option value="">
                         {deliveryReason === "provider_portal_status_review"
-                          ? "Choose provider-confirmed status"
-                          : "Derived from durable evidence"}
+                          ? isAr
+                            ? "اختر الحالة المؤكدة من المزوّد"
+                            : "Choose provider-confirmed status"
+                          : isAr
+                            ? "مشتقة من أدلة دائمة"
+                            : "Derived from durable evidence"}
                       </option>
-                      <option value="sent">Sent</option>
-                      <option value="failed">Failed</option>
-                      <option value="delivered">Delivered</option>
+                      <option value="sent">{isAr ? "مُرسل" : "Sent"}</option>
+                      <option value="failed">{isAr ? "فشل" : "Failed"}</option>
+                      <option value="delivered">
+                        {isAr ? "تم التسليم" : "Delivered"}
+                      </option>
                     </select>
                   </label>
                 </div>
                 {quarantineReason ? (
                   <p className="mt-3 break-all font-mono text-[11px] text-amber-900">
-                    Exact reviewed incident:{" "}
-                    {deliverySelection.pendingHistoryId ?? "missing"}
+                    {isAr ? "الحادثة المراجَعة المحددة:" : "Exact reviewed incident:"}{" "}
+                    {deliverySelection.pendingHistoryId ?? (isAr ? "مفقودة" : "missing")}
                   </p>
                 ) : null}
                 {!exactQuarantineEvidence ? (
                   <p className="mt-2 text-xs font-medium text-destructive">
-                    The exact unresolved history row is absent or no longer
-                    matches this incident. Refresh before acting.
+                    {isAr
+                      ? "صف السجل غير المحسوم المحدد غير موجود أو لم يعد مطابقًا لهذه الحادثة. حدّث قبل اتخاذ أي إجراء."
+                      : "The exact unresolved history row is absent or no longer matches this incident. Refresh before acting."}
                   </p>
                 ) : null}
                 <label className="mt-3 flex items-start gap-2 text-xs text-amber-950">
@@ -1756,13 +1925,14 @@ export function SmsRecoveryConsole() {
                     }
                   />
                   <span>
-                    I reviewed this exact event, the complete visible immutable
-                    history, and the selected recovery evidence. I did not copy
-                    a phone number, message body, client name, or PHI.
+                    {isAr
+                      ? "راجعت هذا الحدث تحديدًا، والسجل الكامل الظاهر غير القابل للتعديل، وأدلة الاسترداد المختارة. لم أنسخ رقم هاتف أو نص رسالة أو اسم عميل أو معلومات صحية محمية."
+                      : "I reviewed this exact event, the complete visible immutable history, and the selected recovery evidence. I did not copy a phone number, message body, client name, or PHI."}
                   </span>
                 </label>
                 <p className="mt-3 break-all font-mono text-[11px] text-amber-900">
-                  Reconciliation UUID: {deliveryReconciliationId}
+                  {isAr ? "معرّف UUID للتسوية: " : "Reconciliation UUID: "}
+                  {deliveryReconciliationId}
                 </p>
                 <Button
                   type="button"
@@ -1785,7 +1955,7 @@ export function SmsRecoveryConsole() {
                           ? "تطبيق إجراء التسليم؟"
                           : "Apply delivery action?",
                         description: isAr
-                          ? `سيتم تطبيق ${label(deliveryReason)} على حدث التسليم ${deliverySelection.eventId}. تُضاف أدلة مشغّل لا يمكن تعديلها.`
+                          ? `سيتم تطبيق ${label(deliveryReason, true)} على حدث التسليم ${deliverySelection.eventId}. تُضاف أدلة مشغّل لا يمكن تعديلها.`
                           : `Apply ${label(deliveryReason)} to exact delivery event ${deliverySelection.eventId}? This appends immutable operator evidence.`,
                         confirmLabel: isAr ? "تطبيق" : "Apply",
                         destructive: true,
@@ -1809,14 +1979,16 @@ export function SmsRecoveryConsole() {
                     });
                   }}
                 >
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                  Record reviewed delivery action
+                  <CheckCircle2 className="me-2 h-4 w-4" />
+                  {isAr
+                    ? "تسجيل إجراء التسليم المراجَع"
+                    : "Record reviewed delivery action"}
                 </Button>
               </div>
             </>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
-              Loading exact delivery history…
+              {isAr ? "جارٍ تحميل سجل التسليم…" : "Loading exact delivery history…"}
             </p>
           )}
         </div>
@@ -1825,9 +1997,10 @@ export function SmsRecoveryConsole() {
       {attemptQueue.data?.items.length === QUEUE_LIMIT ||
       deliveryQueue.data?.items.length === QUEUE_LIMIT ? (
         <div className="mt-4 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />A queue reached
-          its display bound. Resolve or narrow the oldest evidence, then refresh
-          before concluding the queue is clear.
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {isAr
+            ? "بلغت إحدى القوائم حد العرض. عالج أقدم الأدلة أو ضيّق نطاقها، ثم حدّث قبل الاستنتاج بأن القائمة خالية."
+            : "A queue reached its display bound. Resolve or narrow the oldest evidence, then refresh before concluding the queue is clear."}
         </div>
       ) : null}
     </section>

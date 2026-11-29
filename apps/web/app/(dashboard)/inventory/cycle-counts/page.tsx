@@ -78,18 +78,18 @@ export default function CycleCountsPage() {
       id: s.id,
       sessionNumber: s.sessionNumber ?? `CC-${String(s.id ?? "").slice(0, 8)}`,
       locationId: s.locationId ?? "",
-      locationName: s.locationName ?? "Clinic Location",
+      locationName: s.locationName ?? (isAr ? "موقع العيادة" : "Clinic Location"),
       status: s.status ?? "draft",
       itemCount: Number(s.itemCount ?? 0),
       varianceUnits: Number(s.varianceUnits ?? 0),
       varianceValueSar: Number(s.varianceValueSar ?? 0),
-      counterName: s.counterName ?? "Staff",
+      counterName: s.counterName ?? (isAr ? "موظف" : "Staff"),
       approvedByName: s.approvedByName ?? null,
       createdAt: s.createdAt ?? new Date().toISOString(),
       approvedAt: s.approvedAt ?? null,
       items: Array.isArray(s.items) ? s.items : undefined,
     }));
-  }, [cycleCountsQuery?.data]);
+  }, [cycleCountsQuery?.data, isAr]);
 
   const filteredSessions = useMemo(() => {
     return sessions.filter((session) => {
@@ -171,7 +171,9 @@ export default function CycleCountsPage() {
           <div className="mt-1 text-xl font-bold tabular-nums text-warning">
             {metrics.pendingApprovalCount}
           </div>
-          <p className="text-[11px] text-muted-foreground">Sessions awaiting manager sign-off</p>
+          <p className="text-[11px] text-muted-foreground">
+            {isAr ? "جلسات بانتظار اعتماد المدير" : "Sessions awaiting manager sign-off"}
+          </p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3 shadow-xs">
@@ -219,7 +221,11 @@ export default function CycleCountsPage() {
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute start-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
-            placeholder="Search session #, location, or counter..."
+            placeholder={
+              isAr
+                ? "ابحث برقم الجلسة أو الموقع أو اسم القائم بالجرد..."
+                : "Search session #, location, or counter..."
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ps-8 h-8 text-xs"
@@ -228,10 +234,10 @@ export default function CycleCountsPage() {
 
         <div className="flex items-center gap-1.5 overflow-x-auto">
           {[
-            { id: "all", label: "All Sessions" },
-            { id: "pending_approval", label: "Pending Approval" },
-            { id: "approved", label: "Approved" },
-            { id: "draft", label: "Draft" },
+            { id: "all", label: isAr ? "كل الجلسات" : "All Sessions" },
+            { id: "pending_approval", label: isAr ? "بانتظار الاعتماد" : "Pending Approval" },
+            { id: "approved", label: isAr ? "معتمد" : "Approved" },
+            { id: "draft", label: isAr ? "مسودة" : "Draft" },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -326,7 +332,7 @@ export default function CycleCountsPage() {
                     <td className="px-3 py-3 align-middle font-semibold text-foreground">
                       <div className="font-mono text-xs">{s.sessionNumber}</div>
                       <div className="text-[10px] text-muted-foreground font-normal">
-                        Counted by: {s.counterName}
+                        {isAr ? `القائم بالجرد: ${s.counterName}` : `Counted by: ${s.counterName}`}
                       </div>
                     </td>
 

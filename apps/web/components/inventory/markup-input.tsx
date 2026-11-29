@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { priceWithMarkup } from "@/lib/inventory/markup";
+import { useTranslation } from "@/lib/i18n";
 
 export function MarkupInput({
   cost,
@@ -12,11 +13,13 @@ export function MarkupInput({
   onApply: (price: string) => void;
 }) {
   const [markup, setMarkup] = useState("");
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const price = priceWithMarkup(cost, markup);
   return (
     <div className="mt-2 space-y-1">
       <label className="block text-xs text-muted-foreground">
-        Markup on cost (%)
+        {isAr ? "هامش الربح على التكلفة (%)" : "Markup on cost (%)"}
         <Input
           type="number"
           min="0"
@@ -35,12 +38,16 @@ export function MarkupInput({
           if (price !== null) onApply(price);
         }}
       >
-        Apply markup
+        {isAr ? "تطبيق الهامش" : "Apply markup"}
       </Button>
       <p className="text-xs text-muted-foreground">
         {price === null
-          ? "Enter cost per unit and a markup percentage."
-          : `Selling price per unit: ${price}. Save the product to keep this price.`}
+          ? isAr
+            ? "أدخل تكلفة الوحدة ونسبة هامش الربح."
+            : "Enter cost per unit and a markup percentage."
+          : isAr
+            ? `سعر بيع الوحدة: ${price}. احفظ المنتج لاعتماد هذا السعر.`
+            : `Selling price per unit: ${price}. Save the product to keep this price.`}
       </p>
     </div>
   );

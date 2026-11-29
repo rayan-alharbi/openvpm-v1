@@ -55,12 +55,12 @@ import {
 } from "@/lib/inventory/policy";
 
 const CATEGORIES = [
-  { label: "All Categories", value: "" },
-  { label: "Medication", value: "medication" },
-  { label: "Preventive", value: "preventive" },
-  { label: "Supplement", value: "supplement" },
-  { label: "Food", value: "food" },
-  { label: "Supply", value: "supply" },
+  { label: "All Categories", labelAr: "جميع التصنيفات", value: "" },
+  { label: "Medication", labelAr: "أدوية", value: "medication" },
+  { label: "Preventive", labelAr: "وقائي", value: "preventive" },
+  { label: "Supplement", labelAr: "مكملات", value: "supplement" },
+  { label: "Food", labelAr: "أغذية", value: "food" },
+  { label: "Supply", labelAr: "مستلزمات", value: "supply" },
 ] as const;
 
 const ALERT_FILTERS = [
@@ -108,22 +108,24 @@ function canManageInventoryRole(role?: string | null): boolean {
   );
 }
 
-function formatDateOnly(value: string): string {
+function formatDateOnly(value: string, locale?: string): string {
   if (!isInventoryOptionalExpirationDateInputValid(value)) {
     return value;
   }
-  return formatClinicalDate(value, "UTC", value);
+  return formatClinicalDate(value, "UTC", value, locale);
 }
 
 // --- Add Product Form ---
 
 function AddProductForm({ onClose }: { onClose: () => void }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const createMutation = trpc.inventory.create.useMutation({
     onSuccess: () => {
       utils.inventory.list.invalidate();
       onClose();
-      toast.success("Product added");
+      toast.success(isAr ? "تمت إضافة المنتج" : "Product added");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -188,22 +190,22 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
       onSubmit={handleSubmit}
       className="mt-4 rounded-lg border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="font-medium text-sm">Add Product</h3>
+      <h3 className="font-medium text-sm">{isAr ? "إضافة منتج" : "Add Product"}</h3>
       <p className="text-xs text-muted-foreground">
-        Use one consistent inventory unit. For medication dispensed as tablets,
-        enter stock and price per tablet—not per bottle or package. Prescription
-        quantities, stock deductions, and invoice totals all use this unit.
+        {isAr
+          ? "استخدم وحدة مخزون واحدة ثابتة. للأدوية التي تُصرف أقراصاً، أدخل الكمية والسعر لكل قرص وليس لكل علبة أو عبوة. كميات الوصفات وخصم المخزون وإجماليات الفواتير كلها تعتمد على هذه الوحدة."
+          : "Use one consistent inventory unit. For medication dispensed as tablets, enter stock and price per tablet—not per bottle or package. Prescription quantities, stock deductions, and invoice totals all use this unit."}
       </p>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Input
-          placeholder="Name *"
+          placeholder={isAr ? "الاسم *" : "Name *"}
           value={form.name}
           maxLength={INVENTORY_PRODUCT_NAME_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
           required
         />
         <Input
-          placeholder="SKU"
+          placeholder={isAr ? "رمز الصنف (SKU)" : "SKU"}
           value={form.sku}
           maxLength={INVENTORY_PRODUCT_SKU_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, sku: e.target.value })}
@@ -213,10 +215,10 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
           onChange={(e) => setForm({ ...form, category: e.target.value })}
           className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
         >
-          <option value="">Category</option>
+          <option value="">{isAr ? "التصنيف" : "Category"}</option>
           {CATEGORIES.slice(1).map((c) => (
             <option key={c.value} value={c.value}>
-              {c.label}
+              {isAr ? c.labelAr : c.label}
             </option>
           ))}
         </select>
@@ -225,7 +227,7 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
           min={INVENTORY_MONEY_AMOUNT_MIN}
           max={INVENTORY_MONEY_AMOUNT_MAX}
           step="0.01"
-          placeholder="Price per unit *"
+          placeholder={isAr ? "سعر الوحدة *" : "Price per unit *"}
           value={form.unitPrice}
           onChange={(e) => setForm({ ...form, unitPrice: e.target.value })}
           required
@@ -238,14 +240,14 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
               setForm({ ...form, taxable: event.target.checked })
             }
           />
-          Taxable
+          {isAr ? "خاضع للضريبة" : "Taxable"}
         </label>
         <Input
           type="number"
           min={INVENTORY_MONEY_AMOUNT_MIN}
           max={INVENTORY_MONEY_AMOUNT_MAX}
           step="0.01"
-          placeholder="Cost per unit"
+          placeholder={isAr ? "تكلفة الوحدة" : "Cost per unit"}
           value={form.costPrice}
           onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
         />
@@ -255,7 +257,7 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
           min={INVENTORY_STOCK_QUANTITY_MIN}
           max={INVENTORY_STOCK_QUANTITY_MAX}
           step="0.001"
-          placeholder="Stock units"
+          placeholder={isAr ? "وحدات المخزون" : "Stock units"}
           value={form.stockQuantity}
           onChange={(e) =>
             setForm({ ...form, stockQuantity: Number(e.target.value) })
@@ -266,21 +268,21 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
           min={INVENTORY_STOCK_QUANTITY_MIN}
           max={INVENTORY_STOCK_QUANTITY_MAX}
           step={1}
-          placeholder="Reorder Point"
+          placeholder={isAr ? "حد إعادة الطلب" : "Reorder Point"}
           value={form.reorderPoint}
           onChange={(e) =>
             setForm({ ...form, reorderPoint: parseInt(e.target.value) || 0 })
           }
         />
         <Input
-          placeholder="Lot Number"
+          placeholder={isAr ? "رقم الدفعة" : "Lot Number"}
           value={form.lotNumber}
           maxLength={INVENTORY_PRODUCT_LOT_NUMBER_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, lotNumber: e.target.value })}
         />
         <Input
           type="date"
-          placeholder="Expiration Date"
+          placeholder={isAr ? "تاريخ الانتهاء" : "Expiration Date"}
           value={form.expirationDate}
           aria-invalid={
             !isInventoryOptionalExpirationDateInputValid(form.expirationDate) ||
@@ -297,10 +299,12 @@ function AddProductForm({ onClose }: { onClose: () => void }) {
           size="sm"
           disabled={!canSubmit || createMutation.isPending}
         >
-          {createMutation.isPending ? "Adding..." : "Add Product"}
+          {createMutation.isPending
+            ? isAr ? "جارٍ الإضافة..." : "Adding..."
+            : isAr ? "إضافة منتج" : "Add Product"}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
         </Button>
       </div>
       {createMutation.error && (
@@ -337,12 +341,14 @@ function EditProductRow({
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const formatCurrency = useCurrencyFormatter();
   const updateMutation = trpc.inventory.update.useMutation({
     onSuccess: () => {
       utils.inventory.list.invalidate();
       onClose();
-      toast.success("Product updated");
+      toast.success(isAr ? "تم تحديث المنتج" : "Product updated");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -440,7 +446,7 @@ function EditProductRow({
             )}
           {CATEGORIES.slice(1).map((c) => (
             <option key={c.value} value={c.value}>
-              {c.label}
+              {isAr ? c.labelAr : c.label}
             </option>
           ))}
         </select>
@@ -455,7 +461,7 @@ function EditProductRow({
               step="0.01"
               value={form.unitPrice}
               onChange={(e) => setForm({ ...form, unitPrice: e.target.value })}
-              className="h-8 text-sm text-right"
+              className="h-8 text-sm text-end"
             />
           </td>
           <td className="px-4 py-2">
@@ -467,7 +473,7 @@ function EditProductRow({
                   setForm({ ...form, taxable: event.target.checked })
                 }
               />
-              Taxable
+              {isAr ? "خاضع للضريبة" : "Taxable"}
             </label>
           </td>
           <td className="px-4 py-2">
@@ -478,7 +484,7 @@ function EditProductRow({
               step="0.01"
               value={form.costPrice}
               onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
-              className="h-8 text-sm text-right"
+              className="h-8 text-sm text-end"
             />
             <MarkupInput cost={form.costPrice} onApply={(unitPrice) => setForm({ ...form, unitPrice })} />
           </td>
@@ -486,24 +492,31 @@ function EditProductRow({
       ) : (
         <>
           <td
-            className="px-4 py-2 text-right tabular-nums"
-            title={PRODUCT_PRICING_FORBIDDEN_MESSAGE}
+            className="px-4 py-2 text-end tabular-nums"
+            title={
+              isAr
+                ? "تعديل الأسعار والضريبة يتطلب مديراً أو موظف استقبال."
+                : PRODUCT_PRICING_FORBIDDEN_MESSAGE
+            }
           >
             {formatCurrency(product.unitPrice)}
           </td>
           <td className="px-4 py-2 text-xs text-muted-foreground">
-            {product.taxable ? "Taxable" : "Not taxable"}
+            {isAr
+              ? product.taxable ? "خاضع للضريبة" : "غير خاضع للضريبة"
+              : product.taxable ? "Taxable" : "Not taxable"}
           </td>
-          <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+          <td className="px-4 py-2 text-end text-xs text-muted-foreground">
             {product.costPrice ? formatCurrency(product.costPrice) : "\u2014"}
-            <p className="mt-1 text-left">
-              Price and tax changes need an administrator or front desk
-              teammate.
+            <p className="mt-1 text-start">
+              {isAr
+                ? "تعديل السعر والضريبة يتطلب مديراً أو أحد موظفي الاستقبال."
+                : "Price and tax changes need an administrator or front desk teammate."}
             </p>
           </td>
         </>
       )}
-      <td className="px-4 py-2 text-right tabular-nums">
+      <td className="px-4 py-2 text-end tabular-nums">
         {product.inventoryTracked ? product.stockQuantity : "—"}
       </td>
       <td className="px-4 py-2">
@@ -517,7 +530,7 @@ function EditProductRow({
           onChange={(e) =>
             setForm({ ...form, reorderPoint: parseInt(e.target.value) || 0 })
           }
-          className="h-8 text-sm text-right w-20"
+          className="h-8 text-sm text-end w-20"
         />
       </td>
       <td className="px-4 py-2">
@@ -528,7 +541,7 @@ function EditProductRow({
             maxLength={INVENTORY_PRODUCT_LOT_NUMBER_MAX_LENGTH}
             onChange={(e) => setForm({ ...form, lotNumber: e.target.value })}
             className="h-8 text-sm"
-            placeholder="Lot"
+            placeholder={isAr ? "الدفعة" : "Lot"}
           />
           <Input
             type="date"
@@ -553,7 +566,7 @@ function EditProductRow({
             size="sm"
             variant="ghost"
             className="h-7 w-7 p-0"
-            aria-label="Save product"
+            aria-label={isAr ? "حفظ المنتج" : "Save product"}
             onClick={handleSave}
             disabled={!canSave || updateMutation.isPending}
           >
@@ -564,6 +577,7 @@ function EditProductRow({
             variant="ghost"
             className="h-7 w-7 p-0"
             onClick={onClose}
+            aria-label={isAr ? "إلغاء" : "Cancel"}
           >
             <X className="h-4 w-4" />
           </Button>
@@ -585,13 +599,15 @@ function StartTrackingPopover({
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [stockQuantity, setStockQuantity] = useState(0);
   const [reorderPoint, setReorderPoint] = useState(10);
   const mutation = trpc.inventory.startTracking.useMutation({
     onSuccess: async () => {
       await utils.inventory.list.invalidate();
       onClose();
-      toast.success("Stock tracking started");
+      toast.success(isAr ? "بدأ تتبع المخزون" : "Stock tracking started");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -600,15 +616,18 @@ function StartTrackingPopover({
     isInventoryNonnegativeIntegerInputValid(reorderPoint);
 
   return (
-    <div className="absolute right-0 top-9 z-20 w-72 rounded-lg border border-border bg-popover p-4 shadow-lg">
-      <p className="text-sm font-medium">Start tracking {productName}</p>
+    <div className="absolute end-0 top-9 z-20 w-72 rounded-lg border border-border bg-popover p-4 shadow-lg">
+      <p className="text-sm font-medium">
+        {isAr ? `بدء تتبع ${productName}` : `Start tracking ${productName}`}
+      </p>
       <p className="mt-1 text-xs text-muted-foreground">
-        Enter a reviewed opening quantity. Imported source stock and lots are
-        not assumed.
+        {isAr
+          ? "أدخل كمية افتتاحية تمت مراجعتها. لا يُعتمد تلقائياً على المخزون أو الدفعات المستوردة من النظام السابق."
+          : "Enter a reviewed opening quantity. Imported source stock and lots are not assumed."}
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <label className="text-xs">
-          Opening units
+          {isAr ? "الوحدات الافتتاحية" : "Opening units"}
           <Input
             type="number"
             min={0}
@@ -621,7 +640,7 @@ function StartTrackingPopover({
           />
         </label>
         <label className="text-xs">
-          Reorder point
+          {isAr ? "حد إعادة الطلب" : "Reorder point"}
           <Input
             type="number"
             min={0}
@@ -636,7 +655,7 @@ function StartTrackingPopover({
       </div>
       <div className="mt-3 flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
         </Button>
         <Button
           type="button"
@@ -646,7 +665,7 @@ function StartTrackingPopover({
             mutation.mutate({ id: productId, stockQuantity, reorderPoint })
           }
         >
-          Start tracking
+          {isAr ? "بدء التتبع" : "Start tracking"}
         </Button>
       </div>
     </div>
@@ -667,6 +686,8 @@ function StockAdjustPopover({
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   // The ref blocks a second click before React re-renders the disabled
   // buttons, and the operation id lets the server replay a retried
   // submission instead of moving stock twice.
@@ -680,7 +701,7 @@ function StockAdjustPopover({
       operationIdRef.current = null;
       utils.inventory.list.invalidate();
       onClose();
-      toast.success("Stock adjusted");
+      toast.success(isAr ? "تمت تسوية المخزون" : "Stock adjusted");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -723,27 +744,27 @@ function StockAdjustPopover({
   };
 
   return (
-    <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-lg border border-border bg-card p-3 shadow-lg">
+    <div className="absolute end-0 top-full z-50 mt-1 w-64 rounded-lg border border-border bg-card p-3 shadow-lg">
       <p className="text-xs font-medium text-muted-foreground mb-2">
-        Adjust stock: {productName}
+        {isAr ? `تسوية المخزون: ${productName}` : `Adjust stock: ${productName}`}
       </p>
       <Input
         type="number"
         min={INVENTORY_ADJUSTMENT_QUANTITY_MIN}
         max={INVENTORY_STOCK_QUANTITY_MAX}
         step="0.001"
-        aria-label="Stock adjustment quantity"
+        aria-label={isAr ? "كمية تسوية المخزون" : "Stock adjustment quantity"}
         value={qty}
         onChange={(e) => setQty(Number(e.target.value))}
         className="h-8 text-sm mb-2"
-        placeholder="Quantity"
+        placeholder={isAr ? "الكمية" : "Quantity"}
       />
       <Input
         value={reason}
         maxLength={INVENTORY_ADJUSTMENT_REASON_MAX_LENGTH}
         onChange={(e) => setReason(e.target.value)}
         className="h-8 text-sm mb-2"
-        placeholder="Reason *"
+        placeholder={isAr ? "السبب *" : "Reason *"}
       />
       <div className="flex gap-2">
         <Button
@@ -753,7 +774,7 @@ function StockAdjustPopover({
           onClick={() => handleAdjust(1)}
           disabled={!canAddStock}
         >
-          <Plus className="h-3 w-3 mr-1" /> Add
+          <Plus className="h-3 w-3 me-1" /> {isAr ? "إضافة" : "Add"}
         </Button>
         <Button
           size="sm"
@@ -762,7 +783,7 @@ function StockAdjustPopover({
           onClick={() => handleAdjust(-1)}
           disabled={!canRemoveStock}
         >
-          <Minus className="h-3 w-3 mr-1" /> Remove
+          <Minus className="h-3 w-3 me-1" /> {isAr ? "خصم" : "Remove"}
         </Button>
       </div>
       <Button
@@ -771,7 +792,7 @@ function StockAdjustPopover({
         className="mt-2 w-full h-7 text-xs"
         onClick={onClose}
       >
-        Cancel
+        {isAr ? "إلغاء" : "Cancel"}
       </Button>
       {adjustMutation.error && (
         <p className="text-xs text-destructive mt-1">
@@ -786,11 +807,13 @@ function StockAdjustPopover({
 
 function AddSupplierForm({ onClose }: { onClose: () => void }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const createMutation = trpc.inventory.createSupplier.useMutation({
     onSuccess: () => {
       utils.inventory.listSuppliers.invalidate();
       onClose();
-      toast.success("Supplier added");
+      toast.success(isAr ? "تمت إضافة المورّد" : "Supplier added");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -841,37 +864,37 @@ function AddSupplierForm({ onClose }: { onClose: () => void }) {
       onSubmit={handleSubmit}
       className="mt-4 rounded-lg border border-border bg-card p-4 space-y-3"
     >
-      <h3 className="font-medium text-sm">Add Supplier</h3>
+      <h3 className="font-medium text-sm">{isAr ? "إضافة مورّد" : "Add Supplier"}</h3>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         <Input
-          placeholder="Name *"
+          placeholder={isAr ? "الاسم *" : "Name *"}
           value={form.name}
           maxLength={INVENTORY_SUPPLIER_NAME_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
           required
         />
         <Input
-          placeholder="Email"
+          placeholder={isAr ? "البريد الإلكتروني" : "Email"}
           type="email"
           value={form.contactEmail}
           maxLength={INVENTORY_SUPPLIER_EMAIL_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
         />
         <Input
-          placeholder="Phone"
+          placeholder={isAr ? "الهاتف" : "Phone"}
           value={form.phone}
           maxLength={INVENTORY_SUPPLIER_PHONE_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, phone: e.target.value })}
         />
         <Input
-          placeholder="Address"
+          placeholder={isAr ? "العنوان" : "Address"}
           value={form.address}
           maxLength={INVENTORY_SUPPLIER_ADDRESS_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, address: e.target.value })}
           className="col-span-2"
         />
         <Input
-          placeholder="Notes"
+          placeholder={isAr ? "ملاحظات" : "Notes"}
           value={form.notes}
           maxLength={INVENTORY_SUPPLIER_NOTES_MAX_LENGTH}
           onChange={(e) => setForm({ ...form, notes: e.target.value })}
@@ -883,10 +906,12 @@ function AddSupplierForm({ onClose }: { onClose: () => void }) {
           size="sm"
           disabled={!canSubmit || createMutation.isPending}
         >
-          {createMutation.isPending ? "Adding..." : "Add Supplier"}
+          {createMutation.isPending
+            ? isAr ? "جارٍ الإضافة..." : "Adding..."
+            : isAr ? "إضافة مورّد" : "Add Supplier"}
         </Button>
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
         </Button>
       </div>
       {createMutation.error && (
@@ -915,11 +940,13 @@ function EditSupplierRow({
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const updateMutation = trpc.inventory.updateSupplier.useMutation({
     onSuccess: () => {
       utils.inventory.listSuppliers.invalidate();
       onClose();
-      toast.success("Supplier updated");
+      toast.success(isAr ? "تم تحديث المورّد" : "Supplier updated");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -1019,7 +1046,7 @@ function EditSupplierRow({
             className="h-7 w-7 p-0"
             onClick={handleSave}
             disabled={!canSave || updateMutation.isPending}
-            title="Save supplier"
+            title={isAr ? "حفظ المورّد" : "Save supplier"}
           >
             <Check className="h-4 w-4" />
           </Button>
@@ -1028,7 +1055,7 @@ function EditSupplierRow({
             variant="ghost"
             className="h-7 w-7 p-0"
             onClick={onClose}
-            title="Cancel"
+            title={isAr ? "إلغاء" : "Cancel"}
           >
             <X className="h-4 w-4" />
           </Button>
@@ -1048,7 +1075,8 @@ function EditSupplierRow({
 export default function InventoryPage() {
   const { data: session } = useSession();
   const formatCurrency = useCurrencyFormatter();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [tab, setTab] = useState<"products" | "suppliers">("products");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -1173,13 +1201,13 @@ export default function InventoryPage() {
         <>
           <div className="mt-4 flex flex-wrap items-center gap-3 sm:gap-4">
             <div className="relative w-full min-w-48 flex-1 sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder={t.inventory.searchPlaceholder}
                 value={search}
                 maxLength={INVENTORY_PRODUCT_SEARCH_MAX_LENGTH}
                 onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
+                className="ps-9"
               />
             </div>
             <select
@@ -1206,16 +1234,18 @@ export default function InventoryPage() {
             </select>
             {productsQuery.data && (
               <p className="text-sm text-muted-foreground">
-                {productsQuery.data.total} {t.inventory.headers.stock}
+                {isAr
+                  ? `${productsQuery.data.total} منتج`
+                  : `${productsQuery.data.total} products`}
               </p>
             )}
             {canManagePricing && (
               <Button
                 size="sm"
                 onClick={() => setShowAddProduct(true)}
-                className="ml-auto"
+                className="ms-auto"
               >
-                <Plus className="h-4 w-4 mr-1" /> {t.inventory.actions.addProduct}
+                <Plus className="h-4 w-4 me-1" /> {t.inventory.actions.addProduct}
               </Button>
             )}
           </div>
@@ -1230,7 +1260,7 @@ export default function InventoryPage() {
                 type="button"
                 onClick={() => setAlertFilter("attention")}
                 className={cn(
-                  "rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40",
+                  "rounded-lg border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:border-primary/40",
                   alertFilter === "attention" && "border-primary bg-primary/5"
                 )}
               >
@@ -1246,7 +1276,7 @@ export default function InventoryPage() {
                 type="button"
                 onClick={() => setAlertFilter("low_stock")}
                 className={cn(
-                  "rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40",
+                  "rounded-lg border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:border-primary/40",
                   alertFilter === "low_stock" && "border-primary bg-primary/5"
                 )}
               >
@@ -1259,7 +1289,7 @@ export default function InventoryPage() {
                 type="button"
                 onClick={() => setAlertFilter("expired")}
                 className={cn(
-                  "rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40",
+                  "rounded-lg border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:border-primary/40",
                   alertFilter === "expired" && "border-primary bg-primary/5"
                 )}
               >
@@ -1272,7 +1302,7 @@ export default function InventoryPage() {
                 type="button"
                 onClick={() => setAlertFilter("expiring_soon")}
                 className={cn(
-                  "rounded-lg border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40",
+                  "rounded-lg border border-border bg-card px-3 py-2 text-start text-sm transition-colors hover:border-primary/40",
                   alertFilter === "expiring_soon" &&
                     "border-primary bg-primary/5"
                 )}
@@ -1288,48 +1318,50 @@ export default function InventoryPage() {
           {productsQuery.error || productsMissing ? (
             <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
               {productsQuery.error?.message ??
-                "Unable to load inventory products. Please retry."}
+                (isAr
+                  ? "تعذّر تحميل منتجات المخزون. يرجى إعادة المحاولة."
+                  : "Unable to load inventory products. Please retry.")}
             </div>
           ) : productsQuery.isLoading ? (
             <div className="mt-6 text-center text-muted-foreground">
-              Loading...
+              {t.common.loading}
             </div>
           ) : productsQuery.data && productsQuery.data.items.length > 0 ? (
             <TableScroll className="mt-4 rounded-lg border border-border">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.name}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.sku}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.category}
                     </th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-end font-medium text-muted-foreground">
                       {t.inventory.headers.unitPrice}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.taxable}
                     </th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-end font-medium text-muted-foreground">
                       {t.inventory.headers.costPrice}
                     </th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-end font-medium text-muted-foreground">
                       {t.inventory.headers.stock}
                     </th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-end font-medium text-muted-foreground">
                       {t.inventory.headers.reorderPoint}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Lot / Expiry
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                      {isAr ? "الدفعة / الانتهاء" : "Lot / Expiry"}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.status}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.actions}
                     </th>
                   </tr>
@@ -1364,36 +1396,47 @@ export default function InventoryPage() {
                           {product.sku || "\u2014"}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground capitalize">
-                          {product.category || "\u2014"}
+                          {(() => {
+                            if (!product.category) return "\u2014";
+                            const known = CATEGORIES.find(
+                              (c) => c.value && c.value === product.category!.toLowerCase(),
+                            );
+                            return known ? (isAr ? known.labelAr : known.label) : product.category;
+                          })()}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
+                        <td className="px-4 py-3 text-end tabular-nums">
                           {formatCurrency(product.unitPrice)}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
-                          {product.taxable ? "Taxable" : "Not taxable"}
+                          {isAr
+                            ? product.taxable ? "خاضع للضريبة" : "غير خاضع للضريبة"
+                            : product.taxable ? "Taxable" : "Not taxable"}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                        <td className="px-4 py-3 text-end tabular-nums text-muted-foreground">
                           {product.costPrice
                             ? formatCurrency(product.costPrice)
                             : "\u2014"}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
+                        <td className="px-4 py-3 text-end tabular-nums">
                           {product.inventoryTracked
                             ? product.stockQuantity
                             : "—"}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                        <td className="px-4 py-3 text-end tabular-nums text-muted-foreground">
                           {product.reorderPoint ?? "\u2014"}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
                           <span className="block">
                             {product.lotNumber
-                              ? `Lot ${product.lotNumber}`
+                              ? isAr
+                                ? `الدفعة ${product.lotNumber}`
+                                : `Lot ${product.lotNumber}`
                               : "\u2014"}
                           </span>
                           {product.expirationDate && (
                             <span className="block text-xs">
-                              Exp {formatDateOnly(product.expirationDate)}
+                              {isAr ? "ينتهي" : "Exp"}{" "}
+                              {formatDateOnly(product.expirationDate, locale)}
                             </span>
                           )}
                         </td>
@@ -1427,7 +1470,7 @@ export default function InventoryPage() {
                                 variant="ghost"
                                 className="h-7 w-7 p-0"
                                 onClick={() => setEditingId(product.id)}
-                                title="Edit"
+                                title={isAr ? "تعديل" : "Edit"}
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
@@ -1444,13 +1487,17 @@ export default function InventoryPage() {
                                 }
                                 title={
                                   product.inventoryTracked
-                                    ? "Adjust stock"
-                                    : "Start stock tracking"
+                                    ? isAr ? "تسوية المخزون" : "Adjust stock"
+                                    : isAr ? "بدء تتبع المخزون" : "Start stock tracking"
                                 }
                                 aria-label={
                                   product.inventoryTracked
-                                    ? `Adjust stock for ${product.name}`
-                                    : `Start stock tracking for ${product.name}`
+                                    ? isAr
+                                      ? `تسوية مخزون ${product.name}`
+                                      : `Adjust stock for ${product.name}`
+                                    : isAr
+                                      ? `بدء تتبع مخزون ${product.name}`
+                                      : `Start stock tracking for ${product.name}`
                                 }
                               >
                                 <Plus className="h-3.5 w-3.5" />
@@ -1474,7 +1521,7 @@ export default function InventoryPage() {
                             </div>
                           ) : (
                             <span className="text-xs text-muted-foreground">
-                              Read-only
+                              {isAr ? "للقراءة فقط" : "Read-only"}
                             </span>
                           )}
                         </td>
@@ -1513,17 +1560,18 @@ export default function InventoryPage() {
           <div className="mt-4 flex items-center justify-between">
             {suppliersQuery.data && (
               <p className="text-sm text-muted-foreground">
-                {suppliersQuery.data.length} supplier
-                {suppliersQuery.data.length !== 1 ? "s" : ""}
+                {isAr
+                  ? `${suppliersQuery.data.length} مورّد`
+                  : `${suppliersQuery.data.length} supplier${suppliersQuery.data.length !== 1 ? "s" : ""}`}
               </p>
             )}
             {canManageInventory && (
               <Button
                 size="sm"
                 onClick={() => setShowAddSupplier(true)}
-                className="ml-auto"
+                className="ms-auto"
               >
-                <Plus className="h-4 w-4 mr-1" /> {t.inventory.actions.addSupplier}
+                <Plus className="h-4 w-4 me-1" /> {t.inventory.actions.addSupplier}
               </Button>
             )}
           </div>
@@ -1535,7 +1583,9 @@ export default function InventoryPage() {
           {suppliersQuery.error || suppliersMissing ? (
             <div className="mt-4 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
               {suppliersQuery.error?.message ??
-                "Unable to load inventory suppliers. Please retry."}
+                (isAr
+                  ? "تعذّر تحميل الموردين. يرجى إعادة المحاولة."
+                  : "Unable to load inventory suppliers. Please retry.")}
             </div>
           ) : suppliersQuery.isLoading ? (
             <div className="mt-6 text-center text-muted-foreground">
@@ -1546,22 +1596,22 @@ export default function InventoryPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/50">
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.name}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.email}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.phone}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.address}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                      Notes
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                      {isAr ? "ملاحظات" : "Notes"}
                     </th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-start font-medium text-muted-foreground">
                       {t.inventory.headers.actions}
                     </th>
                   </tr>
@@ -1611,13 +1661,13 @@ export default function InventoryPage() {
                               variant="ghost"
                               className="h-7 w-7 p-0"
                               onClick={() => setEditingSupplierId(supplier.id)}
-                              title="Edit supplier"
+                              title={isAr ? "تعديل المورّد" : "Edit supplier"}
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
                           ) : (
                             <span className="text-xs text-muted-foreground">
-                              Read-only
+                              {isAr ? "للقراءة فقط" : "Read-only"}
                             </span>
                           )}
                         </td>

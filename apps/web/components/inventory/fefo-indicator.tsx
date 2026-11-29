@@ -5,6 +5,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Clock, ShieldAlert, Sparkles 
 import { cn } from "@/lib/utils";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
 import { formatCurrency } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
 
 export type BatchStatus = "active" | "expiring_soon" | "expired" | "quarantined" | "depleted";
 
@@ -99,6 +100,8 @@ export function BatchStatusBadge({
   className?: string;
 }) {
   const resolved = resolveBatchStatus({ status, expirationDate, quantity });
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   switch (resolved) {
     case "active":
@@ -110,8 +113,7 @@ export function BatchStatusBadge({
           )}
         >
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          <span>Active</span>
-          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">نشط</span>
+          <span>{isAr ? "نشط" : "Active"}</span>
         </span>
       );
     case "expiring_soon":
@@ -123,8 +125,7 @@ export function BatchStatusBadge({
           )}
         >
           <AlertTriangle className="h-3 w-3 text-amber-600 dark:text-amber-400" />
-          <span>Expiring Soon</span>
-          <span className="text-[10px] text-amber-700 dark:text-amber-400">قريب الانتهاء</span>
+          <span>{isAr ? "قريب الانتهاء" : "Expiring Soon"}</span>
         </span>
       );
     case "expired":
@@ -136,8 +137,7 @@ export function BatchStatusBadge({
           )}
         >
           <AlertCircle className="h-3 w-3 text-red-600 dark:text-red-400" />
-          <span>Expired</span>
-          <span className="text-[10px] text-red-700 dark:text-red-400">منتهي الصلاحية</span>
+          <span>{isAr ? "منتهي الصلاحية" : "Expired"}</span>
         </span>
       );
     case "quarantined":
@@ -149,8 +149,7 @@ export function BatchStatusBadge({
           )}
         >
           <ShieldAlert className="h-3 w-3 text-purple-600 dark:text-purple-400" />
-          <span>Quarantined</span>
-          <span className="text-[10px] text-purple-700 dark:text-purple-400">في الحجر</span>
+          <span>{isAr ? "في الحجر" : "Quarantined"}</span>
         </span>
       );
     case "depleted":
@@ -163,8 +162,7 @@ export function BatchStatusBadge({
           )}
         >
           <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-          <span>Depleted</span>
-          <span className="text-[10px] text-slate-500">مستنفد</span>
+          <span>{isAr ? "مستنفد" : "Depleted"}</span>
         </span>
       );
   }
@@ -185,6 +183,8 @@ export function FefoIndicator({
   onSelectBatch?: (batchId: string) => void;
   className?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   // Sort candidate active batches strictly by expiration_date ASC
   const fefoSortedBatches = React.useMemo(() => {
     return [...batches].sort((a, b) => {
@@ -211,21 +211,27 @@ export function FefoIndicator({
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <h4 className="text-sm font-semibold tracking-tight">FEFO Dispatch Recommendation</h4>
+            <h4 className="text-sm font-semibold tracking-tight">
+              {isAr ? "توصية الصرف حسب FEFO" : "FEFO Dispatch Recommendation"}
+            </h4>
             <p className="text-xs text-muted-foreground">
-              الأولوية للصرف حسب تاريخ الصلاحية الأقرب (First-Expired, First-Out)
+              {isAr
+                ? "الأولوية للصرف حسب تاريخ الانتهاء الأقرب (ما ينتهي أولاً يُصرف أولاً)"
+                : "Dispense the batch that expires first (First-Expired, First-Out)"}
             </p>
           </div>
         </div>
         {nextToDispense ? (
           <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Next: Batch #{nextToDispense.batchNumber}
+            {isAr
+              ? `التالي: الدفعة #${nextToDispense.batchNumber}`
+              : `Next: Batch #${nextToDispense.batchNumber}`}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300">
             <AlertTriangle className="h-3.5 w-3.5" />
-            No active batches ready
+            {isAr ? "لا توجد دفعات نشطة جاهزة" : "No active batches ready"}
           </span>
         )}
       </div>
@@ -233,7 +239,9 @@ export function FefoIndicator({
       <div className="divide-y divide-border rounded-md border border-border/70 overflow-hidden bg-background">
         {fefoSortedBatches.length === 0 ? (
           <div className="p-4 text-center text-xs text-muted-foreground">
-            No batches registered for this product.
+            {isAr
+              ? "لا توجد دفعات مسجلة لهذا المنتج."
+              : "No batches registered for this product."}
           </div>
         ) : (
           fefoSortedBatches.map((batch, index) => {
@@ -261,18 +269,19 @@ export function FefoIndicator({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-foreground">
-                        Batch #{batch.batchNumber}
+                        {isAr ? `الدفعة #${batch.batchNumber}` : `Batch #${batch.batchNumber}`}
                       </span>
                       {isNext && (
                         <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 bg-primary text-[10px] font-bold text-primary-foreground">
-                          FEFO PRIORITY
+                          {isAr ? "أولوية FEFO" : "FEFO PRIORITY"}
                         </span>
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                       <Clock className="h-3 w-3 inline text-muted-foreground" />
                       <span>
-                        Expires: {formatClinicalDate(batch.expirationDate, "Asia/Riyadh")}
+                        {isAr ? "ينتهي: " : "Expires: "}
+                        {formatClinicalDate(batch.expirationDate, "Asia/Riyadh", "--", locale)}
                       </span>
                       <span className="text-border">•</span>
                       <span
@@ -286,8 +295,12 @@ export function FefoIndicator({
                         )}
                       >
                         {daysLeft <= 0
-                          ? `Expired ${Math.abs(daysLeft)}d ago`
-                          : `${daysLeft} days remaining`}
+                          ? isAr
+                            ? `انتهت منذ ${Math.abs(daysLeft)} يوم`
+                            : `Expired ${Math.abs(daysLeft)}d ago`
+                          : isAr
+                            ? `متبقٍ ${daysLeft} يوم`
+                            : `${daysLeft} days remaining`}
                       </span>
                     </div>
                   </div>
@@ -296,7 +309,7 @@ export function FefoIndicator({
                 <div className="flex items-center gap-3 text-end">
                   <div>
                     <div className="text-sm font-semibold tabular-nums">
-                      {batch.quantity} {batch.unitOfMeasure || "units"}
+                      {batch.quantity} {batch.unitOfMeasure || (isAr ? "وحدة" : "units")}
                     </div>
                     {batch.costPrice != null && (
                       <div className="text-xs text-muted-foreground tabular-nums">

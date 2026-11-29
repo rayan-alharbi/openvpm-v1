@@ -156,19 +156,40 @@ const VitalsTrendChart = dynamic(
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
-function formatSex(sex: string | null): string {
-  if (!sex) return "Unknown";
-  const labels: Record<string, string> = {
-    male: "Male (Intact)",
-    female: "Female (Intact)",
-    male_neutered: "Male (Neutered)",
-    female_spayed: "Female (Spayed)",
-  };
+function formatSex(sex: string | null, isAr = false): string {
+  if (!sex) return isAr ? "غير معروف" : "Unknown";
+  const labels: Record<string, string> = isAr
+    ? {
+        male: "ذكر (غير مخصي)",
+        female: "أنثى (غير معقمة)",
+        male_neutered: "ذكر (مخصي)",
+        female_spayed: "أنثى (معقمة)",
+      }
+    : {
+        male: "Male (Intact)",
+        female: "Female (Intact)",
+        male_neutered: "Male (Neutered)",
+        female_spayed: "Female (Spayed)",
+      };
   return labels[sex] ?? sex;
 }
 
-function calculateAge(dob: string | null): string {
-  if (!dob) return "Unknown";
+function arabicYears(n: number): string {
+  if (n === 1) return "سنة واحدة";
+  if (n === 2) return "سنتان";
+  if (n >= 3 && n <= 10) return `${n} سنوات`;
+  return `${n} سنة`;
+}
+
+function arabicMonths(n: number): string {
+  if (n === 1) return "شهر واحد";
+  if (n === 2) return "شهران";
+  if (n >= 3 && n <= 10) return `${n} أشهر`;
+  return `${n} شهرًا`;
+}
+
+function calculateAge(dob: string | null, isAr = false): string {
+  if (!dob) return isAr ? "غير معروف" : "Unknown";
   const birth = new Date(dob);
   const now = new Date();
   const years = now.getFullYear() - birth.getFullYear();
@@ -176,6 +197,11 @@ function calculateAge(dob: string | null): string {
   const adjustedMonths = months < 0 ? months + 12 : months;
   const adjustedYears = months < 0 ? years - 1 : years;
 
+  if (isAr) {
+    if (adjustedYears === 0) return arabicMonths(adjustedMonths);
+    if (adjustedMonths === 0) return arabicYears(adjustedYears);
+    return `${adjustedYears} س ${adjustedMonths} ش`;
+  }
   if (adjustedYears === 0) {
     return `${adjustedMonths} month${adjustedMonths !== 1 ? "s" : ""}`;
   }
@@ -195,15 +221,15 @@ type Tab =
   | "vaccinations"
   | "invoices";
 
-const tabs: { id: Tab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "records", label: "Medical Records" },
-  { id: "documents", label: "Documents" },
-  { id: "appointments", label: "Appointments" },
-  { id: "weight", label: "Weight History" },
-  { id: "vitals", label: "Vitals" },
-  { id: "vaccinations", label: "Vaccinations" },
-  { id: "invoices", label: "Invoices" },
+const tabs: { id: Tab; label: string; labelAr: string }[] = [
+  { id: "overview", label: "Overview", labelAr: "نظرة عامة" },
+  { id: "records", label: "Medical Records", labelAr: "السجلات الطبية" },
+  { id: "documents", label: "Documents", labelAr: "المستندات" },
+  { id: "appointments", label: "Appointments", labelAr: "المواعيد" },
+  { id: "weight", label: "Weight History", labelAr: "سجل الوزن" },
+  { id: "vitals", label: "Vitals", labelAr: "العلامات الحيوية" },
+  { id: "vaccinations", label: "Vaccinations", labelAr: "التطعيمات" },
+  { id: "invoices", label: "Invoices", labelAr: "الفواتير" },
 ];
 
 function canManagePatientDetailRole(role?: string | null): boolean {
@@ -277,25 +303,42 @@ function canonicalMeasurementInput(
 function formatClinicalTemperature(
   value: number | string | null | undefined,
   measurementSystem: MeasurementSystem,
+  isAr = false,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "—";
   return measurementSystem === "us_customary"
-    ? `${roundClinicalMeasurement(celsiusToFahrenheit(parsed))} F`
-    : `${roundClinicalMeasurement(parsed)} C`;
+    ? `${roundClinicalMeasurement(celsiusToFahrenheit(parsed))} ${isAr ? "°ف" : "F"}`
+    : `${roundClinicalMeasurement(parsed)} ${isAr ? "°م" : "C"}`;
 }
 
 function formatClinicalWeight(
   value: number | string | null | undefined,
   measurementSystem: MeasurementSystem,
+  isAr = false,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "—";
   return measurementSystem === "us_customary"
-    ? `${roundClinicalMeasurement(kilogramsToPounds(parsed))} lb`
-    : `${roundClinicalMeasurement(parsed, 3)} kg`;
+    ? `${roundClinicalMeasurement(kilogramsToPounds(parsed))} ${isAr ? "رطل" : "lb"}`
+    : `${roundClinicalMeasurement(parsed, 3)} ${isAr ? "كجم" : "kg"}`;
+}
+
+const ALLERGY_SEVERITY_LABELS_AR: Record<string, string> = {
+  mild: "خفيفة",
+  moderate: "متوسطة",
+  severe: "شديدة",
+  unknown: "غير معروفة",
+};
+
+function allergySeverityLabel(
+  severity: string | null | undefined,
+  isAr: boolean,
+): string {
+  if (!severity) return "";
+  return isAr ? (ALLERGY_SEVERITY_LABELS_AR[severity] ?? severity) : severity;
 }
 
 function PatientDetailErrorPanel({ message }: { message: string }) {
@@ -320,6 +363,9 @@ export default function PatientDetailPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
+  const { locale, dict } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   const [fieldVisitLocationId, setFieldVisitLocationId] = useState("");
   const activeTab =
     tabs.find((tab) => tab.id === searchParams.get("tab"))?.id ?? "overview";
@@ -399,7 +445,11 @@ export default function PatientDetailPage() {
     if (selectedFile && !isImageUploadFileValid(selectedFile)) {
       photoUploadAttemptRef.current = null;
       setPhotoUploadError(null);
-      toast.error(IMAGE_UPLOAD_POLICY_MESSAGE);
+      toast.error(
+        isAr
+          ? "يجب أن تكون الصور بصيغة JPG أو PNG أو WebP وبحجم 10 ميجابايت أو أقل."
+          : IMAGE_UPLOAD_POLICY_MESSAGE,
+      );
       return;
     }
 
@@ -436,14 +486,14 @@ export default function PatientDetailPage() {
           kind: "response",
           status: res.status,
         });
-        throw new Error(json.error ?? "Upload failed");
+        throw new Error(json.error ?? (isAr ? "فشل الرفع" : "Upload failed"));
       }
 
       photoUploadAttemptRef.current = settleManagedUploadAttempt(attempt, {
         kind: "success",
       });
       await refreshPatientDetail();
-      toast.success("Patient photo updated");
+      toast.success(isAr ? "تم تحديث صورة المريض" : "Patient photo updated");
     } catch (err) {
       if (photoUploadAttemptRef.current === attempt) {
         photoUploadAttemptRef.current = settleManagedUploadAttempt(attempt, {
@@ -451,7 +501,11 @@ export default function PatientDetailPage() {
         });
       }
       const message =
-        err instanceof Error ? err.message : "Failed to upload photo";
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? "تعذّر رفع الصورة"
+            : "Failed to upload photo";
       setPhotoUploadError(message);
       toast.error(message);
     } finally {
@@ -522,7 +576,7 @@ export default function PatientDetailPage() {
   );
   const addWeight = trpc.patients.addWeight.useMutation({
     onSuccess: () => {
-      toast.success("Weight recorded");
+      toast.success(isAr ? "تم تسجيل الوزن" : "Weight recorded");
       setWeightMeasuredAt("");
       void refreshPatientDetail();
       setWeightKg("");
@@ -555,7 +609,7 @@ export default function PatientDetailPage() {
   const [allergyReaction, setAllergyReaction] = useState("");
   const addAllergy = trpc.patients.addAllergy.useMutation({
     onSuccess: () => {
-      toast.success("Allergy recorded");
+      toast.success(isAr ? "تم تسجيل الحساسية" : "Allergy recorded");
       void refreshPatientDetail();
       setAllergyName("");
       setAllergyReaction("");
@@ -567,7 +621,13 @@ export default function PatientDetailPage() {
   const startFieldVisit = trpc.appointments.startFieldVisit.useMutation({
     onSuccess: ({ appointment, created }) => {
       toast.success(
-        created ? "Field visit started" : "Open field visit resumed",
+        created
+          ? isAr
+            ? "بدأت الزيارة الميدانية"
+            : "Field visit started"
+          : isAr
+            ? "تم استئناف الزيارة الميدانية المفتوحة"
+            : "Open field visit resumed",
       );
       router.push(`/encounters/${appointment.id}`);
     },
@@ -575,7 +635,9 @@ export default function PatientDetailPage() {
   });
   const correctAllergy = trpc.patients.markAllergyEnteredInError.useMutation({
     onSuccess: () => {
-      toast.success("Allergy correction recorded");
+      toast.success(
+        isAr ? "تم تسجيل تصحيح الحساسية" : "Allergy correction recorded",
+      );
       void refreshPatientDetail();
     },
     onError: (err) => toast.error(err.message),
@@ -600,7 +662,11 @@ export default function PatientDetailPage() {
   const isPageLoading = !loadError && (isLoading || recordsSettingsLoading);
 
   if (isPageLoading) {
-    return <PatientDetailLoadingPanel label="Loading patient..." />;
+    return (
+      <PatientDetailLoadingPanel
+        label={isAr ? "جارٍ تحميل المريض..." : "Loading patient..."}
+      />
+    );
   }
 
   if (
@@ -612,15 +678,19 @@ export default function PatientDetailPage() {
     return (
       <EmptyState
         icon={AlertTriangle}
-        title="Unable to load patient"
+        title={isAr ? "تعذّر تحميل المريض" : "Unable to load patient"}
         description={
           loadError?.message ??
           (recordsSettingsMissing || !verifiedRecordsSettings
-            ? "Unable to load clinical settings. Please retry."
-            : "Choose a patient from the Patients list before opening the detail page.")
+            ? isAr
+              ? "تعذّر تحميل الإعدادات السريرية. يرجى إعادة المحاولة."
+              : "Unable to load clinical settings. Please retry."
+            : isAr
+              ? "اختر مريضًا من قائمة المرضى قبل فتح صفحة التفاصيل."
+              : "Choose a patient from the Patients list before opening the detail page.")
         }
         action={{
-          label: "Back to Patients",
+          label: isAr ? "العودة إلى المرضى" : "Back to Patients",
           onClick: () => router.push("/patients"),
           icon: ArrowLeft,
         }}
@@ -661,9 +731,11 @@ export default function PatientDetailPage() {
   const latestWeightKg = patient.weights[0]?.weightKg;
   const latestWeight = latestWeightKg
     ? ambulatoryProfile.measurementSystem === "us_customary"
-      ? `${roundClinicalMeasurement(kilogramsToPounds(Number(latestWeightKg)))} lb`
-      : `${roundClinicalMeasurement(Number(latestWeightKg), 3)} kg`
-    : "Not recorded";
+      ? `${roundClinicalMeasurement(kilogramsToPounds(Number(latestWeightKg)))} ${isAr ? "رطل" : "lb"}`
+      : `${roundClinicalMeasurement(Number(latestWeightKg), 3)} ${isAr ? "كجم" : "kg"}`
+    : isAr
+      ? "غير مسجل"
+      : "Not recorded";
   const latestVisit = recentVisitsQuery.data?.[0];
   const latestSnapshotVitals = snapshotVitalsQuery.data?.find(
     (vital) => !vital.correctionId,
@@ -677,24 +749,29 @@ export default function PatientDetailPage() {
           ? formatClinicalTemperature(
               latestSnapshotVitals.temperatureC,
               ambulatoryProfile.measurementSystem,
+              isAr,
             )
           : null,
         latestSnapshotVitals.heartRateBpm != null
-          ? "HR " + latestSnapshotVitals.heartRateBpm
+          ? (isAr ? "النبض " : "HR ") + latestSnapshotVitals.heartRateBpm
           : null,
         latestSnapshotVitals.respiratoryRateBpm != null
-          ? "RR " + latestSnapshotVitals.respiratoryRateBpm
+          ? (isAr ? "التنفس " : "RR ") + latestSnapshotVitals.respiratoryRateBpm
           : null,
         latestSnapshotVitals.weightKg != null
           ? formatClinicalWeight(
               latestSnapshotVitals.weightKg,
               ambulatoryProfile.measurementSystem,
+              isAr,
             )
           : null,
       ]
         .filter((value): value is string => Boolean(value))
-        .join(" · ") || "Recorded without summary values"
-    : "None recorded";
+        .join(" · ") ||
+      (isAr ? "مسجلة دون قيم ملخصة" : "Recorded without summary values")
+    : isAr
+      ? "لا يوجد سجل"
+      : "None recorded";
   const currentVaccinations = (vaccinationsQuery.data ?? []).filter(
     (vaccination) => !vaccination.correctionId,
   );
@@ -704,13 +781,20 @@ export default function PatientDetailPage() {
     )
     .sort()[0];
   const vaccinationSummary = currentVaccinations.length
-    ? String(currentVaccinations.length) +
-      " recorded" +
-      (nextVaccinationDueDate
-        ? " · next due " +
-          formatClinicalDate(nextVaccinationDueDate, recordsTimeZone)
-        : " · no due date recorded")
-    : "None recorded";
+    ? isAr
+      ? `${currentVaccinations.length} مسجلة` +
+        (nextVaccinationDueDate
+          ? ` · الاستحقاق التالي ${formatClinicalDate(nextVaccinationDueDate, recordsTimeZone, "--", "ar")}`
+          : " · لا يوجد تاريخ استحقاق مسجل")
+      : String(currentVaccinations.length) +
+        " recorded" +
+        (nextVaccinationDueDate
+          ? " · next due " +
+            formatClinicalDate(nextVaccinationDueDate, recordsTimeZone)
+          : " · no due date recorded")
+    : isAr
+      ? "لا يوجد سجل"
+      : "None recorded";
 
   async function handleDownloadSummary() {
     try {
@@ -745,7 +829,9 @@ export default function PatientDetailPage() {
         !prescriptionsResult.data
       ) {
         throw new Error(
-          "Unable to load complete medical summary data. Please retry.",
+          isAr
+            ? "تعذّر تحميل بيانات الملخص الطبي كاملة. يرجى إعادة المحاولة."
+            : "Unable to load complete medical summary data. Please retry.",
         );
       }
 
@@ -902,12 +988,14 @@ export default function PatientDetailPage() {
         generatedDate: formatClinicalDate(new Date(), recordsTimeZone),
       }).save(`${patientData.name.replace(/\s+/g, "_")}_medical_summary.pdf`);
 
-      toast.success("Medical summary downloaded");
+      toast.success(isAr ? "تم تنزيل الملخص الطبي" : "Medical summary downloaded");
     } catch (err) {
       toast.error(
         err instanceof Error
           ? err.message
-          : "Failed to generate medical summary",
+          : isAr
+            ? "تعذّر إنشاء الملخص الطبي"
+            : "Failed to generate medical summary",
       );
     }
   }
@@ -927,8 +1015,8 @@ export default function PatientDetailPage() {
         onClick={() => router.push("/patients")}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Patients
+        <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
+        {isAr ? "العودة إلى المرضى" : "Back to Patients"}
       </Button>
 
       <RecentClinicalItems
@@ -942,19 +1030,36 @@ export default function PatientDetailPage() {
             <GitMerge className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <p className="font-semibold">
-                Opened the canonical chart for a merged patient identity
+                {isAr
+                  ? "تم فتح الملف الأساسي لهوية مريض مدموجة"
+                  : "Opened the canonical chart for a merged patient identity"}
               </p>
-              <p className="mt-1">
-                {patient.mergeMetadata.sourceSnapshot.name} was merged into this
-                chart by {patient.mergeMetadata.performedByName} on{" "}
-                {formatClinicalDateTime(
-                  patient.mergeMetadata.createdAt,
-                  recordsTimeZone,
-                )}
-                .
-              </p>
+              {isAr ? (
+                <p className="mt-1">
+                  تم دمج {patient.mergeMetadata.sourceSnapshot.name} في هذا
+                  الملف بواسطة {patient.mergeMetadata.performedByName} بتاريخ{" "}
+                  {formatClinicalDateTime(
+                    patient.mergeMetadata.createdAt,
+                    recordsTimeZone,
+                    "--",
+                    "ar",
+                  )}
+                  .
+                </p>
+              ) : (
+                <p className="mt-1">
+                  {patient.mergeMetadata.sourceSnapshot.name} was merged into this
+                  chart by {patient.mergeMetadata.performedByName} on{" "}
+                  {formatClinicalDateTime(
+                    patient.mergeMetadata.createdAt,
+                    recordsTimeZone,
+                  )}
+                  .
+                </p>
+              )}
               <p className="mt-1 text-blue-800 dark:text-blue-200">
-                Reason: {patient.mergeMetadata.reason}
+                {isAr ? "السبب: " : "Reason: "}
+                {patient.mergeMetadata.reason}
               </p>
             </div>
           </div>
@@ -985,7 +1090,8 @@ export default function PatientDetailPage() {
                       disabled={uploadingPhoto}
                       onClick={() => fileInputRef.current?.click()}
                       className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100 disabled:cursor-wait"
-                      title="Upload photo"
+                      title={isAr ? "رفع صورة" : "Upload photo"}
+                      aria-label={isAr ? "رفع صورة" : "Upload photo"}
                     >
                       {uploadingPhoto ? (
                         <Loader2 className="h-5 w-5 animate-spin text-white" />
@@ -1010,7 +1116,7 @@ export default function PatientDetailPage() {
                   onClick={() => void uploadPatientPhoto()}
                   className="whitespace-nowrap text-xs font-medium text-destructive underline underline-offset-2 disabled:opacity-50"
                 >
-                  Try photo again
+                  {isAr ? "إعادة محاولة رفع الصورة" : "Try photo again"}
                 </button>
               ) : null}
             </div>
@@ -1024,23 +1130,48 @@ export default function PatientDetailPage() {
                     "inline-block h-2.5 w-2.5 rounded-full",
                     statusColor,
                   )}
-                  title={patient.status ?? "active"}
+                  title={
+                    isAr
+                      ? (dict.patients.statusLabels?.[
+                          (patient.status ?? "active") as
+                            | "active"
+                            | "inactive"
+                            | "deceased"
+                        ] ??
+                        patient.status ??
+                        "نشط")
+                      : (patient.status ?? "active")
+                  }
                 />
               </div>
               <p className="text-sm text-muted-foreground">
                 {patient.species &&
-                  patient.species.charAt(0).toUpperCase() +
-                    patient.species.slice(1)}
+                  (isAr
+                    ? (dict.patients.speciesLabels?.[
+                        patient.species as keyof NonNullable<
+                          typeof dict.patients.speciesLabels
+                        >
+                      ] ?? patient.species)
+                    : patient.species.charAt(0).toUpperCase() +
+                      patient.species.slice(1))}
                 {patient.breed ? ` \u00B7 ${patient.breed}` : ""}
                 {" \u00B7 "}
-                {calculateAge(patient.dob)}
+                {calculateAge(patient.dob, isAr)}
                 {" \u00B7 "}
-                {formatSex(patient.sex)}
+                {formatSex(patient.sex, isAr)}
               </p>
               <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                {patient.color && <span>Color: {patient.color}</span>}
+                {patient.color && (
+                  <span>
+                    {isAr ? "اللون: " : "Color: "}
+                    {patient.color}
+                  </span>
+                )}
                 {patient.microchipNumber && (
-                  <span>Microchip: {patient.microchipNumber}</span>
+                  <span>
+                    {isAr ? "الشريحة الإلكترونية: " : "Microchip: "}
+                    {patient.microchipNumber}
+                  </span>
                 )}
               </div>
               {patient.clientFirstName && (
@@ -1062,9 +1193,13 @@ export default function PatientDetailPage() {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {fieldVisitLocations.length > 1 ? (
                     <label>
-                      <span className="sr-only">Field visit location</span>
+                      <span className="sr-only">
+                        {isAr ? "موقع الزيارة الميدانية" : "Field visit location"}
+                      </span>
                       <select
-                        aria-label="Field visit location"
+                        aria-label={
+                          isAr ? "موقع الزيارة الميدانية" : "Field visit location"
+                        }
                         value={selectedFieldVisitLocationId}
                         disabled={
                           fieldVisitLocationsUnavailable ||
@@ -1075,7 +1210,9 @@ export default function PatientDetailPage() {
                         }
                         className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                       >
-                        <option value="">Select location...</option>
+                        <option value="">
+                          {isAr ? "اختر الموقع..." : "Select location..."}
+                        </option>
                         {fieldVisitLocations.map((location) => (
                           <option key={location.id} value={location.id}>
                             {location.name}
@@ -1100,27 +1237,35 @@ export default function PatientDetailPage() {
                     }}
                   >
                     {startFieldVisit.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <Stethoscope className="mr-2 h-4 w-4" />
+                      <Stethoscope className="me-2 h-4 w-4" />
                     )}
                     {startFieldVisit.isPending
-                      ? "Starting visit..."
-                      : "Start field visit"}
+                      ? isAr
+                        ? "جارٍ بدء الزيارة..."
+                        : "Starting visit..."
+                      : isAr
+                        ? "بدء زيارة ميدانية"
+                        : "Start field visit"}
                   </Button>
                 </div>
                 {fieldVisitLocationsQuery.error ||
                 fieldVisitLocationsMissing ||
                 (!fieldVisitLocationsQuery.isLoading &&
                   fieldVisitLocations.length === 0) ? (
-                  <p className="max-w-xs text-right text-xs text-destructive">
+                  <p className="max-w-xs text-end text-xs text-destructive">
                     {fieldVisitLocationsQuery.error?.message ??
-                      "Add an active location before starting a field visit."}
+                      (isAr
+                        ? "أضف موقعًا نشطًا قبل بدء زيارة ميدانية."
+                        : "Add an active location before starting a field visit.")}
                   </p>
                 ) : fieldVisitLocations.length > 1 &&
                   !selectedFieldVisitLocationId ? (
                   <p className="text-xs text-muted-foreground">
-                    Choose where this field visit is managed.
+                    {isAr
+                      ? "اختر الموقع الذي تُدار منه هذه الزيارة الميدانية."
+                      : "Choose where this field visit is managed."}
                   </p>
                 ) : null}
               </div>
@@ -1131,20 +1276,24 @@ export default function PatientDetailPage() {
               session?.user?.role === "veterinarian") ? (
               <Button size="sm" variant="outline" asChild>
                 <a href={`/offline/index.html#patientId=${patient.id}`}>
-                  Save chart for offline notes
+                  {isAr
+                    ? "حفظ الملف لتدوين الملاحظات دون اتصال"
+                    : "Save chart for offline notes"}
                 </a>
               </Button>
             ) : null}
             {canCorrectClinicalRecords ? (
               <Button size="sm" asChild>
-                <a href="#patient-note-content">Add chart note</a>
+                <a href="#patient-note-content">
+                  {isAr ? "إضافة ملاحظة للملف" : "Add chart note"}
+                </a>
               </Button>
             ) : null}
             {session?.user?.role === "admin" ||
             session?.user?.role === "front_desk" ? (
               <Button size="sm" variant="outline" asChild>
                 <Link href={`/billing/new?patientId=${patient.id}`}>
-                  New invoice
+                  {isAr ? "فاتورة جديدة" : "New invoice"}
                 </Link>
               </Button>
             ) : null}
@@ -1155,8 +1304,8 @@ export default function PatientDetailPage() {
               </>
             )}
             <Button variant="outline" size="sm" onClick={handleDownloadSummary}>
-              <FileDown className="mr-2 h-4 w-4" />
-              Download Summary
+              <FileDown className="me-2 h-4 w-4" />
+              {isAr ? "تنزيل الملخص" : "Download Summary"}
             </Button>
             {canManagePatientDetail && (
               <Button
@@ -1164,7 +1313,7 @@ export default function PatientDetailPage() {
                 size="sm"
                 onClick={() => router.push(`/patients/${patient.id}/edit`)}
               >
-                Edit
+                {isAr ? "تعديل" : "Edit"}
               </Button>
             )}
           </div>
@@ -1175,13 +1324,18 @@ export default function PatientDetailPage() {
         <section className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold">Patient snapshot</h3>
+              <h3 className="text-sm font-semibold">
+                {isAr ? "لمحة عن المريض" : "Patient snapshot"}
+              </h3>
               <p className="text-xs text-muted-foreground">
-                The field essentials before treatment begins.
+                {isAr
+                  ? "الأساسيات الميدانية قبل بدء العلاج."
+                  : "The field essentials before treatment begins."}
               </p>
             </div>
             <span className="text-xs font-medium text-muted-foreground">
-              Latest weight: {latestWeight}
+              {isAr ? "آخر وزن: " : "Latest weight: "}
+              {latestWeight}
             </span>
           </div>
           {problemsQuery.isLoading ||
@@ -1191,7 +1345,8 @@ export default function PatientDetailPage() {
           vaccinationsQuery.isLoading ? (
             <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading clinical snapshot...
+              {isAr ? "جارٍ تحميل اللمحة السريرية..." : "Loading clinical snapshot..."}
+
             </div>
           ) : problemsQuery.error ||
             prescriptionsQuery.error ||
@@ -1204,75 +1359,86 @@ export default function PatientDetailPage() {
             !snapshotVitalsQuery.data ||
             !vaccinationsQuery.data ? (
             <p className="mt-3 text-sm text-destructive">
-              The complete clinical snapshot could not be verified. Open the
-              chart sections below before relying on history.
+              {isAr
+                ? "تعذّر التحقق من اللمحة السريرية الكاملة. افتح أقسام الملف أدناه قبل الاعتماد على السجل."
+                : "The complete clinical snapshot could not be verified. Open the chart sections below before relying on history."}
             </p>
           ) : (
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-6">
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Allergies
+                  {isAr ? "الحساسية" : "Allergies"}
                 </dt>
                 <dd className="mt-1">
                   {patient.allergies.length
                     ? patient.allergies
                         .map((allergy) => allergy.allergen)
-                        .join(", ")
-                    : "None recorded"}
+                        .join(isAr ? "، " : ", ")
+                    : isAr
+                      ? "لا يوجد سجل"
+                      : "None recorded"}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Active problems
+                  {isAr ? "المشكلات النشطة" : "Active problems"}
                 </dt>
                 <dd className="mt-1">
                   {activeProblems.length
                     ? activeProblems
                         .map((problem) => problem.description)
-                        .join(", ")
-                    : "None recorded"}
+                        .join(isAr ? "، " : ", ")
+                    : isAr
+                      ? "لا يوجد سجل"
+                      : "None recorded"}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Active medications
+                  {isAr ? "الأدوية النشطة" : "Active medications"}
                 </dt>
                 <dd className="mt-1">
                   {activePrescriptions.length
                     ? activePrescriptions
                         .map((prescription) => prescription.medicationName)
-                        .join(", ")
-                    : "None recorded"}
+                        .join(isAr ? "، " : ", ")
+                    : isAr
+                      ? "لا يوجد سجل"
+                      : "None recorded"}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Last visit
+                  {isAr ? "آخر زيارة" : "Last visit"}
                 </dt>
                 <dd className="mt-1">
                   {latestVisit
-                    ? `${formatClinicalDate(latestVisit.startTime, recordsTimeZone)} · ${latestVisit.origin === "field" ? "Field visit" : (latestVisit.typeName ?? "Appointment")}`
-                    : "No prior visits"}
+                    ? `${formatClinicalDate(latestVisit.startTime, recordsTimeZone, "--", clinicalLocale)} · ${latestVisit.origin === "field" ? (isAr ? "زيارة ميدانية" : "Field visit") : (latestVisit.typeName ?? (isAr ? "موعد" : "Appointment"))}`
+                    : isAr
+                      ? "لا توجد زيارات سابقة"
+                      : "No prior visits"}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Latest vitals
+                  {isAr ? "آخر العلامات الحيوية" : "Latest vitals"}
                 </dt>
                 <dd className="mt-1">{latestVitalsSummary}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  BCS / vaccines
+                  {isAr ? "حالة الجسم / التطعيمات" : "BCS / vaccines"}
                 </dt>
                 <dd className="mt-1">
-                  BCS{" "}
+                  {isAr ? "حالة الجسم" : "BCS"}{" "}
                   {latestSnapshotBcs?.bodyConditionScore !== null &&
                   latestSnapshotBcs?.bodyConditionScore !== undefined ? (
                     <>
                       {latestSnapshotBcs.bodyConditionScore} /{" "}
                       {latestSnapshotBcs.bodyConditionScale}
                     </>
+                  ) : isAr ? (
+                    "غير مسجلة"
                   ) : (
                     "not recorded"
                   )}
@@ -1291,7 +1457,7 @@ export default function PatientDetailPage() {
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-red-800 dark:text-red-300">
-              Allergies
+              {isAr ? "الحساسية" : "Allergies"}
             </p>
             <div className="mt-2 grid gap-2 md:grid-cols-2">
               {patient.allergies.map((allergy) => (
@@ -1309,18 +1475,27 @@ export default function PatientDetailPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">{allergy.allergen}</span>
                     <span className="text-xs font-semibold uppercase tracking-wide">
-                      {allergy.severity}
+                      {allergySeverityLabel(allergy.severity, isAr)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs">
-                    Reaction: {allergy.reaction || "Not documented"}
+                    {isAr ? "التفاعل: " : "Reaction: "}
+                    {allergy.reaction || (isAr ? "غير موثق" : "Not documented")}
                   </p>
                   <ClinicalCorrectionControl
                     correction={null}
                     canCorrect={canCorrectClinicalRecords}
                     isPending={correctAllergy.isPending}
-                    triggerLabel="Mark allergy entered in error"
-                    description="The original allergy and this permanent reason remain in staff chart history. The allergy will stop feeding current alerts, prescription safety, AI context, PDF summaries, and the client portal."
+                    triggerLabel={
+                      isAr
+                        ? "وضع علامة على الحساسية كمُدخلة بالخطأ"
+                        : "Mark allergy entered in error"
+                    }
+                    description={
+                      isAr
+                        ? "تبقى الحساسية الأصلية وهذا السبب الدائم في سجل الملف لدى الموظفين. ستتوقف الحساسية عن تغذية التنبيهات الحالية وسلامة الوصفات وسياق الذكاء الاصطناعي وملخصات PDF وبوابة العملاء."
+                        : "The original allergy and this permanent reason remain in staff chart history. The allergy will stop feeding current alerts, prescription safety, AI context, PDF summaries, and the client portal."
+                    }
                     timeZone={recordsTimeZone}
                     onCorrect={(reason) =>
                       correctAllergy.mutateAsync({
@@ -1341,7 +1516,7 @@ export default function PatientDetailPage() {
                   className="inline-flex items-center gap-1 rounded-full border border-dashed border-red-300 px-2.5 py-0.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950"
                 >
                   <Plus className="h-3 w-3" />
-                  Add
+                  {isAr ? "إضافة" : "Add"}
                 </button>
               ) : null}
             </div>
@@ -1378,14 +1553,18 @@ export default function PatientDetailPage() {
             />
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-              <span>No known allergies recorded.</span>
+              <span>
+                {isAr
+                  ? "لا توجد حساسية معروفة مسجلة."
+                  : "No known allergies recorded."}
+              </span>
               <button
                 type="button"
                 onClick={() => setShowAllergyForm(true)}
                 className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add allergy
+                {isAr ? "إضافة حساسية" : "Add allergy"}
               </button>
             </div>
           )}
@@ -1398,7 +1577,7 @@ export default function PatientDetailPage() {
       ) ? (
         <details className="mt-3 rounded-lg border border-border bg-card px-4 py-3">
           <summary className="cursor-pointer text-sm font-medium">
-            Allergy correction history
+            {isAr ? "سجل تصحيحات الحساسية" : "Allergy correction history"}
           </summary>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             {patient.allergyHistory
@@ -1414,11 +1593,12 @@ export default function PatientDetailPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">{allergy.allergen}</span>
                     <span className="text-xs uppercase text-muted-foreground">
-                      {allergy.severity}
+                      {allergySeverityLabel(allergy.severity, isAr)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Reaction: {allergy.reaction || "Not documented"}
+                    {isAr ? "التفاعل: " : "Reaction: "}
+                    {allergy.reaction || (isAr ? "غير موثق" : "Not documented")}
                   </p>
                   {allergy.correctionId &&
                   allergy.correctionReason &&
@@ -1437,9 +1617,9 @@ export default function PatientDetailPage() {
                     />
                   ) : (
                     <div className="mt-3 rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-                      Legacy removal retained. This predates permanent allergy
-                      correction attribution, so no reason or clinician is
-                      available.
+                      {isAr
+                        ? "تم الاحتفاظ بإزالة قديمة. تسبق هذه الإزالة نظام إسناد تصحيحات الحساسية الدائم، لذا لا يتوفر سبب أو اسم الطبيب."
+                        : "Legacy removal retained. This predates permanent allergy correction attribution, so no reason or clinician is available."}
                     </div>
                   )}
                 </div>
@@ -1452,7 +1632,7 @@ export default function PatientDetailPage() {
       <div className="mt-6 overflow-x-auto border-b border-border">
         <div
           role="tablist"
-          aria-label="Patient chart sections"
+          aria-label={isAr ? "أقسام ملف المريض" : "Patient chart sections"}
           className="flex min-w-max gap-0"
         >
           {tabs.map((tab) => (
@@ -1471,9 +1651,9 @@ export default function PatientDetailPage() {
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {tab.label}
+              {isAr ? tab.labelAr : tab.label}
               {activeTab === tab.id && (
-                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary" />
+                <span className="absolute bottom-0 start-0 end-0 h-0.5 bg-primary" />
               )}
             </button>
           ))}
@@ -1490,68 +1670,101 @@ export default function PatientDetailPage() {
         {activeTab === "overview" && (
           <div className="rounded-lg border border-border bg-card p-6">
             <h3 className="font-heading text-base font-semibold mb-4">
-              Basic Information
+              {isAr ? "المعلومات الأساسية" : "Basic Information"}
             </h3>
             <dl className="grid gap-4 sm:grid-cols-2">
               <div>
-                <dt className="text-sm text-muted-foreground">Name</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "الاسم" : "Name"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">{patient.name}</dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Species</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "النوع" : "Species"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
                   {patient.species
-                    ? patient.species.charAt(0).toUpperCase() +
-                      patient.species.slice(1)
+                    ? isAr
+                      ? (dict.patients.speciesLabels?.[
+                          patient.species as keyof NonNullable<
+                            typeof dict.patients.speciesLabels
+                          >
+                        ] ?? patient.species)
+                      : patient.species.charAt(0).toUpperCase() +
+                        patient.species.slice(1)
                     : "\u2014"}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Breed</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "السلالة" : "Breed"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
                   {patient.breed || "\u2014"}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Sex</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "الجنس" : "Sex"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
-                  {formatSex(patient.sex)}
+                  {formatSex(patient.sex, isAr)}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Date of Birth</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "تاريخ الميلاد" : "Date of Birth"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
-                  {formatClinicalDate(patient.dob, recordsTimeZone, "\u2014")}
+                  {formatClinicalDate(patient.dob, recordsTimeZone, "\u2014", clinicalLocale)}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Age</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "العمر" : "Age"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
-                  {calculateAge(patient.dob)}
+                  {calculateAge(patient.dob, isAr)}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Color</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "اللون" : "Color"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
                   {patient.color || "\u2014"}
                 </dd>
               </div>
               <div>
                 <dt className="text-sm text-muted-foreground">
-                  Microchip Number
+                  {isAr ? "رقم الشريحة الإلكترونية" : "Microchip Number"}
                 </dt>
                 <dd className="mt-0.5 text-sm font-medium">
                   {patient.microchipNumber || "\u2014"}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Status</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "الحالة" : "Status"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium capitalize">
-                  {patient.status ?? "active"}
+                  {isAr
+                    ? (dict.patients.statusLabels?.[
+                        (patient.status ?? "active") as
+                          | "active"
+                          | "inactive"
+                          | "deceased"
+                      ] ??
+                      patient.status ??
+                      "نشط")
+                    : (patient.status ?? "active")}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">Owner</dt>
+                <dt className="text-sm text-muted-foreground">
+                  {isAr ? "المالك" : "Owner"}
+                </dt>
                 <dd className="mt-0.5 text-sm font-medium">
                   {patient.clientFirstName
                     ? `${patient.clientFirstName} ${patient.clientLastName}`
@@ -1565,8 +1778,9 @@ export default function PatientDetailPage() {
         {activeTab === "weight" && (
           <div className="space-y-6">
             <p className="text-sm text-muted-foreground">
-              Includes weights recorded here and in vitals. Review a vitals
-              entry in the Vitals tab to correct its original clinical record.
+              {isAr
+                ? "يشمل الأوزان المسجلة هنا وفي العلامات الحيوية. راجع إدخال العلامات الحيوية في تبويب العلامات الحيوية لتصحيح سجله السريري الأصلي."
+                : "Includes weights recorded here and in vitals. Review a vitals entry in the Vitals tab to correct its original clinical record."}
             </p>
             {canManagePatientDetail && (
               <form
@@ -1576,8 +1790,15 @@ export default function PatientDetailPage() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                   <div className="w-full sm:max-w-xs">
                     <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                      Weight (
-                      {chartMeasurementSystem === "us_customary" ? "lb" : "kg"})
+                      {isAr ? "الوزن (" : "Weight ("}
+                      {chartMeasurementSystem === "us_customary"
+                        ? isAr
+                          ? "رطل"
+                          : "lb"
+                        : isAr
+                          ? "كجم"
+                          : "kg"}
+                      )
                     </label>
                     <input
                       type="number"
@@ -1609,8 +1830,12 @@ export default function PatientDetailPage() {
                     />
                   </div>
                   <label className="block text-xs font-medium text-muted-foreground">
-                    Measured at (
-                    {recordsSettingsTimeZone ?? "loading clinic timezone…"})
+                    {isAr ? "وقت القياس (" : "Measured at ("}
+                    {recordsSettingsTimeZone ??
+                      (isAr
+                        ? "جارٍ تحميل المنطقة الزمنية للعيادة…"
+                        : "loading clinic timezone…")}
+                    )
                     <input
                       type="datetime-local"
                       value={weightMeasuredAt}
@@ -1626,17 +1851,24 @@ export default function PatientDetailPage() {
                       className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
                     />
                     <span className="mt-1 block font-normal">
-                      Leave blank to record now; set a date for historical
-                      records.
+                      {isAr
+                        ? "اتركه فارغًا للتسجيل الآن، أو حدد تاريخًا للسجلات السابقة."
+                        : "Leave blank to record now; set a date for historical records."}
                     </span>
                   </label>
                   <Button type="submit" disabled={!canSubmitWeight}>
                     {addWeight.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <Plus className="mr-2 h-4 w-4" />
+                      <Plus className="me-2 h-4 w-4" />
                     )}
-                    {addWeight.isPending ? "Saving..." : "Record weight"}
+                    {addWeight.isPending
+                      ? isAr
+                        ? "جارٍ الحفظ..."
+                        : "Saving..."
+                      : isAr
+                        ? "تسجيل الوزن"
+                        : "Record weight"}
                   </Button>
                 </div>
               </form>
@@ -1651,22 +1883,26 @@ export default function PatientDetailPage() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border bg-muted/50">
-                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                          Date
+                        <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                          {isAr ? "التاريخ" : "Date"}
                         </th>
-                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                          Weight (
+                        <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                          {isAr ? "الوزن (" : "Weight ("}
                           {chartMeasurementSystem === "us_customary"
-                            ? "lb"
-                            : "kg"}
+                            ? isAr
+                              ? "رطل"
+                              : "lb"
+                            : isAr
+                              ? "كجم"
+                              : "kg"}
                           )
                         </th>
-                        <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                          Recorded By
+                        <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                          {isAr ? "سجّله" : "Recorded By"}
                         </th>
                         {canCorrectClinicalRecords ? (
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Correction
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "التصحيح" : "Correction"}
                           </th>
                         ) : null}
                       </tr>
@@ -1682,12 +1918,14 @@ export default function PatientDetailPage() {
                               weight.recordedAt,
                               recordsTimeZone,
                               "\u2014",
+                              clinicalLocale,
                             )}
                           </td>
                           <td className="px-4 py-3 font-medium">
                             {formatClinicalWeight(
                               weight.weightKg,
                               chartMeasurementSystem,
+                              isAr,
                             )}
                           </td>
                           <td className="px-4 py-3 text-muted-foreground">
@@ -1701,7 +1939,9 @@ export default function PatientDetailPage() {
                                   size="sm"
                                   onClick={() => setActiveTab("vitals")}
                                 >
-                                  Review vitals
+                                  {isAr
+                                    ? "مراجعة العلامات الحيوية"
+                                    : "Review vitals"}
                                 </Button>
                               ) : (
                                 <WeightCorrectionDialog
@@ -1723,7 +1963,10 @@ export default function PatientDetailPage() {
                 </div>
               </>
             ) : (
-              <EmptyState icon={Activity} title="No weight records yet" />
+              <EmptyState
+                icon={Activity}
+                title={isAr ? "لا توجد سجلات وزن بعد" : "No weight records yet"}
+              />
             )}
           </div>
         )}
@@ -1763,14 +2006,19 @@ export default function PatientDetailPage() {
             {process.env.NEXT_PUBLIC_LAB_REPORT_INTAKE_ENABLED === "true" && session?.user.role !== "front_desk" ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-medium">Lab report PDFs</h3>
+                  <h3 className="text-sm font-medium">
+                    {isAr ? "تقارير المختبر بصيغة PDF" : "Lab report PDFs"}
+                  </h3>
                   <p className="text-sm text-muted-foreground">
-                    Original reports and clinical review status.
+                    {isAr
+                      ? "التقارير الأصلية وحالة المراجعة السريرية."
+                      : "Original reports and clinical review status."}
                   </p>
                 </div>
                 <Button asChild variant="outline" size="sm">
                   <Link href={`/lab-reports?patientId=${patient.id}`}>
-                    View lab reports
+                    {isAr ? "عرض تقارير المختبر" : "View lab reports"}
+
                   </Link>
                 </Button>
               </div>
@@ -1817,6 +2065,9 @@ function VitalsTab({
   canRecordVitals: boolean;
   canCorrectClinicalRecords: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   const utils = trpc.useUtils();
   const {
     data: vitals,
@@ -1834,7 +2085,7 @@ function VitalsTab({
   );
   const record = trpc.vitals.record.useMutation({
     onSuccess: () => {
-      toast.success("Vitals recorded");
+      toast.success(isAr ? "تم تسجيل العلامات الحيوية" : "Vitals recorded");
       void utils.patients.getById.invalidate();
       utils.vitals.listByPatient.invalidate({ patientId });
       setForm(initialVitalsForm());
@@ -1843,7 +2094,11 @@ function VitalsTab({
   });
   const correctVital = trpc.vitals.markEnteredInError.useMutation({
     onSuccess: async () => {
-      toast.success("Vital signs retained and marked entered in error");
+      toast.success(
+        isAr
+          ? "تم الاحتفاظ بالعلامات الحيوية ووضع علامة عليها كمُدخلة بالخطأ"
+          : "Vital signs retained and marked entered in error",
+      );
       await utils.patients.getById.invalidate();
       await utils.vitals.listByPatient.invalidate({ patientId });
     },
@@ -1920,7 +2175,15 @@ function VitalsTab({
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Temp ({measurementSystem === "us_customary" ? "F" : "C"})
+                {isAr ? "الحرارة" : "Temp"} (
+                {measurementSystem === "us_customary"
+                  ? isAr
+                    ? "°ف"
+                    : "F"
+                  : isAr
+                    ? "°م"
+                    : "C"}
+                )
               </label>
               <input
                 type="number"
@@ -1949,7 +2212,7 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                HR (bpm)
+                {isAr ? "النبض (نبضة/دقيقة)" : "HR (bpm)"}
               </label>
               <input
                 type="number"
@@ -1966,7 +2229,7 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                RR (bpm)
+                {isAr ? "التنفس (نفس/دقيقة)" : "RR (bpm)"}
               </label>
               <input
                 type="number"
@@ -1985,7 +2248,15 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Weight ({measurementSystem === "us_customary" ? "lb" : "kg"})
+                {isAr ? "الوزن" : "Weight"} (
+                {measurementSystem === "us_customary"
+                  ? isAr
+                    ? "رطل"
+                    : "lb"
+                  : isAr
+                    ? "كجم"
+                    : "kg"}
+                )
               </label>
               <input
                 type="number"
@@ -2013,7 +2284,7 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                BCS (1-{bodyConditionScale})
+                {isAr ? "حالة الجسم" : "BCS"} (1-{bodyConditionScale})
               </label>
               <input
                 type="number"
@@ -2033,7 +2304,7 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Pain (0-10)
+                {isAr ? "الألم (0-10)" : "Pain (0-10)"}
               </label>
               <input
                 type="number"
@@ -2050,7 +2321,7 @@ function VitalsTab({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                CRT (sec)
+                {isAr ? "زمن امتلاء الشعيرات (ث)" : "CRT (sec)"}
               </label>
               <input
                 type="number"
@@ -2069,14 +2340,14 @@ function VitalsTab({
             </div>
             <div className="col-span-2">
               <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Mucous Membrane
+                {isAr ? "الأغشية المخاطية" : "Mucous Membrane"}
               </label>
               <input
                 type="text"
                 value={form.mucousMembrane}
                 maxLength={VITALS_MUCOUS_MEMBRANE_MAX_LENGTH}
                 onChange={set("mucousMembrane")}
-                placeholder="e.g. Pink and moist"
+                placeholder={isAr ? "مثال: وردية ورطبة" : "e.g. Pink and moist"}
                 className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
               />
             </div>
@@ -2086,12 +2357,18 @@ function VitalsTab({
             value={form.notes ?? ""}
             maxLength={VITALS_NOTES_MAX_LENGTH}
             onChange={set("notes")}
-            placeholder="Notes (optional)"
+            placeholder={isAr ? "ملاحظات (اختياري)" : "Notes (optional)"}
             className="mt-3 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
           />
           <div className="mt-3 flex justify-end">
             <Button type="submit" disabled={!canSubmitVitals}>
-              {record.isPending ? "Saving..." : "Record vitals"}
+              {record.isPending
+                ? isAr
+                  ? "جارٍ الحفظ..."
+                  : "Saving..."
+                : isAr
+                  ? "تسجيل العلامات الحيوية"
+                  : "Record vitals"}
             </Button>
           </div>
         </form>
@@ -2099,14 +2376,31 @@ function VitalsTab({
 
       {error ? (
         <PatientDetailErrorPanel
-          message={`Unable to load vitals. ${error.message}`}
+          message={
+            isAr
+              ? `تعذّر تحميل العلامات الحيوية. ${error.message}`
+              : `Unable to load vitals. ${error.message}`
+          }
         />
       ) : vitalsMissing ? (
-        <PatientDetailErrorPanel message="Unable to load vitals. Please retry." />
+        <PatientDetailErrorPanel
+          message={
+            isAr
+              ? "تعذّر تحميل العلامات الحيوية. يرجى إعادة المحاولة."
+              : "Unable to load vitals. Please retry."
+          }
+        />
       ) : isLoading ? (
-        <PatientDetailLoadingPanel label="Loading vitals..." />
+        <PatientDetailLoadingPanel
+          label={isAr ? "جارٍ تحميل العلامات الحيوية..." : "Loading vitals..."}
+        />
       ) : !vitals || vitals.length === 0 ? (
-        <EmptyState icon={Activity} title="No vitals recorded yet" />
+        <EmptyState
+          icon={Activity}
+          title={
+            isAr ? "لم تُسجل علامات حيوية بعد" : "No vitals recorded yet"
+          }
+        />
       ) : (
         <>
           {measurementSystem === "metric" && bodyConditionScale === 9 ? (
@@ -2115,15 +2409,31 @@ function VitalsTab({
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/50 text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Date</th>
-                  <th className="px-3 py-2 font-medium">Temp</th>
-                  <th className="px-3 py-2 font-medium">HR</th>
-                  <th className="px-3 py-2 font-medium">RR</th>
-                  <th className="px-3 py-2 font-medium">Weight</th>
-                  <th className="px-3 py-2 font-medium">BCS</th>
-                  <th className="px-3 py-2 font-medium">Pain</th>
-                  <th className="px-3 py-2 font-medium">Chart status</th>
+                <tr className="border-b border-border bg-muted/50 text-start text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "التاريخ" : "Date"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "الحرارة" : "Temp"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "النبض" : "HR"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "التنفس" : "RR"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "الوزن" : "Weight"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "حالة الجسم" : "BCS"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "الألم" : "Pain"}
+                  </th>
+                  <th className="px-3 py-2 font-medium">
+                    {isAr ? "حالة السجل" : "Chart status"}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -2136,18 +2446,20 @@ function VitalsTab({
                     )}
                   >
                     <td className="px-3 py-2">
-                      {formatClinicalDateTime(v.recordedAt, timeZone, "—")}
+                      {formatClinicalDateTime(v.recordedAt, timeZone, "—", clinicalLocale)}
                     </td>
                     <td className="px-3 py-2">
                       {formatClinicalTemperature(
                         v.temperatureC,
                         measurementSystem,
+                        isAr,
                       )}
                     </td>
                     <td className="px-3 py-2">{v.heartRateBpm ?? "—"}</td>
                     <td className="px-3 py-2">{v.respiratoryRateBpm ?? "—"}</td>
                     <td className="px-3 py-2">
-                      {formatClinicalWeight(v.weightKg, measurementSystem)}
+                      {formatClinicalWeight(v.weightKg, measurementSystem, isAr)}
+
                     </td>
                     <td className="px-3 py-2">
                       {v.bodyConditionScore !== null ? (
@@ -2223,6 +2535,9 @@ function VaccinationsTab({
   canPrepareCertificate: boolean;
   canEditCertificate: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   const utils = trpc.useUtils();
   const [editor, setEditor] = useState<VaccinationCertificateEditor | null>(
     null,
@@ -2243,14 +2558,22 @@ function VaccinationsTab({
       onSuccess: async () => {
         setEditor(null);
         await utils.records.listVaccinations.invalidate({ patientId });
-        toast.success("Certificate details updated with an audit entry");
+        toast.success(
+          isAr
+            ? "تم تحديث تفاصيل الشهادة مع قيد تدقيق"
+            : "Certificate details updated with an audit entry",
+        );
       },
       onError: (err) => toast.error(err.message),
     });
   const correctVaccination =
     trpc.records.markVaccinationEnteredInError.useMutation({
       onSuccess: async () => {
-        toast.success("Vaccination retained and marked entered in error");
+        toast.success(
+          isAr
+            ? "تم الاحتفاظ بالتطعيم ووضع علامة عليه كمُدخل بالخطأ"
+            : "Vaccination retained and marked entered in error",
+        );
         await utils.records.listVaccinations.invalidate({ patientId });
       },
       onError: (err) => toast.error(err.message),
@@ -2269,9 +2592,13 @@ function VaccinationsTab({
       });
       if (!certificate.ready) {
         toast.error(
-          `Complete these details before issuing the certificate: ${certificate.missingFields.join(
-            ", ",
-          )}.`,
+          isAr
+            ? `أكمل هذه التفاصيل قبل إصدار الشهادة: ${certificate.missingFields.join(
+                "، ",
+              )}.`
+            : `Complete these details before issuing the certificate: ${certificate.missingFields.join(
+                ", ",
+              )}.`,
         );
         return;
       }
@@ -2352,10 +2679,14 @@ function VaccinationsTab({
           })
           .save(`${safePatientName}_rabies_vaccination_certificate.pdf`);
       }
-      toast.success("Certificate downloaded");
+      toast.success(isAr ? "تم تنزيل الشهادة" : "Certificate downloaded");
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Unable to create certificate",
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? "تعذّر إنشاء الشهادة"
+            : "Unable to create certificate",
       );
     }
   }
@@ -2363,23 +2694,42 @@ function VaccinationsTab({
   if (error) {
     return (
       <PatientDetailErrorPanel
-        message={`Unable to load vaccination records. ${error.message}`}
+        message={
+          isAr
+            ? `تعذّر تحميل سجلات التطعيم. ${error.message}`
+            : `Unable to load vaccination records. ${error.message}`
+        }
       />
     );
   }
 
   if (vaccinationsMissing) {
     return (
-      <PatientDetailErrorPanel message="Unable to load vaccination records. Please retry." />
+      <PatientDetailErrorPanel
+        message={
+          isAr
+            ? "تعذّر تحميل سجلات التطعيم. يرجى إعادة المحاولة."
+            : "Unable to load vaccination records. Please retry."
+        }
+      />
     );
   }
 
   if (isLoading) {
-    return <PatientDetailLoadingPanel label="Loading vaccinations..." />;
+    return (
+      <PatientDetailLoadingPanel
+        label={isAr ? "جارٍ تحميل التطعيمات..." : "Loading vaccinations..."}
+      />
+    );
   }
 
   if (!vaccinations || vaccinations.length === 0) {
-    return <EmptyState icon={Shield} title="No vaccination records yet" />;
+    return (
+      <EmptyState
+        icon={Shield}
+        title={isAr ? "لا توجد سجلات تطعيم بعد" : "No vaccination records yet"}
+      />
+    );
   }
 
   return (
@@ -2387,10 +2737,13 @@ function VaccinationsTab({
       {canPrepareCertificate ? (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-medium">Vaccination certificates</p>
+            <p className="font-medium">
+              {isAr ? "شهادات التطعيم" : "Vaccination certificates"}
+            </p>
             <p className="text-xs text-muted-foreground">
-              Every prepared certificate receives a unique ID and an audit
-              entry. Rabies certificates must pass a required-field check.
+              {isAr
+                ? "تحصل كل شهادة مُعدّة على معرّف فريد وقيد تدقيق. يجب أن تجتاز شهادات داء الكلب فحص الحقول المطلوبة."
+                : "Every prepared certificate receives a unique ID and an audit entry. Rabies certificates must pass a required-field check."}
             </p>
           </div>
           <Button
@@ -2399,11 +2752,11 @@ function VaccinationsTab({
             onClick={() => downloadCertificate("vaccination_history")}
           >
             {prepareCertificate.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : (
-              <FileDown className="mr-2 h-4 w-4" />
+              <FileDown className="me-2 h-4 w-4" />
             )}
-            Download vaccination certificate
+            {isAr ? "تنزيل شهادة التطعيم" : "Download vaccination certificate"}
           </Button>
         </div>
       ) : null}
@@ -2435,10 +2788,13 @@ function VaccinationsTab({
         >
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <p className="font-medium">Edit certificate details</p>
+              <p className="font-medium">
+                {isAr ? "تعديل تفاصيل الشهادة" : "Edit certificate details"}
+              </p>
               <p className="text-xs text-muted-foreground">
-                Clinical history is preserved. A reason is recorded with every
-                change.
+                {isAr
+                  ? "يُحفظ السجل السريري كما هو، ويُسجَّل سبب مع كل تغيير."
+                  : "Clinical history is preserved. A reason is recorded with every change."}
               </p>
             </div>
             <Button
@@ -2446,24 +2802,28 @@ function VaccinationsTab({
               variant="ghost"
               onClick={() => setEditor(null)}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {(
               [
-                ["Product name", "productName"],
-                ["Manufacturer", "manufacturer"],
-                ["Lot number", "lotNumber"],
-                ["Product expiration", "productExpirationDate"],
-                ["Rabies tag", "rabiesTagNumber"],
+                ["Product name", "productName", "اسم المنتج"],
+                ["Manufacturer", "manufacturer", "الشركة المصنعة"],
+                ["Lot number", "lotNumber", "رقم الدفعة"],
+                [
+                  "Product expiration",
+                  "productExpirationDate",
+                  "تاريخ انتهاء المنتج",
+                ],
+                ["Rabies tag", "rabiesTagNumber", "بطاقة داء الكلب"],
               ] as const
-            ).map(([label, field]) => (
+            ).map(([label, field, labelAr]) => (
               <label
                 key={field}
                 className="space-y-1 text-xs font-medium text-muted-foreground"
               >
-                {label}
+                {isAr ? labelAr : label}
                 <input
                   type={field === "productExpirationDate" ? "date" : "text"}
                   value={editor[field]}
@@ -2475,7 +2835,7 @@ function VaccinationsTab({
               </label>
             ))}
             <label className="space-y-1 text-xs font-medium text-muted-foreground">
-              Dose type
+              {isAr ? "نوع الجرعة" : "Dose type"}
               <select
                 value={editor.doseType}
                 onChange={(event) =>
@@ -2486,13 +2846,13 @@ function VaccinationsTab({
                 }
                 className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
               >
-                <option value="">Not recorded</option>
-                <option value="initial">Initial</option>
-                <option value="booster">Booster</option>
+                <option value="">{isAr ? "غير مسجل" : "Not recorded"}</option>
+                <option value="initial">{isAr ? "أولية" : "Initial"}</option>
+                <option value="booster">{isAr ? "معززة" : "Booster"}</option>
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-muted-foreground">
-              Licensed duration
+              {isAr ? "مدة الترخيص" : "Licensed duration"}
               <select
                 value={editor.licensedDurationMonths}
                 onChange={(event) =>
@@ -2503,14 +2863,14 @@ function VaccinationsTab({
                 }
                 className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
               >
-                <option value="">Not recorded</option>
-                <option value="12">1 year</option>
-                <option value="36">3 years</option>
-                <option value="48">4 years</option>
+                <option value="">{isAr ? "غير مسجل" : "Not recorded"}</option>
+                <option value="12">{isAr ? "سنة واحدة" : "1 year"}</option>
+                <option value="36">{isAr ? "3 سنوات" : "3 years"}</option>
+                <option value="48">{isAr ? "4 سنوات" : "4 years"}</option>
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-muted-foreground">
-              Supervising veterinarian
+              {isAr ? "الطبيب البيطري المشرف" : "Supervising veterinarian"}
               <select
                 value={editor.supervisingVeterinarianId}
                 onChange={(event) =>
@@ -2521,19 +2881,23 @@ function VaccinationsTab({
                 }
                 className="h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
               >
-                <option value="">Not recorded</option>
+                <option value="">{isAr ? "غير مسجل" : "Not recorded"}</option>
                 {providers.data?.map((provider) => (
                   <option key={provider.id} value={provider.id}>
                     {provider.name}
                     {provider.licenseNumber
                       ? ` — ${provider.licenseNumber}`
-                      : " — license missing"}
+                      : isAr
+                        ? " — الترخيص غير متوفر"
+                        : " — license missing"}
                   </option>
                 ))}
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-muted-foreground sm:col-span-2 lg:col-span-4">
-              Reason for change (required, at least 10 characters)
+              {isAr
+                ? "سبب التغيير (مطلوب، 10 أحرف على الأقل)"
+                : "Reason for change (required, at least 10 characters)"}
               <textarea
                 value={editor.reason}
                 minLength={10}
@@ -2555,9 +2919,9 @@ function VaccinationsTab({
               }
             >
               {updateCertificateDetails.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : null}
-              Save audited changes
+              {isAr ? "حفظ التغييرات المدققة" : "Save audited changes"}
             </Button>
           </div>
         </form>
@@ -2567,26 +2931,26 @@ function VaccinationsTab({
         <table className="w-full min-w-[960px] text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Vaccine Name
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "اسم اللقاح" : "Vaccine Name"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Date Given
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "تاريخ الإعطاء" : "Date Given"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Next Due
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "الاستحقاق التالي" : "Next Due"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Product / Lot
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "المنتج / الدفعة" : "Product / Lot"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Administered By
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "أعطاه" : "Administered By"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Certificate
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "الشهادة" : "Certificate"}
               </th>
-              <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                Status
+              <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                {isAr ? "الحالة" : "Status"}
               </th>
             </tr>
           </thead>
@@ -2601,15 +2965,16 @@ function VaccinationsTab({
               >
                 <td className="px-4 py-3 font-medium">{vax.vaccineName}</td>
                 <td className="px-4 py-3">
-                  {formatClinicalDate(vax.administeredAt, timeZone, "\u2014")}
+                  {formatClinicalDate(vax.administeredAt, timeZone, "\u2014", clinicalLocale)}
                 </td>
                 <td className="px-4 py-3">
-                  {formatClinicalDate(vax.nextDueDate, timeZone, "\u2014")}
+                  {formatClinicalDate(vax.nextDueDate, timeZone, "\u2014", clinicalLocale)}
                 </td>
                 <td className="px-4 py-3">
                   <span>{vax.productName ?? "—"}</span>
                   <span className="block text-xs text-muted-foreground">
-                    Lot {vax.lotNumber ?? "—"}
+                    {isAr ? "الدفعة " : "Lot "}
+                    {vax.lotNumber ?? "—"}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">
@@ -2625,7 +2990,7 @@ function VaccinationsTab({
                       disabled={prepareCertificate.isPending}
                       onClick={() => downloadCertificate("rabies", vax.id)}
                     >
-                      Rabies PDF
+                      {isAr ? "شهادة داء الكلب PDF" : "Rabies PDF"}
                     </Button>
                   ) : (
                     <span className="text-xs text-muted-foreground">—</span>
@@ -2654,18 +3019,18 @@ function VaccinationsTab({
                         })
                       }
                     >
-                      Edit details
+                      {isAr ? "تعديل التفاصيل" : "Edit details"}
                     </Button>
                   ) : null}
                 </td>
                 <td className="px-4 py-3">
                   {vax.correctionId ? (
                     <span className="inline-flex items-center rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive">
-                      Entered in error
+                      {isAr ? "مُدخل بالخطأ" : "Entered in error"}
                     </span>
                   ) : (
                     <span className="text-xs text-muted-foreground">
-                      Recorded
+                      {isAr ? "مسجل" : "Recorded"}
                     </span>
                   )}
                   <ClinicalCorrectionControl
@@ -2715,6 +3080,9 @@ function MedicalRecordsTab({
   canCorrectClinicalRecords: boolean;
   canSearchPatientHistory: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   const [historySearchActive, setHistorySearchActive] = useState(false);
   const utils = trpc.useUtils();
   const {
@@ -2724,7 +3092,11 @@ function MedicalRecordsTab({
   } = trpc.records.listSoapNotes.useQuery({ patientId });
   const correctSoap = trpc.records.markSoapNoteEnteredInError.useMutation({
     onSuccess: async () => {
-      toast.success("SOAP note retained and marked entered in error");
+      toast.success(
+        isAr
+          ? "تم الاحتفاظ بملاحظة SOAP ووضع علامة عليها كمُدخلة بالخطأ"
+          : "SOAP note retained and marked entered in error",
+      );
       await utils.records.listSoapNotes.invalidate({ patientId });
     },
     onError: (err) => toast.error(err.message),
@@ -2743,17 +3115,35 @@ function MedicalRecordsTab({
       {!historySearchActive ? (
         error ? (
           <PatientDetailErrorPanel
-            message={`Unable to load medical records. ${error.message}`}
+            message={
+              isAr
+                ? `تعذّر تحميل السجلات الطبية. ${error.message}`
+                : `Unable to load medical records. ${error.message}`
+            }
           />
         ) : notesMissing ? (
-          <PatientDetailErrorPanel message="Unable to load medical records. Please retry." />
+          <PatientDetailErrorPanel
+            message={
+              isAr
+                ? "تعذّر تحميل السجلات الطبية. يرجى إعادة المحاولة."
+                : "Unable to load medical records. Please retry."
+            }
+          />
         ) : isLoading ? (
-          <PatientDetailLoadingPanel label="Loading medical records..." />
+          <PatientDetailLoadingPanel
+            label={
+              isAr ? "جارٍ تحميل السجلات الطبية..." : "Loading medical records..."
+            }
+          />
         ) : !notes || notes.length === 0 ? (
           <EmptyState
             icon={FileText}
-            title="No SOAP notes yet"
-            description="SOAP notes written in Records will show up here."
+            title={isAr ? "لا توجد ملاحظات SOAP بعد" : "No SOAP notes yet"}
+            description={
+              isAr
+                ? "ستظهر هنا ملاحظات SOAP المكتوبة في السجلات."
+                : "SOAP notes written in Records will show up here."
+            }
           />
         ) : (
           notes.map((note) => {
@@ -2792,14 +3182,18 @@ function MedicalRecordsTab({
                         ? formatClinicalDate(
                             note.createdAt,
                             timeZone,
-                            "Unknown",
+                            isAr ? "غير معروف" : "Unknown",
+                            clinicalLocale,
                           )
-                        : "Unknown"}
+                        : isAr
+                          ? "غير معروف"
+                          : "Unknown"}
                     </p>
                     {note.imported ? (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                        Imported
+                        {isAr ? "مستوردة" : "Imported"}
                       </span>
+
                     ) : null}
                     <span
                       className={cn(
@@ -2809,22 +3203,37 @@ function MedicalRecordsTab({
                           : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300",
                       )}
                     >
-                      {note.status === "draft" ? "Draft" : "Finalized"}
+                      {note.status === "draft"
+                        ? isAr
+                          ? "مسودة"
+                          : "Draft"
+                        : isAr
+                          ? "نهائية"
+                          : "Finalized"}
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {note.imported
                       ? note.authorName
-                        ? `Imported by ${note.authorName}`
-                        : "Imported record"
-                      : (note.authorName ?? "Unknown author")}
+                        ? isAr
+                          ? `استوردها ${note.authorName}`
+                          : `Imported by ${note.authorName}`
+                        : isAr
+                          ? "سجل مستورد"
+                          : "Imported record"
+                      : (note.authorName ??
+                        (isAr ? "كاتب غير معروف" : "Unknown author"))}
                   </p>
                 </div>
                 {note.status === "finalized" ? (
                   <p className="mb-3 text-xs text-muted-foreground">
-                    Finalized by {note.finalizerName ?? "Unknown clinician"}
+                    {isAr ? "اعتمدها " : "Finalized by "}
+                    {note.finalizerName ??
+                      (isAr ? "طبيب غير معروف" : "Unknown clinician")}
                     {note.finalizedAt
-                      ? ` on ${formatClinicalDateTime(note.finalizedAt, timeZone)}`
+                      ? isAr
+                        ? ` بتاريخ ${formatClinicalDateTime(note.finalizedAt, timeZone, "--", locale)}`
+                        : ` on ${formatClinicalDateTime(note.finalizedAt, timeZone)}`
                       : ""}
                   </p>
                 ) : note.appointmentId && canCorrectClinicalRecords ? (
@@ -2832,35 +3241,37 @@ function MedicalRecordsTab({
                     href={`/records/new-soap/${encodeURIComponent(patientId)}?appointmentId=${encodeURIComponent(note.appointmentId)}`}
                     className="mb-3 inline-flex text-xs font-medium text-primary hover:underline"
                   >
-                    Resume draft
+                    {isAr ? "استئناف المسودة" : "Resume draft"}
                   </a>
                 ) : null}
                 {note.replacesSoapNoteId ? (
                   <div className="mb-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
                     <p className="font-medium text-primary">
-                      Current replacement SOAP
+                      {isAr
+                        ? "ملاحظة SOAP البديلة الحالية"
+                        : "Current replacement SOAP"}
                     </p>
                     <a
                       href={`#soap-note-${note.replacesSoapNoteId}`}
                       className="mt-1 inline-flex text-xs font-medium text-primary hover:underline"
                     >
-                      View retained original
+                      {isAr ? "عرض الأصل المحفوظ" : "View retained original"}
                     </a>
                   </div>
                 ) : null}
                 <dl className="grid gap-3 sm:grid-cols-2">
                   {(
                     [
-                      ["Subjective", note.subjective],
-                      ["Objective", note.objective],
-                      ["Assessment", note.assessment],
-                      ["Plan", note.plan],
+                      ["Subjective", note.subjective, "الشكوى (S)"],
+                      ["Objective", note.objective, "الفحص (O)"],
+                      ["Assessment", note.assessment, "التقييم (A)"],
+                      ["Plan", note.plan, "الخطة (P)"],
                     ] as const
-                  ).map(([label, value]) =>
+                  ).map(([label, value, labelAr]) =>
                     value ? (
                       <div key={label}>
                         <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          {label}
+                          {isAr ? labelAr : label}
                         </dt>
                         <dd className="mt-1 whitespace-pre-wrap text-sm">
                           {soapSectionText(value)}
@@ -2872,7 +3283,7 @@ function MedicalRecordsTab({
                 {note.addenda.length > 0 ? (
                   <div className="mt-4 space-y-2 border-t border-border pt-3">
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Addenda
+                      {isAr ? "الملاحق" : "Addenda"}
                     </p>
                     {note.addenda.map((addendum) => (
                       <div
@@ -2881,7 +3292,12 @@ function MedicalRecordsTab({
                       >
                         <p className="text-xs font-medium">
                           {addendum.authorName} -{" "}
-                          {formatClinicalDateTime(addendum.createdAt, timeZone)}
+                          {formatClinicalDateTime(
+                            addendum.createdAt,
+                            timeZone,
+                            "--",
+                            clinicalLocale,
+                          )}
                         </p>
                         <p className="mt-1 whitespace-pre-wrap text-sm">
                           {soapSectionText(addendum.content)}
@@ -2912,8 +3328,14 @@ function MedicalRecordsTab({
                             }
                           : null
                       }
-                      triggerLabel="Void without replacement"
-                      description="The original stays in permanent chart history but leaves current clinical summaries immediately. If its content needs correction, cancel and use Replace finalized SOAP. Use void alone only when no replacement belongs on this encounter; closeout will require a documented reason."
+                      triggerLabel={
+                        isAr ? "إبطال دون بديل" : "Void without replacement"
+                      }
+                      description={
+                        isAr
+                          ? "يبقى الأصل في سجل الملف الدائم لكنه يُستبعد فورًا من الملخصات السريرية الحالية. إذا كان محتواه بحاجة إلى تصحيح، فألغِ واستخدم استبدال ملاحظة SOAP النهائية. استخدم الإبطال وحده فقط عندما لا يلزم بديل لهذه الزيارة؛ وسيتطلب الإغلاق سببًا موثقًا."
+                          : "The original stays in permanent chart history but leaves current clinical summaries immediately. If its content needs correction, cancel and use Replace finalized SOAP. Use void alone only when no replacement belongs on this encounter; closeout will require a documented reason."
+                      }
                       canCorrect={canCorrectClinicalRecords}
                       isPending={
                         correctSoap.isPending &&
@@ -2933,7 +3355,7 @@ function MedicalRecordsTab({
                           href={`#soap-note-${note.replacementSoapNoteId}`}
                           className="text-sm font-medium text-primary hover:underline"
                         >
-                          View signed replacement
+                          {isAr ? "عرض البديل الموقّع" : "View signed replacement"}
                         </a>
                       </div>
                     ) : canCorrectClinicalRecords &&
@@ -2946,8 +3368,12 @@ function MedicalRecordsTab({
                             href={`/records/replace-soap/${encodeURIComponent(patientId)}?sourceNoteId=${encodeURIComponent(note.id)}&return=patient`}
                           >
                             {note.correctionId
-                              ? "Create missing replacement"
-                              : "Replace finalized SOAP"}
+                              ? isAr
+                                ? "إنشاء البديل المفقود"
+                                : "Create missing replacement"
+                              : isAr
+                                ? "استبدال ملاحظة SOAP النهائية"
+                                : "Replace finalized SOAP"}
                           </Link>
                         </Button>
                       </div>
@@ -2957,13 +3383,17 @@ function MedicalRecordsTab({
                           <a
                             href={`/records/new-soap/${encodeURIComponent(patientId)}?appointmentId=${encodeURIComponent(note.appointmentId)}`}
                           >
-                            Review encounter SOAP draft
+                            {isAr
+                              ? "مراجعة مسودة SOAP للزيارة"
+                              : "Review encounter SOAP draft"}
                           </a>
                         </Button>
                       </div>
                     ) : note.correctionId && hasOtherCurrentAppointmentSoap ? (
-                      <p className="mt-3 text-right text-xs text-muted-foreground">
-                        This encounter already has a current finalized SOAP.
+                      <p className="mt-3 text-end text-xs text-muted-foreground">
+                        {isAr
+                          ? "لهذه الزيارة ملاحظة SOAP نهائية حالية بالفعل."
+                          : "This encounter already has a current finalized SOAP."}
                       </p>
                     ) : null}
                   </>
@@ -2986,6 +3416,8 @@ function SoapAddendumControl({
   noteId: string;
   enabled: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState("");
@@ -2995,7 +3427,11 @@ function SoapAddendumControl({
       setContent("");
       setOpen(false);
       setOperationId(crypto.randomUUID());
-      toast.success("Addendum added to the finalized record");
+      toast.success(
+        isAr
+          ? "تمت إضافة الملحق إلى السجل النهائي"
+          : "Addendum added to the finalized record",
+      );
       await utils.records.listSoapNotes.invalidate({ patientId });
     },
     onError: (error) => toast.error(error.message),
@@ -3013,18 +3449,20 @@ function SoapAddendumControl({
           setOpen(true);
         }}
       >
-        <Plus className="mr-2 h-4 w-4" />
-        Add addendum
+        <Plus className="me-2 h-4 w-4" />
+        {isAr ? "إضافة ملحق" : "Add addendum"}
       </Button>
     );
   }
   return (
     <div className="mt-4 rounded-md border border-border p-3">
       <label className="text-sm font-medium" htmlFor={`addendum-${noteId}`}>
-        Add attributed addendum
+        {isAr ? "إضافة ملحق منسوب" : "Add attributed addendum"}
       </label>
       <p className="mt-1 text-xs text-muted-foreground">
-        Addenda cannot be edited or deleted after saving.
+        {isAr
+          ? "لا يمكن تعديل الملاحق أو حذفها بعد الحفظ."
+          : "Addenda cannot be edited or deleted after saving."}
       </p>
       <textarea
         id={`addendum-${noteId}`}
@@ -3048,7 +3486,13 @@ function SoapAddendumControl({
             })
           }
         >
-          {addendum.isPending ? "Saving..." : "Save addendum"}
+          {addendum.isPending
+            ? isAr
+              ? "جارٍ الحفظ..."
+              : "Saving..."
+            : isAr
+              ? "حفظ الملحق"
+              : "Save addendum"}
         </Button>
         <Button
           type="button"
@@ -3061,7 +3505,7 @@ function SoapAddendumControl({
             setOperationId(crypto.randomUUID());
           }}
         >
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
         </Button>
       </div>
     </div>
@@ -3078,6 +3522,16 @@ const appointmentStatusStyles: Record<string, string> = {
   cancelled: "bg-gray-100 text-gray-500",
 };
 
+const APPOINTMENT_STATUS_LABELS_AR: Record<string, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم تسجيل الوصول",
+  in_exam: "قيد الفحص",
+  checked_out: "تم تسجيل المغادرة",
+  no_show: "لم يحضر",
+  cancelled: "ملغى",
+};
+
 function AppointmentsTab({
   patientId,
   timeZone,
@@ -3085,6 +3539,9 @@ function AppointmentsTab({
   patientId: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   const {
     data: visits,
     isLoading,
@@ -3096,24 +3553,42 @@ function AppointmentsTab({
   if (error) {
     return (
       <PatientDetailErrorPanel
-        message={`Unable to load appointments. ${error.message}`}
+        message={
+          isAr
+            ? `تعذّر تحميل المواعيد. ${error.message}`
+            : `Unable to load appointments. ${error.message}`
+        }
       />
     );
   }
   if (visitsMissing) {
     return (
-      <PatientDetailErrorPanel message="Unable to load appointments. Please retry." />
+      <PatientDetailErrorPanel
+        message={
+          isAr
+            ? "تعذّر تحميل المواعيد. يرجى إعادة المحاولة."
+            : "Unable to load appointments. Please retry."
+        }
+      />
     );
   }
   if (isLoading) {
-    return <PatientDetailLoadingPanel label="Loading appointments..." />;
+    return (
+      <PatientDetailLoadingPanel
+        label={isAr ? "جارٍ تحميل المواعيد..." : "Loading appointments..."}
+      />
+    );
   }
   if (!visits || visits.length === 0) {
     return (
       <EmptyState
         icon={CalendarDays}
-        title="No appointments yet"
-        description="Visits booked on the schedule will show up here."
+        title={isAr ? "لا توجد مواعيد بعد" : "No appointments yet"}
+        description={
+          isAr
+            ? "ستظهر هنا الزيارات المحجوزة في الجدول."
+            : "Visits booked on the schedule will show up here."
+        }
       />
     );
   }
@@ -3124,22 +3599,22 @@ function AppointmentsTab({
         <thead>
           <tr className="border-b border-border bg-muted/50">
             <th className="w-10 px-2 py-3">
-              <span className="sr-only">Documents</span>
+              <span className="sr-only">{isAr ? "المستندات" : "Documents"}</span>
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              When
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "الموعد" : "When"}
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Type
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "النوع" : "Type"}
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Doctor
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "الطبيب" : "Doctor"}
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Status
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "الحالة" : "Status"}
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Notes
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "ملاحظات" : "Notes"}
             </th>
           </tr>
         </thead>
@@ -3158,15 +3633,19 @@ function AppointmentsTab({
                       aria-expanded={expanded}
                       aria-label={
                         expanded
-                          ? "Hide documents for this visit"
-                          : "Show documents for this visit"
+                          ? isAr
+                            ? "إخفاء مستندات هذه الزيارة"
+                            : "Hide documents for this visit"
+                          : isAr
+                            ? "إظهار مستندات هذه الزيارة"
+                            : "Show documents for this visit"
                       }
                       className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
                     >
                       {expanded ? (
                         <ChevronDown className="h-4 w-4" />
                       ) : (
-                        <ChevronRight className="h-4 w-4" />
+                        <ChevronRight className="h-4 w-4 rtl:rotate-180" />
                       )}
                     </button>
                   </td>
@@ -3175,9 +3654,12 @@ function AppointmentsTab({
                       ? formatClinicalDateTime(
                           visit.startTime,
                           timeZone,
-                          "Unknown",
+                          isAr ? "غير معروف" : "Unknown",
+                          clinicalLocale,
                         )
-                      : "Unknown"}
+                      : isAr
+                        ? "غير معروف"
+                        : "Unknown"}
                   </td>
                   <td className="px-4 py-3">
                     <span className="inline-flex items-center gap-2">
@@ -3202,7 +3684,11 @@ function AppointmentsTab({
                           "bg-gray-100 text-gray-600",
                       )}
                     >
-                      {visit.status.replace(/_/g, " ")}
+                      {isAr
+                        ? (APPOINTMENT_STATUS_LABELS_AR[visit.status] ??
+                          visit.status.replace(/_/g, " "))
+                        : visit.status.replace(/_/g, " ")}
+
                     </span>
                   </td>
                   <td className="max-w-xs truncate px-4 py-3 text-muted-foreground">
@@ -3273,6 +3759,9 @@ function PatientFileRows({
   files: PatientFile[];
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinicalLocale = isAr ? "ar" : undefined;
   return (
     <ul className="divide-y divide-border">
       {files.map((file) => {
@@ -3286,18 +3775,35 @@ function PatientFileRows({
               </p>
               <p className="truncate text-xs text-muted-foreground">
                 {kind === "consent"
-                  ? `Signed consent${
-                      file.consentSignerName
-                        ? ` · Signed by ${file.consentSignerName}`
-                        : ""
-                    }`
+                  ? isAr
+                    ? `موافقة موقّعة${
+                        file.consentSignerName
+                          ? ` · وقّعها ${file.consentSignerName}`
+                          : ""
+                      }`
+                    : `Signed consent${
+                        file.consentSignerName
+                          ? ` · Signed by ${file.consentSignerName}`
+                          : ""
+                      }`
                   : file.category === "lab-results"
-                    ? "Lab report"
+                    ? isAr
+                      ? "تقرير مختبر"
+                      : "Lab report"
                     : file.category === "documents"
-                      ? "External record"
-                      : "Document"}
+                      ? isAr
+                        ? "سجل خارجي"
+                        : "External record"
+                      : isAr
+                        ? "مستند"
+                        : "Document"}
                 {" · "}
-                {formatClinicalDateTime(file.createdAt, timeZone, "Unknown")}
+                {formatClinicalDateTime(
+                  file.createdAt,
+                  timeZone,
+                  isAr ? "غير معروف" : "Unknown",
+                  clinicalLocale,
+                )}
               </p>
             </div>
             <a
@@ -3307,7 +3813,7 @@ function PatientFileRows({
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:underline"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              View
+              {isAr ? "عرض" : "View"}
             </a>
             <a
               href={file.fileUrl}
@@ -3315,7 +3821,7 @@ function PatientFileRows({
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:underline"
             >
               <Download className="h-3.5 w-3.5" />
-              Download
+              {isAr ? "تنزيل" : "Download"}
             </a>
           </li>
         );
@@ -3333,6 +3839,8 @@ function VisitDocuments({
   appointmentId: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data, isLoading, error } = trpc.records.listPatientFiles.useQuery({
     patientId,
     appointmentId,
@@ -3342,14 +3850,16 @@ function VisitDocuments({
     return (
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        Loading documents...
+        {isAr ? "جارٍ تحميل المستندات..." : "Loading documents..."}
       </div>
     );
   }
   if (error || !data) {
     return (
       <p className="text-xs text-destructive">
-        Unable to load documents for this visit.
+        {isAr
+          ? "تعذّر تحميل مستندات هذه الزيارة."
+          : "Unable to load documents for this visit."}
       </p>
     );
   }
@@ -3360,8 +3870,9 @@ function VisitDocuments({
   if (photos.length === 0 && documents.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
-        Nothing attached to this visit yet. Photos and consents captured during
-        the visit show up here.
+        {isAr
+          ? "لا توجد مرفقات لهذه الزيارة بعد. تظهر هنا الصور والموافقات الملتقطة أثناء الزيارة."
+          : "Nothing attached to this visit yet. Photos and consents captured during the visit show up here."}
       </p>
     );
   }
@@ -3398,12 +3909,13 @@ function VisitDocuments({
 const documentFilters: {
   id: PatientFileKind | "all" | "lab";
   label: string;
+  labelAr: string;
 }[] = [
-  { id: "all", label: "All" },
-  { id: "photo", label: "Photos" },
-  { id: "consent", label: "Consents" },
-  { id: "document", label: "Documents" },
-  { id: "lab", label: "Lab reports" },
+  { id: "all", label: "All", labelAr: "الكل" },
+  { id: "photo", label: "Photos", labelAr: "الصور" },
+  { id: "consent", label: "Consents", labelAr: "الموافقات" },
+  { id: "document", label: "Documents", labelAr: "المستندات" },
+  { id: "lab", label: "Lab reports", labelAr: "تقارير المختبر" },
 ];
 
 function DocumentsTab({
@@ -3413,6 +3925,8 @@ function DocumentsTab({
   patientId: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [filter, setFilter] = useState<PatientFileKind | "all" | "lab">("all");
   const { data, isLoading, error } = trpc.records.listPatientFiles.useQuery({
     patientId,
@@ -3432,17 +3946,31 @@ function DocumentsTab({
   if (error) {
     return (
       <PatientDetailErrorPanel
-        message={`Unable to load documents. ${error.message}`}
+        message={
+          isAr
+            ? `تعذّر تحميل المستندات. ${error.message}`
+            : `Unable to load documents. ${error.message}`
+        }
       />
     );
   }
   if (filesMissing) {
     return (
-      <PatientDetailErrorPanel message="Unable to load documents. Please retry." />
+      <PatientDetailErrorPanel
+        message={
+          isAr
+            ? "تعذّر تحميل المستندات. يرجى إعادة المحاولة."
+            : "Unable to load documents. Please retry."
+        }
+      />
     );
   }
   if (isLoading) {
-    return <PatientDetailLoadingPanel label="Loading documents..." />;
+    return (
+      <PatientDetailLoadingPanel
+        label={isAr ? "جارٍ تحميل المستندات..." : "Loading documents..."}
+      />
+    );
   }
   if (!data || data.length === 0) {
     return (
@@ -3450,8 +3978,12 @@ function DocumentsTab({
         <PatientDocumentUpload key={patientId} patientId={patientId} />
         <EmptyState
           icon={Paperclip}
-          title="No documents yet"
-          description="Upload outside records and lab reports here. Captured photos and signed consents also appear in this list."
+          title={isAr ? "لا توجد مستندات بعد" : "No documents yet"}
+          description={
+            isAr
+              ? "ارفع هنا السجلات الخارجية وتقارير المختبر. تظهر أيضًا في هذه القائمة الصور الملتقطة والموافقات الموقّعة."
+              : "Upload outside records and lab reports here. Captured photos and signed consents also appear in this list."
+          }
         />
       </div>
     );
@@ -3483,20 +4015,24 @@ function DocumentsTab({
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            {option.label} ({counts[option.id]})
+            {isAr ? option.labelAr : option.label} ({counts[option.id]})
           </button>
         ))}
       </div>
 
       {visible.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-          Nothing here yet for this filter.
+          {isAr
+            ? "لا يوجد شيء هنا بعد لهذا الفلتر."
+            : "Nothing here yet for this filter."}
         </div>
       ) : (
         <div className="space-y-4">
           {photos.length > 0 && (
             <div className="rounded-lg border border-border bg-card p-4">
-              <h3 className="mb-3 text-sm font-medium">Photos</h3>
+              <h3 className="mb-3 text-sm font-medium">
+                {isAr ? "الصور" : "Photos"}
+              </h3>
               <PatientPhotoGrid photos={photos} />
             </div>
           )}
@@ -3519,9 +4055,22 @@ const invoiceStatusStyles: Record<string, string> = {
   void: "bg-gray-100 text-gray-400",
 };
 
+const INVOICE_STATUS_LABELS_AR: Record<string, string> = {
+  draft: "مسودة",
+  sent: "مُرسلة",
+  paid: "مدفوعة",
+  issued: "صادرة",
+  partially_paid: "مدفوعة جزئيًا",
+  credited: "مُعادة كرصيد",
+  overdue: "متأخرة",
+  void: "ملغاة",
+  estimate: "تقدير",
+};
+
 function InvoicesTab({ patientId }: { patientId: string }) {
   const formatCurrency = useCurrencyFormatter();
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data, isLoading, error } = trpc.billing.listInvoices.useQuery({
     patientId,
     limit: 50,
@@ -3531,24 +4080,42 @@ function InvoicesTab({ patientId }: { patientId: string }) {
   if (error) {
     return (
       <PatientDetailErrorPanel
-        message={`Unable to load invoices. ${error.message}`}
+        message={
+          isAr
+            ? `تعذّر تحميل الفواتير. ${error.message}`
+            : `Unable to load invoices. ${error.message}`
+        }
       />
     );
   }
   if (invoicesMissing) {
     return (
-      <PatientDetailErrorPanel message="Unable to load invoices. Please retry." />
+      <PatientDetailErrorPanel
+        message={
+          isAr
+            ? "تعذّر تحميل الفواتير. يرجى إعادة المحاولة."
+            : "Unable to load invoices. Please retry."
+        }
+      />
     );
   }
   if (isLoading) {
-    return <PatientDetailLoadingPanel label="Loading invoices..." />;
+    return (
+      <PatientDetailLoadingPanel
+        label={isAr ? "جارٍ تحميل الفواتير..." : "Loading invoices..."}
+      />
+    );
   }
   if (!data || data.items.length === 0) {
     return (
       <EmptyState
         icon={Receipt}
-        title="No invoices yet"
-        description="Invoices created in Billing for this patient will show up here."
+        title={isAr ? "لا توجد فواتير بعد" : "No invoices yet"}
+        description={
+          isAr
+            ? "ستظهر هنا الفواتير المُنشأة في قسم الفوترة لهذا المريض."
+            : "Invoices created in Billing for this patient will show up here."
+        }
       />
     );
   }
@@ -3558,17 +4125,17 @@ function InvoicesTab({ patientId }: { patientId: string }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border bg-muted/50">
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Created
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "تاريخ الإنشاء" : "Created"}
             </th>
-            <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-              Total
+            <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+              {isAr ? "الإجمالي" : "Total"}
             </th>
-            <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-              Paid
+            <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+              {isAr ? "المدفوع" : "Paid"}
             </th>
-            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-              Status
+            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+              {isAr ? "الحالة" : "Status"}
             </th>
             <th className="px-4 py-3" />
           </tr>
@@ -3582,10 +4149,10 @@ function InvoicesTab({ patientId }: { patientId: string }) {
               <td className="px-4 py-3 text-muted-foreground">
                 {formatDate(invoice.createdAt, locale)}
               </td>
-              <td className="px-4 py-3 text-right tabular-nums font-medium">
+              <td className="px-4 py-3 text-end tabular-nums font-medium">
                 {formatCurrency(invoice.total)}
               </td>
-              <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+              <td className="px-4 py-3 text-end tabular-nums text-muted-foreground">
                 {formatCurrency(invoice.paidAmount)}
               </td>
               <td className="px-4 py-3">
@@ -3597,15 +4164,21 @@ function InvoicesTab({ patientId }: { patientId: string }) {
                     ] ?? "bg-gray-100 text-gray-600",
                   )}
                 >
-                  {invoice.isEstimate ? "estimate" : invoice.status}
+                  {isAr
+                    ? (INVOICE_STATUS_LABELS_AR[
+                        invoice.isEstimate ? "estimate" : invoice.status
+                      ] ?? invoice.status)
+                    : invoice.isEstimate
+                      ? "estimate"
+                      : invoice.status}
                 </span>
               </td>
-              <td className="px-4 py-3 text-right">
+              <td className="px-4 py-3 text-end">
                 <Link
                   href="/billing"
                   className="text-xs font-medium text-primary hover:underline"
                 >
-                  Open in Billing
+                  {isAr ? "فتح في الفوترة" : "Open in Billing"}
                 </Link>
               </td>
             </tr>
@@ -3639,6 +4212,8 @@ function AllergyForm({
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <form onSubmit={onSubmit} className="mt-3 flex flex-wrap items-end gap-2">
       <div className="w-full sm:w-44">
@@ -3646,7 +4221,7 @@ function AllergyForm({
           htmlFor="allergy-allergen"
           className="mb-1 block text-xs font-medium text-muted-foreground"
         >
-          Allergen
+          {isAr ? "مسبب الحساسية" : "Allergen"}
         </label>
         <input
           id="allergy-allergen"
@@ -3654,7 +4229,7 @@ function AllergyForm({
           value={allergyName}
           maxLength={255}
           required
-          placeholder="Penicillin"
+          placeholder={isAr ? "البنسلين" : "Penicillin"}
           onChange={(event) => setAllergyName(event.target.value)}
           className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
         />
@@ -3664,7 +4239,7 @@ function AllergyForm({
           htmlFor="allergy-severity"
           className="mb-1 block text-xs font-medium text-muted-foreground"
         >
-          Severity
+          {isAr ? "الشدة" : "Severity"}
         </label>
         <select
           id="allergy-severity"
@@ -3676,9 +4251,9 @@ function AllergyForm({
           }
           className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
         >
-          <option value="mild">Mild</option>
-          <option value="moderate">Moderate</option>
-          <option value="severe">Severe</option>
+          <option value="mild">{isAr ? "خفيفة" : "Mild"}</option>
+          <option value="moderate">{isAr ? "متوسطة" : "Moderate"}</option>
+          <option value="severe">{isAr ? "شديدة" : "Severe"}</option>
         </select>
       </div>
       <div className="w-full sm:w-56">
@@ -3686,14 +4261,14 @@ function AllergyForm({
           htmlFor="allergy-reaction"
           className="mb-1 block text-xs font-medium text-muted-foreground"
         >
-          Reaction (optional)
+          {isAr ? "التفاعل (اختياري)" : "Reaction (optional)"}
         </label>
         <input
           id="allergy-reaction"
           type="text"
           value={allergyReaction}
           maxLength={2000}
-          placeholder="Facial swelling"
+          placeholder={isAr ? "تورم الوجه" : "Facial swelling"}
           onChange={(event) => setAllergyReaction(event.target.value)}
           className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
         />
@@ -3701,14 +4276,21 @@ function AllergyForm({
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={!canSubmit}>
           {isPending ? (
-            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
           ) : (
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            <Plus className="me-1.5 h-3.5 w-3.5" />
           )}
-          {isPending ? "Saving..." : "Save allergy"}
+          {isPending
+            ? isAr
+              ? "جارٍ الحفظ..."
+              : "Saving..."
+            : isAr
+              ? "حفظ الحساسية"
+              : "Save allergy"}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
+
         </Button>
       </div>
     </form>

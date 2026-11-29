@@ -173,7 +173,7 @@ export function BatchTable({
       if (releaseMutation?.mutate) {
         releaseMutation.mutate({ batchId: batch.id });
       } else {
-        toast.info("Batch release triggered");
+        toast.info(isAr ? "تم طلب الإفراج عن الدفعة" : "Batch release triggered");
       }
     } else {
       setQuarantineTarget(batch);
@@ -188,7 +188,11 @@ export function BatchTable({
         reason: quarantineReason.trim() || "Quality assurance hold",
       });
     } else {
-      toast.info(`Quarantined batch ${quarantineTarget.batchNumber}`);
+      toast.info(
+        isAr
+          ? `تم وضع الدفعة ${quarantineTarget.batchNumber} في الحجر`
+          : `Quarantined batch ${quarantineTarget.batchNumber}`
+      );
       setQuarantineTarget(null);
     }
   };
@@ -247,7 +251,11 @@ export function BatchTable({
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search batch #, product, or location..."
+            placeholder={
+              isAr
+                ? "ابحث برقم الدفعة أو المنتج أو الموقع..."
+                : "Search batch #, product, or location..."
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ps-9 h-9 text-sm"
@@ -259,8 +267,8 @@ export function BatchTable({
           {[
             { id: "all", label: "All Batches", labelAr: "الكل" },
             { id: "active", label: "Active", labelAr: "نشط" },
-            { id: "expiring_soon", label: "Expiring Soon", labelAr: "وشيك" },
-            { id: "quarantined", label: "Quarantined", labelAr: "حجر" },
+            { id: "expiring_soon", label: "Expiring Soon", labelAr: "قريب الانتهاء" },
+            { id: "quarantined", label: "Quarantined", labelAr: "في الحجر" },
             { id: "expired", label: "Expired", labelAr: "منتهي" },
           ].map((item) => {
             const isActive = statusFilter === item.id;
@@ -276,8 +284,7 @@ export function BatchTable({
                     : "bg-background text-muted-foreground border-border hover:bg-muted hover:text-foreground"
                 )}
               >
-                <span>{item.label}</span>
-                <span className="text-[10px] opacity-75">{item.labelAr}</span>
+                <span>{isAr ? item.labelAr : item.label}</span>
               </button>
             );
           })}
@@ -286,35 +293,35 @@ export function BatchTable({
 
       {/* Main Table with horizontal scroll wrapper */}
       <TableScroll className="rounded-lg border border-border bg-card shadow-xs">
-        <table className="w-full text-left text-sm">
+        <table className="w-full text-start text-sm">
           <thead className="border-b border-border bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2.5 text-center w-12">
                 FEFO
               </th>
               <th scope="col" className="px-4 py-2.5">
-                Batch # / Lot
+                {isAr ? "رقم الدفعة" : "Batch # / Lot"}
               </th>
               <th scope="col" className="px-4 py-2.5">
-                Product
+                {isAr ? "المنتج" : "Product"}
               </th>
               <th scope="col" className="px-4 py-2.5">
-                Location
+                {isAr ? "الموقع" : "Location"}
               </th>
               <th scope="col" className="px-4 py-2.5">
-                Expiry Date (Asia/Riyadh)
+                {isAr ? "تاريخ الانتهاء (توقيت الرياض)" : "Expiry Date (Asia/Riyadh)"}
               </th>
               <th scope="col" className="px-4 py-2.5 text-end">
-                Available Qty
+                {isAr ? "الكمية المتاحة" : "Available Qty"}
               </th>
               <th scope="col" className="px-4 py-2.5 text-end">
-                Unit Cost (SAR)
+                {isAr ? "تكلفة الوحدة (ر.س)" : "Unit Cost (SAR)"}
               </th>
               <th scope="col" className="px-4 py-2.5 text-center">
-                Status
+                {isAr ? "الحالة" : "Status"}
               </th>
               <th scope="col" className="px-4 py-2.5 text-end">
-                Actions
+                {isAr ? "الإجراءات" : "Actions"}
               </th>
             </tr>
           </thead>
@@ -324,8 +331,12 @@ export function BatchTable({
                 <td colSpan={9} className="py-8">
                   <EmptyState
                     icon={Package}
-                    title="No inventory batches found"
-                    description="No batches match your search criteria. Try modifying your filters or registering a new batch receipt."
+                    title={isAr ? "لا توجد دفعات مخزون" : "No inventory batches found"}
+                    description={
+                      isAr
+                        ? "لا توجد دفعات مطابقة لمعايير البحث. جرّب تعديل الفلاتر أو تسجيل استلام دفعة جديدة."
+                        : "No batches match your search criteria. Try modifying your filters or registering a new batch receipt."
+                    }
                   />
                 </td>
               </tr>
@@ -347,7 +358,11 @@ export function BatchTable({
                     <td className="px-3 py-3 text-center align-middle">
                       {isFirstDispenseCandidate ? (
                         <span
-                          title="FEFO Priority: First active batch recommended for dispatch"
+                          title={
+                            isAr
+                              ? "أولوية FEFO: أول دفعة نشطة يُوصى بصرفها"
+                              : "FEFO Priority: First active batch recommended for dispatch"
+                          }
                           className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 ring-1 ring-emerald-300 dark:ring-emerald-700"
                         >
                           #1
@@ -375,11 +390,11 @@ export function BatchTable({
                     {/* Product Name */}
                     <td className="px-4 py-3 align-middle">
                       <div className="font-medium text-foreground">
-                        {batch.productName || "Product Item"}
+                        {batch.productName || (isAr ? "صنف" : "Product Item")}
                       </div>
                       {batch.supplierName && (
                         <div className="text-xs text-muted-foreground">
-                          Supplier: {batch.supplierName}
+                          {isAr ? `المورّد: ${batch.supplierName}` : `Supplier: ${batch.supplierName}`}
                         </div>
                       )}
                     </td>
@@ -388,7 +403,7 @@ export function BatchTable({
                     <td className="px-4 py-3 align-middle text-muted-foreground">
                       <div className="flex items-center gap-1 text-xs">
                         <Warehouse className="h-3.5 w-3.5 text-muted-foreground" />
-                        <span>{batch.locationName || "Default Warehouse"}</span>
+                        <span>{batch.locationName || (isAr ? "المستودع الافتراضي" : "Default Warehouse")}</span>
                       </div>
                     </td>
 
@@ -408,8 +423,12 @@ export function BatchTable({
                         )}
                       >
                         {daysRemaining <= 0
-                          ? `Expired (${Math.abs(daysRemaining)}d ago)`
-                          : `${daysRemaining} days left`}
+                          ? isAr
+                            ? `منتهية (منذ ${Math.abs(daysRemaining)} يوم)`
+                            : `Expired (${Math.abs(daysRemaining)}d ago)`
+                          : isAr
+                            ? `متبقٍ ${daysRemaining} يوم`
+                            : `${daysRemaining} days left`}
                       </div>
                     </td>
 
@@ -417,7 +436,7 @@ export function BatchTable({
                     <td className="px-4 py-3 align-middle text-end tabular-nums font-semibold text-foreground">
                       <span>{batch.quantity}</span>{" "}
                       <span className="text-xs font-normal text-muted-foreground">
-                        {batch.unitOfMeasure || "units"}
+                        {batch.unitOfMeasure || (isAr ? "وحدة" : "units")}
                       </span>
                     </td>
 
@@ -427,7 +446,7 @@ export function BatchTable({
                         {formatCurrency(batch.costPrice ?? 0, "SAR", "SA")}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        Total:{" "}
+                        {isAr ? "الإجمالي:" : "Total:"}{" "}
                         {formatCurrency(
                           (typeof batch.quantity === "number"
                             ? batch.quantity
@@ -462,7 +481,7 @@ export function BatchTable({
                             title={isAr ? "نقل الدفعة إلى فرع آخر" : "Transfer batch to another branch"}
                           >
                             <ArrowRightLeft className="h-3 w-3 sm:me-1" />
-                            <span className="hidden sm:inline">Transfer</span>
+                            <span className="hidden sm:inline">{isAr ? "تحويل" : "Transfer"}</span>
                           </Button>
                         )}
 
@@ -476,17 +495,21 @@ export function BatchTable({
                               : "text-muted-foreground hover:text-destructive hover:bg-destructive/10"
                           )}
                           onClick={() => handleToggleQuarantine(batch)}
-                          title={isQuarantined ? "Release batch from quarantine" : "Quarantine batch"}
+                          title={
+                            isQuarantined
+                              ? isAr ? "الإفراج عن الدفعة من الحجر" : "Release batch from quarantine"
+                              : isAr ? "وضع الدفعة في الحجر" : "Quarantine batch"
+                          }
                         >
                           {isQuarantined ? (
                             <>
                               <ShieldCheck className="h-3 w-3 sm:me-1 text-emerald-600" />
-                              <span className="hidden sm:inline">Release</span>
+                              <span className="hidden sm:inline">{isAr ? "إفراج" : "Release"}</span>
                             </>
                           ) : (
                             <>
                               <ShieldAlert className="h-3 w-3 sm:me-1 text-purple-600" />
-                              <span className="hidden sm:inline">Quarantine</span>
+                              <span className="hidden sm:inline">{isAr ? "حجر" : "Quarantine"}</span>
                             </>
                           )}
                         </Button>
@@ -513,8 +536,17 @@ export function BatchTable({
               <h3 className="font-semibold text-base">{isAr ? "عزل الدفعة في الحجر" : "Quarantine batch"}</h3>
             </div>
             <p className="text-xs text-muted-foreground">
-              Quarantining batch <strong>#{quarantineTarget.batchNumber}</strong> will immediately
-              freeze it from dispensing and sales until verified and released.
+              {isAr ? (
+                <>
+                  سيؤدي وضع الدفعة <strong>#{quarantineTarget.batchNumber}</strong> في الحجر إلى
+                  إيقاف صرفها وبيعها فوراً حتى يتم التحقق منها والإفراج عنها.
+                </>
+              ) : (
+                <>
+                  Quarantining batch <strong>#{quarantineTarget.batchNumber}</strong> will immediately
+                  freeze it from dispensing and sales until verified and released.
+                </>
+              )}
             </p>
 
             <div className="space-y-1.5">
@@ -522,7 +554,11 @@ export function BatchTable({
                 {isAr ? "سبب الحجر" : "Reason for quarantine"}
               </label>
               <Input
-                placeholder="e.g. Temperature excursion, manufacturer recall alert..."
+                placeholder={
+                  isAr
+                    ? "مثال: تجاوز درجة الحرارة، تنبيه استدعاء من المصنّع..."
+                    : "e.g. Temperature excursion, manufacturer recall alert..."
+                }
                 value={quarantineReason}
                 onChange={(e) => setQuarantineReason(e.target.value)}
                 className="text-sm"
@@ -538,7 +574,7 @@ export function BatchTable({
                   setQuarantineReason("");
                 }}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 variant="destructive"
@@ -547,7 +583,9 @@ export function BatchTable({
                 onClick={handleConfirmQuarantine}
                 disabled={quarantineMutation?.isPending}
               >
-                {quarantineMutation?.isPending ? "Quarantining..." : "Confirm Quarantine"}
+                {quarantineMutation?.isPending
+                  ? isAr ? "جارٍ وضعها في الحجر..." : "Quarantining..."
+                  : isAr ? "تأكيد الحجر" : "Confirm Quarantine"}
               </Button>
             </div>
           </div>

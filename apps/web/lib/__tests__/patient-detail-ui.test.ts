@@ -117,12 +117,19 @@ describe("patient detail UI states", () => {
     expect(source).toContain(
       'import { EmptyState } from "@/components/common/empty-state"',
     );
-    expect(source).toContain('title="No weight records yet"');
-    expect(source).toContain('title="No vitals recorded yet"');
-    expect(source).toContain('title="No vaccination records yet"');
-    expect(source).toContain('title="No SOAP notes yet"');
-    expect(source).toContain('title="No appointments yet"');
-    expect(source).toContain('title="No invoices yet"');
+    // Titles are bilingual: `title={isAr ? "…" : "English"}`.
+    for (const title of [
+      "No weight records yet",
+      "No vitals recorded yet",
+      "No vaccination records yet",
+      "No SOAP notes yet",
+      "No appointments yet",
+      "No invoices yet",
+    ]) {
+      expect(source).toMatch(
+        new RegExp(`title=\\{\\s*isAr\\s*\\?\\s*"[^"]+"\\s*:\\s*"${title}"\\s*\\}`),
+      );
+    }
   });
 
   it("gives the chart medical-history tabs backed by tenant-scoped queries", () => {
@@ -171,17 +178,21 @@ describe("patient detail UI states", () => {
     expect(source).toContain(
       "const isPageLoading = !loadError && (isLoading || recordsSettingsLoading)",
     );
-    expect(source).toContain(
-      '<PatientDetailLoadingPanel label="Loading patient..." />',
+    expect(source).toMatch(
+      /<PatientDetailLoadingPanel\s+label=\{isAr \? "[^"]+" : "Loading patient\.\.\."\}\s*\/>/,
     );
     expect(source).toContain("if (\n    loadError ||");
     expect(source).toContain("!verifiedRecordsSettings ||\n    !patient");
-    expect(source).toContain('title="Unable to load patient"');
+    expect(source).toContain(
+      'title={isAr ? "تعذّر تحميل المريض" : "Unable to load patient"}',
+    );
     expect(source).toContain(
       "recordsSettingsMissing || !verifiedRecordsSettings",
     );
     expect(source).toContain("Unable to load clinical settings. Please retry.");
-    expect(source).toContain('label: "Back to Patients"');
+    expect(source).toContain(
+      'label: isAr ? "العودة إلى المرضى" : "Back to Patients"',
+    );
     expect(source).toContain('router.push("/patients")');
     expect(source).toMatch(
       /const \{\s*data: vitals,\s*isLoading,\s*error,?\s*\}/,
@@ -198,10 +209,10 @@ describe("patient detail UI states", () => {
       "Unable to load vaccination records. Please retry.",
     );
     expect(source.indexOf("vitalsMissing ? (")).toBeLessThan(
-      source.indexOf('title="No vitals recorded yet"'),
+      source.indexOf('"No vitals recorded yet"'),
     );
     expect(source.indexOf("if (vaccinationsMissing)")).toBeLessThan(
-      source.indexOf('title="No vaccination records yet"'),
+      source.indexOf('"No vaccination records yet"'),
     );
     expect(source).not.toContain(
       'className="text-center text-muted-foreground py-12"',
@@ -386,7 +397,9 @@ describe("patient detail UI states", () => {
     expect(source).toContain("step={PATIENT_WEIGHT_STEP}");
     expect(source).toContain("disabled={!canSubmitWeight}");
     expect(source).toContain("weightKg: canonicalPatientWeight");
-    expect(source).toContain('toast.success("Weight recorded")');
+    expect(source).toContain(
+      'toast.success(isAr ? "تم تسجيل الوزن" : "Weight recorded")',
+    );
   });
 
   it("applies ambulatory units and the stored BCS scale across chart entry and history", () => {
@@ -412,18 +425,18 @@ describe("patient detail UI states", () => {
     expect(source).toContain(
       'measurementSystem === "us_customary" ? poundsToKilograms : undefined',
     );
-    expect(source).toContain(
-      'Temp ({measurementSystem === "us_customary" ? "F" : "C"})',
+    expect(source).toMatch(
+      /"Temp"\} \(\s*\{measurementSystem === "us_customary"\s*\?\s*isAr\s*\?\s*"[^"]+"\s*:\s*"F"\s*:\s*isAr\s*\?\s*"[^"]+"\s*:\s*"C"\}\s*\)/,
     );
-    expect(source).toContain(
-      'Weight ({measurementSystem === "us_customary" ? "lb" : "kg"})',
+    expect(source).toMatch(
+      /"Weight"\} \(\s*\{measurementSystem === "us_customary"\s*\?\s*isAr\s*\?\s*"[^"]+"\s*:\s*"lb"\s*:\s*isAr\s*\?\s*"[^"]+"\s*:\s*"kg"\}\s*\)/,
     );
-    expect(source).toContain("BCS (1-{bodyConditionScale})");
+    expect(source).toContain('"BCS"} (1-{bodyConditionScale})');
     expect(source).toContain(
       "formatClinicalTemperature(\n                        v.temperatureC,\n                        measurementSystem",
     );
     expect(source).toContain(
-      "formatClinicalWeight(v.weightKg, measurementSystem)",
+      "formatClinicalWeight(v.weightKg, measurementSystem, isAr)",
     );
     expect(source).toContain("{v.bodyConditionScore} / {v.bodyConditionScale}");
   });
@@ -461,7 +474,9 @@ describe("patient detail UI states", () => {
       "trpc.appointments.listLocations.useQuery(\n    undefined,",
     );
     expect(source).toContain("fieldVisitLocations.length === 1");
-    expect(source).toContain('aria-label="Field visit location"');
+    expect(source).toMatch(
+      /aria-label=\{\s*isAr \? "[^"]+" : "Field visit location"\s*\}/,
+    );
     expect(source).toContain("fieldVisitLocations.length > 1");
     expect(source).toContain("!selectedFieldVisitLocationId");
     expect(source).toContain("locationId: selectedFieldVisitLocationId");
@@ -482,10 +497,13 @@ describe("patient detail UI states", () => {
     );
     const refreshes = source.match(/refreshPatientDetail\(\)/g);
     expect(refreshes && refreshes.length).toBeGreaterThanOrEqual(4);
-    expect(source).toContain('triggerLabel="Mark allergy entered in error"');
+    expect(source).toMatch(
+      /triggerLabel=\{\s*isAr\s*\?\s*"[^"]+"\s*:\s*"Mark allergy entered in error"\s*\}/,
+    );
     expect(source).toContain("canCorrect={canCorrectClinicalRecords}");
+    expect(source).toContain('{isAr ? "التفاعل: " : "Reaction: "}');
     expect(source).toContain(
-      'Reaction: {allergy.reaction || "Not documented"}',
+      '{allergy.reaction || (isAr ? "غير موثق" : "Not documented")}',
     );
     expect(source).toContain("Allergy correction history");
     expect(source).toContain("Legacy removal retained.");
