@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
 import {
   computeStockDeductions,
   type DispensableItem,
@@ -1704,6 +1705,9 @@ export const billingRouter = createRouter({
         currency: practices.currency,
         country: practices.country,
         timezone: practices.timezone,
+        vatNumber: practices.vatNumber,
+        address: practices.address,
+        phone: practices.phone,
       })
       .from(practices)
       .where(activePracticeWhere(ctx.practiceId))
@@ -1717,6 +1721,11 @@ export const billingRouter = createRouter({
       currency: practice.currency ?? "usd",
       country: practice.country ?? "US",
       timezone: practice.timezone ?? null,
+      // Seller details printed on tax invoices and encoded in the ZATCA QR.
+      // Only the clinic's own values; the UI shows "unregistered" without them.
+      vatNumber: practice.vatNumber?.trim() || null,
+      address: practice.address?.trim() || null,
+      phone: practice.phone?.trim() || null,
     };
   }),
 
@@ -2522,6 +2531,8 @@ export const billingRouter = createRouter({
           subtotal: invoices.subtotal,
           tax: invoices.tax,
           total: invoices.total,
+          isTaxInclusive: invoices.isTaxInclusive,
+          taxCategory: invoices.taxCategory,
           paidAmount: invoices.paidAmount,
           appointmentId: invoices.appointmentId,
           dueDate: invoices.dueDate,
@@ -3220,7 +3231,7 @@ export const billingRouter = createRouter({
         isNull(products.deletedAt),
       ];
       if (input.search) {
-        conditions.push(ilike(products.name, `%${input.search}%`));
+        conditions.push(ilike(products.name, containsLikePattern(input.search)));
       }
 
       return ctx.db
@@ -3245,7 +3256,7 @@ export const billingRouter = createRouter({
         isNull(products.deletedAt),
       ];
       if (input.search) {
-        conditions.push(ilike(products.name, `%${input.search}%`));
+        conditions.push(ilike(products.name, containsLikePattern(input.search)));
       }
 
       const rows = await ctx.db

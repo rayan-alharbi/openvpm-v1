@@ -42,15 +42,18 @@ import { ItemGrid, type ItemGridRef } from "@/components/pos/item-grid";
 import {
   CartView,
   type CartLineItem,
+  calculateCartLineAmounts,
   calculateCartTotals,
+  cartLineDiscountHalalas,
+  checkoutTaxCategory,
+  formatSarAmount,
   type SupervisorApproval,
-  lineChargesVat,
 } from "@/components/pos/cart-view";
 import {
   exceedsCashierDiscountLimit,
   isPosApproverRole,
-  lineDiscountHalalasForPercent,
 } from "@/lib/pos/discount-policy";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { SupervisorPinDialog } from "@/components/pos/supervisor-pin-dialog";
 import {
   CustomerSelector,
@@ -73,35 +76,56 @@ import type { CatalogItem } from "@/lib/catalog/types";
 import { trpc } from "@/lib/trpc";
 import { formatNumber, formatTime, useTranslation } from "@/lib/i18n";
 
-/** VAT category for checkout: never tax a line the cart priced as non-taxable. */
-function checkoutTaxCategory(item: CartLineItem): "standard_15" | "zero_rated" | "exempt" {
-  if (item.taxable) return item.taxCategory ?? "standard_15";
-  return item.taxCategory && item.taxCategory !== "standard_15" ? item.taxCategory : "exempt";
-}
-
-/** Receipt line amounts that match calculateCartTotals (discount applied, VAT-aware). */
-function receiptLineAmounts(item: CartLineItem): { lineTotal: number; vatAmount: number } {
-  const baseLine = item.unitPrice * item.quantity;
-  const lineDiscount =
-    item.discountPercent > 0
-      ? (baseLine * item.discountPercent) / 100
-      : Math.min(item.discountAmount || 0, baseLine);
-  const discounted = Math.max(0, baseLine - lineDiscount);
-  if (!lineChargesVat(item)) return { lineTotal: round2(discounted), vatAmount: 0 };
-  if (item.isTaxInclusive) {
-    return { lineTotal: round2(discounted), vatAmount: round2(discounted - discounted / 1.15) };
+/**
+ * Receipt line amounts. The server's invoice lines are used when present, so
+ * the printed lines add up to the invoice total to the halala; otherwise the
+ * cart's own halala-exact pricing (same rules as checkout).
+ */
+function receiptLineAmounts(
+  item: CartLineItem,
+  index: number,
+  serverTotals?: unknown,
+): { lineTotal: number; vatAmount: number } {
+  const serverLines = (serverTotals as { lines?: unknown } | null | undefined)?.lines;
+  const serverLine = Array.isArray(serverLines)
+    ? (serverLines[index] as { lineTotalHalalas?: unknown; taxHalalas?: unknown } | undefined)
+    : undefined;
+  if (
+    serverLine &&
+    Number.isSafeInteger(serverLine.lineTotalHalalas) &&
+    Number.isSafeInteger(serverLine.taxHalalas)
+  ) {
+    return {
+      lineTotal: (serverLine.lineTotalHalalas as number) / 100,
+      vatAmount: (serverLine.taxHalalas as number) / 100,
+    };
   }
-  const tax = discounted * 0.15;
-  return { lineTotal: round2(discounted + tax), vatAmount: round2(tax) };
+  const amounts = calculateCartLineAmounts(item);
+  return { lineTotal: amounts.totalHalalas / 100, vatAmount: amounts.vatHalalas / 100 };
 }
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+/** "3 أصناف" / "11 صنفاً" / "1 item": Arabic needs more than one plural form. */
+function itemCountLabel(count: number, isAr: boolean): string {
+  if (!isAr) return `${count} ${count === 1 ? "item" : "items"}`;
+  if (count === 1) return "صنف واحد";
+  if (count === 2) return "صنفان";
+  if (count >= 3 && count <= 10) return `${count} أصناف`;
+  return `${count} صنفاً`;
 }
+
+type ParkedCart = {
+  id: string;
+  savedAt: Date;
+  customer: SelectedCustomer;
+  items: CartLineItem[];
+  /** A supervisor approval belongs to the sale it was given for, so it parks with it. */
+  approval: SupervisorApproval | null;
+};
 
 export default function PosPage() {
   const { t, locale, dir } = useTranslation();
   const isAr = locale === "ar";
+  const confirm = useConfirm();
   const walkInName = isAr ? "عميل نقدي عابر" : t.pos.customer.walkIn;
   const { data: session } = useSession();
   const userRole = (session?.user as any)?.role || "cashier";
@@ -127,9 +151,7 @@ export default function PosPage() {
   });
 
   // Parked Carts state (Hold Invoice)
-  const [parkedCarts, setParkedCarts] = useState<
-    { id: string; savedAt: Date; customer: SelectedCustomer; items: CartLineItem[] }[]
-  >([]);
+  const [parkedCarts, setParkedCarts] = useState<ParkedCart[]>([]);
   const [showParkedModal, setShowParkedModal] = useState(false);
 
   // Online / Offline State
@@ -144,6 +166,9 @@ export default function PosPage() {
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [clearCartOpen, setClearCartOpen] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
+  // Synchronous guard: two quick confirms must never send two checkouts.
+  const isCheckingOutRef = useRef(false);
+  const startCheckoutRef = useRef<((opts?: { autoOpenShift?: boolean }) => void) | null>(null);
 
   // Active Receipt for preview & decoupled reprinting
   const [currentReceipt, setCurrentReceipt] = useState<ReceiptData | null>(null);
@@ -162,7 +187,11 @@ export default function PosPage() {
   const availableRegisters: Array<{ register: any; isOpen: boolean; currentShift: any }> = useMemo(() => {
     const defaultFallback = [
       {
-        register: { id: "a971434d-b80a-42f5-aee3-e4fe4cba74e9", name: "نقطة البيع الرئيسية", code: "REG-01" },
+        register: {
+          id: "a971434d-b80a-42f5-aee3-e4fe4cba74e9",
+          name: isAr ? "نقطة البيع الرئيسية" : "Main register",
+          code: "REG-01",
+        },
         isOpen: false,
         currentShift: null,
       },
@@ -181,7 +210,7 @@ export default function PosPage() {
       ];
     }
     return defaultFallback;
-  }, [registerData]);
+  }, [registerData, isAr]);
 
   // Selected register: prefer one with an open shift, or first available
   const [activeRegisterId, setActiveRegisterId] = useState<string | null>(null);
@@ -221,7 +250,9 @@ export default function PosPage() {
     return {
       id: rawShift.id,
       registerId: rawShift.registerId,
-      registerName: selectedRegister?.name || "نقطة بيع الصيدلية الرئيسية (REG-01)",
+      registerName:
+        selectedRegister?.name ||
+        (isAr ? "نقطة بيع الصيدلية الرئيسية (REG-01)" : "Main pharmacy register (REG-01)"),
       cashierName,
       status: rawShift.status,
       openedAt: rawShift.openedAt,
@@ -238,7 +269,7 @@ export default function PosPage() {
       totalRefundsHalalas: rawShift.totalReturnsHalalas,
       transactionCount: rec?.paymentSummaries?.reduce((acc, p) => acc + p.transactionCount, 0) ?? 0,
     };
-  }, [shiftDetails, activeRegisterEntry, selectedRegister, cashierName, optimisticShift]);
+  }, [shiftDetails, activeRegisterEntry, selectedRegister, cashierName, optimisticShift, isAr]);
 
   // Stable session idempotency key across retries
   const [checkoutSessionKey, setCheckoutSessionKey] = useState<string>(
@@ -262,6 +293,7 @@ export default function PosPage() {
       const savedPendingError = sessionStorage.getItem("openvpm_pos_pending_error");
       const savedCart = sessionStorage.getItem("openvpm_pos_cart");
       const savedLastReceipt = sessionStorage.getItem("openvpm_pos_last_receipt");
+      const savedParked = sessionStorage.getItem("openvpm_pos_parked_carts");
 
       if (savedKey) setCheckoutSessionKey(savedKey);
       if (savedPendingKey) {
@@ -273,6 +305,17 @@ export default function PosPage() {
         const parsed = JSON.parse(savedCart);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setCartItems(parsed);
+        }
+      }
+      if (savedParked) {
+        // Parked carts used to live only in memory, so a refresh lost every held sale.
+        const parsedParked = JSON.parse(savedParked);
+        if (Array.isArray(parsedParked)) {
+          setParkedCarts(
+            parsedParked
+              .filter((p) => p && typeof p.id === "string" && Array.isArray(p.items))
+              .map((p) => ({ ...p, savedAt: new Date(p.savedAt), approval: p.approval ?? null }))
+          );
         }
       }
       if (savedLastReceipt) {
@@ -308,6 +351,29 @@ export default function PosPage() {
     }
   }, [checkoutSessionKey, pendingTxKey, lastPendingError, cartItems]);
 
+  const parkedHydratedRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    // Skip the first render so the empty initial list does not wipe the saved one.
+    if (!parkedHydratedRef.current) {
+      parkedHydratedRef.current = true;
+      return;
+    }
+    try {
+      if (parkedCarts.length > 0) {
+        // Never write a supervisor's PIN to storage: approvals stay in memory only.
+        sessionStorage.setItem(
+          "openvpm_pos_parked_carts",
+          JSON.stringify(parkedCarts.map((p) => ({ ...p, approval: null })))
+        );
+      } else {
+        sessionStorage.removeItem("openvpm_pos_parked_carts");
+      }
+    } catch {
+      // Best-effort, like the cart itself.
+    }
+  }, [parkedCarts]);
+
   // tRPC Mutations for Shift & Checkout
   const openShiftMutation = trpc.pos.openShift.useMutation();
   const closeShiftMutation = trpc.pos.closeShift.useMutation();
@@ -323,6 +389,8 @@ export default function PosPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     setIsOnline(navigator.onLine);
+    // Opening the POS while already offline must show the offline policy too.
+    setShowOfflineAlert(!navigator.onLine);
 
     const handleOnline = () => {
       setIsOnline(true);
@@ -365,7 +433,8 @@ export default function PosPage() {
         receiptOpen ||
         shortcutsOpen ||
         showParkedModal ||
-        clearCartOpen;
+        clearCartOpen ||
+        pinDialogOpen;
 
       if (e.key === "F1") {
         e.preventDefault();
@@ -377,43 +446,35 @@ export default function PosPage() {
       } else if (e.key === "F4") {
         if (anyModalOpen && !paymentOpen) return;
         e.preventDefault();
-        if (pendingTxKey && pendingResolutionStatus === "unknown") {
-          toast.error(
-            isAr
-              ? "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
-              : "A previous payment for this cart is still unresolved. Check its status before starting another sale."
-          );
-          return;
-        }
-        if (!currentShift || currentShift.status !== "open") {
-          toast.error(
-            isAr ? "لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً" : "Can't complete the sale: no shift is open"
-          );
-          setShiftOpen(true);
-          return;
-        }
-        if (cartItems.length > 0 && !paymentOpen) {
-          setPaymentOpen(true);
-        } else if (cartItems.length === 0) {
-          toast.error(
-            isAr ? "السلة فارغة. أضف عناصر قبل إتمام الدفع." : "The cart is empty. Add items before checkout."
-          );
-        }
+        if (paymentOpen) return;
+        // Same checks as the Checkout button, including the cashier discount limit.
+        startCheckoutRef.current?.({ autoOpenShift: false });
       } else if (e.key === "F8") {
         if (anyModalOpen || isEditable) return;
         e.preventDefault();
-        // Toggle customer walk-in vs search
-        setSelectedCustomer((prev) => ({
-          ...prev,
-          isWalkIn: !prev.isWalkIn,
-          name: !prev.isWalkIn ? walkInName : prev.name,
-        }));
+        // Registered -> back to walk-in. Walk-in -> a client must be picked from
+        // the search; flipping the flag alone produced a "registered" sale with no client.
+        if (!selectedCustomer.isWalkIn) {
+          setSelectedCustomer({
+            name: walkInName,
+            phone: null,
+            vatNumber: null,
+            isWalkIn: true,
+            type: "individual",
+          });
+        } else {
+          toast.info(
+            isAr
+              ? "لاختيار عميل مسجل اضغط «عميل مسجل / مربي» وابحث عنه."
+              : "To pick a registered client, choose Registered and search for them."
+          );
+        }
       } else if (e.key === "F9") {
         if (anyModalOpen && !shiftOpen) return;
         e.preventDefault();
         setShiftOpen((prev) => !prev);
       } else if (e.key === "Escape") {
-        setPaymentOpen(false);
+        if (!isCheckingOutRef.current) setPaymentOpen(false);
         setShiftOpen(false);
         setReceiptOpen(false);
         setShortcutsOpen(false);
@@ -432,9 +493,8 @@ export default function PosPage() {
     shortcutsOpen,
     showParkedModal,
     clearCartOpen,
-    currentShift,
-    pendingTxKey,
-    pendingResolutionStatus,
+    pinDialogOpen,
+    selectedCustomer.isWalkIn,
     isAr,
     walkInName,
   ]);
@@ -544,11 +604,28 @@ export default function PosPage() {
           : item
       )
     );
-    toast.success(isAr ? `تم تطبيق خصم ${discountPercent}%` : `${discountPercent}% discount applied`);
+    toast.success(
+      discountPercent > 0
+        ? isAr
+          ? `تم تطبيق خصم ${discountPercent}%`
+          : `${discountPercent}% discount applied`
+        : isAr
+          ? "تمت إزالة الخصم"
+          : "Discount removed"
+    );
   };
+
+  const paymentUnresolved = Boolean(pendingTxKey) && pendingResolutionStatus === "unknown";
+  const warnPaymentUnresolved = () =>
+    toast.error(
+      isAr
+        ? "لا يمكن تغيير هذه السلة حتى تُحسم حالة الدفع المعلقة لدى الخادم."
+        : "This cart can't change until the pending payment is resolved with the server."
+    );
 
   const handleClearCart = () => {
     if (cartItems.length === 0) return;
+    if (paymentUnresolved) return warnPaymentUnresolved();
     setClearCartOpen(true);
   };
 
@@ -561,11 +638,14 @@ export default function PosPage() {
   // Park Cart (Hold current invoice)
   const handleParkCart = () => {
     if (cartItems.length === 0) return;
-    const parked = {
+    // Parking would swap out the cart a pending payment belongs to.
+    if (paymentUnresolved) return warnPaymentUnresolved();
+    const parked: ParkedCart = {
       id: `parked-${Date.now()}`,
       savedAt: new Date(),
       customer: { ...selectedCustomer },
       items: [...cartItems],
+      approval: supervisorApproval,
     };
     setParkedCarts((prev) => [parked, ...prev]);
     setCartItems([]);
@@ -584,18 +664,23 @@ export default function PosPage() {
   const handleRestoreParked = (parkedId: string) => {
     const found = parkedCarts.find((p) => p.id === parkedId);
     if (!found) return;
+    if (paymentUnresolved) return warnPaymentUnresolved();
     // Resuming must not throw away a cart that is in progress: park it in its place.
-    const current =
+    const current: ParkedCart | null =
       cartItems.length > 0
         ? {
             id: `parked-${Date.now()}`,
             savedAt: new Date(),
             customer: { ...selectedCustomer },
             items: [...cartItems],
+            approval: supervisorApproval,
           }
         : null;
     setCartItems(found.items);
     setSelectedCustomer(found.customer);
+    // The approval travels with its own sale; the resumed cart must not inherit
+    // the one given for the cart that was on screen.
+    setSupervisorApproval(found.approval ?? null);
     setParkedCarts((prev) => {
       const rest = prev.filter((p) => p.id !== parkedId);
       return current ? [current, ...rest] : rest;
@@ -610,6 +695,23 @@ export default function PosPage() {
           ? "تمت استعادة الفاتورة المعلقة إلى السلة."
           : "Parked cart resumed."
     );
+  };
+
+  // A parked cart that will never be resumed could only pile up; let the cashier drop it.
+  const handleDiscardParked = async (parkedId: string) => {
+    const found = parkedCarts.find((p) => p.id === parkedId);
+    if (!found) return;
+    const ok = await confirm({
+      title: isAr ? "حذف الفاتورة المعلقة؟" : "Discard parked cart?",
+      description: isAr
+        ? `ستُحذف الفاتورة المعلقة للعميل ${found.customer.name} (${itemCountLabel(found.items.length, true)}) نهائياً.`
+        : `The parked cart for ${found.customer.name} (${itemCountLabel(found.items.length, false)}) will be removed.`,
+      confirmLabel: isAr ? "حذف" : "Discard",
+      destructive: true,
+    });
+    if (!ok) return;
+    setParkedCarts((prev) => prev.filter((p) => p.id !== parkedId));
+    toast.info(isAr ? "تم حذف الفاتورة المعلقة." : "Parked cart discarded.");
   };
 
   // Resolve transaction status with PostgreSQL / Idempotency Store
@@ -627,7 +729,7 @@ export default function PosPage() {
           setPendingResolutionStatus("completed");
           const receiptData: ReceiptData = {
             invoiceId: res.invoiceId,
-            invoiceNumber: res.invoiceNumber || "INV-001",
+            invoiceNumber: res.invoiceNumber || res.invoiceId,
             issuedAt: res.receipt?.issueDate || new Date().toISOString(),
             isReprint: true,
             reprintCount: 1,
@@ -637,11 +739,13 @@ export default function PosPage() {
                 (branding as any)?.nameAr ||
                 branding?.name ||
                 "عيادة الرعاية البيطرية المتطورة",
-              vatNumber: (branding as any)?.vatNumber || "300012345600003",
+              // No placeholder VAT number: without the clinic's own one the receipt
+              // prints no ZATCA QR.
+              vatNumber: branding?.vatNumber || undefined,
               // Only the clinic's own registration details; never a placeholder.
               crNumber: (branding as any)?.crNumber || undefined,
-              address: (branding as any)?.address || undefined,
-              phone: (branding as any)?.phone || undefined,
+              address: branding?.address || undefined,
+              phone: branding?.phone || undefined,
             },
             buyer: {
               name: selectedCustomer.name,
@@ -651,14 +755,14 @@ export default function PosPage() {
             },
             cashierName,
             registerCode: selectedRegister?.code || "REG-01",
-            items: cartItems.map((item) => ({
+            items: cartItems.map((item, index) => ({
               id: item.id,
               name: item.name,
               nameAr: item.nameAr,
               quantity: item.quantity,
               unitPrice: item.unitPrice,
               discountPercent: item.discountPercent,
-              ...receiptLineAmounts(item),
+              ...receiptLineAmounts(item, index, res.totals),
               sku: item.sku,
               barcode: item.barcode,
             })),
@@ -765,6 +869,8 @@ export default function PosPage() {
       return;
     }
 
+    if (isCheckingOutRef.current) return;
+    isCheckingOutRef.current = true;
     setIsCheckingOut(true);
     const activeKey = payload.idempotencyKey || checkoutSessionKey;
     setPendingTxKey(activeKey);
@@ -786,11 +892,7 @@ export default function PosPage() {
           unitPriceHalalas: Math.round(item.unitPrice * 100),
           taxCategory: checkoutTaxCategory(item),
           isTaxInclusive: Boolean(item.isTaxInclusive),
-          lineDiscountHalalas: lineDiscountHalalasForPercent(
-            Math.round(item.unitPrice * 100),
-            item.quantity,
-            item.discountPercent
-          ),
+          lineDiscountHalalas: cartLineDiscountHalalas(item),
           inventoryTracked: item.itemType === "product" && item.inventoryTracked !== false,
           sku: item.sku || undefined,
           barcode: item.barcode || undefined,
@@ -821,11 +923,13 @@ export default function PosPage() {
         seller: {
           name: branding?.name || "Veterinary Medical Clinic",
           arabicName: (branding as any)?.nameAr || branding?.name || "عيادة الرعاية البيطرية المتطورة",
-          vatNumber: (branding as any)?.vatNumber || "300012345600003",
+          // No placeholder VAT number: without the clinic's own one the receipt
+              // prints no ZATCA QR.
+              vatNumber: branding?.vatNumber || undefined,
           // Only the clinic's own registration details; never a placeholder.
           crNumber: (branding as any)?.crNumber || undefined,
-          address: (branding as any)?.address || undefined,
-          phone: (branding as any)?.phone || undefined,
+          address: branding?.address || undefined,
+          phone: branding?.phone || undefined,
         },
         buyer: {
           name: selectedCustomer.name,
@@ -835,14 +939,14 @@ export default function PosPage() {
         },
         cashierName,
         registerCode: selectedRegister?.code || "REG-01",
-        items: cartItems.map((item) => ({
+        items: cartItems.map((item, index) => ({
           id: item.id,
           name: item.name,
           nameAr: item.nameAr,
           quantity: item.quantity,
           unitPrice: item.unitPrice,
           discountPercent: item.discountPercent,
-          ...receiptLineAmounts(item),
+          ...receiptLineAmounts(item, index, result.totals),
           sku: item.sku,
           barcode: item.barcode,
         })),
@@ -913,6 +1017,7 @@ export default function PosPage() {
             : "Couldn't reach the server. The transaction key is saved, so you can check its status or retry safely without charging twice.")
       );
     } finally {
+      isCheckingOutRef.current = false;
       setIsCheckingOut(false);
     }
   };
@@ -1026,6 +1131,71 @@ export default function PosPage() {
     }
   };
 
+  /** Checkout button and F4: the same pre-checks either way. */
+  const startCheckout = (opts: { autoOpenShift?: boolean } = {}) => {
+    const autoOpenShift = opts.autoOpenShift ?? true;
+    if (cartItems.length === 0) {
+      toast.error(
+        isAr ? "السلة فارغة. أضف عناصر قبل إتمام الدفع." : "The cart is empty. Add items before checkout."
+      );
+      return;
+    }
+    if (
+      !supervisorApproval &&
+      !isPosApproverRole(userRole) &&
+      exceedsCashierDiscountLimit(
+        cartItems.map((item) => ({
+          unitPriceHalalas: Math.round(item.unitPrice * 100),
+          quantity: item.quantity,
+          lineDiscountHalalas: cartLineDiscountHalalas(item),
+        }))
+      )
+    ) {
+      toast.error(
+        isAr
+          ? "الخصومات في هذه السلة تتجاوز حد الكاشير. افتح خصم أحد البنود واطلب اعتماد المشرف."
+          : "Discounts in this cart are over the cashier limit. Open a line discount and ask a supervisor to approve."
+      );
+      return;
+    }
+    if (paymentUnresolved) {
+      toast.error(
+        isAr
+          ? "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
+          : "A previous payment for this cart is still unresolved. Check its status before starting another sale."
+      );
+      return;
+    }
+    if (!currentShift || currentShift.status !== "open") {
+      if (!autoOpenShift) {
+        toast.error(
+          isAr ? "لا يمكن إتمام البيع: لا توجد وردية مفتوحة حالياً" : "Can't complete the sale: no shift is open"
+        );
+        setShiftOpen(true);
+        return;
+      }
+      if (openShiftMutation.isPending) return;
+      toast.info(
+        isAr
+          ? "جارٍ فتح الوردية بعهدة 500 ر.س تلقائياً للمتابعة..."
+          : "Opening a shift with a 500 SAR float to continue..."
+      );
+      handleQuickOpenShift()
+        .then(() => {
+          setPaymentOpen(true);
+        })
+        .catch(() => {
+          toast.error(
+            isAr ? "لا يمكن إتمام البيع: يجب فتح الوردية أولاً" : "Can't complete the sale: open a shift first"
+          );
+          setShiftOpen(true);
+        });
+      return;
+    }
+    setPaymentOpen(true);
+  };
+  startCheckoutRef.current = startCheckout;
+
   const cartTotals = calculateCartTotals(cartItems);
 
   return (
@@ -1127,8 +1297,8 @@ export default function PosPage() {
               className="h-8 text-xs border-success/40 text-success bg-success-subtle hover:bg-success/15 font-semibold flex items-center gap-1.5"
               title={
                 isAr
-                  ? "إعادة طباعة آخر إيصال تم إصداره دون تعديل المبيعات أو المخزون [Ctrl+R]"
-                  : "Reprint last receipt without modifying sales or stock [Ctrl+R]"
+                  ? "إعادة طباعة آخر إيصال تم إصداره دون تعديل المبيعات أو المخزون"
+                  : "Reprint last receipt without modifying sales or stock"
               }
             >
               <Printer className="h-3.5 w-3.5" />
@@ -1323,8 +1493,33 @@ export default function PosPage() {
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => {
+                onClick={async () => {
+                  // While unresolved the customer may already have been charged:
+                  // dropping the cart loses the only record of what they paid for.
+                  if (
+                    !(await confirm({
+                      title: isAr ? "تفريغ السلة وإلغاء المعاملة؟" : "Clear the cart and cancel?",
+                      description:
+                        pendingResolutionStatus === "failed"
+                          ? isAr
+                            ? "ستُحذف عناصر السلة. لم يُسجّل أي دفع لهذه المعاملة."
+                            : "The cart items will be removed. No payment was recorded for this transaction."
+                          : isAr
+                            ? "لم تُحسم حالة الدفع بعد وقد يكون العميل قد دفع. تحقق من حالة المعاملة أولاً إن أمكن."
+                            : "The payment isn't resolved yet and the customer may already have paid. Check the transaction status first if you can.",
+                      confirmLabel: isAr ? "تفريغ وإلغاء" : "Clear and cancel",
+                      destructive: true,
+                    }))
+                  )
+                    return;
                   setCartItems([]);
+                  setSelectedCustomer({
+                    name: walkInName,
+                    phone: null,
+                    vatNumber: null,
+                    isWalkIn: true,
+                    type: "individual",
+                  });
                   setLastPendingError(null);
                   setPendingTxKey(null);
                   setPendingResolutionStatus(null);
@@ -1415,61 +1610,7 @@ export default function PosPage() {
             onRemoveItem={handleRemoveItem}
             onUpdateDiscount={handleUpdateDiscount}
             onClearCart={handleClearCart}
-            onCheckout={() => {
-              if (
-                !supervisorApproval &&
-                !isPosApproverRole(userRole) &&
-                exceedsCashierDiscountLimit(
-                  cartItems.map((item) => {
-                    const unitPriceHalalas = Math.round(item.unitPrice * 100);
-                    return {
-                      unitPriceHalalas,
-                      quantity: item.quantity,
-                      lineDiscountHalalas: lineDiscountHalalasForPercent(
-                        unitPriceHalalas,
-                        item.quantity,
-                        item.discountPercent
-                      ),
-                    };
-                  })
-                )
-              ) {
-                toast.error(
-                  isAr
-                    ? "الخصومات في هذه السلة تتجاوز حد الكاشير. افتح خصم أحد البنود واطلب اعتماد المشرف."
-                    : "Discounts in this cart are over the cashier limit. Open a line discount and ask a supervisor to approve."
-                );
-                return;
-              }
-              if (pendingTxKey && pendingResolutionStatus === "unknown") {
-                toast.error(
-                  isAr
-                    ? "لا يمكن بدء بيع بديل لهذه السلة حتى تُحسم حالة المعاملة المعلقة لدى الخادم."
-                    : "A previous payment for this cart is still unresolved. Check its status before starting another sale."
-                );
-                return;
-              }
-              if (!currentShift || currentShift.status !== "open") {
-                if (openShiftMutation.isPending) return;
-                toast.info(
-                  isAr
-                    ? "جارٍ فتح الوردية بعهدة 500 ر.س تلقائياً للمتابعة..."
-                    : "Opening a shift with a 500 SAR float to continue..."
-                );
-                handleQuickOpenShift()
-                  .then(() => {
-                    setPaymentOpen(true);
-                  })
-                  .catch(() => {
-                    toast.error(
-                      isAr ? "لا يمكن إتمام البيع: يجب فتح الوردية أولاً" : "Can't complete the sale: open a shift first"
-                    );
-                    setShiftOpen(true);
-                  });
-                return;
-              }
-              setPaymentOpen(true);
-            }}
+            onCheckout={() => startCheckout()}
             onParkCart={handleParkCart}
             onRestoreParked={() => setShowParkedModal(true)}
             hasParkedCarts={parkedCarts.length > 0}
@@ -1520,8 +1661,8 @@ export default function PosPage() {
         title={isAr ? "تفريغ سلة المبيعات" : "Clear Cart"}
         description={
           isAr
-            ? `هل أنت متأكد من مسح جميع عناصر السلة (${cartItems.length} أصناف)؟ يمكنك تعليق الفاتورة بدلاً من ذلك إذا أردت الرجوع إليها لاحقاً.`
-            : `Clear all ${cartItems.length} items from the cart? You can park the cart instead if you want to resume it later.`
+            ? `هل أنت متأكد من مسح جميع عناصر السلة (${itemCountLabel(cartItems.length, true)})؟ يمكنك تعليق الفاتورة بدلاً من ذلك إذا أردت الرجوع إليها لاحقاً.`
+            : `Clear ${itemCountLabel(cartItems.length, false)} from the cart? You can park the cart instead if you want to resume it later.`
         }
         confirmLabel={isAr ? "تفريغ السلة" : "Clear Cart"}
         confirmVariant="destructive"
@@ -1566,9 +1707,9 @@ export default function PosPage() {
                     <div>
                       <div className="font-bold text-xs text-foreground">{p.customer.name}</div>
                       <div className="text-[11px] text-muted-foreground mt-0.5">
-                        {p.items.length} {isAr ? "أصناف • إجمالي:" : "items • Total:"}{" "}
+                        {itemCountLabel(p.items.length, isAr)} {isAr ? "• إجمالي:" : "• Total:"}{" "}
                         <span className="font-bold text-foreground">
-                          {pTotals.grandTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}
+                          {formatSarAmount(pTotals.grandTotalHalalas, locale)} {isAr ? "ر.س" : "SAR"}
                         </span>
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
@@ -1577,14 +1718,25 @@ export default function PosPage() {
                       </div>
                     </div>
 
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleRestoreParked(p.id)}
-                      className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-bold"
-                    >
-                      {isAr ? "استرجاع للسلة" : "Resume"}
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleDiscardParked(p.id)}
+                        className="h-8 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
+                      >
+                        {isAr ? "حذف" : "Discard"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleRestoreParked(p.id)}
+                        className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-bold"
+                      >
+                        {isAr ? "استرجاع للسلة" : "Resume"}
+                      </Button>
+                    </div>
                   </div>
                 );
               })

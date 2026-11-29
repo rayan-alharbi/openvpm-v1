@@ -23,11 +23,12 @@ import {
   Loader2,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { useTranslation } from "@/lib/i18n";
+import { intlLocale, useTranslation } from "@/lib/i18n";
+import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { useOnlineStatus } from "@/lib/use-online-status";
 import { useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard";
-import { formatClinicalDateTime } from "@/lib/records/clinical-dates";
+import { formatClinicalDateTime as formatClinicalDateTimeForLocale } from "@/lib/records/clinical-dates";
 import { soapSectionText } from "@/lib/records/soap-content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,6 +78,7 @@ import {
   VaccinationFormFields,
   initialVaccinationForm,
   isVaccinationFormValid,
+  vaccinationRabiesOnlyInput,
   type VaccinationFormState,
 } from "@/components/records/vaccination-form-fields";
 import {
@@ -167,17 +169,21 @@ function dateInputDayNumber(value: string): number | null {
   return Math.floor(date.getTime() / (1000 * 60 * 60 * 24));
 }
 
-function formatClinicalDate(
+function formatClinicalDateForLocale(
   value: Date | string | null | undefined,
   timeZone?: string | null,
-  fallback = "--"
+  fallback = "--",
+  locale?: string
 ): string {
   if (!value) return fallback;
+  // Arabic uses the Gregorian calendar with Latin digits (plain "ar-SA" would
+  // render Hijri dates); English keeps the existing US numeric format.
+  const tag = locale === "ar" ? intlLocale("ar") : "en-US";
 
   if (typeof value === "string") {
     const dateOnly = clinicalDateInputToUtcDate(value);
     if (dateOnly) {
-      return dateOnly.toLocaleDateString("en-US", {
+      return dateOnly.toLocaleDateString(tag, {
         ...CLINICAL_DATE_FORMAT,
         timeZone: "UTC",
       });
@@ -185,15 +191,16 @@ function formatClinicalDate(
   }
 
   const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return fallback;
   const options = {
     ...CLINICAL_DATE_FORMAT,
     timeZone: timeZone ?? undefined,
   };
 
   try {
-    return date.toLocaleDateString("en-US", options);
+    return date.toLocaleDateString(tag, options);
   } catch {
-    return date.toLocaleDateString("en-US", {
+    return date.toLocaleDateString(tag, {
       ...options,
       timeZone: undefined,
     });
@@ -202,34 +209,36 @@ function formatClinicalDate(
 
 function getVaccineDueStatus(
   nextDueDate: string | null,
-  timeZone?: string | null
+  timeZone?: string | null,
+  isAr = false
 ): {
   label: string;
   className: string;
 } {
-  if (!nextDueDate) return { label: "N/A", className: "text-muted-foreground" };
+  const notApplicable = isAr ? "غير محدد" : "N/A";
+  if (!nextDueDate) return { label: notApplicable, className: "text-muted-foreground" };
   const today = formatDateInputForTimeZone(new Date(), timeZone);
   const todayDay = dateInputDayNumber(today);
   const dueDay = dateInputDayNumber(nextDueDate);
   if (todayDay === null || dueDay === null) {
-    return { label: "N/A", className: "text-muted-foreground" };
+    return { label: notApplicable, className: "text-muted-foreground" };
   }
   const daysUntilDue = dueDay - todayDay;
 
   if (daysUntilDue < 0)
     return {
-      label: "Overdue",
+      label: isAr ? "متأخر" : "Overdue",
       className:
         "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400",
     };
   if (daysUntilDue <= 30)
     return {
-      label: "Due Soon",
+      label: isAr ? "مستحق قريبًا" : "Due Soon",
       className:
         "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400",
     };
   return {
-    label: "Current",
+    label: isAr ? "ساري" : "Current",
     className:
       "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400",
   };
@@ -278,6 +287,30 @@ function getPrescriptionStatusBadge(status: string | null) {
     default:
       return "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400";
   }
+}
+
+const STATUS_LABELS_AR: Record<string, string> = {
+  pending: "قيد الانتظار",
+  completed: "مكتمل",
+  reviewed: "تمت المراجعة",
+  active: "نشط",
+  discontinued: "موقوف",
+  cancelled: "ملغاة",
+  chronic: "مزمن",
+  resolved: "محلول",
+  unknown: "غير معروف",
+  normal: "طبيعي",
+  abnormal: "غير طبيعي",
+  critical: "حرج",
+  major: "شديد",
+  moderate: "متوسط",
+  minor: "طفيف",
+};
+
+/** Localized label for a stored clinical status/flag; English keeps the raw value. */
+function clinicalStatusLabel(value: string | null | undefined, isAr: boolean): string {
+  const key = value ?? "unknown";
+  return isAr ? (STATUS_LABELS_AR[key] ?? key) : key;
 }
 
 // Tabs restricted from front_desk: SOAP Notes, Prescriptions, Lab Results, Procedures
@@ -402,13 +435,18 @@ function PrescriptionSafetyPanel({
   errorMessage?: string;
   warnings: PrescriptionSafetyWarning[];
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   if (medicationName.trim().length < 2) return null;
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        Checking prescription safety
+      <div
+        role="status"
+        className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground"
+      >
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        {isAr ? "جارٍ التحقق من سلامة الوصفة" : "Checking prescription safety"}
       </div>
     );
   }
@@ -417,7 +455,13 @@ function PrescriptionSafetyPanel({
     return (
       <div className="flex items-start gap-2 rounded-md border border-destructive bg-destructive/10 px-3 py-2 text-sm text-destructive">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>Unable to check prescription safety. {errorMessage}</span>
+        <span>
+          {isAr ? (
+            <>تعذّر التحقق من سلامة الوصفة. {errorMessage}</>
+          ) : (
+            <>Unable to check prescription safety. {errorMessage}</>
+          )}
+        </span>
       </div>
     );
   }
@@ -426,7 +470,9 @@ function PrescriptionSafetyPanel({
     return (
       <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
         <CheckCircle2 className="h-4 w-4" />
-        No allergy or active-medication warnings found.
+        {isAr
+          ? "لا توجد تحذيرات حساسية أو تداخل مع الأدوية النشطة."
+          : "No allergy or active-medication warnings found."}
       </div>
     );
   }
@@ -449,7 +495,7 @@ function PrescriptionSafetyPanel({
             hasBlockingWarning ? "text-amber-700" : "text-muted-foreground"
           )}
         />
-        Prescription safety warnings
+        {isAr ? "تحذيرات سلامة الوصفة" : "Prescription safety warnings"}
       </div>
       <div className="space-y-2">
         {warnings.map((warning, index) => (
@@ -460,10 +506,12 @@ function PrescriptionSafetyPanel({
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-medium">{warning.title}</p>
               <Badge variant={safetyBadgeVariant(warning)} className="capitalize">
-                {warning.severity}
+                {clinicalStatusLabel(warning.severity, isAr)}
               </Badge>
               {warning.requiresOverride && (
-                <Badge variant="outline">Override required</Badge>
+                <Badge variant="outline">
+                  {isAr ? "يتطلب تجاوزًا موثقًا" : "Override required"}
+                </Badge>
               )}
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -479,30 +527,73 @@ function PrescriptionSafetyPanel({
 function RecordsErrorPanel({
   message,
   className,
+  onRetry,
+  isRetrying,
 }: {
   message: string;
   className?: string;
+  onRetry?: () => void;
+  isRetrying?: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div
+      role="alert"
       className={cn(
-        "rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive",
+        "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive",
         className
       )}
     >
-      {message}
+      <span>{message}</span>
+      {onRetry ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isRetrying}
+          onClick={onRetry}
+        >
+          {isRetrying ? (
+            <Loader2 className="me-2 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : null}
+          {isAr ? "إعادة المحاولة" : "Retry"}
+        </Button>
+      ) : null}
     </div>
   );
 }
 
 function RecordsLoadingPanel({ label }: { label: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
-      <Loader2 className="h-4 w-4 animate-spin" />
+    <div
+      role="status"
+      className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground"
+    >
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
       {label}
     </div>
   );
 }
+
+function RecordsSuspenseFallback() {
+  const { locale } = useTranslation();
+  return (
+    <RecordsLoadingPanel
+      label={locale === "ar" ? "جارٍ تحميل السجلات..." : "Loading records..."}
+    />
+  );
+}
+
+const LAB_EVENT_LABELS_AR: Record<string, string> = {
+  created: "أُنشئت",
+  completed: "اكتملت",
+  reviewed: "روجعت",
+  corrected: "صُححت",
+  entered_in_error: "أُدخلت بالخطأ",
+  follow_up_assigned: "أُسندت المتابعة",
+  follow_up_completed: "اكتملت المتابعة",
+};
 
 function CorrectedLabResultHistory({
   resultId,
@@ -511,6 +602,8 @@ function CorrectedLabResultHistory({
   resultId: string;
   timeZone?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [expanded, setExpanded] = useState(false);
   const history = trpc.records.listLabResultHistory.useQuery(
     { id: resultId },
@@ -527,17 +620,33 @@ function CorrectedLabResultHistory({
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
       >
-        <History className="mr-1.5 h-4 w-4" aria-hidden="true" />
-        {expanded ? "Hide evidence history" : "Show evidence history"}
+        <History className="me-1.5 h-4 w-4" aria-hidden="true" />
+        {expanded
+          ? isAr ? "إخفاء سجل الأدلة" : "Hide evidence history"
+          : isAr ? "عرض سجل الأدلة" : "Show evidence history"}
       </Button>
       {expanded ? (
         <div className="mt-2 space-y-2" aria-live="polite">
           {history.isLoading ? (
-            <p className="text-xs text-muted-foreground">Loading evidence…</p>
-          ) : history.error ? (
-            <p role="alert" className="text-xs text-destructive">
-              Evidence history could not be loaded. {history.error.message}
+            <p className="text-xs text-muted-foreground">
+              {isAr ? "جارٍ تحميل الأدلة…" : "Loading evidence…"}
             </p>
+          ) : history.error ? (
+            <div role="alert" className="space-y-1 text-xs text-destructive">
+              <p>
+                {isAr ? "تعذّر تحميل سجل الأدلة." : "Evidence history could not be loaded."}{" "}
+                {history.error.message}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={history.isFetching}
+                onClick={() => void history.refetch()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            </div>
           ) : history.data?.length ? (
             <ol className="space-y-2">
               {history.data.map((event) => (
@@ -547,26 +656,39 @@ function CorrectedLabResultHistory({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium capitalize">
-                      {event.eventType.replaceAll("_", " ")}
+                      {isAr
+                        ? (LAB_EVENT_LABELS_AR[event.eventType] ??
+                          event.eventType.replaceAll("_", " "))
+                        : event.eventType.replaceAll("_", " ")}
                     </span>
                     <span className="text-muted-foreground">
-                      {formatClinicalDateTime(
+                      {formatClinicalDateTimeForLocale(
                         event.createdAt,
                         timeZone,
-                        "Time unavailable"
+                        isAr ? "الوقت غير متاح" : "Time unavailable",
+                        locale
                       )}{" "}
                       · {event.actorName}
                     </span>
                   </div>
                   <p className="mt-1 text-muted-foreground">
                     {event.resultValue
-                      ? `Snapshot: ${event.resultValue}${event.unit ? ` ${event.unit}` : ""}${
-                          event.referenceRangeLow != null &&
-                          event.referenceRangeHigh != null
-                            ? ` · reference ${event.referenceRangeLow}–${event.referenceRangeHigh}`
-                            : ""
-                        } · ${event.resultFlag}`
-                      : "Values pending at this event"}
+                      ? isAr
+                        ? `لقطة: ${event.resultValue}${event.unit ? ` ${event.unit}` : ""}${
+                            event.referenceRangeLow != null &&
+                            event.referenceRangeHigh != null
+                              ? ` · المرجع ${event.referenceRangeLow}–${event.referenceRangeHigh}`
+                              : ""
+                          } · ${clinicalStatusLabel(event.resultFlag, true)}`
+                        : `Snapshot: ${event.resultValue}${event.unit ? ` ${event.unit}` : ""}${
+                            event.referenceRangeLow != null &&
+                            event.referenceRangeHigh != null
+                              ? ` · reference ${event.referenceRangeLow}–${event.referenceRangeHigh}`
+                              : ""
+                          } · ${event.resultFlag}`
+                      : isAr
+                        ? "لم تكن القيم متاحة عند هذا الحدث"
+                        : "Values pending at this event"}
                   </p>
                   {event.note ? <p className="mt-1">{event.note}</p> : null}
                 </li>
@@ -574,7 +696,9 @@ function CorrectedLabResultHistory({
             </ol>
           ) : (
             <p className="text-xs text-muted-foreground">
-              No immutable event history is available for this legacy result.
+              {isAr
+                ? "لا يتوفر سجل أحداث ثابت لهذه النتيجة القديمة."
+                : "No immutable event history is available for this legacy result."}
             </p>
           )}
         </div>
@@ -588,7 +712,26 @@ function RecordsPageContent() {
   const utils = trpc.useUtils();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const formatPrice = useCurrencyFormatter();
+  const formatClinicalDate = (
+    value: Date | string | null | undefined,
+    timeZone?: string | null,
+    fallback = "--"
+  ) => formatClinicalDateForLocale(value, timeZone, fallback, locale);
+  const formatClinicalDateTime = (
+    value: Date | string | null | undefined,
+    timeZone?: string | null,
+    fallback = "--"
+  ) => formatClinicalDateTimeForLocale(value, timeZone, fallback, locale);
+  const speciesLabel = (species: string | null | undefined) => {
+    if (!species) return "";
+    const localized = (
+      t.patients.speciesLabels as Record<string, string> | undefined
+    )?.[species];
+    return localized ?? species.charAt(0).toUpperCase() + species.slice(1);
+  };
   const isOnline = useOnlineStatus();
   const linkedPatientId = searchParams.get("patientId") ?? "";
   const linkedAppointmentId = searchParams.get("appointmentId") ?? "";
@@ -599,6 +742,7 @@ function RecordsPageContent() {
   const appliedVisitLink = useRef<string | null>(null);
   const appliedSoapHash = useRef<string | null>(null);
   const appliedLabAmendLink = useRef<string | null>(null);
+  const recordsTimeZoneRef = useRef<string | null | undefined>(undefined);
   const prescriptionOperationId = useRef<string | null>(null);
   const labResultCreationOperationId = useRef<string | null>(null);
   const labCorrectionOperationIds = useRef(new Map<string, string>());
@@ -687,7 +831,7 @@ function RecordsPageContent() {
     setShowProcedureForm(false);
     setProcedureForm(initialProcedureForm());
     setShowPrescriptionForm(false);
-    setPrescriptionForm(initialPrescriptionForm());
+    setPrescriptionForm(initialPrescriptionForm(recordsTimeZoneRef.current));
     if (shouldOpenNewRecord) {
       if (linkedTab === "vaccinations") setShowVaccinationForm(true);
       if (linkedTab === "prescriptions") setShowPrescriptionForm(true);
@@ -746,6 +890,7 @@ function RecordsPageContent() {
   const recordsTimeZone = verifiedRecordsSettings
     ? verifiedRecordsSettings.timezone
     : undefined;
+  recordsTimeZoneRef.current = recordsTimeZone;
   const recordsPracticeName =
     verifiedRecordsSettings?.name ?? "Veterinary Practice";
   const recordsPracticePhone = verifiedRecordsSettings
@@ -767,13 +912,17 @@ function RecordsPageContent() {
         JSON.stringify(initialPrescriptionForm(recordsTimeZone)));
   useUnsavedChangesGuard(
     hasUnsavedRecordForm,
-    "This clinical record has not been saved on the server. Leave and lose these values?"
+    isAr
+      ? "لم يُحفظ هذا السجل السريري على الخادم بعد. هل تريد المغادرة وفقدان هذه القيم؟"
+      : "This clinical record has not been saved on the server. Leave and lose these values?"
   );
 
   const {
     data: soapNotes,
     isLoading: isLoadingSoapNotes,
     error: soapNotesError,
+    refetch: refetchSoapNotes,
+    isFetching: isFetchingSoapNotes,
   } = trpc.records.listSoapNotes.useQuery(
     { patientId },
     { enabled: !!patientId }
@@ -802,7 +951,11 @@ function RecordsPageContent() {
   }, [soapNotes]);
   const correctSoap = trpc.records.markSoapNoteEnteredInError.useMutation({
     onSuccess: async () => {
-      toast.success("SOAP note retained and marked entered in error");
+      toast.success(
+        isAr
+          ? "حُفظت ملاحظة SOAP وعُلّمت كمُدخلة بالخطأ"
+          : "SOAP note retained and marked entered in error"
+      );
       await utils.records.listSoapNotes.invalidate({ patientId });
     },
     onError: (error) => toast.error(error.message),
@@ -817,7 +970,11 @@ function RecordsPageContent() {
       setAddendumNoteId(null);
       setAddendumContent("");
       setAddendumOperationId(null);
-      toast.success("Addendum added to the finalized record");
+      toast.success(
+        isAr
+          ? "أُضيف الملحق إلى السجل المعتمد"
+          : "Addendum added to the finalized record"
+      );
       await utils.records.listSoapNotes.invalidate({ patientId });
     },
     onError: (error) => toast.error(error.message),
@@ -839,7 +996,11 @@ function RecordsPageContent() {
   const correctVaccination =
     trpc.records.markVaccinationEnteredInError.useMutation({
       onSuccess: async () => {
-        toast.success("Vaccination retained and marked entered in error");
+        toast.success(
+          isAr
+            ? "حُفظ التطعيم وعُلّم كمُدخل بالخطأ"
+            : "Vaccination retained and marked entered in error"
+        );
         await utils.records.listVaccinations.invalidate({ patientId });
       },
       onError: (error) => toast.error(error.message),
@@ -1032,7 +1193,7 @@ function RecordsPageContent() {
 
   const createVaccination = trpc.records.createVaccination.useMutation({
     onSuccess: async () => {
-      toast.success("Vaccination recorded");
+      toast.success(isAr ? "تم تسجيل التطعيم" : "Vaccination recorded");
       await Promise.all([refetchVaccinations(), refreshLinkedVisit()]);
       setShowVaccinationForm(false);
       setVaccinationForm(initialVaccinationForm());
@@ -1043,7 +1204,7 @@ function RecordsPageContent() {
   });
   const createProblem = trpc.records.createProblem.useMutation({
     onSuccess: () => {
-      toast.success("Problem added");
+      toast.success(isAr ? "أُضيفت المشكلة الصحية" : "Problem added");
       refetchProblems();
       setShowProblemForm(false);
       setProblemForm(initialProblemForm());
@@ -1054,7 +1215,7 @@ function RecordsPageContent() {
   });
   const updateProblemStatus = trpc.records.updateProblemStatus.useMutation({
     onSuccess: () => {
-      toast.success("Problem status updated");
+      toast.success(isAr ? "تم تحديث حالة المشكلة" : "Problem status updated");
       refetchProblems();
     },
     onError: (err) => {
@@ -1065,8 +1226,8 @@ function RecordsPageContent() {
     onSuccess: async (result) => {
       toast.success(
         replacesLabResultId
-          ? "Replacement lab result created"
-          : "Lab result created"
+          ? isAr ? "أُنشئت نتيجة المختبر البديلة" : "Replacement lab result created"
+          : isAr ? "أُنشئت نتيجة المختبر" : "Lab result created"
       );
       await Promise.all([
         refetchLabResults(),
@@ -1094,7 +1255,11 @@ function RecordsPageContent() {
   const correctLabResult = trpc.records.markLabResultEnteredInError.useMutation(
     {
       onSuccess: async (correction) => {
-        toast.success("Lab result retained and marked entered in error");
+        toast.success(
+          isAr
+            ? "حُفظت نتيجة المختبر وعُلّمت كمُدخلة بالخطأ"
+            : "Lab result retained and marked entered in error"
+        );
         if (correction.labResultId) {
           labCorrectionOperationIds.current.delete(correction.labResultId);
         }
@@ -1108,7 +1273,7 @@ function RecordsPageContent() {
   );
   const updateLabResultStatus = trpc.records.updateLabResultStatus.useMutation({
     onSuccess: (result) => {
-      toast.success("Lab result status updated");
+      toast.success(isAr ? "تم تحديث حالة نتيجة المختبر" : "Lab result status updated");
       labReviewOperationIds.current.delete(result.id);
       refetchLabResults();
       utils.records.listLabReviewInbox.invalidate();
@@ -1119,7 +1284,7 @@ function RecordsPageContent() {
   });
   const createProcedure = trpc.records.createProcedure.useMutation({
     onSuccess: async () => {
-      toast.success("Procedure recorded");
+      toast.success(isAr ? "تم تسجيل الإجراء" : "Procedure recorded");
       await Promise.all([refetchProcedures(), refreshLinkedVisit()]);
       setShowProcedureForm(false);
       setProcedureForm(initialProcedureForm());
@@ -1130,7 +1295,7 @@ function RecordsPageContent() {
   });
   const createPrescription = trpc.records.createPrescription.useMutation({
     onSuccess: async () => {
-      toast.success("Prescription created");
+      toast.success(isAr ? "أُنشئت الوصفة الطبية" : "Prescription created");
       await Promise.all([refetchPrescriptions(), refreshLinkedVisit()]);
       setShowPrescriptionForm(false);
       setPrescriptionForm(initialPrescriptionForm(recordsTimeZone));
@@ -1249,8 +1414,12 @@ function RecordsPageContent() {
       {/* Patient Search */}
       <div className="mt-6 relative">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search
+            className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
+            aria-label={isAr ? "البحث عن مريض" : "Search patients"}
             placeholder={t.records.searchPatientPlaceholder}
             value={searchQuery}
             maxLength={PATIENT_SEARCH_MAX_LENGTH}
@@ -1258,7 +1427,7 @@ function RecordsPageContent() {
               setSearchQuery(e.target.value);
               if (!e.target.value) setSelectedPatient(null);
             }}
-            className="h-11 pl-10 sm:h-10"
+            className="h-11 ps-10 sm:h-10"
           />
         </div>
 
@@ -1273,21 +1442,24 @@ function RecordsPageContent() {
             {patientSearchError || patientSearchMissing ? (
               <div className="px-4 py-3 text-sm text-destructive">
                 {patientSearchError?.message ??
-                  "Unable to search patients. Please retry."}
+                  (isAr
+                    ? "تعذّر البحث عن المرضى. يرجى إعادة المحاولة."
+                    : "Unable to search patients. Please retry.")}
               </div>
             ) : isSearchingPatients ? (
               <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Searching patients...
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                {isAr ? "جارٍ البحث عن المرضى..." : "Searching patients..."}
               </div>
             ) : searchResults && searchResults.length === 0 ? (
               <div className="px-4 py-3 text-sm text-muted-foreground">
-                No patients found
+                {isAr ? "لا يوجد مرضى مطابقون" : "No patients found"}
               </div>
             ) : (
               searchResults?.map((patient) => (
                 <button
                   key={patient.id}
+                  type="button"
                   onClick={() => {
                     setSelectedPatient(patient);
                     setSearchQuery(patient.name);
@@ -1300,23 +1472,30 @@ function RecordsPageContent() {
                     setShowProcedureForm(false);
                     setProcedureForm(initialProcedureForm());
                     setShowPrescriptionForm(false);
-                    setPrescriptionForm(initialPrescriptionForm());
+                    setPrescriptionForm(initialPrescriptionForm(recordsTimeZone));
+                    setSelectedPrescriptionProduct(null);
+                    prescriptionOperationId.current = null;
+                    setReplacesLabResultId(null);
+                    setReplacementPatient(null);
+                    setReplacementPatientSearch("");
+                    labResultCreationOperationId.current = null;
+                    setAddendumNoteId(null);
+                    setAddendumContent("");
+                    setAddendumOperationId(null);
+                    setExpandedNoteId(null);
                   }}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left text-sm hover:bg-muted/50 first:rounded-t-lg last:rounded-b-lg transition-colors"
+                  className="flex w-full items-center justify-between px-4 py-3 text-start text-sm hover:bg-muted/50 first:rounded-t-lg last:rounded-b-lg transition-colors"
                 >
                   <div>
                     <span className="font-medium">{patient.name}</span>
-                    <span className="ml-2 text-muted-foreground">
-                      {patient.species
-                        ? patient.species.charAt(0).toUpperCase() +
-                          patient.species.slice(1)
-                        : ""}
+                    <span className="ms-2 text-muted-foreground">
+                      {speciesLabel(patient.species)}
                       {patient.breed ? ` - ${patient.breed}` : ""}
                     </span>
                   </div>
                   {patient.clientFirstName && (
                     <span className="text-xs text-muted-foreground">
-                      Owner: {patient.clientFirstName}{" "}
+                      {isAr ? "المالك:" : "Owner:"} {patient.clientFirstName}{" "}
                       {patient.clientLastName}
                     </span>
                   )}
@@ -1334,16 +1513,13 @@ function RecordsPageContent() {
             <span className="block truncate font-medium sm:inline">
               {selectedPatient.name}
             </span>
-            <span className="block truncate text-muted-foreground sm:ml-2 sm:inline">
-              {selectedPatient.species
-                ? selectedPatient.species.charAt(0).toUpperCase() +
-                  selectedPatient.species.slice(1)
-                : ""}
+            <span className="block truncate text-muted-foreground sm:ms-2 sm:inline">
+              {speciesLabel(selectedPatient.species)}
               {selectedPatient.breed ? ` - ${selectedPatient.breed}` : ""}
             </span>
             {selectedPatient.clientFirstName && (
-              <span className="block truncate text-muted-foreground sm:ml-3 sm:inline">
-                Owner: {selectedPatient.clientFirstName}{" "}
+              <span className="block truncate text-muted-foreground sm:ms-3 sm:inline">
+                {isAr ? "المالك:" : "Owner:"} {selectedPatient.clientFirstName}{" "}
                 {selectedPatient.clientLastName}
               </span>
             )}
@@ -1365,10 +1541,20 @@ function RecordsPageContent() {
                 setShowProcedureForm(false);
                 setProcedureForm(initialProcedureForm());
                 setShowPrescriptionForm(false);
-                setPrescriptionForm(initialPrescriptionForm());
+                setPrescriptionForm(initialPrescriptionForm(recordsTimeZone));
+                setSelectedPrescriptionProduct(null);
+                prescriptionOperationId.current = null;
+                setReplacesLabResultId(null);
+                setReplacementPatient(null);
+                setReplacementPatientSearch("");
+                labResultCreationOperationId.current = null;
+                setAddendumNoteId(null);
+                setAddendumContent("");
+                setAddendumOperationId(null);
+                setExpandedNoteId(null);
               }}
             >
-              Change Patient
+              {isAr ? "تغيير المريض" : "Change Patient"}
             </Button>
           ) : null}
         </div>
@@ -1379,10 +1565,13 @@ function RecordsPageContent() {
       linkedPatientId === selectedPatient.id ? (
         <div className="mt-3 flex flex-col gap-2 rounded-lg border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-950 dark:border-teal-900 dark:bg-teal-950/30 dark:text-teal-100 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-medium">Recording for this visit</p>
+            <p className="font-medium">
+              {isAr ? "التسجيل ضمن هذه الزيارة" : "Recording for this visit"}
+            </p>
             <p className="mt-0.5 text-xs">
-              New clinical work created here will stay attached to the active
-              appointment and appear in checkout reconciliation.
+              {isAr
+                ? "يبقى أي عمل سريري جديد تنشئه هنا مرتبطًا بالموعد الحالي ويظهر في مطابقة الدفع عند الخروج."
+                : "New clinical work created here will stay attached to the active appointment and appear in checkout reconciliation."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1393,7 +1582,7 @@ function RecordsPageContent() {
               asChild
             >
               <Link href={`/encounters/${linkedAppointmentId}`}>
-                Back to visit
+                {isAr ? "العودة إلى الزيارة" : "Back to visit"}
               </Link>
             </Button>
             <Button
@@ -1405,7 +1594,7 @@ function RecordsPageContent() {
               <Link
                 href={`/records?patientId=${encodeURIComponent(linkedPatientId)}&tab=${encodeURIComponent(requestedTab ?? "soap")}`}
               >
-                Leave visit context
+                {isAr ? "الخروج من سياق الزيارة" : "Leave visit context"}
               </Link>
             </Button>
           </div>
@@ -1417,8 +1606,9 @@ function RecordsPageContent() {
           className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"
           role="status"
         >
-          Offline — clinical forms stay only on this device. Keep this page
-          open and reconnect before saving a record.
+          {isAr
+            ? "غير متصل — تبقى النماذج السريرية على هذا الجهاز فقط. أبقِ الصفحة مفتوحة وأعد الاتصال قبل حفظ أي سجل."
+            : "Offline — clinical forms stay only on this device. Keep this page open and reconnect before saving a record."}
         </div>
       ) : null}
 
@@ -1433,6 +1623,7 @@ function RecordsPageContent() {
                   <button
                     key={tab.id}
                     type="button"
+                    aria-current={currentTab === tab.id ? "page" : undefined}
                     onClick={() => setActiveTab(tab.id)}
                     className={cn(
                       "relative flex min-h-11 shrink-0 items-center gap-2 px-4 py-2.5 text-sm font-medium transition-colors",
@@ -1441,7 +1632,7 @@ function RecordsPageContent() {
                         : "text-muted-foreground hover:text-foreground"
                     )}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon className="h-4 w-4" aria-hidden="true" />
                     {t.records.tabs[tab.id] || tab.label}
                     {currentTab === tab.id && (
                       <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary" />
@@ -1458,12 +1649,18 @@ function RecordsPageContent() {
               <RecordsErrorPanel
                 message={
                   recordsSettingsError
-                    ? `Unable to load records settings. ${recordsSettingsError.message}`
-                    : "Unable to load records settings. Please retry."
+                    ? `${isAr ? "تعذّر تحميل إعدادات السجلات." : "Unable to load records settings."} ${recordsSettingsError.message}`
+                    : isAr
+                      ? "تعذّر تحميل إعدادات السجلات. يرجى إعادة المحاولة."
+                      : "Unable to load records settings. Please retry."
                 }
+                onRetry={() => void recordsSettings.refetch()}
+                isRetrying={recordsSettings.isFetching}
               />
             ) : recordsSettingsLoading ? (
-              <RecordsLoadingPanel label="Loading records settings..." />
+              <RecordsLoadingPanel
+                label={isAr ? "جارٍ تحميل إعدادات السجلات..." : "Loading records settings..."}
+              />
             ) : (
               <>
             {/* SOAP Notes Tab */}
@@ -1473,12 +1670,18 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       soapNotesError
-                        ? `Unable to load SOAP notes. ${soapNotesError.message}`
-                        : "Unable to load SOAP notes. Please retry."
+                        ? `${isAr ? "تعذّر تحميل ملاحظات SOAP." : "Unable to load SOAP notes."} ${soapNotesError.message}`
+                        : isAr
+                          ? "تعذّر تحميل ملاحظات SOAP. يرجى إعادة المحاولة."
+                          : "Unable to load SOAP notes. Please retry."
                     }
+                    onRetry={() => void refetchSoapNotes()}
+                    isRetrying={isFetchingSoapNotes}
                   />
                 ) : isLoadingSoapNotes ? (
-                  <RecordsLoadingPanel label="Loading SOAP notes..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل ملاحظات SOAP..." : "Loading SOAP notes..."}
+                  />
                 ) : soapNotes && soapNotes.length > 0 ? (
                   <div className="space-y-3">
                         {soapNotes.map((note) => {
@@ -1515,10 +1718,12 @@ function RecordsPageContent() {
                               )}
                             >
                               <button
+                                type="button"
+                                aria-expanded={isExpanded}
                                 onClick={() =>
                                   setExpandedNoteId(isExpanded ? null : note.id)
                                 }
-                                className="flex w-full items-center justify-between px-4 py-3 text-left"
+                                className="flex w-full items-center justify-between px-4 py-3 text-start"
                               >
                                 <div className="flex items-center gap-4">
                                   <FileText className="h-4 w-4 text-muted-foreground" />
@@ -1530,11 +1735,11 @@ function RecordsPageContent() {
                                               note.createdAt,
                                               recordsTimeZone,
                                             )
-                                          : "No date"}
+                                          : isAr ? "بدون تاريخ" : "No date"}
                                       </p>
                                       {note.imported ? (
                                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                                          Imported
+                                          {isAr ? "مستورد" : "Imported"}
                                         </span>
                                       ) : null}
                                       <span
@@ -1546,21 +1751,24 @@ function RecordsPageContent() {
                                         )}
                                       >
                                         {note.status === "draft"
-                                          ? "Draft"
-                                          : "Finalized"}
+                                          ? isAr ? "مسودة" : "Draft"
+                                          : isAr ? "معتمدة" : "Finalized"}
                                       </span>
                                       {note.correctionId ? (
                                         <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
-                                          Entered in error
+                                          {isAr ? "أُدخلت بالخطأ" : "Entered in error"}
                                         </span>
                                       ) : null}
                                     </div>
                                     <p className="text-xs text-muted-foreground">
                                       {note.imported
                                         ? note.authorName
-                                          ? `Imported by ${note.authorName}`
-                                          : "Imported record"
-                                        : (note.authorName ?? "Unknown author")}
+                                          ? isAr
+                                            ? `استورده ${note.authorName}`
+                                            : `Imported by ${note.authorName}`
+                                          : isAr ? "سجل مستورد" : "Imported record"
+                                        : (note.authorName ??
+                                          (isAr ? "كاتب غير معروف" : "Unknown author"))}
                                     </p>
                                   </div>
                                   <p className="text-sm text-muted-foreground line-clamp-1 max-w-md">
@@ -1569,24 +1777,26 @@ function RecordsPageContent() {
                                         note.subjective ||
                                         note.objective ||
                                         note.plan,
-                                    ) || "No note recorded"}
+                                    ) || (isAr ? "لا توجد ملاحظة مسجلة" : "No note recorded")}
                                   </p>
                                 </div>
                                 {isExpanded ? (
-                                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                                  <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                                 ) : (
-                                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                                  <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
                                 )}
                               </button>
                               {isExpanded && (
                                 <div className="border-t border-border px-4 py-4 space-y-4">
                                   {note.status === "finalized" ? (
                                     <p className="text-xs text-muted-foreground">
-                                      Finalized by{" "}
+                                      {isAr ? "اعتمدها" : "Finalized by"}{" "}
                                       {note.finalizerName ??
-                                        "Unknown clinician"}
+                                        (isAr ? "طبيب غير معروف" : "Unknown clinician")}
                                       {note.finalizedAt
-                                        ? ` on ${formatClinicalDateTime(note.finalizedAt, recordsTimeZone)}`
+                                        ? isAr
+                                          ? ` في ${formatClinicalDateTime(note.finalizedAt, recordsTimeZone)}`
+                                          : ` on ${formatClinicalDateTime(note.finalizedAt, recordsTimeZone)}`
                                         : ""}
                                     </p>
                                   ) : note.appointmentId &&
@@ -1595,25 +1805,25 @@ function RecordsPageContent() {
                                       href={`/records/new-soap/${encodeURIComponent(patientId)}?appointmentId=${encodeURIComponent(note.appointmentId)}`}
                                       className="inline-flex text-sm font-medium text-primary hover:underline"
                                     >
-                                      Resume draft
+                                      {isAr ? "متابعة المسودة" : "Resume draft"}
                                     </a>
                                   ) : null}
                                   {note.replacesSoapNoteId ? (
                                     <div className="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
                                       <p className="font-medium text-primary">
-                                        Current replacement SOAP
+                                        {isAr ? "ملاحظة SOAP البديلة الحالية" : "Current replacement SOAP"}
                                       </p>
                                       <a
                                         href={`#soap-note-${note.replacesSoapNoteId}`}
                                         className="mt-1 inline-flex text-xs font-medium text-primary hover:underline"
                                       >
-                                        View retained original
+                                        {isAr ? "عرض الأصل المحفوظ" : "View retained original"}
                                       </a>
                                     </div>
                                   ) : null}
                                   <div>
                                     <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                                      Subjective
+                                      {isAr ? "الشكوى والتاريخ (S)" : "Subjective"}
                                     </h4>
                                     <p className="text-sm">
                                       {soapSectionText(note.subjective) || "--"}
@@ -1621,7 +1831,7 @@ function RecordsPageContent() {
                                   </div>
                                   <div>
                                     <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                                      Objective
+                                      {isAr ? "الفحص السريري (O)" : "Objective"}
                                     </h4>
                                     <p className="text-sm">
                                       {soapSectionText(note.objective) || "--"}
@@ -1629,7 +1839,7 @@ function RecordsPageContent() {
                                   </div>
                                   <div>
                                     <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                                      Assessment
+                                      {isAr ? "التقييم والتشخيص (A)" : "Assessment"}
                                     </h4>
                                     <p className="text-sm">
                                       {soapSectionText(note.assessment) || "--"}
@@ -1637,7 +1847,7 @@ function RecordsPageContent() {
                                   </div>
                                   <div>
                                     <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                                      Plan
+                                      {isAr ? "الخطة العلاجية (P)" : "Plan"}
                                     </h4>
                                     <p className="text-sm">
                                       {soapSectionText(note.plan) || "--"}
@@ -1646,7 +1856,7 @@ function RecordsPageContent() {
                                   {note.addenda.length > 0 ? (
                                     <div className="space-y-2 border-t border-border pt-3">
                                       <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                                        Addenda
+                                        {isAr ? "الملاحق" : "Addenda"}
                                       </h4>
                                       {note.addenda.map((addendum) => (
                                         <div
@@ -1676,11 +1886,12 @@ function RecordsPageContent() {
                                           className="text-sm font-medium"
                                           htmlFor={`records-addendum-${note.id}`}
                                         >
-                                          Add attributed addendum
+                                          {isAr ? "إضافة ملحق باسم كاتبه" : "Add attributed addendum"}
                                         </label>
                                         <p className="mt-1 text-xs text-muted-foreground">
-                                          Addenda cannot be edited or deleted
-                                          after saving.
+                                          {isAr
+                                            ? "لا يمكن تعديل الملاحق أو حذفها بعد حفظها."
+                                            : "Addenda cannot be edited or deleted after saving."}
                                         </p>
                                         <textarea
                                           id={`records-addendum-${note.id}`}
@@ -1712,8 +1923,8 @@ function RecordsPageContent() {
                                             }
                                           >
                                             {addSoapAddendum.isPending
-                                              ? "Saving..."
-                                              : "Save addendum"}
+                                              ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                                              : isAr ? "حفظ الملحق" : "Save addendum"}
                                           </Button>
                                           <Button
                                             size="sm"
@@ -1725,7 +1936,7 @@ function RecordsPageContent() {
                                               setAddendumOperationId(null);
                                             }}
                                           >
-                                            Cancel
+                                            {isAr ? "إلغاء" : "Cancel"}
                                           </Button>
                                         </div>
                                       </div>
@@ -1741,8 +1952,8 @@ function RecordsPageContent() {
                                           );
                                         }}
                                       >
-                                        <Plus className="mr-2 h-4 w-4" />
-                                        Add addendum
+                                        <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                                        {isAr ? "إضافة ملحق" : "Add addendum"}
                                       </Button>
                                     )
                                   ) : null}
@@ -1763,8 +1974,14 @@ function RecordsPageContent() {
                                               }
                                             : null
                                         }
-                                        triggerLabel="Void without replacement"
-                                        description="The original stays in permanent chart history but leaves current clinical summaries immediately. If its content needs correction, cancel and use Replace finalized SOAP. Use void alone only when no replacement belongs on this encounter; closeout will require a documented reason."
+                                        triggerLabel={
+                                          isAr ? "إلغاء دون بديل" : "Void without replacement"
+                                        }
+                                        description={
+                                          isAr
+                                            ? "يبقى الأصل في تاريخ الملف الدائم لكنه يخرج فورًا من الملخصات السريرية الحالية. إن كان محتواه يحتاج تصحيحًا فألغِ واستخدم \"استبدال ملاحظة SOAP المعتمدة\". استخدم الإلغاء وحده فقط حين لا يلزم بديل لهذه الزيارة؛ وسيتطلب إغلاق الزيارة سببًا موثقًا."
+                                            : "The original stays in permanent chart history but leaves current clinical summaries immediately. If its content needs correction, cancel and use Replace finalized SOAP. Use void alone only when no replacement belongs on this encounter; closeout will require a documented reason."
+                                        }
                                         canCorrect={canCorrectClinicalRecords}
                                         isPending={
                                           correctSoap.isPending &&
@@ -1785,7 +2002,7 @@ function RecordsPageContent() {
                                             href={`#soap-note-${note.replacementSoapNoteId}`}
                                             className="text-sm font-medium text-primary hover:underline"
                                           >
-                                            View signed replacement
+                                            {isAr ? "عرض البديل الموقّع" : "View signed replacement"}
                                           </a>
                                         </div>
                                       ) : canCorrectClinicalRecords &&
@@ -1798,8 +2015,8 @@ function RecordsPageContent() {
                                               href={`/records/replace-soap/${encodeURIComponent(patientId)}?sourceNoteId=${encodeURIComponent(note.id)}&return=records`}
                                             >
                                               {note.correctionId
-                                                ? "Create missing replacement"
-                                                : "Replace finalized SOAP"}
+                                                ? isAr ? "إنشاء البديل الناقص" : "Create missing replacement"
+                                                : isAr ? "استبدال ملاحظة SOAP المعتمدة" : "Replace finalized SOAP"}
                                             </Link>
                                           </Button>
                                         </div>
@@ -1810,15 +2027,16 @@ function RecordsPageContent() {
                                             <a
                                               href={`/records/new-soap/${encodeURIComponent(patientId)}?appointmentId=${encodeURIComponent(note.appointmentId)}`}
                                             >
-                                              Review encounter SOAP draft
+                                              {isAr ? "مراجعة مسودة SOAP للزيارة" : "Review encounter SOAP draft"}
                                             </a>
                                           </Button>
                                         </div>
                                       ) : note.correctionId &&
                                         hasOtherCurrentAppointmentSoap ? (
-                                        <p className="mt-3 text-right text-xs text-muted-foreground">
-                                          This encounter already has a current
-                                          finalized SOAP.
+                                        <p className="mt-3 text-end text-xs text-muted-foreground">
+                                          {isAr
+                                            ? "لهذه الزيارة ملاحظة SOAP معتمدة حالية بالفعل."
+                                            : "This encounter already has a current finalized SOAP."}
                                         </p>
                                       ) : null}
                                     </>
@@ -1832,8 +2050,12 @@ function RecordsPageContent() {
                 ) : (
                   <EmptyState
                     icon={FileText}
-                    title="No SOAP notes yet"
-                    description="SOAP notes are created from an active visit so documentation stays attached to the correct encounter."
+                    title={isAr ? "لا توجد ملاحظات SOAP بعد" : "No SOAP notes yet"}
+                    description={
+                      isAr
+                        ? "تُنشأ ملاحظات SOAP من زيارة نشطة حتى يبقى التوثيق مرتبطًا بالزيارة الصحيحة."
+                        : "SOAP notes are created from an active visit so documentation stays attached to the correct encounter."
+                    }
                   />
                 )}
               </div>
@@ -1855,8 +2077,8 @@ function RecordsPageContent() {
                         setShowVaccinationForm(!showVaccinationForm);
                       }}
                     >
-                      <Plus className="mr-2 h-4 w-4" />
-                      Add Vaccination
+                      <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                      {isAr ? "إضافة تطعيم" : "Add Vaccination"}
                     </Button>
                   </div>
                 )}
@@ -1877,18 +2099,9 @@ function RecordsPageContent() {
                           vaccinationForm.lotNumber.trim() || undefined,
                         manufacturer:
                           vaccinationForm.manufacturer.trim() || undefined,
-                        productExpirationDate:
-                          vaccinationForm.productExpirationDate || undefined,
-                        doseType: vaccinationForm.doseType || undefined,
-                        licensedDurationMonths:
-                          vaccinationForm.licensedDurationMonths
-                            ? Number(vaccinationForm.licensedDurationMonths)
-                            : undefined,
-                        rabiesTagNumber:
-                          vaccinationForm.rabiesTagNumber.trim() || undefined,
-                        supervisingVeterinarianId:
-                          vaccinationForm.supervisingVeterinarianId ||
-                          undefined,
+                        // Rabies-only fields are hidden for other vaccines;
+                        // never submit stale values the user cannot see.
+                        ...vaccinationRabiesOnlyInput(vaccinationForm),
                         nextDueDate:
                           vaccinationForm.nextDueDate.trim() || undefined,
                       });
@@ -1907,7 +2120,9 @@ function RecordsPageContent() {
                         className="h-11 sm:h-9"
                         disabled={!canSubmitVaccination}
                       >
-                        {createVaccination.isPending ? "Saving..." : "Save"}
+                        {createVaccination.isPending
+                          ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                          : isAr ? "حفظ" : "Save"}
                       </Button>
                       <Button
                         type="button"
@@ -1919,7 +2134,7 @@ function RecordsPageContent() {
                           setVaccinationForm(initialVaccinationForm());
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </form>
@@ -1929,31 +2144,36 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       vaccinationsError
-                        ? `Unable to load vaccination records. ${vaccinationsError.message}`
-                        : "Unable to load vaccination records. Please retry."
+                        ? `${isAr ? "تعذّر تحميل سجلات التطعيم." : "Unable to load vaccination records."} ${vaccinationsError.message}`
+                        : isAr
+                          ? "تعذّر تحميل سجلات التطعيم. يرجى إعادة المحاولة."
+                          : "Unable to load vaccination records. Please retry."
                     }
+                    onRetry={() => void refetchVaccinations()}
                   />
                 ) : isLoadingVaccinations ? (
-                  <RecordsLoadingPanel label="Loading vaccinations..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل التطعيمات..." : "Loading vaccinations..."}
+                  />
                 ) : vaccinations && vaccinations.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-border">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/50">
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Vaccine
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "اللقاح" : "Vaccine"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Date Administered
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "تاريخ الإعطاء" : "Date Administered"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Next Due
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الموعد القادم" : "Next Due"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Administered By
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "أعطاه" : "Administered By"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Status
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الحالة" : "Status"}
                           </th>
                         </tr>
                       </thead>
@@ -1962,6 +2182,7 @@ function RecordsPageContent() {
                               const dueStatus = getVaccineDueStatus(
                                 vax.nextDueDate,
                                 recordsTimeZone,
+                                isAr,
                               );
                               return (
                                 <tr
@@ -1997,7 +2218,7 @@ function RecordsPageContent() {
                                   <td className="px-4 py-3">
                                     {vax.correctionId ? (
                                       <span className="inline-flex items-center rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive">
-                                        Entered in error
+                                        {isAr ? "أُدخل بالخطأ" : "Entered in error"}
                                       </span>
                                     ) : (
                                       <span
@@ -2048,7 +2269,7 @@ function RecordsPageContent() {
                 ) : (
                   <EmptyState
                     icon={Syringe}
-                    title="No vaccination records yet"
+                    title={isAr ? "لا توجد سجلات تطعيم بعد" : "No vaccination records yet"}
                   />
                 )}
               </div>
@@ -2080,8 +2301,8 @@ function RecordsPageContent() {
                         );
                       }}
                     >
-                      <Plus className="mr-2 h-4 w-4" />
-                      New Prescription
+                      <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                      {isAr ? "وصفة جديدة" : "New Prescription"}
                     </Button>
                   </div>
                 )}
@@ -2100,7 +2321,9 @@ function RecordsPageContent() {
                         !prescriptionForm.acknowledgeSafetyWarnings
                       ) {
                         toast.error(
-                          "Acknowledge prescription safety warnings before saving."
+                          isAr
+                            ? "أقرّ بتحذيرات سلامة الوصفة قبل الحفظ."
+                            : "Acknowledge prescription safety warnings before saving."
                         );
                         return;
                       }
@@ -2134,10 +2357,14 @@ function RecordsPageContent() {
                   >
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Medication *
+                        <label
+                          htmlFor="records-rx-medication"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الدواء *" : "Medication *"}
                         </label>
                         <Input
+                          id="records-rx-medication"
                           required
                           value={prescriptionForm.medicationName}
                           maxLength={PRESCRIPTION_MEDICATION_NAME_MAX_LENGTH}
@@ -2148,13 +2375,13 @@ function RecordsPageContent() {
                               acknowledgeSafetyWarnings: false,
                             }))
                           }
-                          placeholder="e.g. Carprofen"
+                          placeholder={isAr ? "مثال: كاربروفين" : "e.g. Carprofen"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Inventory Item
-                        </label>
+                        <p className="block text-xs font-medium text-muted-foreground mb-1">
+                          {isAr ? "صنف المخزون" : "Inventory Item"}
+                        </p>
                         <PrescriptionInventoryProductPicker
                           value={prescriptionForm.productId}
                           selectedProduct={linkedPrescriptionProduct}
@@ -2175,18 +2402,21 @@ function RecordsPageContent() {
                         {prescriptionForm.productId &&
                         linkedPrescriptionProduct ? (
                           <p className="mt-1 text-xs text-muted-foreground">
-                            Stock and billing both use individual units at{" "}
-                            {linkedPrescriptionProduct.unitPrice} per unit.
-                            The prescription quantity will be deducted and
-                            charged in that same unit.
+                            {isAr
+                              ? `يعتمد المخزون والفوترة على الوحدة المفردة بسعر ${formatPrice(linkedPrescriptionProduct.unitPrice)} للوحدة. تُخصم كمية الوصفة وتُحتسب بالوحدة نفسها.`
+                              : `Stock and billing both use individual units at ${formatPrice(linkedPrescriptionProduct.unitPrice)} per unit. The prescription quantity will be deducted and charged in that same unit.`}
                           </p>
                         ) : null}
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Dosage *
+                        <label
+                          htmlFor="records-rx-dosage"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الجرعة *" : "Dosage *"}
                         </label>
                         <Input
+                          id="records-rx-dosage"
                           required
                           value={prescriptionForm.dosage}
                           maxLength={PRESCRIPTION_DOSAGE_MAX_LENGTH}
@@ -2196,14 +2426,18 @@ function RecordsPageContent() {
                               dosage: e.target.value,
                             }))
                           }
-                          placeholder="e.g. 75 mg"
+                          placeholder={isAr ? "مثال: 75 ملغ" : "e.g. 75 mg"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Frequency *
+                        <label
+                          htmlFor="records-rx-frequency"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "التكرار *" : "Frequency *"}
                         </label>
                         <Input
+                          id="records-rx-frequency"
                           required
                           value={prescriptionForm.frequency}
                           maxLength={PRESCRIPTION_FREQUENCY_MAX_LENGTH}
@@ -2213,21 +2447,24 @@ function RecordsPageContent() {
                               frequency: e.target.value,
                             }))
                           }
-                          placeholder="e.g. Every 12 hours"
+                          placeholder={isAr ? "مثال: كل 12 ساعة" : "e.g. Every 12 hours"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
+                        <label
+                          htmlFor="records-rx-quantity"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
                           {linkedPrescriptionProduct
-                            ? "Quantity (inventory units)"
-                            : "Quantity"}
+                            ? isAr ? "الكمية (بوحدات المخزون)" : "Quantity (inventory units)"
+                            : isAr ? "الكمية" : "Quantity"}
                         </label>
                         <Input
+                          id="records-rx-quantity"
                           type="number"
                           min={PRESCRIPTION_QUANTITY_MIN}
                           max={PRESCRIPTION_COUNT_MAX}
                           step="0.001"
-                          aria-label="Prescription quantity"
                           aria-describedby={linkedPrescriptionProduct ? "prescription-stock-feedback" : undefined}
                           aria-invalid={Boolean(prescriptionForm.productId) && !hasValidPrescriptionQuantityForInventory}
                           value={prescriptionForm.quantity}
@@ -2237,30 +2474,46 @@ function RecordsPageContent() {
                               quantity: e.target.value,
                             }))
                           }
-                          placeholder="e.g. 30"
+                          placeholder={isAr ? "مثال: 30" : "e.g. 30"}
                         />
                         {linkedPrescriptionProduct ? (
                           <div id="prescription-stock-feedback" className="mt-2 text-xs" role="status">
                             <p>{linkedPrescriptionProduct.inventoryTracked
-                              ? `${linkedPrescriptionProduct.stockQuantity} inventory units available. Quantity is the total amount dispensed, in the same units as stock and price.`
-                              : "Stock tracking has not been set up for this item. Enter a reviewed opening quantity before dispensing."}</p>
+                              ? isAr
+                                ? `${linkedPrescriptionProduct.stockQuantity} وحدة متاحة في المخزون. الكمية هي إجمالي ما يُصرف، بنفس وحدات المخزون والسعر.`
+                                : `${linkedPrescriptionProduct.stockQuantity} inventory units available. Quantity is the total amount dispensed, in the same units as stock and price.`
+                              : isAr
+                                ? "لم يُفعّل تتبع المخزون لهذا الصنف. أدخل كمية افتتاحية مراجَعة قبل الصرف."
+                                : "Stock tracking has not been set up for this item. Enter a reviewed opening quantity before dispensing."}</p>
                             {!hasValidPrescriptionQuantityForInventory && !linkedProductQuery.isFetching && linkedPrescriptionProduct.inventoryTracked ? (
                               <p className="mt-1 text-destructive">{linkedProductQuery.isError
-                                ? "Unable to verify stock. Refresh stock before saving."
-                                : "Cannot save this quantity against the recorded stock. Review the stock balance and dispensing units before continuing."}</p>
+                                ? isAr
+                                  ? "تعذّر التحقق من المخزون. حدّث المخزون قبل الحفظ."
+                                  : "Unable to verify stock. Refresh stock before saving."
+                                : isAr
+                                  ? "لا يمكن حفظ هذه الكمية مقابل المخزون المسجّل. راجع رصيد المخزون ووحدات الصرف قبل المتابعة."
+                                  : "Cannot save this quantity against the recorded stock. Review the stock balance and dispensing units before continuing."}</p>
                             ) : null}
-                            <a className="mt-1 inline-block underline" href="/inventory" target="_blank" rel="noopener noreferrer">Review inventory in a new tab</a>
-                            <button type="button" className="ml-3 underline" disabled={linkedProductQuery.isFetching} onClick={() => void linkedProductQuery.refetch()}>
-                              {linkedProductQuery.isFetching ? "Checking stock…" : "Refresh stock"}
+                            <a className="mt-1 inline-block underline" href="/inventory" target="_blank" rel="noopener noreferrer">
+                              {isAr ? "مراجعة المخزون في علامة تبويب جديدة" : "Review inventory in a new tab"}
+                            </a>
+                            <button type="button" className="ms-3 underline" disabled={linkedProductQuery.isFetching} onClick={() => void linkedProductQuery.refetch()}>
+                              {linkedProductQuery.isFetching
+                                ? isAr ? "جارٍ التحقق من المخزون…" : "Checking stock…"
+                                : isAr ? "تحديث المخزون" : "Refresh stock"}
                             </button>
                           </div>
                         ) : null}
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Refills
+                        <label
+                          htmlFor="records-rx-refills"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "مرات إعادة الصرف" : "Refills"}
                         </label>
                         <Input
+                          id="records-rx-refills"
                           type="number"
                           min={PRESCRIPTION_REFILLS_MIN}
                           max={PRESCRIPTION_COUNT_MAX}
@@ -2275,10 +2528,14 @@ function RecordsPageContent() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Start Date *
+                        <label
+                          htmlFor="records-rx-start-date"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "تاريخ البدء *" : "Start Date *"}
                         </label>
                         <Input
+                          id="records-rx-start-date"
                           type="date"
                           required
                           value={prescriptionForm.startDate}
@@ -2291,11 +2548,19 @@ function RecordsPageContent() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          End Date
+                        <label
+                          htmlFor="records-rx-end-date"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "تاريخ الانتهاء" : "End Date"}
                         </label>
                         <Input
+                          id="records-rx-end-date"
                           type="date"
+                          aria-invalid={
+                            Boolean(prescriptionForm.endDate) &&
+                            prescriptionForm.endDate < prescriptionForm.startDate
+                          }
                           value={prescriptionForm.endDate}
                           min={prescriptionForm.startDate || undefined}
                           onChange={(e) =>
@@ -2307,10 +2572,14 @@ function RecordsPageContent() {
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Instructions
+                        <label
+                          htmlFor="records-rx-instructions"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "التعليمات" : "Instructions"}
                         </label>
                         <Input
+                          id="records-rx-instructions"
                           value={prescriptionForm.instructions}
                           maxLength={PRESCRIPTION_INSTRUCTIONS_MAX_LENGTH}
                           onChange={(e) =>
@@ -2319,16 +2588,16 @@ function RecordsPageContent() {
                               instructions: e.target.value,
                             }))
                           }
-                          placeholder="Give with food"
+                          placeholder={isAr ? "يُعطى مع الطعام" : "Give with food"}
                         />
                       </div>
                     </div>
 
                     <div className="mt-4 space-y-3">
                       <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                        Controlled-substance recordkeeping is not automated.
-                        When applicable, complete the clinic&apos;s required
-                        controlled drug log separately.
+                        {isAr
+                          ? "توثيق الأدوية المراقبة غير مؤتمت. عند الحاجة، أكمل سجل الأدوية المراقبة المطلوب في العيادة بشكل منفصل."
+                          : "Controlled-substance recordkeeping is not automated. When applicable, complete the clinic's required controlled drug log separately."}
                       </p>
                       <PrescriptionSafetyPanel
                         medicationName={medicationNameForSafety}
@@ -2336,7 +2605,7 @@ function RecordsPageContent() {
                         errorMessage={
                           prescriptionSafety.error?.message ??
                           (prescriptionSafetyMissing
-                            ? "Please retry."
+                            ? isAr ? "يرجى إعادة المحاولة." : "Please retry."
                             : undefined)
                         }
                         warnings={verifiedPrescriptionSafety?.warnings ?? []}
@@ -2358,8 +2627,9 @@ function RecordsPageContent() {
                             className="mt-0.5"
                           />
                           <span>
-                            Clinician reviewed and accepts these prescription
-                            safety warnings.
+                            {isAr
+                              ? "راجع الطبيب تحذيرات سلامة الوصفة هذه ويقبلها."
+                              : "Clinician reviewed and accepts these prescription safety warnings."}
                           </span>
                         </label>
                       )}
@@ -2373,9 +2643,9 @@ function RecordsPageContent() {
                         disabled={!canSubmitPrescription}
                       >
                         {createPrescription.isPending ? (
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                         ) : null}
-                        Save Prescription
+                        {isAr ? "حفظ الوصفة" : "Save Prescription"}
                       </Button>
                       <Button
                         type="button"
@@ -2385,12 +2655,13 @@ function RecordsPageContent() {
                         onClick={() => {
                           prescriptionOperationId.current = null;
                           setShowPrescriptionForm(false);
+                          setSelectedPrescriptionProduct(null);
                           setPrescriptionForm(
                             initialPrescriptionForm(recordsTimeZone)
                           );
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </form>
@@ -2400,37 +2671,42 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       prescriptionsError
-                        ? `Unable to load prescriptions. ${prescriptionsError.message}`
-                        : "Unable to load prescriptions. Please retry."
+                        ? `${isAr ? "تعذّر تحميل الوصفات." : "Unable to load prescriptions."} ${prescriptionsError.message}`
+                        : isAr
+                          ? "تعذّر تحميل الوصفات. يرجى إعادة المحاولة."
+                          : "Unable to load prescriptions. Please retry."
                     }
+                    onRetry={() => void refetchPrescriptions()}
                   />
                 ) : isLoadingPrescriptions ? (
-                  <RecordsLoadingPanel label="Loading prescriptions..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل الوصفات..." : "Loading prescriptions..."}
+                  />
                 ) : prescriptionsList && prescriptionsList.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-border">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/50">
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Medication
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الدواء" : "Medication"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Dosage
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الجرعة" : "Dosage"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Frequency
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "التكرار" : "Frequency"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Inventory
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "المخزون" : "Inventory"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Status
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الحالة" : "Status"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Refills
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "إعادات الصرف" : "Refills"}
                           </th>
-                          <th className="px-4 py-3 text-right font-medium text-muted-foreground">
-                            Actions
+                          <th className="px-4 py-3 text-end font-medium text-muted-foreground">
+                            {isAr ? "الإجراءات" : "Actions"}
                           </th>
                         </tr>
                       </thead>
@@ -2453,7 +2729,7 @@ function RecordsPageContent() {
                                   {rx.productName}
                                   {rx.quantity != null ? (
                                     <span className="block text-xs">
-                                      Dispensed {rx.quantity}
+                                      {isAr ? `صُرف ${rx.quantity}` : `Dispensed ${rx.quantity}`}
                                     </span>
                                   ) : null}
                                 </span>
@@ -2468,24 +2744,27 @@ function RecordsPageContent() {
                                   getPrescriptionStatusBadge(rx.effectiveStatus)
                                 )}
                               >
-                                {rx.effectiveStatus ?? "unknown"}
+                                {clinicalStatusLabel(rx.effectiveStatus, isAr)}
                               </span>
                             </td>
                             <td className="px-4 py-3">
                               {rx.refillsRemaining ?? 0}
                             </td>
-                            <td className="space-y-2 px-4 py-3 text-right align-top">
+                            <td className="space-y-2 px-4 py-3 text-end align-top">
                               <div>
                                 <Button
                                   variant="ghost"
                                   size="sm"
                                   title={
                                     rx.effectiveStatus === "active"
-                                      ? "Print Label"
-                                      : "Only active prescriptions can print a dispensing label"
+                                      ? isAr ? "طباعة الملصق" : "Print Label"
+                                      : isAr
+                                        ? "لا يمكن طباعة ملصق الصرف إلا للوصفات النشطة"
+                                        : "Only active prescriptions can print a dispensing label"
                                   }
                                   disabled={rx.effectiveStatus !== "active"}
                                   onClick={async () => {
+                                  try {
                                   const clientName = [
                                     selectedPatient?.clientFirstName,
                                     selectedPatient?.clientLastName,
@@ -2506,27 +2785,39 @@ function RecordsPageContent() {
                                     frequency: rx.frequency ?? "",
                                     instructions: rx.instructions ?? undefined,
                                     prescribedBy: rx.prescriberName ?? "",
+                                    // The printed label is an English document.
                                     startDate: rx.startDate
-                                      ? formatClinicalDate(
+                                      ? formatClinicalDateForLocale(
                                           rx.startDate,
-                                          recordsTimeZone
+                                          recordsTimeZone,
+                                          "--",
+                                          "en"
                                         )
-                                      : formatClinicalDate(
+                                      : formatClinicalDateForLocale(
                                           dateInputValue(
                                             new Date(),
                                             recordsTimeZone
                                           ),
-                                          recordsTimeZone
+                                          recordsTimeZone,
+                                          "--",
+                                          "en"
                                         ),
                                     quantity: rx.quantity != null ? String(rx.quantity) : undefined,
                                     refillsRemaining: rx.refillsRemaining ?? undefined,
                                   }).save(
                                     `label-${rx.medicationName.replace(/\s+/g, "-").toLowerCase()}.pdf`
                                   );
+                                  } catch {
+                                    toast.error(
+                                      isAr
+                                        ? "تعذّر إنشاء ملصق الوصفة. حاول مرة أخرى."
+                                        : "The prescription label could not be created. Please try again."
+                                    );
+                                  }
                                   }}
                                 >
-                                  <Tag className="mr-1 h-3.5 w-3.5" />
-                                  Print Label
+                                  <Tag className="me-1 h-3.5 w-3.5" aria-hidden="true" />
+                                  {isAr ? "طباعة الملصق" : "Print Label"}
                                 </Button>
                               </div>
                               <PrescriptionLifecycleControl
@@ -2555,7 +2846,10 @@ function RecordsPageContent() {
                     </table>
                   </div>
                 ) : (
-                  <EmptyState icon={Pill} title="No prescriptions yet" />
+                  <EmptyState
+                    icon={Pill}
+                    title={isAr ? "لا توجد وصفات بعد" : "No prescriptions yet"}
+                  />
                 )}
               </div>
             )}
@@ -2576,8 +2870,8 @@ function RecordsPageContent() {
                         setShowProblemForm(!showProblemForm);
                       }}
                     >
-                      <Plus className="mr-2 h-4 w-4" />
-                      Add Problem
+                      <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                      {isAr ? "إضافة مشكلة" : "Add Problem"}
                     </Button>
                   </div>
                 )}
@@ -2598,10 +2892,14 @@ function RecordsPageContent() {
                   >
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Problem *
+                        <label
+                          htmlFor="records-problem-description"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "المشكلة *" : "Problem *"}
                         </label>
                         <Input
+                          id="records-problem-description"
                           name="description"
                           required
                           value={problemForm.description}
@@ -2612,14 +2910,18 @@ function RecordsPageContent() {
                               description: e.target.value,
                             }))
                           }
-                          placeholder="e.g. Chronic otitis"
+                          placeholder={isAr ? "مثال: التهاب أذن مزمن" : "e.g. Chronic otitis"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Status
+                        <label
+                          htmlFor="records-problem-status"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الحالة" : "Status"}
                         </label>
                         <select
+                          id="records-problem-status"
                           name="status"
                           value={problemForm.status}
                           onChange={(e) =>
@@ -2632,16 +2934,22 @@ function RecordsPageContent() {
                         >
                           {PROBLEM_STATUSES.map((status) => (
                             <option key={status} value={status}>
-                              {status.charAt(0).toUpperCase() + status.slice(1)}
+                              {isAr
+                                ? clinicalStatusLabel(status, true)
+                                : status.charAt(0).toUpperCase() + status.slice(1)}
                             </option>
                           ))}
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Onset Date
+                        <label
+                          htmlFor="records-problem-onset"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "تاريخ البدء" : "Onset Date"}
                         </label>
                         <Input
+                          id="records-problem-onset"
                           name="onsetDate"
                           type="date"
                           value={problemForm.onsetDate}
@@ -2666,7 +2974,9 @@ function RecordsPageContent() {
                         className="h-11 sm:h-9"
                         disabled={!canSubmitProblem}
                       >
-                        {createProblem.isPending ? "Saving..." : "Save"}
+                        {createProblem.isPending
+                          ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                          : isAr ? "حفظ" : "Save"}
                       </Button>
                       <Button
                         type="button"
@@ -2678,7 +2988,7 @@ function RecordsPageContent() {
                           setProblemForm(initialProblemForm());
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </form>
@@ -2688,12 +2998,17 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       problemsError
-                        ? `Unable to load problems. ${problemsError.message}`
-                        : "Unable to load problems. Please retry."
+                        ? `${isAr ? "تعذّر تحميل المشكلات الصحية." : "Unable to load problems."} ${problemsError.message}`
+                        : isAr
+                          ? "تعذّر تحميل المشكلات الصحية. يرجى إعادة المحاولة."
+                          : "Unable to load problems. Please retry."
                     }
+                    onRetry={() => void refetchProblems()}
                   />
                 ) : isLoadingProblems ? (
-                  <RecordsLoadingPanel label="Loading problems..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل المشكلات الصحية..." : "Loading problems..."}
+                  />
                 ) : problems && problems.length > 0 ? (
                   <div className="space-y-2">
                     {problems.map((problem) => (
@@ -2714,7 +3029,7 @@ function RecordsPageContent() {
                           </p>
                           {problem.onsetDate && (
                             <p className="text-xs text-muted-foreground mt-0.5">
-                              Onset:{" "}
+                              {isAr ? "البدء:" : "Onset:"}{" "}
                               {formatClinicalDate(
                                 problem.onsetDate,
                                 recordsTimeZone
@@ -2733,7 +3048,7 @@ function RecordsPageContent() {
                                   : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
                             )}
                           >
-                            {problem.status ?? "active"}
+                            {clinicalStatusLabel(problem.status ?? "active", isAr)}
                           </span>
                           {canManageProblems && (
                             <div className="flex flex-wrap gap-1">
@@ -2750,7 +3065,7 @@ function RecordsPageContent() {
                                     })
                                   }
                                 >
-                                  Reopen
+                                  {isAr ? "إعادة فتح" : "Reopen"}
                                 </Button>
                               )}
                               {problem.status !== "chronic" && (
@@ -2766,7 +3081,7 @@ function RecordsPageContent() {
                                     })
                                   }
                                 >
-                                  Chronic
+                                  {isAr ? "مزمن" : "Chronic"}
                                 </Button>
                               )}
                               {problem.status !== "resolved" && (
@@ -2782,7 +3097,7 @@ function RecordsPageContent() {
                                     })
                                   }
                                 >
-                                  Resolve
+                                  {isAr ? "حلّ المشكلة" : "Resolve"}
                                 </Button>
                               )}
                             </div>
@@ -2794,7 +3109,7 @@ function RecordsPageContent() {
                 ) : (
                   <EmptyState
                     icon={ClipboardList}
-                    title="No problems recorded"
+                    title={isAr ? "لا توجد مشكلات صحية مسجلة" : "No problems recorded"}
                   />
                 )}
               </div>
@@ -2805,15 +3120,15 @@ function RecordsPageContent() {
               <div>
                 <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                     <div>
                       <p className="font-medium">
-                        Manual lab entry only
+                        {isAr ? "إدخال يدوي لنتائج المختبر فقط" : "Manual lab entry only"}
                       </p>
                       <p className="mt-1 text-xs leading-5 text-amber-900 dark:text-amber-200">
-                        Reference lab ordering is disabled until IDEXX, Antech,
-                        or Zoetis provider credentials and a real adapter are
-                        connected.
+                        {isAr
+                          ? "طلب الفحوص من المختبرات المرجعية معطّل حتى تُربط بيانات اعتماد IDEXX أو Antech أو Zoetis ومحوّل فعلي."
+                          : "Reference lab ordering is disabled until IDEXX, Antech, or Zoetis provider credentials and a real adapter are connected."}
                       </p>
                     </div>
                   </div>
@@ -2830,8 +3145,8 @@ function RecordsPageContent() {
                         setShowLabForm(!showLabForm);
                       }}
                     >
-                      <Plus className="mr-2 h-4 w-4" />
-                      Add Manual Lab Result
+                      <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                      {isAr ? "إضافة نتيجة مختبر يدويًا" : "Add Manual Lab Result"}
                     </Button>
                   )}
                 </div>
@@ -2877,51 +3192,73 @@ function RecordsPageContent() {
                       <div className="space-y-3 rounded-md border border-blue-300 bg-blue-50 px-3 py-3 text-sm text-blue-950 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-100">
                         <div>
                           <p className="font-medium">
-                            Creating an attributed replacement
+                            {isAr ? "إنشاء بديل موثّق باسم كاتبه" : "Creating an attributed replacement"}
                           </p>
                           <p className="mt-1 text-xs">
-                            Source chart: {selectedPatient?.name ?? "Unknown"} · Correct destination: {replacementPatient?.name ?? "Choose a patient"}. Only the test name was copied. Deliberately review the destination and enter new values before saving; nothing is submitted automatically.
+                            {isAr
+                              ? `الملف المصدر: ${selectedPatient?.name ?? "غير معروف"} · الوجهة الصحيحة: ${replacementPatient?.name ?? "اختر مريضًا"}. نُسخ اسم الفحص فقط. راجع الوجهة بعناية وأدخل القيم الجديدة قبل الحفظ؛ لا يُرسل شيء تلقائيًا.`
+                              : `Source chart: ${selectedPatient?.name ?? "Unknown"} · Correct destination: ${replacementPatient?.name ?? "Choose a patient"}. Only the test name was copied. Deliberately review the destination and enter new values before saving; nothing is submitted automatically.`}
                           </p>
                           <p className="mt-2 text-xs">
-                            If the original visit is still open and this work
-                            was unbilled, a same-patient replacement creates new
-                            unresolved visit work. Prior charged or no-charge
-                            work stays unchanged and is not billed again.
-                            Closed-visit and wrong-patient replacements from this
-                            dashboard create no visit work.
+                            {isAr
+                              ? "إذا كانت الزيارة الأصلية ما زالت مفتوحة وكان هذا العمل غير مفوتر، فإن البديل لنفس المريض ينشئ عملًا جديدًا غير مسوّى في الزيارة. يبقى العمل السابق المحتسب أو المعفى من الرسوم كما هو ولا يُفوتر مرة أخرى. بدائل الزيارات المغلقة أو المريض الخطأ من هذه الشاشة لا تنشئ عملًا في الزيارة."
+                              : "If the original visit is still open and this work was unbilled, a same-patient replacement creates new unresolved visit work. Prior charged or no-charge work stays unchanged and is not billed again. Closed-visit and wrong-patient replacements from this dashboard create no visit work."}
                           </p>
                         </div>
                         <div className="rounded-md border border-blue-200 bg-background/80 p-3 text-foreground dark:border-blue-900">
                           <label className="block text-xs font-medium">
-                            Replacement patient
+                            {isAr ? "مريض البديل" : "Replacement patient"}
                             <Input
                               className="mt-1"
                               value={replacementPatientSearch}
                               onChange={(event) =>
                                 setReplacementPatientSearch(event.target.value)
                               }
-                              placeholder="Search another patient by name or owner"
+                              maxLength={PATIENT_SEARCH_MAX_LENGTH}
+                              placeholder={
+                                isAr
+                                  ? "ابحث عن مريض آخر بالاسم أو المالك"
+                                  : "Search another patient by name or owner"
+                              }
                             />
                           </label>
                           <p className="mt-1 text-xs text-muted-foreground">
-                            Leave {selectedPatient?.name ?? "this patient"}{" "}
-                            selected for a same-patient correction, or search
-                            and deliberately choose the correct chart for a
-                            wrong-patient repair.
+                            {isAr
+                              ? `أبقِ ${selectedPatient?.name ?? "هذا المريض"} محددًا لتصحيح على نفس المريض، أو ابحث واختر الملف الصحيح بعناية لإصلاح خطأ في المريض.`
+                              : `Leave ${selectedPatient?.name ?? "this patient"} selected for a same-patient correction, or search and deliberately choose the correct chart for a wrong-patient repair.`}
                           </p>
                           {canSearchReplacementPatients ? (
                             <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
                               {replacementPatientResults.isLoading ? (
                                 <p className="px-2 py-1 text-xs text-muted-foreground">
-                                  Searching patients…
+                                  {isAr ? "جارٍ البحث عن المرضى…" : "Searching patients…"}
                                 </p>
+                              ) : replacementPatientResults.error ? (
+                                <div
+                                  role="alert"
+                                  className="flex flex-wrap items-center gap-2 px-2 py-1 text-xs text-destructive"
+                                >
+                                  <span>
+                                    {isAr
+                                      ? "تعذّر البحث عن المرضى."
+                                      : "Unable to search patients."}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="underline"
+                                    disabled={replacementPatientResults.isFetching}
+                                    onClick={() => void replacementPatientResults.refetch()}
+                                  >
+                                    {isAr ? "إعادة المحاولة" : "Retry"}
+                                  </button>
+                                </div>
                               ) : replacementPatientResults.data?.length ? (
                                 replacementPatientResults.data.map((option) => (
                                   <button
                                     key={option.id}
                                     type="button"
                                     className={cn(
-                                      "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-muted",
+                                      "flex w-full items-center justify-between rounded px-2 py-1.5 text-start text-xs hover:bg-muted",
                                       replacementPatient?.id === option.id &&
                                         "bg-muted font-medium"
                                     )}
@@ -2939,13 +3276,14 @@ function RecordsPageContent() {
                                         option.clientLastName,
                                       ]
                                         .filter(Boolean)
-                                        .join(" ") || "Owner unavailable"}
+                                        .join(" ") ||
+                                        (isAr ? "المالك غير متاح" : "Owner unavailable")}
                                     </span>
                                   </button>
                                 ))
                               ) : (
                                 <p className="px-2 py-1 text-xs text-muted-foreground">
-                                  No matching patient found.
+                                  {isAr ? "لم يُعثر على مريض مطابق." : "No matching patient found."}
                                 </p>
                               )}
                             </div>
@@ -2955,10 +3293,14 @@ function RecordsPageContent() {
                     ) : null}
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Test Name *
+                        <label
+                          htmlFor="records-lab-test-name"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "اسم الفحص *" : "Test Name *"}
                         </label>
                         <Input
+                          id="records-lab-test-name"
                           name="testName"
                           required
                           value={labForm.testName}
@@ -2969,14 +3311,18 @@ function RecordsPageContent() {
                               testName: e.target.value,
                             }))
                           }
-                          placeholder="e.g. CBC"
+                          placeholder={isAr ? "مثال: تعداد الدم الكامل CBC" : "e.g. CBC"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Result Value
+                        <label
+                          htmlFor="records-lab-result-value"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "قيمة النتيجة" : "Result Value"}
                         </label>
                         <Input
+                          id="records-lab-result-value"
                           name="resultValue"
                           value={labForm.resultValue}
                           maxLength={LAB_RESULT_VALUE_MAX_LENGTH}
@@ -2986,7 +3332,7 @@ function RecordsPageContent() {
                               resultValue: e.target.value,
                             }))
                           }
-                          placeholder="e.g. 12.5"
+                          placeholder={isAr ? "مثال: 12.5" : "e.g. 12.5"}
                         />
                       </div>
                       <div>
@@ -2994,7 +3340,7 @@ function RecordsPageContent() {
                           htmlFor="lab-result-flag"
                           className="block text-xs font-medium text-muted-foreground mb-1"
                         >
-                          Clinical flag
+                          {isAr ? "التصنيف السريري" : "Clinical flag"}
                         </label>
                         <select
                           id="lab-result-flag"
@@ -3008,17 +3354,21 @@ function RecordsPageContent() {
                           }
                           className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <option value="unknown">Not assessed</option>
-                          <option value="normal">Normal</option>
-                          <option value="abnormal">Abnormal</option>
-                          <option value="critical">Critical</option>
+                          <option value="unknown">{isAr ? "لم يُقيّم" : "Not assessed"}</option>
+                          <option value="normal">{isAr ? "طبيعي" : "Normal"}</option>
+                          <option value="abnormal">{isAr ? "غير طبيعي" : "Abnormal"}</option>
+                          <option value="critical">{isAr ? "حرج" : "Critical"}</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Unit
+                        <label
+                          htmlFor="records-lab-unit"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الوحدة" : "Unit"}
                         </label>
                         <Input
+                          id="records-lab-unit"
                           name="unit"
                           value={labForm.unit}
                           maxLength={LAB_UNIT_MAX_LENGTH}
@@ -3032,10 +3382,14 @@ function RecordsPageContent() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Ref. Range Low
+                        <label
+                          htmlFor="records-lab-ref-low"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الحد الأدنى المرجعي" : "Ref. Range Low"}
                         </label>
                         <Input
+                          id="records-lab-ref-low"
                           name="referenceRangeLow"
                           type="number"
                           value={labForm.referenceRangeLow}
@@ -3057,10 +3411,14 @@ function RecordsPageContent() {
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Ref. Range High
+                        <label
+                          htmlFor="records-lab-ref-high"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الحد الأعلى المرجعي" : "Ref. Range High"}
                         </label>
                         <Input
+                          id="records-lab-ref-high"
                           name="referenceRangeHigh"
                           type="number"
                           value={labForm.referenceRangeHigh}
@@ -3088,8 +3446,12 @@ function RecordsPageContent() {
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {replacesLabResultId
-                        ? "Enter a fresh result value to create a completed replacement and send it to the clinic Lab Inbox for review. A replacement cannot be saved as an empty pending result."
-                        : "Entering a value records this result as completed and sends it to the clinic Lab Inbox for review. A result without values stays pending."}
+                        ? isAr
+                          ? "أدخل قيمة نتيجة جديدة لإنشاء بديل مكتمل وإرساله إلى صندوق نتائج المختبر في العيادة للمراجعة. لا يمكن حفظ البديل كنتيجة فارغة قيد الانتظار."
+                          : "Enter a fresh result value to create a completed replacement and send it to the clinic Lab Inbox for review. A replacement cannot be saved as an empty pending result."
+                        : isAr
+                          ? "إدخال قيمة يسجّل النتيجة كمكتملة ويرسلها إلى صندوق نتائج المختبر للمراجعة. النتيجة دون قيم تبقى قيد الانتظار."
+                          : "Entering a value records this result as completed and sends it to the clinic Lab Inbox for review. A result without values stays pending."}
                     </p>
                     <div className="flex gap-2">
                       <Button
@@ -3098,7 +3460,9 @@ function RecordsPageContent() {
                         className="h-11 sm:h-9"
                         disabled={!canSubmitLabResult}
                       >
-                        {createLabResult.isPending ? "Saving..." : "Save"}
+                        {createLabResult.isPending
+                          ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                          : isAr ? "حفظ" : "Save"}
                       </Button>
                       <Button
                         type="button"
@@ -3120,7 +3484,7 @@ function RecordsPageContent() {
                           labResultCreationOperationId.current = null;
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </form>
@@ -3130,12 +3494,17 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       labResultsError
-                        ? `Unable to load lab results. ${labResultsError.message}`
-                        : "Unable to load lab results. Please retry."
+                        ? `${isAr ? "تعذّر تحميل نتائج المختبر." : "Unable to load lab results."} ${labResultsError.message}`
+                        : isAr
+                          ? "تعذّر تحميل نتائج المختبر. يرجى إعادة المحاولة."
+                          : "Unable to load lab results. Please retry."
                     }
+                    onRetry={() => void refetchLabResults()}
                   />
                 ) : isLoadingLabResults ? (
-                  <RecordsLoadingPanel label="Loading lab results..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل نتائج المختبر..." : "Loading lab results..."}
+                  />
                 ) : labResultsList && labResultsList.length > 0 ? (
                   <div className="space-y-4">
                     {labTrendGroups.length > 0 && (
@@ -3145,32 +3514,32 @@ function RecordsPageContent() {
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="border-b border-border bg-muted/50">
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Test Name
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "اسم الفحص" : "Test Name"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Result
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "النتيجة" : "Result"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Unit
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "الوحدة" : "Unit"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Reference Range
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "المدى المرجعي" : "Reference Range"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Status
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "الحالة" : "Status"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Review evidence
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "أدلة المراجعة" : "Review evidence"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Ordered By
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "طلبه" : "Ordered By"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Date
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "التاريخ" : "Date"}
                             </th>
-                            <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                              Actions
+                            <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                              {isAr ? "الإجراءات" : "Actions"}
                             </th>
                           </tr>
                         </thead>
@@ -3198,7 +3567,7 @@ function RecordsPageContent() {
                                       href={`/records?patientId=${lab.replacesLabResultPatientId ?? patientId}&tab=labResults#lab-result-${lab.replacesLabResultId}`}
                                       className="mt-1 block text-xs font-normal text-primary hover:underline"
                                     >
-                                      Replaces entered-in-error result
+                                      {isAr ? "يحل محل نتيجة أُدخلت بالخطأ" : "Replaces entered-in-error result"}
                                     </a>
                                   ) : null}
                                   {lab.replacementLabResultId ? (
@@ -3206,7 +3575,7 @@ function RecordsPageContent() {
                                       href={`/records?patientId=${lab.replacementLabResultPatientId ?? patientId}&tab=labResults#lab-result-${lab.replacementLabResultId}`}
                                       className="mt-1 block text-xs font-normal text-primary hover:underline"
                                     >
-                                      View replacement result
+                                      {isAr ? "عرض النتيجة البديلة" : "View replacement result"}
                                     </a>
                                   ) : null}
                                 </td>
@@ -3237,7 +3606,7 @@ function RecordsPageContent() {
                                         getLabStatusBadge(lab.status)
                                       )}
                                     >
-                                      {lab.status}
+                                      {clinicalStatusLabel(lab.status, isAr)}
                                     </span>
                                     {lab.resultFlag !== "unknown" ? (
                                       <span className={cn(
@@ -3248,7 +3617,7 @@ function RecordsPageContent() {
                                             ? "text-amber-700 dark:text-amber-300"
                                             : "text-emerald-700 dark:text-emerald-300",
                                       )}>
-                                        {lab.resultFlag}
+                                        {clinicalStatusLabel(lab.resultFlag, isAr)}
                                       </span>
                                     ) : null}
                                   </div>
@@ -3256,19 +3625,19 @@ function RecordsPageContent() {
                                 <td className="px-4 py-3 text-xs text-muted-foreground">
                                   {lab.completedAt ? (
                                     <span className="block">
-                                      Completed {formatClinicalDate(lab.completedAt, recordsTimeZone)} · {lab.completionActorName ?? "actor unavailable (legacy)"}
+                                      {isAr ? "اكتملت" : "Completed"} {formatClinicalDate(lab.completedAt, recordsTimeZone)} · {lab.completionActorName ?? (isAr ? "المنفّذ غير متاح (سجل قديم)" : "actor unavailable (legacy)")}
                                     </span>
                                   ) : (
-                                    "Awaiting values"
+                                    isAr ? "بانتظار القيم" : "Awaiting values"
                                   )}
                                   {lab.reviewedAt ? (
                                     <span className="mt-1 block">
-                                      Reviewed {formatClinicalDate(lab.reviewedAt, recordsTimeZone)}{lab.reviewedByName ? ` by ${lab.reviewedByName}` : ""}
+                                      {isAr ? "روجعت" : "Reviewed"} {formatClinicalDate(lab.reviewedAt, recordsTimeZone)}{lab.reviewedByName ? (isAr ? ` بواسطة ${lab.reviewedByName}` : ` by ${lab.reviewedByName}`) : ""}
                                     </span>
                                   ) : null}
                                   {lab.followUpStatus === "open" ? (
                                     <span className="mt-1 block font-medium text-amber-700 dark:text-amber-300">
-                                      Follow-up: {lab.followUpAssigneeName ?? "assigned"}
+                                      {isAr ? "المتابعة:" : "Follow-up:"} {lab.followUpAssigneeName ?? (isAr ? "مُسندة" : "assigned")}
                                     </span>
                                   ) : null}
                                 </td>
@@ -3345,7 +3714,7 @@ function RecordsPageContent() {
                                               null;
                                           }}
                                         >
-                                          Create replacement
+                                          {isAr ? "إنشاء بديل" : "Create replacement"}
                                         </Button>
                                       ) : null}
                                     </div>
@@ -3375,7 +3744,7 @@ function RecordsPageContent() {
                                             updateLabResultStatus.isPending
                                           }
                                         >
-                                          Mark Reviewed
+                                          {isAr ? "تعليم كمُراجَعة" : "Mark Reviewed"}
                                         </Button>
                                       ) : lab.status === "completed" &&
                                         lab.resultFlag === "critical" &&
@@ -3383,13 +3752,13 @@ function RecordsPageContent() {
                                         canManageLabResults ? (
                                         <Button asChild variant="ghost" size="sm">
                                           <Link href={`/lab-results?resultId=${lab.id}`}>
-                                            Assign follow-up
+                                            {isAr ? "إسناد المتابعة" : "Assign follow-up"}
                                           </Link>
                                         </Button>
                                       ) : lab.status === "pending" && canManageLabResults ? (
                                         <Button asChild variant="ghost" size="sm">
                                           <Link href={`/lab-results?resultId=${lab.id}`}>
-                                            Open selected result
+                                            {isAr ? "فتح النتيجة المحددة" : "Open selected result"}
                                           </Link>
                                         </Button>
                                       ) : null}
@@ -3397,8 +3766,16 @@ function RecordsPageContent() {
                                         timeZone={recordsTimeZone}
                                         correction={null}
                                         canCorrect={canCorrectClinicalRecords}
-                                        isPending={correctLabResult.isPending}
-                                        description="The original result and immutable event evidence remain permanently visible in chart history. It will leave the active Lab Inbox, trends, and follow-up workflows. Unresolved unbilled visit work is voided; charged or no-charge financial history is never changed. Create an attributed replacement after confirming this correction."
+                                        isPending={
+                                          correctLabResult.isPending &&
+                                          correctLabResult.variables?.recordId ===
+                                            lab.id
+                                        }
+                                        description={
+                                          isAr
+                                            ? "تبقى النتيجة الأصلية وأدلة أحداثها الثابتة ظاهرة دائمًا في تاريخ الملف، لكنها تخرج من صندوق نتائج المختبر والاتجاهات ومهام المتابعة. يُلغى العمل غير المفوتر وغير المسوّى في الزيارة، ولا يتغير أي سجل مالي محتسب أو معفى. أنشئ بديلًا موثّقًا بعد تأكيد هذا التصحيح."
+                                            : "The original result and immutable event evidence remain permanently visible in chart history. It will leave the active Lab Inbox, trends, and follow-up workflows. Unresolved unbilled visit work is voided; charged or no-charge financial history is never changed. Create an attributed replacement after confirming this correction."
+                                        }
                                         onCorrect={async (reason) => {
                                           let operationId =
                                             labCorrectionOperationIds.current.get(
@@ -3430,7 +3807,10 @@ function RecordsPageContent() {
                     </div>
                   </div>
                 ) : (
-                  <EmptyState icon={FlaskConical} title="No lab results yet" />
+                  <EmptyState
+                    icon={FlaskConical}
+                    title={isAr ? "لا توجد نتائج مختبر بعد" : "No lab results yet"}
+                  />
                 )}
               </div>
             )}
@@ -3450,8 +3830,8 @@ function RecordsPageContent() {
                         setShowProcedureForm(!showProcedureForm);
                       }}
                     >
-                      <Plus className="mr-2 h-4 w-4" />
-                      Add Procedure
+                      <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                      {isAr ? "إضافة إجراء" : "Add Procedure"}
                     </Button>
                   </div>
                 )}
@@ -3481,10 +3861,14 @@ function RecordsPageContent() {
                   >
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Name *
+                        <label
+                          htmlFor="records-procedure-name"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "اسم الإجراء *" : "Name *"}
                         </label>
                         <Input
+                          id="records-procedure-name"
                           name="name"
                           required
                           value={procedureForm.name}
@@ -3495,14 +3879,18 @@ function RecordsPageContent() {
                               name: e.target.value,
                             }))
                           }
-                          placeholder="e.g. Dental Prophylaxis"
+                          placeholder={isAr ? "مثال: تنظيف الأسنان الوقائي" : "e.g. Dental Prophylaxis"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Duration (minutes)
+                        <label
+                          htmlFor="records-procedure-duration"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "المدة (بالدقائق)" : "Duration (minutes)"}
                         </label>
                         <Input
+                          id="records-procedure-duration"
                           name="durationMinutes"
                           type="number"
                           value={procedureForm.durationMinutes}
@@ -3520,14 +3908,18 @@ function RecordsPageContent() {
                               durationMinutes: e.target.value,
                             }))
                           }
-                          placeholder="e.g. 45"
+                          placeholder={isAr ? "مثال: 45" : "e.g. 45"}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Description
+                        <label
+                          htmlFor="records-procedure-description"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "الوصف" : "Description"}
                         </label>
                         <Input
+                          id="records-procedure-description"
                           name="description"
                           value={procedureForm.description}
                           maxLength={PROCEDURE_DESCRIPTION_MAX_LENGTH}
@@ -3537,14 +3929,18 @@ function RecordsPageContent() {
                               description: e.target.value,
                             }))
                           }
-                          placeholder="Brief description of the procedure"
+                          placeholder={isAr ? "وصف موجز للإجراء" : "Brief description of the procedure"}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Anesthesia Used
+                        <label
+                          htmlFor="records-procedure-anesthesia"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "التخدير المستخدم" : "Anesthesia Used"}
                         </label>
                         <Input
+                          id="records-procedure-anesthesia"
                           name="anesthesiaUsed"
                           value={procedureForm.anesthesiaUsed}
                           maxLength={PROCEDURE_ANESTHESIA_MAX_LENGTH}
@@ -3554,14 +3950,18 @@ function RecordsPageContent() {
                               anesthesiaUsed: e.target.value,
                             }))
                           }
-                          placeholder="e.g. Isoflurane"
+                          placeholder={isAr ? "مثال: أيزوفلوران" : "e.g. Isoflurane"}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">
-                          Notes
+                        <label
+                          htmlFor="records-procedure-notes"
+                          className="block text-xs font-medium text-muted-foreground mb-1"
+                        >
+                          {isAr ? "ملاحظات" : "Notes"}
                         </label>
                         <Input
+                          id="records-procedure-notes"
                           name="notes"
                           value={procedureForm.notes}
                           maxLength={PROCEDURE_NOTES_MAX_LENGTH}
@@ -3571,7 +3971,7 @@ function RecordsPageContent() {
                               notes: e.target.value,
                             }))
                           }
-                          placeholder="Additional notes"
+                          placeholder={isAr ? "ملاحظات إضافية" : "Additional notes"}
                         />
                       </div>
                     </div>
@@ -3582,7 +3982,9 @@ function RecordsPageContent() {
                         className="h-11 sm:h-9"
                         disabled={!canSubmitProcedure}
                       >
-                        {createProcedure.isPending ? "Saving..." : "Save"}
+                        {createProcedure.isPending
+                          ? isAr ? "جارٍ الحفظ..." : "Saving..."
+                          : isAr ? "حفظ" : "Save"}
                       </Button>
                       <Button
                         type="button"
@@ -3594,7 +3996,7 @@ function RecordsPageContent() {
                           setProcedureForm(initialProcedureForm());
                         }}
                       >
-                        Cancel
+                        {isAr ? "إلغاء" : "Cancel"}
                       </Button>
                     </div>
                   </form>
@@ -3604,31 +4006,36 @@ function RecordsPageContent() {
                   <RecordsErrorPanel
                     message={
                       proceduresError
-                        ? `Unable to load procedures. ${proceduresError.message}`
-                        : "Unable to load procedures. Please retry."
+                        ? `${isAr ? "تعذّر تحميل الإجراءات." : "Unable to load procedures."} ${proceduresError.message}`
+                        : isAr
+                          ? "تعذّر تحميل الإجراءات. يرجى إعادة المحاولة."
+                          : "Unable to load procedures. Please retry."
                     }
+                    onRetry={() => void refetchProcedures()}
                   />
                 ) : isLoadingProcedures ? (
-                  <RecordsLoadingPanel label="Loading procedures..." />
+                  <RecordsLoadingPanel
+                    label={isAr ? "جارٍ تحميل الإجراءات..." : "Loading procedures..."}
+                  />
                 ) : proceduresList && proceduresList.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-border">
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/50">
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Name
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "الإجراء" : "Name"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Performed By
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "نفّذه" : "Performed By"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Duration
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "المدة" : "Duration"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Anesthesia
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "التخدير" : "Anesthesia"}
                           </th>
-                          <th className="px-4 py-3 text-left font-medium text-muted-foreground">
-                            Date
+                          <th className="px-4 py-3 text-start font-medium text-muted-foreground">
+                            {isAr ? "التاريخ" : "Date"}
                           </th>
                         </tr>
                       </thead>
@@ -3651,7 +4058,9 @@ function RecordsPageContent() {
                             </td>
                             <td className="px-4 py-3 text-muted-foreground">
                               {proc.durationMinutes
-                                ? `${proc.durationMinutes} min`
+                                ? isAr
+                                  ? `${proc.durationMinutes} دقيقة`
+                                  : `${proc.durationMinutes} min`
                                 : "--"}
                             </td>
                             <td className="px-4 py-3 text-muted-foreground">
@@ -3671,7 +4080,10 @@ function RecordsPageContent() {
                     </table>
                   </div>
                 ) : (
-                  <EmptyState icon={Scissors} title="No procedures recorded" />
+                  <EmptyState
+                    icon={Scissors}
+                    title={isAr ? "لا توجد إجراءات مسجلة" : "No procedures recorded"}
+                  />
                 )}
               </div>
             )}
@@ -3695,7 +4107,7 @@ function RecordsPageContent() {
 
 export default function RecordsPage() {
   return (
-    <Suspense fallback={<RecordsLoadingPanel label="Loading records..." />}>
+    <Suspense fallback={<RecordsSuspenseFallback />}>
       <RecordsPageContent />
     </Suspense>
   );

@@ -368,6 +368,25 @@ describe("Saudi Lab Orders Module — Comprehensive Security & Multi-Tenancy Sui
       ).rejects.toThrow();
     });
 
+    it("non-clinical staff (front desk) cannot record or correct lab results", async () => {
+      const deskCaller = createCaller("front_desk", frontDeskAId);
+      await expect(
+        deskCaller.recordResult({
+          labOrderId: testOrderId,
+          testName: "Avian CBC",
+          resultValue: "5.0",
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        deskCaller.correctResult({
+          labOrderId: testOrderId,
+          labResultId: randomUUID(),
+          newValue: "6.0",
+          correctionReason: "typo",
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
     it("viewer role is STRICTLY DENIED from creating orders, recording results, attaching PDFs, and releasing", async () => {
       const viewerCaller = createCaller("viewer", viewerAId);
 

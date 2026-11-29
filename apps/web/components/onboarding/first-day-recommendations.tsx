@@ -1,3 +1,5 @@
+"use client";
+
 import {
   CalendarCheck2,
   Check,
@@ -7,7 +9,15 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import type { FirstGoal } from "@/lib/onboarding/clinic-profile";
+
+type Recommendation = {
+  title: string;
+  body: string;
+  pictureLabel: string;
+  rowLabel: string;
+};
 
 type RecommendationTone = "primary" | "violet" | "coral";
 
@@ -29,10 +39,7 @@ const RECOMMENDATION_TONES: Record<
   },
 };
 
-const FIRST_GOAL_RECOMMENDATIONS: Record<
-  FirstGoal,
-  { title: string; body: string; pictureLabel: string; rowLabel: string }
-> = {
+const FIRST_GOAL_RECOMMENDATIONS: Record<FirstGoal, Recommendation> = {
   run_visit: {
     title: "Run one real visit",
     body: "Add one owner and pet, then work from check-in through the client handoff.",
@@ -62,6 +69,39 @@ const FIRST_GOAL_RECOMMENDATIONS: Record<
     body: "Confirm deployment and data-ownership controls before moving any live work.",
     pictureLabel: "Self-hosted setup",
     rowLabel: "Deployment plan",
+  },
+};
+
+const FIRST_GOAL_RECOMMENDATIONS_AR: Record<FirstGoal, Recommendation> = {
+  run_visit: {
+    title: "أجرِ زيارة حقيقية واحدة",
+    body: "أضف مالكًا وحيوانًا واحدًا، ثم تابع من تسجيل الوصول حتى تسليم الملخص للعميل.",
+    pictureLabel: "يوم عيادتك",
+    rowLabel: "مريض جديد",
+  },
+  import_records: {
+    title: "خطّط لأول عملية استيراد آمنة",
+    body: "راجع محتويات ملف التصدير وافحص ملفًا طبيًا نموذجيًا قبل أن يصبح أي شيء فعليًا.",
+    pictureLabel: "معاينة النقل",
+    rowLabel: "مراجعة ملف واحد",
+  },
+  start_fresh: {
+    title: "جهّز أول زيارة حقيقية",
+    body: "اضبط بيانات العيادة الأساسية، وأضف مالكًا وحيوانًا، ثم احجز أول موعد.",
+    pictureLabel: "يوم عيادتك",
+    rowLabel: "أول موعد",
+  },
+  explore_sample: {
+    title: "استكشف عيادة جاهزة",
+    body: "افتح جدول مواعيد تجريبيًا وسجلًا زمنيًا لمريض دون استخدام بيانات عيادة حقيقية.",
+    pictureLabel: "عيادة تجريبية",
+    rowLabel: "زيارة موجّهة",
+  },
+  self_host: {
+    title: "راجع مسار الاستضافة الذاتية",
+    body: "تأكّد من ضوابط النشر وملكية البيانات قبل نقل أي عمل فعلي.",
+    pictureLabel: "إعداد الاستضافة الذاتية",
+    rowLabel: "خطة النشر",
   },
 };
 
@@ -121,27 +161,42 @@ export function FirstDayRecommendations({
   hasImportedData?: boolean;
   primaryGoal?: FirstGoal;
 }) {
-  const primaryRecommendation = hasImportedData
-    ? {
-        title: "Book one real appointment",
-        body: "Choose a patient from your reviewed records and put one visit on the schedule.",
-        pictureLabel: "Your clinic day",
-        rowLabel: "First visit",
-      }
-    : FIRST_GOAL_RECOMMENDATIONS[primaryGoal];
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const primaryRecommendation: Recommendation = hasImportedData
+    ? isAr
+      ? {
+          title: "احجز موعدًا حقيقيًا واحدًا",
+          body: "اختر مريضًا من السجلات التي راجعتها وأضف زيارة واحدة إلى الجدول.",
+          pictureLabel: "يوم عيادتك",
+          rowLabel: "أول زيارة",
+        }
+      : {
+          title: "Book one real appointment",
+          body: "Choose a patient from your reviewed records and put one visit on the schedule.",
+          pictureLabel: "Your clinic day",
+          rowLabel: "First visit",
+        }
+    : (isAr ? FIRST_GOAL_RECOMMENDATIONS_AR : FIRST_GOAL_RECOMMENDATIONS)[
+        primaryGoal
+      ];
 
   return (
-    <section aria-label="Your first-day recommendations">
+    <section
+      aria-label={
+        isAr ? "توصيات يومك الأول" : "Your first-day recommendations"
+      }
+    >
       <ul className="grid gap-6 sm:grid-cols-3 sm:gap-5">
         <RecommendationCard
           title={primaryRecommendation.title}
           body={primaryRecommendation.body}
-          tag="Best next step"
+          tag={isAr ? "أفضل خطوة تالية" : "Best next step"}
           tone="primary"
           tilt="sm:-rotate-1"
         >
           <span className="flex items-center gap-2 text-xs font-semibold text-primary">
-            <CalendarCheck2 className="h-4 w-4" />
+            <CalendarCheck2 className="h-4 w-4" aria-hidden="true" />
             {primaryRecommendation.pictureLabel}
           </span>
           <div className="space-y-2">
@@ -150,41 +205,54 @@ export function FirstDayRecommendations({
                 <PawPrint className="h-3.5 w-3.5" />
               </span>
               <span>{primaryRecommendation.rowLabel}</span>
-              <Check className="ml-auto h-3.5 w-3.5 text-primary" />
+              <Check className="ms-auto h-3.5 w-3.5 text-primary" aria-hidden="true" />
             </div>
           </div>
         </RecommendationCard>
 
         <RecommendationCard
-          title="Make getting paid easy"
-          body="Send an online invoice and let clients pay by card from their private link."
-          tag="Get paid faster"
+          title={isAr ? "سهّل تحصيل المدفوعات" : "Make getting paid easy"}
+          body={
+            isAr
+              ? "أرسل فاتورة إلكترونية ودع العملاء يدفعون بالبطاقة من رابطهم الخاص."
+              : "Send an online invoice and let clients pay by card from their private link."
+          }
+          tag={isAr ? "تحصيل أسرع" : "Get paid faster"}
           tone="violet"
           tilt="sm:rotate-1"
         >
           <span className="flex items-center gap-2 text-xs font-semibold text-violet-700">
-            <ReceiptText className="h-4 w-4" /> Client billing
+            <ReceiptText className="h-4 w-4" aria-hidden="true" />{" "}
+            {isAr ? "فوترة العملاء" : "Client billing"}
           </span>
           <div className="rounded-lg bg-white/90 px-3 py-2.5 shadow-sm">
             <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Invoice total</span>
-              <span className="font-semibold text-slate-900">$68.00</span>
+              <span>{isAr ? "إجمالي الفاتورة" : "Invoice total"}</span>
+              <span className="font-semibold text-slate-900" dir="ltr">
+                {isAr ? "250.00 ر.س" : "$68.00"}
+              </span>
             </div>
             <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-violet-700">
-              <CreditCard className="h-3.5 w-3.5" /> Pay securely online
+              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {isAr ? "ادفع بأمان عبر الإنترنت" : "Pay securely online"}
             </div>
           </div>
         </RecommendationCard>
 
         <RecommendationCard
-          title="Give clients one simple place"
-          body="Share visits, vaccine history, and bills through a private client portal."
-          tag="Fewer status calls"
+          title={isAr ? "مكان واحد بسيط لعملائك" : "Give clients one simple place"}
+          body={
+            isAr
+              ? "شارك الزيارات وسجل التطعيمات والفواتير عبر بوابة عملاء خاصة."
+              : "Share visits, vaccine history, and bills through a private client portal."
+          }
+          tag={isAr ? "مكالمات استفسار أقل" : "Fewer status calls"}
           tone="coral"
           tilt="sm:-rotate-1"
         >
           <span className="flex items-center gap-2 text-xs font-semibold text-orange-700">
-            <Globe2 className="h-4 w-4" /> Client portal
+            <Globe2 className="h-4 w-4" aria-hidden="true" />{" "}
+            {isAr ? "بوابة العملاء" : "Client portal"}
           </span>
           <div className="flex items-center gap-2 rounded-lg bg-white/90 px-3 py-2.5 shadow-sm">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-100 text-orange-700">
@@ -192,10 +260,10 @@ export function FirstDayRecommendations({
             </span>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900">
-                Everything in one link
+                {isAr ? "كل شيء في رابط واحد" : "Everything in one link"}
               </p>
               <p className="text-[10px] text-slate-500">
-                Visits · Vaccines · Bills
+                {isAr ? "الزيارات · التطعيمات · الفواتير" : "Visits · Vaccines · Bills"}
               </p>
             </div>
           </div>

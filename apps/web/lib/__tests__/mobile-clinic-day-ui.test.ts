@@ -9,13 +9,13 @@ describe("mobile clinic-day UI", () => {
     const source = readDashboardPage("schedule");
 
     expect(source).toContain("function PhoneAgenda({");
-    expect(source).toContain("aria-label={`${rangeLabel} appointment agenda`}");
+    expect(source).toContain("aria-label={isAr ? agendaTitle : `${rangeLabel} appointment agenda`}");
     expect(source).toContain(
       'className="mt-4 max-w-full space-y-4 overflow-hidden sm:hidden"'
     );
     expect(source).toContain('className="hidden sm:block"');
     expect(source).toContain(
-      "aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`}"
+      "`Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`"
     );
     expect(source).toContain(
       'className="min-h-11 w-full overflow-hidden rounded-lg border border-border bg-card p-3'

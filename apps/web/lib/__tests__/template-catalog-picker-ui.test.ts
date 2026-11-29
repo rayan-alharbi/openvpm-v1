@@ -11,7 +11,7 @@ describe("template catalog picker UI", () => {
     expect(source).toContain("trpc.templates.searchCatalog.useQuery");
     expect(source).toContain("useDeferredValue(query)");
     expect(source).toContain("maxLength={TEMPLATE_CATALOG_SEARCH_MAX_LENGTH}");
-    expect(source).toContain('aria-label="Clear search"');
+    expect(source).toContain('aria-label={isAr ? "مسح البحث" : "Clear search"}');
     expect(source).toContain("Clear selected {label}");
     expect(source).toContain("onSelect(null)");
   });

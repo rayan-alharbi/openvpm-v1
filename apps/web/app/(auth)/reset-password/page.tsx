@@ -18,6 +18,7 @@ function ResetPasswordInner() {
   const params = useSearchParams();
   const token = params.get("token") ?? "";
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [done, setDone] = useState(false);
 
   const reset = trpc.auth.resetPassword.useMutation({
@@ -29,9 +30,15 @@ function ResetPasswordInner() {
           : err.message,
       ),
   });
-  const canSubmit =
+  const passwordMeetsPolicy =
     password.length >= AUTH_PASSWORD_MIN_LENGTH &&
     password.length <= AUTH_PASSWORD_MAX_LENGTH;
+  // A typo in a single unconfirmed field would lock the user out again.
+  const canSubmit = passwordMeetsPolicy && password === confirm;
+  const passwordsMismatch = confirm.length > 0 && password !== confirm;
+  const mismatchMessage = isAr
+    ? "كلمتا المرور غير متطابقتين."
+    : "Passwords don't match";
   const passwordHint = isAr
     ? `استخدم من ${AUTH_PASSWORD_MIN_LENGTH} إلى ${AUTH_PASSWORD_MAX_LENGTH} حرفًا.`
     : `Use ${AUTH_PASSWORD_MIN_LENGTH}-${AUTH_PASSWORD_MAX_LENGTH} characters.`;
@@ -55,7 +62,7 @@ function ResetPasswordInner() {
         </div>
 
         {done ? (
-          <div className="text-center">
+          <div className="text-center" role="status">
             <p className="text-sm text-foreground">{t.auth.passwordResetDone}</p>
             <Link
               href="/login"
@@ -72,8 +79,12 @@ function ResetPasswordInner() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!canSubmit) {
+              if (!passwordMeetsPolicy) {
                 toast.error(passwordHint);
+                return;
+              }
+              if (password !== confirm) {
+                toast.error(mismatchMessage);
                 return;
               }
               reset.mutate({ token, password });
@@ -95,19 +106,43 @@ function ResetPasswordInner() {
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 autoComplete="new-password"
                 aria-describedby="password-hint"
-                aria-invalid={password.length > 0 && !canSubmit}
+                aria-invalid={password.length > 0 && !passwordMeetsPolicy}
                 autoFocus
               />
               <p
                 id="password-hint"
                 className={`mt-1.5 text-xs ${
-                  password.length > 0 && !canSubmit
+                  password.length > 0 && !passwordMeetsPolicy
                     ? "text-destructive"
                     : "text-muted-foreground"
                 }`}
               >
                 {passwordHint}
               </p>
+            </div>
+            <div>
+              <label htmlFor="confirm" className="mb-1.5 block text-sm font-medium text-foreground">
+                {isAr ? "تأكيد كلمة المرور" : "Confirm password"}
+              </label>
+              <input
+                id="confirm"
+                type="password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                required
+                minLength={AUTH_PASSWORD_MIN_LENGTH}
+                maxLength={AUTH_PASSWORD_MAX_LENGTH}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                placeholder={isAr ? "أعد إدخال كلمة المرور" : "Re-enter your password"}
+                autoComplete="new-password"
+                aria-invalid={passwordsMismatch}
+                aria-describedby={passwordsMismatch ? "confirm-error" : undefined}
+              />
+              {passwordsMismatch ? (
+                <p id="confirm-error" className="mt-1.5 text-xs text-destructive">
+                  {mismatchMessage}
+                </p>
+              ) : null}
             </div>
             <button
               type="submit"

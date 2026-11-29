@@ -469,6 +469,29 @@ describe("settings admin stale target safety", () => {
     expect(getPracticeBlock).toContain("jurisdictionConfirmed:");
   });
 
+  it("returns only the clinic's own seller details with branding", async () => {
+    const row = { name: "Clinic", logoUrl: null, settings: {} };
+    const registered = createDb({
+      selectResults: [
+        [{ ...row, vatNumber: " 310122393500003 ", address: "Riyadh", phone: "0500000000" }],
+      ],
+    });
+    await expect(callerWithDb(registered.db).getBranding()).resolves.toMatchObject({
+      vatNumber: "310122393500003",
+      address: "Riyadh",
+      phone: "0500000000",
+    });
+
+    const unregistered = createDb({
+      selectResults: [[{ ...row, vatNumber: "", address: null, phone: null }]],
+    });
+    await expect(callerWithDb(unregistered.db).getBranding()).resolves.toMatchObject({
+      vatNumber: null,
+      address: null,
+      phone: null,
+    });
+  });
+
   it("rejects missing or deleted practice metadata reads", async () => {
     const { db } = createDb({ selectResults: [[], [], []] });
 

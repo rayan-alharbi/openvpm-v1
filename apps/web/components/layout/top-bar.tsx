@@ -122,7 +122,8 @@ export function TopBar({
 }) {
   const pathname = usePathname();
   const basePath = "/" + (pathname.split("/")[1] ?? "");
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const routeKey = routeKeys[basePath] as keyof typeof t.nav | undefined;
   const label =
     (routeKey && routeKey in t.nav ? t.nav[routeKey] : undefined) ??
@@ -179,7 +180,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onMenuOpen}
-          aria-label="Open navigation"
+          aria-label={isAr ? "فتح قائمة التنقل" : "Open navigation"}
           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
         >
           <Menu className="h-5 w-5" />
@@ -200,12 +201,12 @@ export function TopBar({
         <button
           type="button"
           onClick={onSearchOpen}
-          aria-label="Open search"
+          aria-label={isAr ? "فتح البحث" : "Open search"}
           className="flex h-9 items-center gap-2 rounded-lg border border-input bg-surface/60 px-2.5 text-sm text-muted-foreground transition-all duration-150 hover:border-foreground/25 hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-64 sm:px-3 md:w-72"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">{t.search.placeholder}</span>
-          <kbd className="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground md:inline">
+          <kbd className="ms-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground md:inline">
             ⌘K
           </kbd>
         </button>
@@ -218,6 +219,7 @@ export function TopBar({
               onClick={() => setNewMenuOpen((v) => !v)}
               aria-haspopup="menu"
               aria-expanded={newMenuOpen}
+              aria-label={t.nav.newAction}
             >
               <Plus className="h-4 w-4" />
               <span className="hidden sm:inline">{t.nav.newAction}</span>

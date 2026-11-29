@@ -1,10 +1,14 @@
+"use client";
+
 import * as React from "react";
 import Link from "next/link";
 import { Calendar, Home, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BrandBadge } from "@/components/brand/paw-mark";
+import { useOptionalLocale } from "@/lib/i18n";
 
 export function NotFoundView() {
+  const isAr = useOptionalLocale() === "ar";
   return (
     <main
       id="main-content"
@@ -21,22 +25,24 @@ export function NotFoundView() {
           404
         </p>
         <h1 className="mt-1 font-heading text-2xl font-semibold tracking-tight text-foreground">
-          Page not found
+          {isAr ? "الصفحة غير موجودة" : "Page not found"}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          This page may have moved, or the link may no longer be available.
+          {isAr
+            ? "ربما نُقلت هذه الصفحة، أو لم يعد الرابط متاحاً."
+            : "This page may have moved, or the link may no longer be available."}
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
           <Button asChild className="gap-2">
             <Link href="/">
               <Home className="h-4 w-4" aria-hidden="true" />
-              Go to Dashboard
+              {isAr ? "الذهاب إلى لوحة التحكم" : "Go to Dashboard"}
             </Link>
           </Button>
           <Button variant="outline" asChild className="gap-2">
             <Link href="/schedule">
               <Calendar className="h-4 w-4" aria-hidden="true" />
-              Open Schedule
+              {isAr ? "فتح الجدول" : "Open Schedule"}
             </Link>
           </Button>
         </div>

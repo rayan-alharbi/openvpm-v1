@@ -757,6 +757,136 @@ describe("Saudi Inventory Batches & Reconcilable Ledger Acceptance Criteria", ()
     });
   });
 
+  describe("Returns", () => {
+    async function seedProduct(stock: number) {
+      const productId = randomUUID();
+      await db.insert(schema.products).values({
+        id: productId,
+        practiceId: PRACTICE_ID,
+        name: `Return product ${productId.slice(0, 6)}`,
+        sku: `RET-${productId.slice(0, 6)}`,
+        unitPrice: "10.00",
+        stockQuantity: stock,
+        inventoryTracked: true,
+      });
+      return productId;
+    }
+
+    it("records the restocked product balance on a return without a batch", async () => {
+      const caller = createCaller("admin");
+      const productId = await seedProduct(5);
+      const res = await caller.processReturn({
+        productId,
+        quantity: 2,
+        condition: "restockable",
+        idempotencyKey: `ret-${randomUUID()}`,
+      });
+      expect(res.replayed).toBe(false);
+      expect(Number(res.movement!.balanceAfter)).toBe(7);
+    });
+
+    it("rejects a batch that belongs to a different product, without touching stock", async () => {
+      const caller = createCaller("admin");
+      const productA = await seedProduct(0);
+      const productB = await seedProduct(3);
+      const batch = await caller.createBatch({
+        productId: productA,
+        batchNumber: `LOT-${randomUUID().slice(0, 6)}`,
+        expirationDate: "2030-01-31",
+        quantity: 4,
+        locationId: LOCATION_MAIN_ID,
+      });
+      const batchId = (batch as any).batch?.id ?? (batch as any).id;
+
+      await expect(
+        caller.processReturn({
+          productId: productB,
+          batchId,
+          quantity: 1,
+          condition: "restockable",
+          idempotencyKey: `ret-${randomUUID()}`,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+      const [b] = await db
+        .select()
+        .from(schema.inventoryBatches)
+        .where(eq(schema.inventoryBatches.id, batchId));
+      expect(Number(b!.stockQuantity)).toBe(4);
+    });
+
+    it("applies an approved cycle count once and refuses to re-submit or re-approve it", async () => {
+      const caller = createCaller("admin");
+      const productId = await seedProduct(0);
+      const created = await caller.createBatch({
+        productId,
+        batchNumber: `LOT-${randomUUID().slice(0, 6)}`,
+        expirationDate: "2030-01-31",
+        quantity: 10,
+        locationId: LOCATION_WARD_ID,
+      });
+      const started = await caller.startCycleCount({ locationId: LOCATION_WARD_ID });
+      const line = (started.items as any[]).find((it) => it.batchId === (created as any).id);
+      expect(line).toBeDefined();
+
+      await caller.submitCycleCount({
+        cycleCountId: started.session.id,
+        items: [{ id: line.id, countedQuantity: 8 }],
+      });
+      await caller.approveCycleCount({ cycleCountId: started.session.id });
+      await expect(
+        caller.approveCycleCount({ cycleCountId: started.session.id }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        caller.submitCycleCount({
+          cycleCountId: started.session.id,
+          items: [{ id: line.id, countedQuantity: 5 }],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      const [p] = await db
+        .select()
+        .from(schema.products)
+        .where(eq(schema.products.id, productId));
+      expect(Number(p!.stockQuantity)).toBe(8);
+    });
+
+    it("rejects cycle count lines that belong to a different session", async () => {
+      const caller = createCaller("admin");
+      const productId = await seedProduct(0);
+      await caller.createBatch({
+        productId,
+        batchNumber: `LOT-${randomUUID().slice(0, 6)}`,
+        expirationDate: "2030-01-31",
+        quantity: 3,
+        locationId: LOCATION_WARD_ID,
+      });
+      const first = await caller.startCycleCount({ locationId: LOCATION_WARD_ID });
+      const second = await caller.startCycleCount({ locationId: LOCATION_WARD_ID });
+      const foreignLine = (first.items as any[])[0];
+      expect(foreignLine).toBeDefined();
+
+      await expect(
+        caller.submitCycleCount({
+          cycleCountId: second.session.id,
+          items: [{ id: foreignLine.id, countedQuantity: 0 }],
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("rejects a product from outside the clinic", async () => {
+      const caller = createCaller("admin");
+      await expect(
+        caller.processReturn({
+          productId: randomUUID(),
+          quantity: 1,
+          condition: "restockable",
+          idempotencyKey: `ret-${randomUUID()}`,
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+  });
+
   describe("Ledger Reconciliation & Stock Integrity", () => {
     it("reconciles movement history against recorded catalog stock", async () => {
       const adminCaller = createCaller("admin");

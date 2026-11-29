@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Banknote,
   CreditCard,
@@ -29,6 +29,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  halalasToSarString,
+  moneyToHalalas,
+  parseSarInputToHalalas,
+  splitHalalas,
+} from "./billing-money";
+import {
+  createPendingAttempts,
+  InvoiceSubmitError,
+  submitLegs,
+  unknownOutcomeMessage,
+} from "./billing-submit";
 
 export type SaudiPaymentMethod =
   | "cash"
@@ -115,15 +127,19 @@ function generateUuid(): string {
   });
 }
 
-function isRejection(e: any): boolean {
-  const code = e?.data?.code;
-  return (
-    code === "BAD_REQUEST" ||
-    code === "FORBIDDEN" ||
-    code === "UNAUTHORIZED" ||
-    code === "TOO_MANY_REQUESTS"
-  );
+interface PaymentAttempt {
+  idempotencyKey: string;
+  isSplit: boolean;
+  singleMethod: SaudiPaymentMethod;
+  singleAmount: string;
+  singleRef: string;
+  singleNotes: string;
+  legs: PaymentLeg[];
+  recordedLegIds: string[];
+  openingBalanceHalalas: number;
 }
+
+const pendingPayments = createPendingAttempts<PaymentAttempt>();
 
 export function formatSar(amount: number | string | null | undefined): string {
   const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
@@ -145,10 +161,7 @@ export function PaymentDialog({
     return `${(Number.isFinite(n) ? n : 0).toFixed(2)} SAR`;
   };
   const utils = trpc.useUtils();
-  const numericBalanceDue = useMemo(() => {
-    const b = Number(invoice.balanceDue ?? 0);
-    return Number.isFinite(b) && b > 0 ? b : 0;
-  }, [invoice.balanceDue]);
+  const currentBalanceHalalas = Math.max(0, moneyToHalalas(invoice.balanceDue));
 
   const [isSplit, setIsSplit] = useState(false);
   const [singleMethod, setSingleMethod] = useState<SaudiPaymentMethod>("mada");
@@ -160,10 +173,41 @@ export function PaymentDialog({
   const [idempotencyKey, setIdempotencyKey] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Balance when the dialog opened. Validation compares against this snapshot
+  // so a background refetch (or a partly recorded split) cannot move the goal
+  // posts while the cashier is still entering legs.
+  const [openingBalanceHalalas, setOpeningBalanceHalalas] = useState(0);
+  // Split legs the server already accepted in this dialog session. A retry
+  // after a mid-way failure skips them instead of sending them again.
+  const [recordedLegIds, setRecordedLegIds] = useState<string[]>([]);
+  // "unknown": the attempt may be recorded, only an unchanged resend is allowed.
+  // "conflict": the key is recorded with other details, nothing may be resent.
+  const [outcome, setOutcome] = useState<"unknown" | "conflict" | null>(null);
+  const wasOpenRef = useRef(false);
 
-  // Initialize form when opening
+  // Initialize the form only when the dialog opens. Re-running this on every
+  // balance change minted a new idempotency key and wiped the entered legs
+  // whenever the invoice refetched in the background.
   useEffect(() => {
-    if (open) {
+    const unresolved = pendingPayments.get(invoice.id);
+    if (open && !wasOpenRef.current && unresolved) {
+      setIdempotencyKey(unresolved.idempotencyKey);
+      setIsSplit(unresolved.isSplit);
+      setSingleMethod(unresolved.singleMethod);
+      setSingleAmount(unresolved.singleAmount);
+      setSingleRef(unresolved.singleRef);
+      setSingleNotes(unresolved.singleNotes);
+      setLegs(unresolved.legs);
+      setRecordedLegIds(unresolved.recordedLegIds);
+      setOpeningBalanceHalalas(unresolved.openingBalanceHalalas);
+      setIsSubmitting(false);
+      setOutcome("unknown");
+      setErrorMessage(unknownOutcomeMessage(isAr));
+    } else if (open && !wasOpenRef.current) {
+      setOutcome(null);
+      const balance = currentBalanceHalalas;
+      setOpeningBalanceHalalas(balance);
+      setRecordedLegIds([]);
       setIdempotencyKey(generateUuid());
       setErrorMessage(null);
       setIsSubmitting(false);
@@ -171,97 +215,82 @@ export function PaymentDialog({
       setSingleMethod("mada");
       setSingleRef("");
       setSingleNotes("");
-      const initialAmount = numericBalanceDue > 0 ? numericBalanceDue.toFixed(2) : "";
-      setSingleAmount(initialAmount);
+      setSingleAmount(balance > 0 ? halalasToSarString(balance) : "");
 
-      // Default split legs with two entries
-      const half1 = (numericBalanceDue / 2).toFixed(2);
-      const half2 = (numericBalanceDue - Number(half1)).toFixed(2);
+      // Default split legs with two entries that add up to the balance exactly.
+      const [half1 = 0, half2 = 0] = splitHalalas(balance, 2);
       setLegs([
         {
           id: generateUuid(),
           method: "cash",
-          amount: half1,
+          amount: halalasToSarString(half1),
           transactionRef: "",
           notes: "",
         },
         {
           id: generateUuid(),
           method: "mada",
-          amount: half2,
+          amount: halalasToSarString(half2),
           transactionRef: "",
           notes: "",
         },
       ]);
     }
-  }, [open, numericBalanceDue]);
+    wasOpenRef.current = open;
+  }, [open, currentBalanceHalalas, invoice.id, isAr]);
 
-  // Calculation of totals
-  const totalAllocated = useMemo(() => {
-    if (!isSplit) {
-      const val = parseFloat(singleAmount);
-      return Number.isFinite(val) ? val : 0;
-    }
-    return legs.reduce((sum, leg) => {
-      const val = parseFloat(leg.amount);
-      return sum + (Number.isFinite(val) ? val : 0);
-    }, 0);
-  }, [isSplit, singleAmount, legs]);
-
-  // Rounded to halalas so float noise (e.g. 50.1 + 49.9) never shows a phantom remainder.
-  const remainingToBalance = useMemo(() => {
-    return Math.max(0, Math.round((numericBalanceDue - totalAllocated) * 100) / 100);
-  }, [numericBalanceDue, totalAllocated]);
-
-  const isOverBalance = totalAllocated > numericBalanceDue + 0.009;
+  // Totals in integer halalas: a typed amount with more than two decimals is
+  // invalid rather than silently rounded.
+  const singleAmountHalalas = parseSarInputToHalalas(singleAmount);
+  const legHalalas = useMemo(
+    () => legs.map((leg) => parseSarInputToHalalas(leg.amount)),
+    [legs]
+  );
+  const totalAllocatedHalalas = isSplit
+    ? legHalalas.reduce<number>((sum, h) => sum + (h ?? 0), 0)
+    : singleAmountHalalas ?? 0;
+  const totalAllocated = totalAllocatedHalalas / 100;
+  const remainingHalalas = Math.max(0, openingBalanceHalalas - totalAllocatedHalalas);
+  const remainingToBalance = remainingHalalas / 100;
+  const isOverBalance = totalAllocatedHalalas > openingBalanceHalalas;
+  const numericBalanceDue = openingBalanceHalalas / 100;
 
   // Validation
   const isValid = useMemo(() => {
-    if (totalAllocated <= 0) return false;
+    if (totalAllocatedHalalas <= 0) return false;
     if (isOverBalance) return false;
 
     if (!isSplit) {
-      const amt = parseFloat(singleAmount);
-      if (!Number.isFinite(amt) || amt <= 0) return false;
-      // Electronic payments require transaction reference
-      if (
-        (singleMethod === "mada" ||
-          singleMethod === "credit_card" ||
-          singleMethod === "bank_transfer") &&
-        singleRef.trim().length === 0
-      ) {
-        // Warning, but allow proceed if notes exist
-      }
-      return true;
+      return singleAmountHalalas !== null && singleAmountHalalas > 0;
     }
 
-    // Split validation
-    if (legs.length === 0) return false;
-    for (const leg of legs) {
-      const amt = parseFloat(leg.amount);
-      if (!Number.isFinite(amt) || amt <= 0) return false;
-    }
-    return true;
-  }, [totalAllocated, isOverBalance, isSplit, singleAmount, singleMethod, singleRef, legs]);
+    // Split validation: every leg needs a positive, two-decimal amount.
+    if (legHalalas.length === 0) return false;
+    return legHalalas.every((h) => h !== null && h > 0);
+  }, [totalAllocatedHalalas, isOverBalance, isSplit, singleAmountHalalas, legHalalas]);
+
+  // Card and transfer payments are reconciled against the terminal or bank
+  // statement, so nudge for the reference (not required: cash has none).
+  const singleRefMissing =
+    !isSplit &&
+    (singleMethod === "mada" ||
+      singleMethod === "credit_card" ||
+      singleMethod === "bank_transfer") &&
+    singleRef.trim().length === 0;
 
   // Quick Preset Handlers
   const handleSetPreset = (fraction: number) => {
-    const amt = (numericBalanceDue * fraction).toFixed(2);
+    const targetHalalas = Math.round(openingBalanceHalalas * fraction);
     if (!isSplit) {
-      setSingleAmount(amt);
-    } else if (legs.length > 0) {
+      setSingleAmount(halalasToSarString(targetHalalas));
+    } else if (legs.length > 0 && recordedLegIds.length === 0) {
       // Split in halalas and give the remainder to the last leg, so e.g. 100.00
       // over 3 legs is 33.33 + 33.33 + 33.34 instead of leaving 0.01 unpaid.
-      const totalHalalas = Math.round(Number(amt) * 100);
-      const perLegHalalas = Math.floor(totalHalalas / legs.length);
+      const parts = splitHalalas(targetHalalas, legs.length);
       setLegs(
         legs.map((l, i) => ({
           ...l,
-          amount: (
-            (i === legs.length - 1
-              ? totalHalalas - perLegHalalas * (legs.length - 1)
-              : perLegHalalas) / 100
-          ).toFixed(2),
+          amount: halalasToSarString(parts[i] ?? 0),
         }))
       );
     }
@@ -269,13 +298,12 @@ export function PaymentDialog({
 
   // Split Legs Handlers
   const handleAddLeg = () => {
-    const remaining = Math.max(0, numericBalanceDue - totalAllocated);
     setLegs((prev) => [
       ...prev,
       {
         id: generateUuid(),
         method: "credit_card",
-        amount: remaining > 0 ? remaining.toFixed(2) : "0.00",
+        amount: halalasToSarString(remainingHalalas),
         transactionRef: "",
         notes: "",
       },
@@ -283,7 +311,7 @@ export function PaymentDialog({
   };
 
   const handleRemoveLeg = (id: string) => {
-    if (legs.length <= 1) return;
+    if (legs.length <= 1 || recordedLegIds.includes(id)) return;
     setLegs((prev) => prev.filter((l) => l.id !== id));
   };
 
@@ -292,9 +320,29 @@ export function PaymentDialog({
     field: keyof PaymentLeg,
     value: string
   ) => {
+    // A leg the server already recorded is locked: changing it would make the
+    // retry conflict with the payment that already exists.
+    if (recordedLegIds.includes(id)) return;
     setLegs((prev) =>
       prev.map((l) => (l.id === id ? { ...l, [field]: value } : l))
     );
+  };
+
+  const invalidateInvoiceQueries = () => {
+    utils.billing.listInvoices.invalidate();
+    utils.billing.getInvoice.invalidate({ id: invoice.id });
+    utils.billing.arSummary.invalidate();
+    utils.billing.listPayments.invalidate({ invoiceId: invoice.id });
+    utils.saudiBilling.getPaymentLedger.invalidate({ invoiceId: invoice.id });
+    utils.saudiBilling.listInvoices.invalidate();
+    utils.saudiBilling.getInvoice.invalidate({ id: invoice.id });
+  };
+
+  // Closing mid-request would hide the outcome of a payment that may already
+  // be on the ledger.
+  const handleOpenChange = (next: boolean) => {
+    if (!next && isSubmitting) return;
+    onOpenChange(next);
   };
 
   // Map UI method to valid backend enum for Saudi billing
@@ -305,148 +353,119 @@ export function PaymentDialog({
     return m;
   };
 
-  // Map to legacy / core payment method for fallback
-  const mapToCoreMethod = (
-    m: SaudiPaymentMethod
-  ): "cash" | "credit_card" | "debit_card" | "other" | "online" => {
-    switch (m) {
-      case "cash":
-        return "cash";
-      case "mada":
-        return "debit_card";
-      case "credit_card":
-        return "credit_card";
-      case "bank_transfer":
-        return "other";
-      case "electronic_provider":
-        return "online";
-    }
-  };
-
   const recordSaudiPayment = trpc.saudiBilling.recordPayment.useMutation();
-  const recordCorePayment = trpc.billing.recordPayment.useMutation();
 
   const handleSubmit = async () => {
-    if (!isValid || isSubmitting) return;
+    if (isSubmitting || outcome === "conflict") return;
+    if (!isValid && outcome !== "unknown") return;
 
     setIsSubmitting(true);
     setErrorMessage(null);
+    const recorded = [...recordedLegIds];
+    const saveAttempt = () =>
+      pendingPayments.set(invoice.id, {
+        idempotencyKey,
+        isSplit,
+        singleMethod,
+        singleAmount,
+        singleRef,
+        singleNotes,
+        legs,
+        recordedLegIds: [...recorded],
+        openingBalanceHalalas,
+      });
+    const payloadFor = (leg: PaymentLeg, key: string) => ({
+      invoiceId: invoice.id,
+      amount: halalasToSarString(parseSarInputToHalalas(leg.amount) ?? 0),
+      paymentMethod: mapToSaudiBackendMethod(leg.method),
+      transactionRef: leg.transactionRef.trim() || undefined,
+      notes: leg.notes.trim() || undefined,
+      idempotencyKey: key,
+    });
+    // Split legs are keyed by the leg itself, not its position: removing or
+    // reordering legs between retries must not make another leg reuse a key.
+    const submitted = isSplit
+      ? legs.map((leg) => ({
+          id: leg.id,
+          payload: payloadFor(leg, `${idempotencyKey}-leg-${leg.id}`),
+        }))
+      : [
+          {
+            id: idempotencyKey,
+            payload: payloadFor(
+              {
+                id: idempotencyKey,
+                method: singleMethod,
+                amount: singleAmount,
+                transactionRef: singleRef,
+                notes: singleNotes,
+              },
+              idempotencyKey
+            ),
+          },
+        ];
 
+    // Saved before sending: closing or unmounting mid-request keeps the key.
+    saveAttempt();
     try {
-      if (!isSplit) {
-        const amtNumber = parseFloat(singleAmount);
-        const mappedMethod = mapToCoreMethod(singleMethod);
-        const refNote = singleRef.trim()
-          ? `[Ref: ${singleRef.trim()}] ${singleNotes.trim()}`
-          : singleNotes.trim();
+      await submitLegs({
+        legs: submitted,
+        recordedIds: recordedLegIds,
+        priorUnknown: outcome === "unknown",
+        send: (payload) => recordSaudiPayment.mutateAsync(payload),
+        onRecorded: (id) => {
+          recorded.push(id);
+          setRecordedLegIds([...recorded]);
+          saveAttempt();
+        },
+      });
+      pendingPayments.clear(invoice.id);
+      setOutcome(null);
 
-        try {
-          await recordSaudiPayment.mutateAsync({
-            invoiceId: invoice.id,
-            amount: amtNumber.toFixed(2),
-            paymentMethod: mapToSaudiBackendMethod(singleMethod),
-            transactionRef: singleRef.trim() || undefined,
-            notes: singleNotes.trim() || undefined,
-            idempotencyKey,
-          });
-        } catch (e: any) {
-          // A rejection (e.g. amount over the balance, no permission) must be
-          // shown, not bypassed by recording through the core ledger instead.
-          if (isRejection(e)) throw e;
-          if (e?.data?.code === "CONFLICT") {
-            toast.info(
-              isAr
-                ? "تم معالجة هذه الدفعة مسبقاً (حماية من التكرار)"
-                : "This payment was already recorded (duplicate protection)"
-            );
-            onOpenChange(false);
-            return;
-          }
-          // Fallback to core if saudiBilling threw error
-          await recordCorePayment.mutateAsync({
-            invoiceId: invoice.id,
-            operationId: idempotencyKey,
-            amount: amtNumber.toFixed(2),
-            method: mappedMethod,
-            notes: refNote || undefined,
-          });
-        }
-
-        const methodConfig = PAYMENT_METHODS_CONFIG.find((m) => m.id === singleMethod);
-        toast.success(
-          isAr
-            ? `تم تسجيل الدفعة بنجاح بمبلغ ${money(amtNumber)} (${methodConfig?.labelAr})`
-            : `Payment of ${money(amtNumber)} recorded (${methodConfig?.labelEn})`
-        );
-      } else {
-        // Multi-leg split payment execution
-        for (let i = 0; i < legs.length; i++) {
-          const leg = legs[i];
-          const legAmt = parseFloat(leg.amount);
-          if (!Number.isFinite(legAmt) || legAmt <= 0) continue;
-
-          // Keyed by the leg itself, not its position: removing or reordering
-          // legs between retries must not make a different leg reuse a key.
-          const legIdemp = `${idempotencyKey}-leg-${leg.id}`;
-          try {
-            await recordSaudiPayment.mutateAsync({
-              invoiceId: invoice.id,
-              amount: legAmt.toFixed(2),
-              paymentMethod: mapToSaudiBackendMethod(leg.method),
-              transactionRef: leg.transactionRef.trim() || undefined,
-              notes: leg.notes.trim() || undefined,
-              idempotencyKey: legIdemp,
-            });
-          } catch (e: any) {
-            // An identical retry of a recorded leg succeeds on the server. A
-            // CONFLICT means this leg was already recorded with a different
-            // amount or method: stop instead of silently skipping it, and never
-            // fall back to the core ledger (that would record it twice).
-            if (e?.data?.code === "CONFLICT") {
-              throw new Error(
-                isAr
-                  ? `الدفعة ${i + 1} سُجّلت سابقاً بمبلغ أو طريقة مختلفة. أغلق النافذة وراجع دفعات الفاتورة قبل المتابعة.`
-                  : `Payment ${i + 1} was already recorded with a different amount or method. Close this dialog and check the invoice payments before continuing.`
-              );
-            }
-            if (isRejection(e)) throw e;
-            const mappedMethod = mapToCoreMethod(leg.method);
-            const legNote = `[Split ${i + 1}/${legs.length}] ${
-              leg.transactionRef ? `Ref: ${leg.transactionRef}` : ""
-            } ${leg.notes}`.trim();
-            await recordCorePayment.mutateAsync({
-              invoiceId: invoice.id,
-              operationId: leg.id,
-              amount: legAmt.toFixed(2),
-              method: mappedMethod,
-              notes: legNote || undefined,
-            });
-          }
-        }
-
-        toast.success(
-          isAr
+      const methodConfig = PAYMENT_METHODS_CONFIG.find((m) => m.id === singleMethod);
+      toast.success(
+        isSplit
+          ? isAr
             ? `تم تسجيل الدفعات المجزأة بنجاح بإجمالي ${money(totalAllocated)}`
             : `Split payments recorded, total ${money(totalAllocated)}`
-        );
-      }
+          : isAr
+            ? `تم تسجيل الدفعة بنجاح بمبلغ ${money(totalAllocated)} (${methodConfig?.labelAr})`
+            : `Payment of ${money(totalAllocated)} recorded (${methodConfig?.labelEn})`
+      );
 
-      // Invalidate relevant queries
-      utils.billing.listInvoices.invalidate();
-      utils.billing.getInvoice.invalidate({ id: invoice.id });
-      utils.billing.arSummary.invalidate();
-      utils.billing.listPayments.invalidate({ invoiceId: invoice.id });
-      utils.saudiBilling.getPaymentLedger.invalidate({ invoiceId: invoice.id });
-      utils.saudiBilling.listInvoices.invalidate();
-      utils.saudiBilling.getInvoice.invalidate({ id: invoice.id });
-
+      invalidateInvoiceQueries();
       onPaymentSuccess?.();
       onOpenChange(false);
     } catch (err: any) {
       console.error("Failed to record payment:", err);
+      const kind = err instanceof InvoiceSubmitError ? err.kind : "unknown";
+      let baseMsg: string;
+      if (kind === "unknown") {
+        setOutcome("unknown");
+        baseMsg = unknownOutcomeMessage(isAr);
+      } else {
+        pendingPayments.clear(invoice.id);
+        setOutcome(kind === "conflict" ? "conflict" : null);
+        const n = err.legIndex + 1;
+        baseMsg =
+          kind === "conflict"
+            ? isAr
+              ? `الدفعة ${n} سُجّلت سابقاً بمبلغ أو طريقة مختلفة. أغلق النافذة وراجع دفعات الفاتورة قبل المتابعة.`
+              : `Payment ${n} was already recorded with a different amount or method. Close this dialog and check the invoice payments before continuing.`
+            : err.message ||
+              (isAr
+                ? "فشل تسجيل الدفعة. يرجى المحاولة مرة أخرى."
+                : "Couldn't record the payment. Please try again.");
+      }
+      invalidateInvoiceQueries();
+      // Say how much is already on the ledger, so the cashier does not collect
+      // those legs from the client a second time.
       const msg =
-        err?.message ||
-        (isAr ? "فشل تسجيل الدفعة. يرجى المحاولة مرة أخرى." : "Couldn't record the payment. Please try again.");
+        isSplit && recorded.length > 0
+          ? isAr
+            ? `${baseMsg} (سُجّلت ${recorded.length} من ${legs.length} دفعات، وإعادة المحاولة ترسل الباقي فقط.)`
+            : `${baseMsg} (${recorded.length} of ${legs.length} payments were recorded; retrying sends only the rest.)`
+          : baseMsg;
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -455,7 +474,7 @@ export function PaymentDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-2xl border-border bg-card p-6 shadow-2xl text-start">
         <DialogHeader className="space-y-2 border-b border-border pb-4">
           <div className="flex items-center justify-between">
@@ -515,7 +534,7 @@ export function PaymentDialog({
           </div>
         )}
 
-        <div className="space-y-4 py-2">
+        <fieldset disabled={isSubmitting || outcome !== null} className="min-w-0 space-y-4 py-2">
           {/* Payment Type Selection (Single vs Split) */}
           <div className="flex items-center justify-between rounded-lg border border-border bg-background p-2">
             <div className="flex items-center gap-2 text-xs">
@@ -534,6 +553,8 @@ export function PaymentDialog({
               <Button
                 type="button"
                 variant={!isSplit ? "default" : "outline"}
+                aria-pressed={!isSplit}
+                disabled={recordedLegIds.length > 0}
                 size="sm"
                 className="h-7 text-xs"
                 onClick={() => setIsSplit(false)}
@@ -543,6 +564,7 @@ export function PaymentDialog({
               <Button
                 type="button"
                 variant={isSplit ? "default" : "outline"}
+                aria-pressed={isSplit}
                 size="sm"
                 className="h-7 text-xs gap-1"
                 onClick={() => setIsSplit(true)}
@@ -590,10 +612,17 @@ export function PaymentDialog({
             <div className="space-y-4 rounded-lg border border-border p-4 bg-background">
               {/* Method Selector Cards */}
               <div>
-                <label className="text-xs font-medium text-foreground block mb-2">
+                <span
+                  id="billing-payment-method-label"
+                  className="text-xs font-medium text-foreground block mb-2"
+                >
                   {isAr ? "وسيلة الدفع" : "Payment method"}
-                </label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                </span>
+                <div
+                  role="group"
+                  aria-labelledby="billing-payment-method-label"
+                  className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+                >
                   {PAYMENT_METHODS_CONFIG.map((method) => {
                     const Icon = method.icon;
                     const isSelected = singleMethod === method.id;
@@ -601,6 +630,7 @@ export function PaymentDialog({
                       <button
                         key={method.id}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => setSingleMethod(method.id)}
                         className={`flex flex-col items-start rounded-lg border p-2.5 text-start transition-all ${
                           isSelected
@@ -657,8 +687,16 @@ export function PaymentDialog({
                     value={singleRef}
                     onChange={(e) => setSingleRef(e.target.value)}
                     placeholder={isAr ? "رقم إيصال مدى، البطاقة، أو الحوالة" : "mada, card or transfer receipt number"}
+                    aria-describedby={singleRefMissing ? "billing-payment-ref-hint" : undefined}
                     className="text-xs font-mono"
                   />
+                  {singleRefMissing && (
+                    <p id="billing-payment-ref-hint" className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                      {isAr
+                        ? "يُنصح بإدخال رقم العملية لمطابقة الدفعة مع جهاز الشبكة أو كشف البنك."
+                        : "Add the receipt number so this payment can be matched to the terminal or bank statement."}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -696,13 +734,20 @@ export function PaymentDialog({
               </div>
 
               <div className="space-y-2">
-                {legs.map((leg, idx) => (
+                {legs.map((leg, idx) => {
+                  const isRecorded = recordedLegIds.includes(leg.id);
+                  return (
                   <div
                     key={leg.id}
-                    className="flex flex-col sm:flex-row items-center gap-2 rounded-lg border border-border/80 bg-muted/20 p-2 text-xs"
+                    className={`flex flex-col sm:flex-row items-center gap-2 rounded-lg border p-2 text-xs ${
+                      isRecorded
+                        ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30"
+                        : "border-border/80 bg-muted/20"
+                    }`}
                   >
                     <div className="w-full sm:w-1/3">
                       <select
+                        disabled={isRecorded}
                         value={leg.method}
                         onChange={(e) =>
                           handleUpdateLeg(
@@ -727,6 +772,7 @@ export function PaymentDialog({
                         type="number"
                         step="0.01"
                         min="0.01"
+                        disabled={isRecorded}
                         value={leg.amount}
                         onChange={(e) =>
                           handleUpdateLeg(leg.id, "amount", e.target.value)
@@ -743,6 +789,7 @@ export function PaymentDialog({
                     <div className="w-full sm:w-1/3">
                       <Input
                         type="text"
+                        disabled={isRecorded}
                         value={leg.transactionRef}
                         onChange={(e) =>
                           handleUpdateLeg(leg.id, "transactionRef", e.target.value)
@@ -753,7 +800,12 @@ export function PaymentDialog({
                       />
                     </div>
 
-                    {legs.length > 1 && (
+                    {isRecorded ? (
+                      <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {isAr ? "سُجّلت" : "Recorded"}
+                      </span>
+                    ) : legs.length > 1 ? (
                       <Button
                         type="button"
                         variant="ghost"
@@ -764,9 +816,10 @@ export function PaymentDialog({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
-                    )}
+                    ) : null}
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Split Summary Bar */}
@@ -814,7 +867,7 @@ export function PaymentDialog({
               {idempotencyKey.slice(0, 18)}...
             </span>
           </div>
-        </div>
+        </fieldset>
 
         <DialogFooter className="gap-2 border-t border-border pt-4">
           <Button
@@ -828,7 +881,7 @@ export function PaymentDialog({
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={!isValid || isSubmitting}
+            disabled={isSubmitting || outcome === "conflict" || (!isValid && outcome !== "unknown")}
             className="gap-2"
           >
             {isSubmitting ? (
@@ -839,7 +892,7 @@ export function PaymentDialog({
             ) : (
               <>
                 <CheckCircle2 className="h-4 w-4" />
-                {isAr ? "تأكيد تسجيل الدفعة" : "Record payment"} ({money(totalAllocated)})
+                {outcome === "unknown" ? (isAr ? "إعادة المحاولة" : "Retry") : isAr ? "تأكيد تسجيل الدفعة" : "Record payment"} ({money(totalAllocated)})
               </>
             )}
           </Button>

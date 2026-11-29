@@ -13,13 +13,19 @@ import { useTranslation } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 export default function ForgotPasswordPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
 
   const request = trpc.auth.requestPasswordReset.useMutation({
     onSuccess: () => setSent(true),
-    onError: (err) => toast.error(err.message),
+    onError: (err) =>
+      toast.error(
+        isAr
+          ? "تعذّر إرسال رابط إعادة التعيين. حاول مرة أخرى بعد قليل."
+          : err.message,
+      ),
   });
   const canSubmit = isAuthEmailLengthValid(email) && isValidEmail(email);
 
@@ -67,6 +73,7 @@ export default function ForgotPasswordPage() {
                 maxLength={AUTH_EMAIL_MAX_LENGTH}
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 placeholder={t.auth.emailPlaceholder}
+                dir="ltr"
                 autoComplete="email"
                 autoFocus
               />

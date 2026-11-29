@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import type { TourStep } from "./tour-steps";
 
 const CARD_W = 320;
@@ -114,8 +115,23 @@ export function Coachmark({
   onBack,
   onSkip,
 }: CoachmarkProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isCentered = !rect;
   const isLast = index === total - 1;
+
+  // Escape is the standard way out of a dialog; it skips the tour.
+  const onSkipRef = useRef(onSkip);
+  onSkipRef.current = onSkip;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A popover/menu the step asked the user to open handles (and
+      // prevents) its own Escape first; only a bare Escape skips the tour.
+      if (event.key === "Escape" && !event.defaultPrevented) onSkipRef.current();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   let basePosition: { left: number; top: number } | null = null;
   if (rect && typeof window !== "undefined") {
@@ -124,7 +140,12 @@ export function Coachmark({
       spaceRight > CARD_W + 32
         ? rect.right + GAP
         : Math.max(GAP, rect.left - CARD_W - GAP);
-    const top = Math.min(Math.max(rect.top, GAP), window.innerHeight - CARD_H);
+    // Clamp both ways: on short viewports innerHeight - CARD_H goes below
+    // the gap (or negative) and pushed the card off the top of the screen.
+    const top = Math.max(
+      GAP,
+      Math.min(rect.top, window.innerHeight - CARD_H - GAP),
+    );
     basePosition = { left, top };
   }
   const dodged = useDodgeFloatingUi(basePosition, rect);
@@ -150,7 +171,8 @@ export function Coachmark({
 
       <div
         role="dialog"
-        aria-label={step.title}
+        aria-labelledby={`tour-step-title-${step.id}`}
+        aria-describedby={`tour-step-body-${step.id}`}
         className={cn(
           "fixed z-[70] w-80 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-popover transition-[left,top] duration-200",
           isCentered && "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
@@ -160,14 +182,22 @@ export function Coachmark({
         <button
           type="button"
           onClick={onSkip}
-          aria-label="Skip tour"
+          aria-label={isAr ? "تخطَّ الجولة" : "Skip tour"}
           className="absolute end-3 top-3 rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
 
-        <h3 className="pe-6 font-heading text-base font-semibold">{step.title}</h3>
-        <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
+        <h3
+          id={`tour-step-title-${step.id}`}
+          className="pe-6 font-heading text-base font-semibold"
+        >
+          {step.title}
+        </h3>
+        <p
+          id={`tour-step-body-${step.id}`}
+          className="mt-1.5 text-sm leading-6 text-muted-foreground"
+        >
           {step.body}
         </p>
 
@@ -175,7 +205,11 @@ export function Coachmark({
           <div
             className="flex items-center gap-1.5"
             role="img"
-            aria-label={`Step ${index + 1} of ${total}`}
+            aria-label={
+              isAr
+                ? `الخطوة ${index + 1} من ${total}`
+                : `Step ${index + 1} of ${total}`
+            }
           >
             {Array.from({ length: total }).map((_, i) => (
               <span
@@ -189,18 +223,29 @@ export function Coachmark({
           </div>
           <div className="flex items-center gap-2">
             {index > 0 ? (
-              <Button variant="ghost" size="sm" onClick={onBack}>
-                Back
+              <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+                {isAr ? "السابق" : "Back"}
               </Button>
             ) : null}
             {/* On do-it steps (advanceOn) the page owns the primary action,
                 so the button reads as the way past, not the way forward. */}
             <Button
+              type="button"
               size="sm"
               variant={!isLast && step.advanceOn ? "ghost" : "default"}
               onClick={onNext}
             >
-              {isLast ? "Finish" : step.advanceOn ? "Skip this step" : "Next"}
+              {isAr
+                ? isLast
+                  ? "إنهاء"
+                  : step.advanceOn
+                    ? "تخطَّ هذه الخطوة"
+                    : "التالي"
+                : isLast
+                  ? "Finish"
+                  : step.advanceOn
+                    ? "Skip this step"
+                    : "Next"}
             </Button>
           </div>
         </div>
@@ -211,7 +256,7 @@ export function Coachmark({
             onClick={onSkip}
             className="mt-2 text-xs text-muted-foreground hover:underline"
           >
-            Skip tour
+            {isAr ? "تخطَّ الجولة" : "Skip tour"}
           </button>
         ) : null}
       </div>

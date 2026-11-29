@@ -406,8 +406,8 @@ export default function DashboardPage() {
             ))
           ) : pendingFollowUps.data?.length ? (
             pendingFollowUps.data.map((followUp) => {
-              const dueDate = followUp.dueDate!;
-              const overdue = dueDate < todayStr;
+              const dueDate = followUp.dueDate ?? null;
+              const overdue = dueDate !== null && dueDate < todayStr;
               return (
                 <div
                   key={followUp.closeoutId}
@@ -422,9 +422,19 @@ export default function DashboardPage() {
                     />
                     <div className="min-w-0">
                       <p className="font-medium">
-                        {followUp.patientName} ·{" "}
-                        {isAr ? "الاستحقاق" : "due"}{" "}
-                        {formatDueDate(dueDate, locale)}
+                        {followUp.patientName}
+                        {dueDate ? (
+                          <>
+                            {" · "}
+                            {isAr ? "الاستحقاق" : "due"}{" "}
+                            {formatDueDate(dueDate, locale)}
+                          </>
+                        ) : null}
+                        {overdue ? (
+                          <span className="ms-2 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                            {isAr ? "متأخرة" : "Overdue"}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-sm text-muted-foreground">
                         {isAr ? "المالك:" : "Owner:"} {followUp.clientFirstName}{" "}
@@ -516,7 +526,19 @@ export default function DashboardPage() {
               >
                 <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                   <Clock className="h-3.5 w-3.5" />
-                  <span>{formatTime(appt.startTime, locale, dashboardTimeZone)}</span>
+                  <span>
+                    {/* The list spans today and tomorrow; time alone made
+                        tomorrow's visits read as today's. */}
+                    {formatDateInputForTimeZone(
+                      new Date(appt.startTime),
+                      dashboardTimeZone,
+                    ) === tomorrowStr ? (
+                      <span className="me-1 font-medium text-foreground">
+                        {isAr ? "غداً" : "Tomorrow"}
+                      </span>
+                    ) : null}
+                    {formatTime(appt.startTime, locale, dashboardTimeZone)}
+                  </span>
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">
@@ -528,11 +550,15 @@ export default function DashboardPage() {
                         {appt.patientName ?? (isAr ? "فتح ملف المريض" : "Open patient")}
                       </Link>
                     ) : isAr ? "مريض غير معروف" : "Unknown Patient"}
-                    {appt.clientLastName && (
+                    {appt.clientFirstName || appt.clientLastName ? (
                       <span className="ms-1 font-normal text-muted-foreground">
-                        ({appt.clientFirstName} {appt.clientLastName})
+                        (
+                        {[appt.clientFirstName, appt.clientLastName]
+                          .filter(Boolean)
+                          .join(" ")}
+                        )
                       </span>
-                    )}
+                    ) : null}
                   </p>
                   {appt.typeName && (
                     <p className="text-xs text-muted-foreground">

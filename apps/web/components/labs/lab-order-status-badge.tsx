@@ -2,6 +2,7 @@
 
 import React from "react";
 import { cn } from "@/lib/utils";
+import { formatDateTime, useTranslation } from "@/lib/i18n";
 import {
   Clock,
   CheckCircle2,
@@ -120,9 +121,13 @@ export function LabOrderStatusBadge({
   size = "md",
   className,
 }: LabOrderStatusBadgeProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const normalizedKey = (status?.toLowerCase() ?? "ordered") as LabOrderStatus;
   const config = STATUS_CONFIG[normalizedKey] || STATUS_CONFIG.ordered;
   const Icon = config.icon;
+  const primaryLabel = isAr ? config.labelAr : config.labelEn;
+  const secondaryLabel = isAr ? config.labelEn : config.labelAr;
 
   const sizeClasses = {
     sm: "px-2 py-0.5 text-xs gap-1",
@@ -138,14 +143,21 @@ export function LabOrderStatusBadge({
         config.className,
         className
       )}
-      role="status"
-      aria-label={`Status: ${config.labelEn} (${config.labelAr})`}
+      aria-label={isAr ? `الحالة: ${primaryLabel}` : `Status: ${primaryLabel}`}
     >
-      {showIcon && <Icon className={cn("shrink-0", size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5")} />}
-      <span>{config.labelEn}</span>
+      {showIcon && (
+        <Icon
+          className={cn("shrink-0", size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5")}
+          aria-hidden="true"
+        />
+      )}
+      <span>{primaryLabel}</span>
       {bilingual && (
-        <span className="opacity-75 font-normal text-[0.9em] border-s border-current/20 ps-1.5 ms-0.5">
-          {config.labelAr}
+        <span
+          className="opacity-75 font-normal text-[0.9em] border-s border-current/20 ps-1.5 ms-0.5"
+          aria-hidden="true"
+        >
+          {secondaryLabel}
         </span>
       )}
     </span>
@@ -194,9 +206,13 @@ export function LabOrderPriorityBadge({
   bilingual?: boolean;
   className?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const key = (priority?.toLowerCase() ?? "routine") as LabOrderPriority;
   const config = PRIORITY_CONFIG[key] || PRIORITY_CONFIG.routine;
   const Icon = config.icon;
+  const primaryLabel = isAr ? config.labelAr : config.labelEn;
+  const secondaryLabel = isAr ? config.labelEn : config.labelAr;
 
   return (
     <span
@@ -205,14 +221,16 @@ export function LabOrderPriorityBadge({
         config.className,
         className
       )}
-      role="status"
-      aria-label={`Priority: ${config.labelEn}`}
+      aria-label={isAr ? `الأولوية: ${primaryLabel}` : `Priority: ${primaryLabel}`}
     >
-      {showIcon && Icon && <Icon className="w-3 h-3 shrink-0" />}
-      <span>{config.labelEn}</span>
+      {showIcon && Icon && <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />}
+      <span>{primaryLabel}</span>
       {bilingual && (
-        <span className="opacity-75 font-normal text-[0.9em] border-s border-current/20 ps-1 ms-0.5">
-          {config.labelAr}
+        <span
+          className="opacity-75 font-normal text-[0.9em] border-s border-current/20 ps-1 ms-0.5"
+          aria-hidden="true"
+        >
+          {secondaryLabel}
         </span>
       )}
     </span>
@@ -231,6 +249,8 @@ export function LabSourceBadge({
   bilingual?: boolean;
   className?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isInternal = source === "internal";
 
   return (
@@ -245,15 +265,31 @@ export function LabSourceBadge({
     >
       {isInternal ? (
         <>
-          <FlaskConical className="w-3 h-3 shrink-0" />
-          <span>Internal Lab</span>
-          {bilingual && <span className="opacity-75 text-[0.9em]">داخلي</span>}
+          <FlaskConical className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>{isAr ? "مختبر داخلي" : "Internal Lab"}</span>
+          {bilingual && (
+            <span className="opacity-75 text-[0.9em]" aria-hidden="true">
+              {isAr ? "Internal" : "داخلي"}
+            </span>
+          )}
         </>
       ) : (
         <>
-          <Building2 className="w-3 h-3 shrink-0" />
-          <span>{externalLabName ? `Ext: ${externalLabName}` : "External Lab"}</span>
-          {bilingual && <span className="opacity-75 text-[0.9em]">خارجي</span>}
+          <Building2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>
+            {externalLabName
+              ? isAr
+                ? `خارجي: ${externalLabName}`
+                : `Ext: ${externalLabName}`
+              : isAr
+                ? "مختبر خارجي"
+                : "External Lab"}
+          </span>
+          {bilingual && (
+            <span className="opacity-75 text-[0.9em]" aria-hidden="true">
+              {isAr ? "External" : "خارجي"}
+            </span>
+          )}
         </>
       )}
     </span>
@@ -270,6 +306,8 @@ export function LabOrderBillingBadge({
   billedAt?: Date | string | null;
   className?: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <span
       className={cn(
@@ -279,10 +317,18 @@ export function LabOrderBillingBadge({
           : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:border-amber-800",
         className
       )}
-      title={billed && billedAt ? `Billed at: ${String(billedAt)}` : undefined}
+      title={
+        billed && billedAt
+          ? `${isAr ? "تاريخ الفوترة" : "Billed at"}: ${formatDateTime(billedAt, locale)}`
+          : undefined
+      }
     >
-      <DollarSign className="w-3 h-3 shrink-0" />
-      <span>{billed ? "Billed · مفوتر" : "Unbilled · غير مفوتر"}</span>
+      <DollarSign className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span>
+        {billed
+          ? isAr ? "مفوتر" : "Billed"
+          : isAr ? "غير مفوتر" : "Unbilled"}
+      </span>
     </span>
   );
 }

@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { PawPrint, X } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
 import type { GuideContext } from "@/components/tour/guide-recipes";
 import type { WelcomeCardId } from "@/lib/welcome/cards";
-import { WELCOME_COPY } from "./welcome-copy";
+import { welcomeCopyFor } from "./welcome-copy";
 import { PolaroidCard, type WelcomeVariant } from "./polaroid-card";
 import { AiVignette } from "./vignettes/ai-vignette";
 import {
@@ -48,12 +50,42 @@ export function WelcomeSurface({
   onSkip: () => void;
   onSetupInstead: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const copy = welcomeCopyFor(locale);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onSkipRef = useRef(onSkip);
+  onSkipRef.current = onSkip;
+
+  // A modal dialog must take focus and close on Escape; otherwise keyboard
+  // and screen-reader users start behind the overlay with no way out.
+  useEffect(() => {
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialogRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onSkipRef.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previous?.focus?.();
+    };
+  }, []);
+
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Welcome to OpenVPM"
-      className="fixed inset-0 z-[80] overflow-y-auto"
+      aria-label={isAr ? "أهلًا بك في OpenVPM" : "Welcome to OpenVPM"}
+      className="fixed inset-0 z-[80] overflow-y-auto outline-none"
       style={{
         background:
           "linear-gradient(135deg, #fff7ed 0%, #f5f3ff 30%, #fdf2f8 60%, #ecfdf5 100%)",
@@ -62,10 +94,10 @@ export function WelcomeSurface({
       <button
         type="button"
         onClick={onSkip}
-        aria-label="Skip the welcome"
-        className="absolute right-4 top-4 rounded-full p-2 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-800"
+        aria-label={isAr ? "تخطَّ الترحيب" : "Skip the welcome"}
+        className="absolute end-4 top-4 rounded-full p-2 text-slate-500 transition-colors hover:bg-white/70 hover:text-slate-800"
       >
-        <X className="h-5 w-5" />
+        <X className="h-5 w-5" aria-hidden="true" />
       </button>
 
       <div className="mx-auto flex min-h-full max-w-5xl flex-col items-center justify-center px-6 pb-32 pt-14 text-center">
@@ -79,7 +111,7 @@ export function WelcomeSurface({
           {headline}
         </h1>
         <p className="mt-3 max-w-xl text-base leading-7 text-slate-600">
-          {WELCOME_COPY.subline}
+          {copy.subline}
         </p>
 
         <div className="mt-10 flex flex-wrap items-start justify-center gap-6">
@@ -136,16 +168,16 @@ export function WelcomeSurface({
             onClick={onSkip}
             className="text-sm font-medium text-slate-600 underline-offset-4 hover:underline"
           >
-            {WELCOME_COPY.skip}
+            {copy.skip}
           </button>
-          <p className="text-xs text-slate-500">{WELCOME_COPY.reopenHint}</p>
+          <p className="text-xs text-slate-500">{copy.reopenHint}</p>
           {showSetupLink ? (
             <button
               type="button"
               onClick={onSetupInstead}
               className="mt-2 text-sm font-semibold text-primary underline-offset-4 hover:underline"
             >
-              {WELCOME_COPY.setupInstead}
+              {copy.setupInstead}
             </button>
           ) : null}
         </div>

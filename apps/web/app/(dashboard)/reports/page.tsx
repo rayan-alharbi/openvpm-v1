@@ -39,7 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
 import { useCurrencyFormatter } from "@/lib/locale/useCurrency";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { downloadCsv } from "@/lib/csv/serialize";
 import { serializeReportCsv, sanitizeReportPdfData } from "@/lib/reports/export-security";
 
@@ -209,15 +209,17 @@ function ReportExportButtons({
   onCsv: () => void;
   onPdf: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="outline" size="sm" onClick={onCsv} className="gap-2">
         <Download className="h-4 w-4" />
-        Export CSV
+        {isAr ? "تصدير CSV" : "Export CSV"}
       </Button>
       <Button variant="outline" size="sm" onClick={onPdf} className="gap-2">
         <Download className="h-4 w-4" />
-        Export PDF
+        {isAr ? "تصدير PDF" : "Export PDF"}
       </Button>
     </div>
   );
@@ -230,25 +232,38 @@ function ReportError({
   message: string;
   onRetry: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
-    <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-8 text-center">
+    <div
+      role="alert"
+      className="rounded-lg border border-destructive/30 bg-destructive/5 p-8 text-center"
+    >
       <AlertTriangle className="mx-auto h-8 w-8 text-destructive" />
-      <p className="mt-3 font-medium">Could not load report</p>
+      <p className="mt-3 font-medium">
+        {isAr ? "تعذّر تحميل التقرير" : "Could not load report"}
+      </p>
       <p className="mt-1 text-sm text-muted-foreground">{message}</p>
       <Button variant="outline" size="sm" onClick={onRetry} className="mt-4">
-        Retry
+        {isAr ? "إعادة المحاولة" : "Retry"}
       </Button>
     </div>
   );
 }
 
 function ReportMissingData({ onRetry }: { onRetry: () => void }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <EmptyState
       icon={AlertTriangle}
-      title="Could not load report data"
-      description="The report request finished without returning data. Try loading it again."
-      action={{ label: "Retry", onClick: onRetry }}
+      title={isAr ? "تعذّر تحميل بيانات التقرير" : "Could not load report data"}
+      description={
+        isAr
+          ? "انتهى طلب التقرير دون إرجاع أي بيانات. حاول تحميله مرة أخرى."
+          : "The report request finished without returning data. Try loading it again."
+      }
+      action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: onRetry }}
       className="border-destructive/30 bg-destructive/5"
     />
   );
@@ -265,6 +280,8 @@ function DateRangeControls({
   timeZone?: string | null;
   validationMessage?: string | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const setPreset = (preset: ReportDatePreset) => {
     onChange(reportPresetDateRange(preset, new Date(), timeZone));
   };
@@ -275,7 +292,7 @@ function DateRangeControls({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-xs font-medium text-muted-foreground">
-            Start
+            {isAr ? "من تاريخ" : "Start"}
             <Input
               type="date"
               value={value.startDate}
@@ -288,7 +305,7 @@ function DateRangeControls({
             />
           </label>
           <label className="text-xs font-medium text-muted-foreground">
-            End
+            {isAr ? "إلى تاريخ" : "End"}
             <Input
               type="date"
               value={value.endDate}
@@ -307,24 +324,24 @@ function DateRangeControls({
             size="sm"
             onClick={() => setPreset("last30")}
           >
-            Last 30 Days
+            {isAr ? "آخر 30 يوماً" : "Last 30 Days"}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setPreset("month")}
           >
-            Month to Date
+            {isAr ? "الشهر الحالي حتى اليوم" : "Month to Date"}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setPreset("lastMonth")}
           >
-            Last Month
+            {isAr ? "الشهر الماضي" : "Last Month"}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setPreset("year")}>
-            Year to Date
+            {isAr ? "السنة الحالية حتى اليوم" : "Year to Date"}
           </Button>
         </div>
       </div>
@@ -340,17 +357,39 @@ function DateRangeControls({
   );
 }
 
+/**
+ * The shared date-range validator returns English messages; map the known
+ * ones to Arabic so the inline error and the panel match the UI language.
+ */
+function localizeDateRangeError(message: string, isAr: boolean): string {
+  if (!isAr) return message;
+  if (message === "Start date is required") return "تاريخ البداية مطلوب";
+  if (message === "End date is required") return "تاريخ النهاية مطلوب";
+  if (message === "Start date must be on or before end date") {
+    return "يجب أن يكون تاريخ البداية في تاريخ النهاية أو قبله";
+  }
+  const maxDays = /cannot exceed (\d+) days/.exec(message);
+  if (maxDays) return `لا يمكن أن يتجاوز نطاق التقرير ${maxDays[1]} يوماً`;
+  return "نطاق تاريخ التقرير غير صالح";
+}
+
 function ReportDateRangeInvalid({ message }: { message: string }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-8 text-center">
       <AlertTriangle className="mx-auto h-8 w-8 text-destructive" />
-      <p className="mt-3 font-medium">Choose a valid report date range</p>
+      <p className="mt-3 font-medium">
+        {isAr ? "اختر نطاقاً زمنياً صالحاً للتقرير" : "Choose a valid report date range"}
+      </p>
       <p className="mt-1 text-sm text-muted-foreground">{message}</p>
     </div>
   );
 }
 
 function RevenueTab({ dateRange }: { dateRange: DateRange }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const formatCurrency = useCurrencyFormatter();
   const { data, isLoading, isError, error, refetch } =
     trpc.reports.revenue.useQuery(dateRange);
@@ -371,9 +410,13 @@ function RevenueTab({ dateRange }: { dateRange: DateRange }) {
       : null;
   const rangeSubtitle =
     diff !== null && diff !== 0
-      ? `${diff > 0 ? "+" : ""}${diff}% vs previous period`
+      ? isAr
+        ? `${diff > 0 ? "+" : ""}${diff}% مقارنة بالفترة السابقة`
+        : `${diff > 0 ? "+" : ""}${diff}% vs previous period`
       : diff === null && data.total > 0
-        ? "New collections this period"
+        ? isAr
+          ? "تحصيلات جديدة في هذه الفترة"
+          : "New collections this period"
         : undefined;
   const revenueRows = [
     [
@@ -409,16 +452,20 @@ function RevenueTab({ dateRange }: { dateRange: DateRange }) {
 
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">Payments less refunds, by date received. Credits and write-offs are excluded.</p>
+      <p className="text-sm text-muted-foreground">
+        {isAr
+          ? "المدفوعات ناقص المبالغ المستردة حسب تاريخ الاستلام. لا تشمل الأرصدة الدائنة والمبالغ المشطوبة."
+          : "Payments less refunds, by date received. Credits and write-offs are excluded."}
+      </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <KpiCard
-          title="Selected Range"
+          title={isAr ? "الفترة المحددة" : "Selected Range"}
           value={formatCurrency(data.total)}
           subtitle={rangeSubtitle}
           icon={DollarSign}
         />
         <KpiCard
-          title="Previous Period"
+          title={isAr ? "الفترة السابقة" : "Previous Period"}
           value={formatCurrency(data.previousTotal)}
           icon={TrendingUp}
         />
@@ -427,7 +474,7 @@ function RevenueTab({ dateRange }: { dateRange: DateRange }) {
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h3 className="text-sm font-medium text-muted-foreground">
-            Daily Net Collections
+            {isAr ? "صافي التحصيلات اليومية" : "Daily Net Collections"}
           </h3>
           <ReportExportButtons
             onCsv={exportRevenue}
@@ -443,8 +490,12 @@ function RevenueTab({ dateRange }: { dateRange: DateRange }) {
           <EmptyState
             className="border-0 bg-transparent py-12"
             icon={DollarSign}
-            title="No collections for this period"
-            description="Payments and refunds appear on the date received. Credits and write-offs are not cash collections."
+            title={isAr ? "لا توجد تحصيلات في هذه الفترة" : "No collections for this period"}
+            description={
+              isAr
+                ? "تظهر المدفوعات والمبالغ المستردة بتاريخ استلامها. الأرصدة الدائنة والمبالغ المشطوبة ليست تحصيلات نقدية."
+                : "Payments and refunds appear on the date received. Credits and write-offs are not cash collections."
+            }
           />
         )}
       </div>
@@ -453,6 +504,8 @@ function RevenueTab({ dateRange }: { dateRange: DateRange }) {
 }
 
 function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data, isLoading, isError, error, refetch } =
     trpc.reports.appointments.useQuery(dateRange);
 
@@ -520,16 +573,24 @@ function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
         onPdf={exportAppointmentsPdf}
       />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard title="Total" value={String(data.total)} icon={CalendarCheck} />
         <KpiCard
-          title="Completed"
-          value={String(data.completed)}
+          title={isAr ? "الإجمالي" : "Total"}
+          value={formatNumber(data.total, locale)}
+          icon={CalendarCheck}
+        />
+        <KpiCard
+          title={isAr ? "المكتملة" : "Completed"}
+          value={formatNumber(data.completed, locale)}
           icon={CheckCircle}
         />
-        <KpiCard title="No-Shows" value={String(data.noShows)} icon={UserX} />
         <KpiCard
-          title="Cancellations"
-          value={String(data.cancelled)}
+          title={isAr ? "عدم الحضور" : "No-Shows"}
+          value={formatNumber(data.noShows, locale)}
+          icon={UserX}
+        />
+        <KpiCard
+          title={isAr ? "الإلغاءات" : "Cancellations"}
+          value={formatNumber(data.cancelled, locale)}
           icon={XCircle}
         />
       </div>
@@ -538,14 +599,21 @@ function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-sm font-medium text-muted-foreground">
-            Fill Rate
+            {isAr ? "نسبة الإشغال" : "Fill Rate"}
           </h3>
           <span className="text-lg font-semibold">{data.fillRate}%</span>
         </div>
-        <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          role="progressbar"
+          aria-label={isAr ? "نسبة الإشغال" : "Fill rate"}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.max(0, Math.min(data.fillRate, 100))}
+          className="h-3 w-full overflow-hidden rounded-full bg-muted"
+        >
           <div
             className="h-full rounded-full bg-teal-600 transition-all"
-            style={{ width: `${Math.min(data.fillRate, 100)}%` }}
+            style={{ width: `${Math.max(0, Math.min(data.fillRate, 100))}%` }}
           />
         </div>
       </div>
@@ -554,25 +622,25 @@ function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
       {data.byDoctor.length > 0 ? (
         <div className="rounded-lg border border-border bg-card p-5">
           <h3 className="mb-4 text-sm font-medium text-muted-foreground">
-            Doctor Breakdown
+            {isAr ? "التوزيع حسب الطبيب" : "Doctor Breakdown"}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="pb-2 font-medium">Doctor</th>
-                  <th className="pb-2 font-medium text-right">Total</th>
-                  <th className="pb-2 font-medium text-right">Completed</th>
-                  <th className="pb-2 font-medium text-right">Completion Rate</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th className="pb-2 text-start font-medium">{isAr ? "الطبيب" : "Doctor"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "الإجمالي" : "Total"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "المكتملة" : "Completed"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "نسبة الإنجاز" : "Completion Rate"}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.byDoctor.map((doc) => (
                   <tr key={doc.doctorName} className="border-b border-border last:border-0">
                     <td className="py-2">{doc.doctorName}</td>
-                    <td className="py-2 text-right">{doc.total}</td>
-                    <td className="py-2 text-right">{doc.completed}</td>
-                    <td className="py-2 text-right">
+                    <td className="py-2 text-end">{doc.total}</td>
+                    <td className="py-2 text-end">{doc.completed}</td>
+                    <td className="py-2 text-end">
                       {doc.total > 0
                         ? Math.round((doc.completed / doc.total) * 100)
                         : 0}
@@ -587,8 +655,12 @@ function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
       ) : (
         <EmptyState
           icon={CalendarCheck}
-          title="No doctor breakdown available"
-          description="Appointments will be grouped by assigned doctor for the selected date range."
+          title={isAr ? "لا يتوفر توزيع حسب الطبيب" : "No doctor breakdown available"}
+          description={
+            isAr
+              ? "ستُجمَّع المواعيد حسب الطبيب المسؤول ضمن النطاق الزمني المحدد."
+              : "Appointments will be grouped by assigned doctor for the selected date range."
+          }
         />
       )}
     </div>
@@ -596,6 +668,8 @@ function AppointmentsTab({ dateRange }: { dateRange: DateRange }) {
 }
 
 function ServicesTab({ dateRange }: { dateRange: DateRange }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const formatCurrency = useCurrencyFormatter();
   const { data, isLoading, isError, error, refetch } =
     trpc.reports.topServices.useQuery(dateRange);
@@ -639,8 +713,12 @@ function ServicesTab({ dateRange }: { dateRange: DateRange }) {
         />
         <EmptyState
           icon={BarChart3}
-          title="No service data available"
-          description="No billed service items were found for the selected range."
+          title={isAr ? "لا توجد بيانات خدمات" : "No service data available"}
+          description={
+            isAr
+              ? "لم يتم العثور على خدمات مفوترة ضمن النطاق المحدد."
+              : "No billed service items were found for the selected range."
+          }
         />
       </div>
     );
@@ -651,7 +729,7 @@ function ServicesTab({ dateRange }: { dateRange: DateRange }) {
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h3 className="text-sm font-medium text-muted-foreground">
-            Top 10 Services by Count
+            {isAr ? "أعلى 10 خدمات حسب العدد" : "Top 10 Services by Count"}
           </h3>
           <ReportExportButtons
             onCsv={exportServices}
@@ -663,23 +741,23 @@ function ServicesTab({ dateRange }: { dateRange: DateRange }) {
 
       <div className="rounded-lg border border-border bg-card p-5">
         <h3 className="mb-4 text-sm font-medium text-muted-foreground">
-          Service Details
+          {isAr ? "تفاصيل الخدمات" : "Service Details"}
         </h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th className="pb-2 font-medium">Service</th>
-                <th className="pb-2 font-medium text-right">Count</th>
-                <th className="pb-2 font-medium text-right">Billed charges</th>
+              <tr className="border-b border-border text-start text-muted-foreground">
+                <th className="pb-2 text-start font-medium">{isAr ? "الخدمة" : "Service"}</th>
+                <th className="pb-2 font-medium text-end">{isAr ? "العدد" : "Count"}</th>
+                <th className="pb-2 font-medium text-end">{isAr ? "المبالغ المفوترة" : "Billed charges"}</th>
               </tr>
             </thead>
             <tbody>
               {data.items.map((svc) => (
                 <tr key={svc.name} className="border-b border-border last:border-0">
                   <td className="py-2">{svc.name}</td>
-                  <td className="py-2 text-right">{svc.count}</td>
-                  <td className="py-2 text-right">{formatCurrency(svc.revenue)}</td>
+                  <td className="py-2 text-end">{svc.count}</td>
+                  <td className="py-2 text-end">{formatCurrency(svc.revenue)}</td>
                 </tr>
               ))}
             </tbody>
@@ -691,6 +769,8 @@ function ServicesTab({ dateRange }: { dateRange: DateRange }) {
 }
 
 function InventoryTab() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { data, isLoading, isError, error, refetch } =
     trpc.reports.inventoryAlerts.useQuery();
 
@@ -760,8 +840,12 @@ function InventoryTab() {
         />
         <EmptyState
           icon={CheckCircle}
-          title="All stock levels OK"
-          description="No low stock, expired, or expiring products detected."
+          title={isAr ? "جميع مستويات المخزون سليمة" : "All stock levels OK"}
+          description={
+            isAr
+              ? "لا توجد منتجات منخفضة المخزون أو منتهية الصلاحية أو قريبة الانتهاء."
+              : "No low stock, expired, or expiring products detected."
+          }
         />
       </div>
     );
@@ -779,17 +863,17 @@ function InventoryTab() {
           <div className="mb-4 flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
             <h3 className="text-sm font-medium text-amber-800 dark:text-amber-300">
-              Low Stock Alerts ({data.lowStock.length})
+              {isAr ? "تنبيهات انخفاض المخزون" : "Low Stock Alerts"} ({data.lowStock.length})
             </h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-amber-200 text-left text-amber-700 dark:border-amber-800 dark:text-amber-400">
-                  <th className="pb-2 font-medium">Product</th>
-                  <th className="pb-2 font-medium">SKU</th>
-                  <th className="pb-2 font-medium text-right">Stock</th>
-                  <th className="pb-2 font-medium text-right">Reorder Point</th>
+                <tr className="border-b border-amber-200 text-start text-amber-700 dark:border-amber-800 dark:text-amber-400">
+                  <th className="pb-2 text-start font-medium">{isAr ? "المنتج" : "Product"}</th>
+                  <th className="pb-2 text-start font-medium">{isAr ? "رمز الصنف" : "SKU"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "المخزون" : "Stock"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "حد إعادة الطلب" : "Reorder Point"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -800,8 +884,8 @@ function InventoryTab() {
                   >
                     <td className="py-2">{item.name}</td>
                     <td className="py-2 text-muted-foreground">{item.sku ?? "-"}</td>
-                    <td className="py-2 text-right font-medium">{item.stockQuantity}</td>
-                    <td className="py-2 text-right">{item.reorderPoint ?? 10}</td>
+                    <td className="py-2 text-end font-medium">{item.stockQuantity}</td>
+                    <td className="py-2 text-end">{item.reorderPoint ?? 10}</td>
                   </tr>
                 ))}
               </tbody>
@@ -816,17 +900,17 @@ function InventoryTab() {
           <div className="mb-4 flex items-center gap-2">
             <XCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
             <h3 className="text-sm font-medium text-red-800 dark:text-red-300">
-              Expired Products ({data.expired.length})
+              {isAr ? "منتجات منتهية الصلاحية" : "Expired Products"} ({data.expired.length})
             </h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-red-200 text-left text-red-700 dark:border-red-800 dark:text-red-400">
-                  <th className="pb-2 font-medium">Product</th>
-                  <th className="pb-2 font-medium">SKU</th>
-                  <th className="pb-2 font-medium text-right">Stock</th>
-                  <th className="pb-2 font-medium text-right">Expiration Date</th>
+                <tr className="border-b border-red-200 text-start text-red-700 dark:border-red-800 dark:text-red-400">
+                  <th className="pb-2 text-start font-medium">{isAr ? "المنتج" : "Product"}</th>
+                  <th className="pb-2 text-start font-medium">{isAr ? "رمز الصنف" : "SKU"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "المخزون" : "Stock"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "تاريخ الانتهاء" : "Expiration Date"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -837,8 +921,8 @@ function InventoryTab() {
                   >
                     <td className="py-2">{item.name}</td>
                     <td className="py-2 text-muted-foreground">{item.sku ?? "-"}</td>
-                    <td className="py-2 text-right">{item.stockQuantity}</td>
-                    <td className="py-2 text-right font-medium">{item.expirationDate}</td>
+                    <td className="py-2 text-end">{item.stockQuantity}</td>
+                    <td className="py-2 text-end font-medium">{item.expirationDate}</td>
                   </tr>
                 ))}
               </tbody>
@@ -853,17 +937,17 @@ function InventoryTab() {
           <div className="mb-4 flex items-center gap-2">
             <Activity className="h-5 w-5 text-orange-600 dark:text-orange-400" />
             <h3 className="text-sm font-medium text-orange-800 dark:text-orange-300">
-              Expiring Soon ({data.expiringSoon.length})
+              {isAr ? "تنتهي صلاحيتها قريباً" : "Expiring Soon"} ({data.expiringSoon.length})
             </h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-orange-200 text-left text-orange-700 dark:border-orange-800 dark:text-orange-400">
-                  <th className="pb-2 font-medium">Product</th>
-                  <th className="pb-2 font-medium">SKU</th>
-                  <th className="pb-2 font-medium text-right">Stock</th>
-                  <th className="pb-2 font-medium text-right">Expiration Date</th>
+                <tr className="border-b border-orange-200 text-start text-orange-700 dark:border-orange-800 dark:text-orange-400">
+                  <th className="pb-2 text-start font-medium">{isAr ? "المنتج" : "Product"}</th>
+                  <th className="pb-2 text-start font-medium">{isAr ? "رمز الصنف" : "SKU"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "المخزون" : "Stock"}</th>
+                  <th className="pb-2 font-medium text-end">{isAr ? "تاريخ الانتهاء" : "Expiration Date"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -874,8 +958,8 @@ function InventoryTab() {
                   >
                     <td className="py-2">{item.name}</td>
                     <td className="py-2 text-muted-foreground">{item.sku ?? "-"}</td>
-                    <td className="py-2 text-right">{item.stockQuantity}</td>
-                    <td className="py-2 text-right font-medium">{item.expirationDate}</td>
+                    <td className="py-2 text-end">{item.stockQuantity}</td>
+                    <td className="py-2 text-end font-medium">{item.expirationDate}</td>
                   </tr>
                 ))}
               </tbody>
@@ -890,13 +974,18 @@ function InventoryTab() {
 export default function ReportsPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   if (status === "loading") {
     return (
-      <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
+      <div
+        role="status"
+        className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground"
+      >
         <div className="flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Checking report access...
+          {isAr ? "جارٍ التحقق من صلاحية الوصول للتقارير..." : "Checking report access..."}
         </div>
       </div>
     );
@@ -906,10 +995,14 @@ export default function ReportsPage() {
     return (
       <EmptyState
         icon={BarChart3}
-        title="Reports are restricted"
-        description="Only administrators and veterinarians can view practice reports."
+        title={isAr ? "التقارير مقيّدة" : "Reports are restricted"}
+        description={
+          isAr
+            ? "يمكن للمديرين والأطباء البيطريين فقط عرض تقارير العيادة."
+            : "Only administrators and veterinarians can view practice reports."
+        }
         action={{
-          label: "Back to dashboard",
+          label: isAr ? "العودة إلى لوحة التحكم" : "Back to dashboard",
           onClick: () => router.push("/"),
         }}
       />
@@ -949,8 +1042,11 @@ function ReportsDashboard() {
     reportSettings === undefined;
   const reportSettingsReady =
     !needsDateRange || Boolean(reportSettings && !settingsQuery.error);
-  const dateRangeValidationMessage =
+  const rawDateRangeError =
     needsDateRange && dateRange ? reportDateRangeInputError(dateRange) : null;
+  const dateRangeValidationMessage = rawDateRangeError
+    ? localizeDateRangeError(rawDateRangeError, isAr)
+    : null;
   const hasValidDateRange =
     reportSettingsReady &&
     (!needsDateRange ||
@@ -964,7 +1060,9 @@ function ReportsDashboard() {
         <div>
           <h2 className="font-heading text-2xl font-bold tracking-tight">{isAr ? "التقارير" : "Reports"}</h2>
           <p className="text-sm text-muted-foreground">
-            Practice analytics, ZATCA tax reconciliation, and livestock herd operations
+            {isAr
+              ? "تحليلات العيادة، ومطابقة ضريبة هيئة الزكاة والضريبة والجمارك، وعمليات قطعان الماشية"
+              : "Practice analytics, ZATCA tax reconciliation, and livestock herd operations"}
           </p>
         </div>
 
@@ -973,7 +1071,7 @@ function ReportsDashboard() {
           <Building2 className="h-4 w-4 text-muted-foreground" />
           <span className="text-xs font-medium text-muted-foreground">{isAr ? "الفرع:" : "Branch:"}</span>
           <select
-            aria-label="Filter reports by branch"
+            aria-label={isAr ? "تصفية التقارير حسب الفرع" : "Filter reports by branch"}
             value={selectedBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
             className="h-8 rounded-md border border-input bg-background px-2.5 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
@@ -1086,12 +1184,21 @@ function FieldExplainer({
   const title = isAr ? titleAr : titleEn;
   const definition = isAr ? definitionAr : definitionEn;
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
   return (
     <div className="relative inline-flex items-center">
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="ml-1 inline-flex text-muted-foreground hover:text-foreground focus:outline-none"
+        className="ms-1 inline-flex rounded-sm text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-expanded={open}
         title={`${title} - ${definition}`}
         aria-label={isAr ? `شرح الحقل: ${title}` : `Field explanation: ${title}`}
       >
@@ -1105,7 +1212,7 @@ function FieldExplainer({
           />
           <div
             role="tooltip"
-            className="absolute left-0 top-full z-50 mt-1.5 w-80 rounded-md border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
+            className="absolute end-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
           >
             <div className="flex items-center justify-between border-b border-border/50 pb-1.5 font-semibold text-foreground">
               <span>{title}</span>
@@ -1200,7 +1307,9 @@ function FinancialTab({
             <span>{isAr ? "التقرير المالي والمطابقة المحاسبية" : "Financial & Collections Report"}</span>
           </h3>
           <p className="text-xs text-muted-foreground">
-            Strict separation of emitted sales, actual collections, and net ZATCA VAT liability (15%).
+            {isAr
+              ? "فصل واضح بين المبيعات الصادرة والتحصيلات الفعلية وصافي ضريبة القيمة المضافة المستحقة لهيئة الزكاة (15%)."
+              : "Strict separation of emitted sales, actual collections, and net ZATCA VAT liability (15%)."}
           </p>
         </div>
         <ReportExportButtons onCsv={exportFinancialCsv} onPdf={exportFinancialPdf} />
@@ -1211,7 +1320,11 @@ function FinancialTab({
         <KpiCard
           title={isAr ? "المبيعات الصادرة" : "Emitted Sales"}
           value={formatCurrency(Number(emittedTotal))}
-          subtitle={`Subtotal: ${formatCurrency(Number(emittedSubtotal))} | VAT: ${formatCurrency(Number(emittedTax))}`}
+          subtitle={
+            isAr
+              ? `قبل الضريبة: ${formatCurrency(Number(emittedSubtotal))} | الضريبة: ${formatCurrency(Number(emittedTax))}`
+              : `Subtotal: ${formatCurrency(Number(emittedSubtotal))} | VAT: ${formatCurrency(Number(emittedTax))}`
+          }
           icon={Receipt}
           badge={
             <FieldExplainer
@@ -1225,7 +1338,11 @@ function FinancialTab({
         <KpiCard
           title={isAr ? "صافي التحصيلات" : "Net Collections"}
           value={formatCurrency(Number(data.netReceiptsSar))}
-          subtitle={`Gross: ${formatCurrency(Number(data.grossReceiptsSar))} | Refunds: ${formatCurrency(Number(data.totalRefundsSar))}`}
+          subtitle={
+            isAr
+              ? `الإجمالي: ${formatCurrency(Number(data.grossReceiptsSar))} | المستردات: ${formatCurrency(Number(data.totalRefundsSar))}`
+              : `Gross: ${formatCurrency(Number(data.grossReceiptsSar))} | Refunds: ${formatCurrency(Number(data.totalRefundsSar))}`
+          }
           icon={DollarSign}
           badge={
             <FieldExplainer
@@ -1253,7 +1370,7 @@ function FinancialTab({
         <KpiCard
           title={isAr ? "الرصيد المستحق" : "Outstanding Balance"}
           value={formatCurrency(Number(outstandingBal))}
-          subtitle={`Discounts: ${formatCurrency(Number(posDiscounts))}`}
+          subtitle={`${isAr ? "الخصومات" : "Discounts"}: ${formatCurrency(Number(posDiscounts))}`}
           icon={TrendingUp}
           badge={
             <FieldExplainer
@@ -1287,8 +1404,12 @@ function FinancialTab({
             </p>
             <p className="text-xs opacity-90 mt-0.5">
               {data.parityCheck.isBalanced
-                ? `100% parity across ${data.parityCheck.verifiedPaymentsCount} verified payments. 0.00 SAR discrepancy.`
-                : `Variance: ${data.parityCheck.discrepancySar} SAR. ${data.parityCheck.discrepancies.length} item(s) require review.`}
+                ? isAr
+                  ? `تطابق كامل عبر ${formatNumber(data.parityCheck.verifiedPaymentsCount, locale)} دفعة موثّقة، دون أي فارق.`
+                  : `100% parity across ${data.parityCheck.verifiedPaymentsCount} verified payments. 0.00 SAR discrepancy.`
+                : isAr
+                  ? `الفارق: ${formatCurrency(Number(data.parityCheck.discrepancySar))}. ${formatNumber(data.parityCheck.discrepancies.length, locale)} بند بحاجة إلى مراجعة.`
+                  : `Variance: ${formatCurrency(Number(data.parityCheck.discrepancySar))}. ${data.parityCheck.discrepancies.length} item(s) require review.`}
             </p>
           </div>
         </div>
@@ -1297,9 +1418,13 @@ function FinancialTab({
         <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 text-sm">
           <Clock className="h-5 w-5 text-muted-foreground shrink-0" />
           <div>
-            <p className="font-medium text-foreground">Multi-Currency Isolation Policy</p>
+            <p className="font-medium text-foreground">
+              {isAr ? "سياسة فصل العملات" : "Multi-Currency Isolation Policy"}
+            </p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              All totals are strictly in Saudi Riyal (SAR). Foreign invoices/payments are tracked in separate currency buckets without mixed addition.
+              {isAr
+                ? "جميع الإجماليات بالريال السعودي فقط. تُتابَع الفواتير والمدفوعات بالعملات الأجنبية بشكل منفصل دون جمعها مع الريال."
+                : "All totals are strictly in Saudi Riyal (SAR). Foreign invoices/payments are tracked in separate currency buckets without mixed addition."}
             </p>
           </div>
         </div>
@@ -1310,20 +1435,21 @@ function FinancialTab({
         <h4 className="mb-4 text-sm font-medium text-foreground flex items-center justify-between">
           <span>{isAr ? "تفصيل طرق الدفع" : "Payment Methods Breakdown"}</span>
           <span className="text-xs text-muted-foreground font-normal">
-            Total transactions: {data.totalTransactionsCount}
+            {isAr ? "إجمالي العمليات" : "Total transactions"}:{" "}
+            {formatNumber(data.totalTransactionsCount, locale)}
           </span>
         </h4>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <caption className="sr-only">Payment method breakdown</caption>
+            <caption className="sr-only">{isAr ? "تفصيل طرق الدفع" : "Payment method breakdown"}</caption>
             <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th scope="col" className="pb-2 font-medium">{isAr ? "طريقة الدفع" : "Method"}</th>
-                <th scope="col" className="pb-2 font-medium text-right">Transactions</th>
-                <th scope="col" className="pb-2 font-medium text-right">Gross Collections</th>
-                <th scope="col" className="pb-2 font-medium text-right">Refunds</th>
-                <th scope="col" className="pb-2 font-medium text-right">Net Collections</th>
-                <th scope="col" className="pb-2 font-medium text-right">Share (%)</th>
+              <tr className="border-b border-border text-start text-muted-foreground">
+                <th scope="col" className="pb-2 text-start font-medium">{isAr ? "طريقة الدفع" : "Method"}</th>
+                <th scope="col" className="pb-2 font-medium text-end">{isAr ? "العمليات" : "Transactions"}</th>
+                <th scope="col" className="pb-2 font-medium text-end">{isAr ? "إجمالي التحصيلات" : "Gross Collections"}</th>
+                <th scope="col" className="pb-2 font-medium text-end">{isAr ? "المستردات" : "Refunds"}</th>
+                <th scope="col" className="pb-2 font-medium text-end">{isAr ? "صافي التحصيلات" : "Net Collections"}</th>
+                <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الحصة (%)" : "Share (%)"}</th>
               </tr>
             </thead>
             <tbody>
@@ -1332,15 +1458,15 @@ function FinancialTab({
                   <td className="py-2.5 font-medium">
                     <span className="capitalize">{isAr ? m.labelAr : m.labelEn}</span>
                   </td>
-                  <td className="py-2.5 text-right font-mono">{m.transactionCount}</td>
-                  <td className="py-2.5 text-right font-mono">{formatCurrency(Number(m.grossSar))}</td>
-                  <td className="py-2.5 text-right font-mono text-destructive">
-                    {Number(m.refundedSar) > 0 ? `-${formatCurrency(Number(m.refundedSar))}` : "-"}
+                  <td className="py-2.5 text-end font-mono">{m.transactionCount}</td>
+                  <td className="py-2.5 text-end font-mono">{formatCurrency(Number(m.grossSar))}</td>
+                  <td className="py-2.5 text-end font-mono text-destructive">
+                    {Number(m.refundedSar) > 0 ? <bdi dir="ltr">-{formatCurrency(Number(m.refundedSar))}</bdi> : "-"}
                   </td>
-                  <td className="py-2.5 text-right font-mono font-semibold text-foreground">
+                  <td className="py-2.5 text-end font-mono font-semibold text-foreground">
                     {formatCurrency(Number(m.netSar))}
                   </td>
-                  <td className="py-2.5 text-right font-mono">{m.sharePercentage}%</td>
+                  <td className="py-2.5 text-end font-mono">{m.sharePercentage}%</td>
                 </tr>
               ))}
             </tbody>
@@ -1379,7 +1505,19 @@ function PosShiftsTab({
   if (!data) return <ReportMissingData onRetry={() => refetch()} />;
 
   const diffNum = Number(data.overallNetDifferenceSar);
-  const isBalanced = diffNum === 0;
+  const shortageNum = Number(data.overallShortageSar);
+  const overageNum = Number(data.overallOverageSar);
+  // A zero net can hide a shortage in one drawer offset by an overage in
+  // another; only call the drawers balanced when neither exists.
+  const isBalanced = diffNum === 0 && shortageNum === 0 && overageNum === 0;
+  const reviewStatusLabel = (status: string) => {
+    if (status === "approved") return isAr ? "معتمدة" : "Approved";
+    if (status === "flagged") return isAr ? "مُعلَّمة للمراجعة" : "Flagged";
+    if (status === "pending" || status === "pending_review") {
+      return isAr ? "بانتظار المراجعة" : "Pending review";
+    }
+    return status;
+  };
 
   const csvRows = [
     [
@@ -1451,7 +1589,9 @@ function PosShiftsTab({
             <span>{isAr ? "تقرير ورديات نقاط البيع ومطابقة الدرج" : "POS Shifts & Cash Drawer Report"}</span>
           </h3>
           <p className="text-xs text-muted-foreground">
-            Monitor opening floats, payment methods, cash movements, and drawer discrepancy audits.
+            {isAr
+              ? "متابعة أرصدة البداية وطرق الدفع وحركات النقد وتدقيق فروقات الدرج."
+              : "Monitor opening floats, payment methods, cash movements, and drawer discrepancy audits."}
           </p>
         </div>
         <ReportExportButtons onCsv={exportShiftsCsv} onPdf={exportShiftsPdf} />
@@ -1461,20 +1601,24 @@ function PosShiftsTab({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           title={isAr ? "إجمالي الورديات" : "Total Shifts"}
-          value={String(data.totalShiftsCount)}
-          subtitle={`${data.closedShiftsCount} Closed | ${data.openShiftsCount} Open`}
+          value={formatNumber(data.totalShiftsCount, locale)}
+          subtitle={
+            isAr
+              ? `${formatNumber(data.closedShiftsCount, locale)} مغلقة | ${formatNumber(data.openShiftsCount, locale)} مفتوحة`
+              : `${data.closedShiftsCount} Closed | ${data.openShiftsCount} Open`
+          }
           icon={Clock}
         />
         <KpiCard
           title={isAr ? "رصيد البداية" : "Total Opening Float"}
           value={formatCurrency(Number(data.overallOpeningFloatSar))}
-          subtitle="Aggregated shift opening cash"
+          subtitle={isAr ? "مجموع النقد الافتتاحي للورديات" : "Aggregated shift opening cash"}
           icon={Receipt}
         />
         <KpiCard
           title={isAr ? "النقدية بالدرج" : "Cash In Drawer"}
           value={formatCurrency(Number(data.overallActualCashSar))}
-          subtitle={`Expected: ${formatCurrency(Number(data.overallExpectedCashSar))}`}
+          subtitle={`${isAr ? "المتوقع" : "Expected"}: ${formatCurrency(Number(data.overallExpectedCashSar))}`}
           icon={DollarSign}
         />
         <KpiCard
@@ -1483,9 +1627,16 @@ function PosShiftsTab({
           subtitle={
             isBalanced
               ? (isAr ? "متطابق" : "All drawers balanced")
-              : diffNum < 0
-              ? `${isAr ? "عجز" : "Shortage"}: -${formatCurrency(Number(data.overallShortageSar))}`
-              : `${isAr ? "فائض" : "Overage"}: +${formatCurrency(Number(data.overallOverageSar))}`
+              : [
+                  shortageNum > 0
+                    ? `${isAr ? "عجز" : "Shortage"}: -${formatCurrency(shortageNum)}`
+                    : null,
+                  overageNum > 0
+                    ? `${isAr ? "فائض" : "Overage"}: +${formatCurrency(overageNum)}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" | ")
           }
           icon={isBalanced ? CheckCircle : AlertTriangle}
           className={cn(!isBalanced && "border-amber-300 dark:border-amber-900")}
@@ -1554,44 +1705,47 @@ function PosShiftsTab({
       {/* Shifts Detail Table */}
       <div className="rounded-lg border border-border bg-card p-5">
         <h4 className="mb-4 text-sm font-medium text-foreground">
-          Shift Details ({data.shifts.length})
+          {isAr ? "تفاصيل الورديات" : "Shift Details"} ({data.shifts.length})
         </h4>
         {data.shifts.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <caption className="sr-only">POS shifts breakdown</caption>
+              <caption className="sr-only">{isAr ? "تفصيل ورديات نقاط البيع" : "POS shifts breakdown"}</caption>
               <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th scope="col" className="pb-2 font-medium">Shift #</th>
-                  <th scope="col" className="pb-2 font-medium">Register</th>
-                  <th scope="col" className="pb-2 font-medium">Branch</th>
-                  <th scope="col" className="pb-2 font-medium">Cashier</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Float</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Cash Sales</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Expected</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Counted</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Variance</th>
-                  <th scope="col" className="pb-2 font-medium text-center">Status</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "رقم الوردية" : "Shift #"}</th>
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الصندوق" : "Register"}</th>
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الفرع" : "Branch"}</th>
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الكاشير" : "Cashier"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "رصيد البداية" : "Float"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "المبيعات النقدية" : "Cash Sales"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "المتوقع" : "Expected"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "المعدود" : "Counted"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الفارق" : "Variance"}</th>
+                  <th scope="col" className="pb-2 font-medium text-center">{isAr ? "الحالة" : "Status"}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.shifts.map((s) => {
                   const varNum = Number(s.reconciliation.cashDifferenceSar ?? "0");
+                  // An open (uncounted) shift has no variance yet; showing 0.00
+                  // would read as a balanced drawer.
+                  const isCounted = s.reconciliation.actualCashSar != null;
                   return (
                     <tr key={s.shiftId} className="border-b border-border last:border-0 hover:bg-muted/30">
                       <td className="py-2.5 font-mono font-medium">{s.shiftId.slice(0, 8)}</td>
                       <td className="py-2.5">{s.registerCode}</td>
                       <td className="py-2.5">{s.branchName ?? "-"}</td>
                       <td className="py-2.5">{s.cashierName ?? "-"}</td>
-                      <td className="py-2.5 text-right font-mono">{formatCurrency(Number(s.reconciliation.openingFloatSar))}</td>
-                      <td className="py-2.5 text-right font-mono">{formatCurrency(Number(s.paymentCategories.cashSalesSar))}</td>
-                      <td className="py-2.5 text-right font-mono">{formatCurrency(Number(s.reconciliation.expectedCashSar))}</td>
-                      <td className="py-2.5 text-right font-mono">{s.reconciliation.actualCashSar ? formatCurrency(Number(s.reconciliation.actualCashSar)) : "-"}</td>
+                      <td className="py-2.5 text-end font-mono">{formatCurrency(Number(s.reconciliation.openingFloatSar))}</td>
+                      <td className="py-2.5 text-end font-mono">{formatCurrency(Number(s.paymentCategories.cashSalesSar))}</td>
+                      <td className="py-2.5 text-end font-mono">{formatCurrency(Number(s.reconciliation.expectedCashSar))}</td>
+                      <td className="py-2.5 text-end font-mono">{isCounted ? formatCurrency(Number(s.reconciliation.actualCashSar)) : "-"}</td>
                       <td className={cn(
-                        "py-2.5 text-right font-mono font-semibold",
-                        varNum === 0 ? "text-muted-foreground" : varNum < 0 ? "text-destructive" : "text-amber-600"
+                        "py-2.5 text-end font-mono font-semibold",
+                        !isCounted || varNum === 0 ? "text-muted-foreground" : varNum < 0 ? "text-destructive" : "text-amber-600"
                       )}>
-                        {formatCurrency(varNum)}
+                        {isCounted ? formatCurrency(varNum) : "-"}
                       </td>
                       <td className="py-2.5 text-center">
                         <span className={cn(
@@ -1602,7 +1756,7 @@ function PosShiftsTab({
                             ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
                             : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                         )}>
-                          {s.reconciliation.reviewStatus}
+                          {reviewStatusLabel(s.reconciliation.reviewStatus)}
                         </span>
                       </td>
                     </tr>
@@ -1614,8 +1768,12 @@ function PosShiftsTab({
         ) : (
           <EmptyState
             icon={Clock}
-            title="No shift records found"
-            description="No POS shifts were recorded for the selected filter criteria."
+            title={isAr ? "لا توجد سجلات ورديات" : "No shift records found"}
+            description={
+              isAr
+                ? "لم تُسجَّل أي ورديات نقاط بيع وفق عوامل التصفية المحددة."
+                : "No POS shifts were recorded for the selected filter criteria."
+            }
           />
         )}
       </div>
@@ -1697,7 +1855,9 @@ function InventoryExpiryTab({
             <span>{isAr ? "تقرير تقييم المخزون وصلاحيات الدفعات" : "Inventory Valuation & Expiry Report"}</span>
           </h3>
           <p className="text-xs text-muted-foreground">
-            On-hand stock valuation, expiration buckets (expired vs expiring within 90 days), and restock audits.
+            {isAr
+              ? "تقييم المخزون المتوفر، وفئات الصلاحية (منتهية مقابل تنتهي خلال 90 يوماً)، وتدقيق إعادة التخزين."
+              : "On-hand stock valuation, expiration buckets (expired vs expiring within 90 days), and restock audits."}
           </p>
         </div>
         <ReportExportButtons onCsv={exportInventoryCsv} onPdf={exportInventoryPdf} />
@@ -1707,27 +1867,31 @@ function InventoryExpiryTab({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           title={isAr ? "إجمالي الوحدات" : "Total On-Hand Units"}
-          value={String(data.valuation.totalUnits)}
-          subtitle={`Avg Unit Cost: ${formatCurrency(data.valuation.averageUnitCost)}`}
+          value={formatNumber(data.valuation.totalUnits, locale)}
+          subtitle={`${isAr ? "متوسط تكلفة الوحدة" : "Avg Unit Cost"}: ${formatCurrency(data.valuation.averageUnitCost)}`}
           icon={Package}
         />
         <KpiCard
           title={isAr ? "قيمة المخزون" : "Total Stock Valuation"}
           value={formatCurrency(data.valuation.totalValuation)}
-          subtitle={`${data.valuation.items.length} Active Batches`}
+          subtitle={
+            isAr
+              ? `${formatNumber(data.valuation.items.length, locale)} دفعة نشطة`
+              : `${data.valuation.items.length} Active Batches`
+          }
           icon={DollarSign}
         />
         <KpiCard
           title={isAr ? "دفعات منتهية الصلاحية" : "Expired Batches"}
-          value={String(data.expiration.summary.expired.count)}
-          subtitle={`Loss Value: ${formatCurrency(data.expiration.summary.expired.totalValue)}`}
+          value={formatNumber(data.expiration.summary.expired.count, locale)}
+          subtitle={`${isAr ? "قيمة الخسارة" : "Loss Value"}: ${formatCurrency(data.expiration.summary.expired.totalValue)}`}
           icon={XCircle}
           className={cn(data.expiration.summary.expired.count > 0 && "border-red-300 dark:border-red-900")}
         />
         <KpiCard
           title={isAr ? "تنتهي خلال 90 يوماً" : "Expiring Soon"}
-          value={String(data.expiration.summary.expiringSoon.count)}
-          subtitle={`Value at Risk: ${formatCurrency(data.expiration.summary.expiringSoon.totalValue)}`}
+          value={formatNumber(data.expiration.summary.expiringSoon.count, locale)}
+          subtitle={`${isAr ? "القيمة المعرضة للخطر" : "Value at Risk"}: ${formatCurrency(data.expiration.summary.expiringSoon.totalValue)}`}
           icon={AlertTriangle}
           className={cn(data.expiration.summary.expiringSoon.count > 0 && "border-orange-300 dark:border-orange-900")}
         />
@@ -1742,14 +1906,14 @@ function InventoryExpiryTab({
           <div className="space-y-1.5 text-sm">
             <div className="flex justify-between py-1 border-b border-border/50">
               <span className="text-muted-foreground">{isAr ? "معاد للمخزون" : "Restocked Goods"}</span>
-              <span className="font-mono font-medium">{data.returns.restockedCount} units ({formatCurrency(data.returns.restockedValue)})</span>
+              <span className="font-mono font-medium">{data.returns.restockedCount} {isAr ? "وحدة" : "units"} ({formatCurrency(data.returns.restockedValue)})</span>
             </div>
             <div className="flex justify-between py-1 border-b border-border/50">
               <span className="text-muted-foreground">{isAr ? "شطب البضاعة التالفة" : "Damaged Goods Write-off"}</span>
-              <span className="font-mono text-destructive">{data.returns.damagedCount} units ({formatCurrency(data.returns.damagedValue)})</span>
+              <span className="font-mono text-destructive">{data.returns.damagedCount} {isAr ? "وحدة" : "units"} ({formatCurrency(data.returns.damagedValue)})</span>
             </div>
             <div className="flex justify-between py-1">
-              <span className="text-muted-foreground">Restock Recovery Rate</span>
+              <span className="text-muted-foreground">{isAr ? "نسبة الاسترداد للمخزون" : "Restock Recovery Rate"}</span>
               <span className="font-mono font-medium">{data.returns.restockRatePercentage}%</span>
             </div>
           </div>
@@ -1765,11 +1929,11 @@ function InventoryExpiryTab({
               <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{data.cycleCounts.summary.accuracyRatePercentage}%</span>
             </div>
             <div className="flex justify-between py-1 border-b border-border/50">
-              <span className="text-muted-foreground">Audit Sessions Completed</span>
+              <span className="text-muted-foreground">{isAr ? "جلسات الجرد المكتملة" : "Audit Sessions Completed"}</span>
               <span className="font-mono">{data.cycleCounts.summary.totalSessions}</span>
             </div>
             <div className="flex justify-between py-1">
-              <span className="text-muted-foreground">Net Inventory Variance</span>
+              <span className="text-muted-foreground">{isAr ? "صافي فروقات الجرد" : "Net Inventory Variance"}</span>
               <span className="font-mono font-medium">{formatCurrency(data.cycleCounts.summary.netVarianceValue)}</span>
             </div>
           </div>
@@ -1779,21 +1943,21 @@ function InventoryExpiryTab({
       {/* Batches Table */}
       <div className="rounded-lg border border-border bg-card p-5">
         <h4 className="mb-4 text-sm font-medium text-foreground">
-          Batch Inventory Details ({data.valuation.items.length})
+          {isAr ? "تفاصيل دفعات المخزون" : "Batch Inventory Details"} ({data.valuation.items.length})
         </h4>
         {data.valuation.items.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <caption className="sr-only">Inventory batch breakdown</caption>
+              <caption className="sr-only">{isAr ? "تفصيل دفعات المخزون" : "Inventory batch breakdown"}</caption>
               <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th scope="col" className="pb-2 font-medium">Product / SKU</th>
-                  <th scope="col" className="pb-2 font-medium">Batch #</th>
-                  <th scope="col" className="pb-2 font-medium">Location</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Qty</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Cost</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Valuation</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Expiration</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "المنتج / رمز الصنف" : "Product / SKU"}</th>
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "رقم الدفعة" : "Batch #"}</th>
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الموقع" : "Location"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الكمية" : "Qty"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "التكلفة" : "Cost"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "القيمة" : "Valuation"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الانتهاء" : "Expiration"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1805,10 +1969,10 @@ function InventoryExpiryTab({
                     </td>
                     <td className="py-2.5 font-mono">{b.batchNumber ?? "-"}</td>
                     <td className="py-2.5">{b.locationName ?? "-"}</td>
-                    <td className="py-2.5 text-right font-mono font-medium">{b.stockQuantity}</td>
-                    <td className="py-2.5 text-right font-mono">{formatCurrency(b.costPrice)}</td>
-                    <td className="py-2.5 text-right font-mono font-semibold">{formatCurrency(b.totalValue)}</td>
-                    <td className="py-2.5 text-right font-mono text-xs">{b.expirationDate ?? "-"}</td>
+                    <td className="py-2.5 text-end font-mono font-medium">{b.stockQuantity}</td>
+                    <td className="py-2.5 text-end font-mono">{formatCurrency(b.costPrice)}</td>
+                    <td className="py-2.5 text-end font-mono font-semibold">{formatCurrency(b.totalValue)}</td>
+                    <td className="py-2.5 text-end font-mono text-xs">{b.expirationDate ?? "-"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1817,8 +1981,12 @@ function InventoryExpiryTab({
         ) : (
           <EmptyState
             icon={Package}
-            title="No inventory batches found"
-            description="No active batches are recorded for the selected branch and category."
+            title={isAr ? "لا توجد دفعات مخزون" : "No inventory batches found"}
+            description={
+              isAr
+                ? "لا توجد دفعات نشطة مسجّلة للفرع والفئة المحددين."
+                : "No active batches are recorded for the selected branch and category."
+            }
           />
         )}
       </div>
@@ -1899,7 +2067,9 @@ function FieldVisitsTab({
             <span>{isAr ? "تقرير الزيارات الميدانية وقطعان الماشية" : "Field Visits & Herd Services Report"}</span>
           </h3>
           <p className="text-xs text-muted-foreground">
-            Strict separation of logistical visits count vs animal heads treated across livestock holdings.
+            {isAr
+              ? "فصل واضح بين عدد الزيارات الميدانية وعدد رؤوس الماشية المعالجة في الحيازات."
+              : "Strict separation of logistical visits count vs animal heads treated across livestock holdings."}
           </p>
         </div>
         <ReportExportButtons onCsv={exportVisitsCsv} onPdf={exportVisitsPdf} />
@@ -1934,26 +2104,42 @@ function FieldVisitsTab({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           title={isAr ? "عدد الزيارات" : "Distinct Field Visits"}
-          value={String(data.summary.visitCount)}
-          subtitle={`${data.summary.completedVisits} Completed | ${data.summary.scheduledVisits} Scheduled`}
+          value={formatNumber(data.summary.visitCount, locale)}
+          subtitle={
+            isAr
+              ? `${formatNumber(data.summary.completedVisits, locale)} مكتملة | ${formatNumber(data.summary.scheduledVisits, locale)} مجدولة`
+              : `${data.summary.completedVisits} Completed | ${data.summary.scheduledVisits} Scheduled`
+          }
           icon={CalendarCheck}
         />
         <KpiCard
           title={isAr ? "إجمالي الرؤوس" : "Head Count Covered"}
-          value={String(data.headCount.totalHeadCountCovered)}
-          subtitle={`Group: ${data.headCount.groupExaminationHeadCount} | Single: ${data.headCount.singleVisitHeadCount}`}
+          value={formatNumber(data.headCount.totalHeadCountCovered, locale)}
+          subtitle={
+            isAr
+              ? `جماعي: ${formatNumber(data.headCount.groupExaminationHeadCount, locale)} | فردي: ${formatNumber(data.headCount.singleVisitHeadCount, locale)}`
+              : `Group: ${data.headCount.groupExaminationHeadCount} | Single: ${data.headCount.singleVisitHeadCount}`
+          }
           icon={Activity}
         />
         <KpiCard
           title={isAr ? "فحوصات القطعان" : "Group Examinations"}
-          value={String(data.headCount.groupExaminationVisitCount)}
-          subtitle={`Covering ${data.headCount.groupExaminationHeadCount} heads`}
+          value={formatNumber(data.headCount.groupExaminationVisitCount, locale)}
+          subtitle={
+            isAr
+              ? `تغطي ${formatNumber(data.headCount.groupExaminationHeadCount, locale)} رأس`
+              : `Covering ${data.headCount.groupExaminationHeadCount} heads`
+          }
           icon={Layers}
         />
         <KpiCard
           title={isAr ? "المبالغ المفوترة" : "Total Billed Charges"}
           value={formatCurrency(Number(data.services.totalBilledSar) + Number(data.labOrders.totalBilledSar))}
-          subtitle={`Services: ${formatCurrency(Number(data.services.totalBilledSar))} | Labs: ${formatCurrency(Number(data.labOrders.totalBilledSar))}`}
+          subtitle={
+            isAr
+              ? `الخدمات: ${formatCurrency(Number(data.services.totalBilledSar))} | المختبر: ${formatCurrency(Number(data.labOrders.totalBilledSar))}`
+              : `Services: ${formatCurrency(Number(data.services.totalBilledSar))} | Labs: ${formatCurrency(Number(data.labOrders.totalBilledSar))}`
+          }
           icon={DollarSign}
         />
       </div>
@@ -1966,29 +2152,35 @@ function FieldVisitsTab({
         {data.bySpecies.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <caption className="sr-only">Species breakdown</caption>
+              <caption className="sr-only">{isAr ? "تفصيل الأنواع" : "Species breakdown"}</caption>
               <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th scope="col" className="pb-2 font-medium">{isAr ? "النوع" : "Species"}</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Visits</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Head Count Covered</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Group Exams</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Single Visits</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Billed Amount</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "النوع" : "Species"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الزيارات" : "Visits"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "إجمالي الرؤوس" : "Head Count Covered"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "فحوصات جماعية" : "Group Exams"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "زيارات فردية" : "Single Visits"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "المبلغ المفوتر" : "Billed Amount"}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.bySpecies.map((sp) => (
                   <tr key={sp.species} className="border-b border-border last:border-0 hover:bg-muted/30">
                     <td className="py-2.5 font-medium">
-                      <span>{sp.speciesLabelEn}</span>
-                      <span className="ml-2 text-xs text-muted-foreground font-arabic" dir="rtl">({sp.speciesLabelAr})</span>
+                      {isAr ? (
+                        <span>{sp.speciesLabelAr}</span>
+                      ) : (
+                        <>
+                          <span>{sp.speciesLabelEn}</span>
+                          <span className="ms-2 text-xs text-muted-foreground font-arabic" dir="rtl">({sp.speciesLabelAr})</span>
+                        </>
+                      )}
                     </td>
-                    <td className="py-2.5 text-right font-mono">{sp.visitCount}</td>
-                    <td className="py-2.5 text-right font-mono font-semibold">{sp.headCountCovered}</td>
-                    <td className="py-2.5 text-right font-mono">{sp.groupExamCount}</td>
-                    <td className="py-2.5 text-right font-mono">{sp.singleVisitCount}</td>
-                    <td className="py-2.5 text-right font-mono font-medium">{formatCurrency(Number(sp.totalBilledSar))}</td>
+                    <td className="py-2.5 text-end font-mono">{sp.visitCount}</td>
+                    <td className="py-2.5 text-end font-mono font-semibold">{sp.headCountCovered}</td>
+                    <td className="py-2.5 text-end font-mono">{sp.groupExamCount}</td>
+                    <td className="py-2.5 text-end font-mono">{sp.singleVisitCount}</td>
+                    <td className="py-2.5 text-end font-mono font-medium">{formatCurrency(Number(sp.totalBilledSar))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1997,8 +2189,12 @@ function FieldVisitsTab({
         ) : (
           <EmptyState
             icon={Activity}
-            title="No species data available"
-            description="No field visits or herd services were recorded for the selected period."
+            title={isAr ? "لا توجد بيانات أنواع" : "No species data available"}
+            description={
+              isAr
+                ? "لم تُسجَّل أي زيارات ميدانية أو خدمات قطعان خلال الفترة المحددة."
+                : "No field visits or herd services were recorded for the selected period."
+            }
           />
         )}
       </div>
@@ -2011,22 +2207,22 @@ function FieldVisitsTab({
           </h4>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <caption className="sr-only">Doctor breakdown</caption>
+              <caption className="sr-only">{isAr ? "تفصيل الأطباء" : "Doctor breakdown"}</caption>
               <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th scope="col" className="pb-2 font-medium">Doctor</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Visits Count</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Head Count Covered</th>
-                  <th scope="col" className="pb-2 font-medium text-right">Billed Services</th>
+                <tr className="border-b border-border text-start text-muted-foreground">
+                  <th scope="col" className="pb-2 text-start font-medium">{isAr ? "الطبيب" : "Doctor"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "عدد الزيارات" : "Visits Count"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "إجمالي الرؤوس" : "Head Count Covered"}</th>
+                  <th scope="col" className="pb-2 font-medium text-end">{isAr ? "الخدمات المفوترة" : "Billed Services"}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.byDoctor.map((doc) => (
                   <tr key={doc.doctorName} className="border-b border-border last:border-0 hover:bg-muted/30">
                     <td className="py-2.5 font-medium">{doc.doctorName}</td>
-                    <td className="py-2.5 text-right font-mono">{doc.visitCount}</td>
-                    <td className="py-2.5 text-right font-mono font-semibold">{doc.headCountCovered}</td>
-                    <td className="py-2.5 text-right font-mono">{formatCurrency(Number(doc.totalBilledSar))}</td>
+                    <td className="py-2.5 text-end font-mono">{doc.visitCount}</td>
+                    <td className="py-2.5 text-end font-mono font-semibold">{doc.headCountCovered}</td>
+                    <td className="py-2.5 text-end font-mono">{formatCurrency(Number(doc.totalBilledSar))}</td>
                   </tr>
                 ))}
               </tbody>

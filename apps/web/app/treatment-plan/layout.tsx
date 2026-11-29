@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PawMark } from "@/components/brand/paw-mark";
+import { LocalizedText } from "@/components/portal/localized-text";
 
 export const metadata: Metadata = {
   title: "Treatment Plan - OpenVPM",
@@ -21,7 +22,10 @@ export default function TreatmentPlanLayout({
             <PawMark className="h-4 w-4 text-white" />
           </div>
           <div className="text-sm font-semibold text-gray-900">
-            OpenVPM <span className="text-teal-600">Treatment Plan</span>
+            OpenVPM{" "}
+            <span className="text-teal-600">
+              <LocalizedText en="Treatment Plan" ar="خطة العلاج" />
+            </span>
           </div>
         </div>
       </header>

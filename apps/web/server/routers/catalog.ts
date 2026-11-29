@@ -12,6 +12,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
 import {
   catalogItems,
   catalogPackageComponents,
@@ -73,11 +74,11 @@ function toCatalogItemDto(
 }
 
 const catalogSearchInputSchema = z.object({
-  query: z.string().optional(),
-  search: z.string().optional(),
+  query: z.string().max(200).optional(),
+  search: z.string().max(200).optional(),
   itemType: z.enum(["product", "service", "package"]).optional(),
   type: z.enum(["product", "service", "package"]).optional(),
-  locationId: z.string().optional(),
+  locationId: z.union([z.literal("all"), z.string().guid()]).optional(),
   status: z.enum(["active", "inactive", "archived"]).optional(),
   limit: z.number().int().min(1).max(200).default(50).optional(),
   offset: z.number().int().min(0).default(0).optional(),
@@ -120,7 +121,7 @@ export const catalogRouter = createRouter({
 
       const queryTerm = input?.query ?? input?.search;
       if (queryTerm && queryTerm.trim()) {
-        const term = `%${queryTerm.trim()}%`;
+        const term = containsLikePattern(queryTerm.trim());
         conditions.push(
           or(
             ilike(catalogItems.name, term),
@@ -177,7 +178,7 @@ export const catalogRouter = createRouter({
 
       const queryTerm = input?.query ?? input?.search;
       if (queryTerm && queryTerm.trim()) {
-        const term = `%${queryTerm.trim()}%`;
+        const term = containsLikePattern(queryTerm.trim());
         conditions.push(
           or(
             ilike(catalogItems.name, term),

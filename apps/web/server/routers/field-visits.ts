@@ -11,7 +11,9 @@ import {
   type FieldVisitClinicalStatus,
   type FieldVisitBillingStatus,
 } from "@openpims/db";
+import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { assertOptimisticLock } from "@/lib/field-visits/lifecycle";
 import {
   getFieldVisitById,
   createFieldVisit,
@@ -37,6 +39,35 @@ import {
   FieldVisitBillingError,
   type VisitActor,
 } from "@/lib/field-visits";
+
+/**
+ * `version` counts every write to a visit; `revision` counts its closeouts and
+ * amendments. They are different counters, so each expected value is checked
+ * against its own. The row lock keeps the version valid until the closeout.
+ */
+async function assertExpectedVisitVersion(
+  ctx: { db: Database; practiceId: string },
+  id: string,
+  expectedVersion: number | undefined,
+): Promise<void> {
+  if (expectedVersion === undefined) return;
+  await ctx.db.execute(
+    sql`select id from field_visits where id = ${id} and practice_id = ${ctx.practiceId} for update`,
+  );
+  const [visit] = await ctx.db
+    .select({ version: fieldVisits.version })
+    .from(fieldVisits)
+    .where(
+      and(
+        eq(fieldVisits.id, id),
+        eq(fieldVisits.practiceId, ctx.practiceId),
+        isNull(fieldVisits.deletedAt),
+      ),
+    )
+    .limit(1);
+  // A missing visit is reported as NOT_FOUND by the closeout itself.
+  if (visit) assertOptimisticLock(visit.version, expectedVersion);
+}
 
 function getVisitActor(ctx: {
   user: {
@@ -659,12 +690,14 @@ export const fieldVisitsRouter = createRouter({
           });
         }
 
+        await assertExpectedVisitVersion(ctx, targetId, input.expectedVersion);
+
         return await closeFieldVisitClinical(ctx.db, {
           practiceId: ctx.practiceId,
           fieldVisitId: targetId,
           userId: ctx.user.id,
           notes: input.notes,
-          expectedRevision: input.expectedRevision ?? input.expectedVersion,
+          expectedRevision: input.expectedRevision,
         });
       } catch (err) {
         return mapErrorToTRPC(err);
@@ -698,13 +731,15 @@ export const fieldVisitsRouter = createRouter({
           });
         }
 
+        await assertExpectedVisitVersion(ctx, targetId, input.expectedVersion);
+
         return await closeFieldVisitBilling(ctx.db, {
           practiceId: ctx.practiceId,
           fieldVisitId: targetId,
           userId: ctx.user.id,
           dueDate: input.dueDate,
           inventoryLocationId: input.inventoryLocationId,
-          expectedRevision: input.expectedRevision ?? input.expectedVersion,
+          expectedRevision: input.expectedRevision,
         });
       } catch (err) {
         return mapErrorToTRPC(err);

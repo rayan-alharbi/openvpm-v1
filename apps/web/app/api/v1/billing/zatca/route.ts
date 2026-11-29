@@ -13,6 +13,7 @@ import {
 } from "@/lib/billing/zatca-outbox";
 import { apiError, notFound } from "@/lib/compat/shared/errors";
 import { readJsonRequestBody } from "@/lib/request-json";
+import { redactEgsUnit } from "@/server/lib/zatca-redact";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,10 @@ export async function GET(req: Request) {
     const units = await getEgsUnitsList({
       practiceId: auth.ctx.practiceId,
     });
-    return NextResponse.json({ ok: true, data: units });
+    return NextResponse.json({
+      ok: true,
+      data: units.map((unit: Record<string, unknown>) => redactEgsUnit(unit)),
+    });
   }
 
   if (!invoiceId) {

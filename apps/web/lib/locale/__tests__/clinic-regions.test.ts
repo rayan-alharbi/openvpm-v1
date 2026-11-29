@@ -67,9 +67,9 @@ describe("clinic jurisdiction evidence", () => {
       "app/(dashboard)/settings/page.tsx",
       "utf8",
     );
-    expect(source).toContain('label="Clinic country"');
+    expect(source).toContain('"Clinic country"');
     expect(source).toContain(
-      '<option value="">Choose your clinic country</option>',
+      '"Choose your clinic country"',
     );
     expect(source).toContain('country !== ""');
     expect(source).toContain('country !== "OTHER"');

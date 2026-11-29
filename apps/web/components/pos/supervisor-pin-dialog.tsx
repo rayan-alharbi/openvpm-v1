@@ -224,8 +224,25 @@ export function SupervisorPinDialog({
                 {isAr ? "جارٍ التحميل..." : "Loading..."}
               </p>
             ) : approversQuery.error ? (
-              <p className="text-xs text-destructive">
-                {isAr ? "تعذر تحميل المشرفين." : "Could not load supervisors."}
+              <div className="flex items-center gap-2">
+                <p className="text-xs text-destructive">
+                  {isAr ? "تعذر تحميل المشرفين." : "Could not load supervisors."}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs"
+                  onClick={() => void approversQuery.refetch()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </Button>
+              </div>
+            ) : (approversQuery.data ?? []).length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {isAr
+                  ? "لا يوجد مديرون أو مشرفون في العيادة بعد."
+                  : "There are no admins or managers in this clinic yet."}
               </p>
             ) : (
               <ul className="divide-y divide-border">

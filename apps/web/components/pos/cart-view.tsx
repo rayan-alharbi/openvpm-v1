@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ShoppingCart,
   Trash2,
@@ -26,7 +26,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 import {
   exceedsCashierDiscountLimit,
@@ -70,9 +70,30 @@ export interface CartTotals {
   itemCount: number;
   subtotal: number; // before discount & tax
   discountTotal: number;
+  /** Net of VAT, after discounts (all tax categories). */
   taxableSubtotal: number;
   vatTotal: number;
   grandTotal: number;
+  /** The same figures in halalas — exact integers, matching the server invoice. */
+  subtotalHalalas: number;
+  discountTotalHalalas: number;
+  taxableSubtotalHalalas: number;
+  vatTotalHalalas: number;
+  grandTotalHalalas: number;
+}
+
+/** One cart line priced in halalas, the way the checkout engine prices it. */
+export interface CartLineAmounts {
+  unitPriceHalalas: number;
+  grossHalalas: number;
+  discountHalalas: number;
+  /** Gross minus discount (the amount the customer pays before any added VAT). */
+  netHalalas: number;
+  /** Line amount excluding VAT. */
+  baseHalalas: number;
+  vatHalalas: number;
+  /** What the customer pays for the line, VAT included. */
+  totalHalalas: number;
 }
 
 export interface CartViewProps {
@@ -104,59 +125,128 @@ export function lineChargesVat(item: Pick<CartLineItem, "taxable" | "taxCategory
   return Boolean(item.taxable) && (item.taxCategory ?? "standard_15") === "standard_15";
 }
 
+/** VAT category sent to checkout: never tax a line the cart priced as non-taxable. */
+export function checkoutTaxCategory(
+  item: Pick<CartLineItem, "taxable" | "taxCategory">,
+): NonNullable<CartLineItem["taxCategory"]> {
+  if (item.taxable) return item.taxCategory ?? "standard_15";
+  return item.taxCategory && item.taxCategory !== "standard_15" ? item.taxCategory : "exempt";
+}
+
+function lineUnitPriceHalalas(item: Pick<CartLineItem, "unitPrice">): number {
+  const halalas = Math.round((Number(item.unitPrice) || 0) * 100);
+  return halalas > 0 ? halalas : 0;
+}
+
+/** Gross line amount: unit price × quantity (up to 3 decimals), rounded half up like checkout. */
+function lineGrossHalalas(unitPriceHalalas: number, quantity: number): number {
+  const scaledQty = Math.round((Number(quantity) || 0) * 1000);
+  if (scaledQty <= 0) return 0;
+  return Math.round((unitPriceHalalas * scaledQty) / 1000);
+}
+
+/**
+ * The line discount in halalas that the cart shows AND sends to checkout.
+ * A percent discount wins; otherwise a fixed SAR discount, never above the line.
+ */
+export function cartLineDiscountHalalas(
+  item: Pick<CartLineItem, "unitPrice" | "quantity" | "discountPercent" | "discountAmount">,
+): number {
+  const unitPriceHalalas = lineUnitPriceHalalas(item);
+  const gross = lineGrossHalalas(unitPriceHalalas, item.quantity);
+  let discount = 0;
+  if (item.discountPercent > 0) {
+    discount = lineDiscountHalalasForPercent(unitPriceHalalas, item.quantity, item.discountPercent);
+  } else if (item.discountAmount > 0) {
+    discount = Math.round(item.discountAmount * 100);
+  }
+  return Math.min(Math.max(0, discount), gross);
+}
+
+/**
+ * Price one line in integer halalas with the same rules as the server's Saudi
+ * VAT engine (lib/billing/saudi-tax.ts): tax-inclusive base = round(net × 100/115),
+ * tax-exclusive VAT = round(net × 15%), and VAT only on standard-rated lines.
+ */
+export function calculateCartLineAmounts(item: CartLineItem): CartLineAmounts {
+  const unitPriceHalalas = lineUnitPriceHalalas(item);
+  const grossHalalas = lineGrossHalalas(unitPriceHalalas, item.quantity);
+  const discountHalalas = cartLineDiscountHalalas(item);
+  const netHalalas = grossHalalas - discountHalalas;
+
+  if (!lineChargesVat(item)) {
+    return {
+      unitPriceHalalas,
+      grossHalalas,
+      discountHalalas,
+      netHalalas,
+      baseHalalas: netHalalas,
+      vatHalalas: 0,
+      totalHalalas: netHalalas,
+    };
+  }
+
+  if (item.isTaxInclusive) {
+    const baseHalalas = Math.round((netHalalas * 20) / 23); // net × 10000 / 11500
+    return {
+      unitPriceHalalas,
+      grossHalalas,
+      discountHalalas,
+      netHalalas,
+      baseHalalas,
+      vatHalalas: netHalalas - baseHalalas,
+      totalHalalas: netHalalas,
+    };
+  }
+
+  const vatHalalas = Math.round((netHalalas * 3) / 20); // net × 1500 / 10000
+  return {
+    unitPriceHalalas,
+    grossHalalas,
+    discountHalalas,
+    netHalalas,
+    baseHalalas: netHalalas,
+    vatHalalas,
+    totalHalalas: netHalalas + vatHalalas,
+  };
+}
+
 export function calculateCartTotals(items: CartLineItem[]): CartTotals {
-  let subtotal = 0;
-  let discountTotal = 0;
-  let vatTotal = 0;
-  let grandTotal = 0;
   let itemCount = 0;
+  let subtotalHalalas = 0;
+  let discountTotalHalalas = 0;
+  let taxableSubtotalHalalas = 0;
+  let vatTotalHalalas = 0;
+  let grandTotalHalalas = 0;
 
   for (const item of items) {
     itemCount += item.quantity;
-    const baseLine = item.unitPrice * item.quantity;
-    subtotal += baseLine;
-
-    // Discount
-    let lineDiscount = 0;
-    if (item.discountPercent > 0) {
-      lineDiscount = (baseLine * item.discountPercent) / 100;
-    } else if (item.discountAmount > 0) {
-      lineDiscount = Math.min(item.discountAmount, baseLine);
-    }
-    discountTotal += lineDiscount;
-
-    const discountedLine = Math.max(0, baseLine - lineDiscount);
-
-    // VAT 15% Calculation (Saudi VAT standard)
-    if (lineChargesVat(item)) {
-      if (item.isTaxInclusive) {
-        // Tax is embedded in the price
-        const net = discountedLine / 1.15;
-        const tax = discountedLine - net;
-        vatTotal += tax;
-        grandTotal += discountedLine;
-      } else {
-        // Tax added on top
-        const tax = discountedLine * 0.15;
-        vatTotal += tax;
-        grandTotal += discountedLine + tax;
-      }
-    } else {
-      grandTotal += discountedLine;
-    }
+    const line = calculateCartLineAmounts(item);
+    subtotalHalalas += line.grossHalalas;
+    discountTotalHalalas += line.discountHalalas;
+    taxableSubtotalHalalas += line.baseHalalas;
+    vatTotalHalalas += line.vatHalalas;
+    grandTotalHalalas += line.totalHalalas;
   }
-
-  // Taxable subtotal is grandTotal - vatTotal
-  const taxableSubtotal = grandTotal - vatTotal;
 
   return {
     itemCount,
-    subtotal: Math.round(subtotal * 100) / 100,
-    discountTotal: Math.round(discountTotal * 100) / 100,
-    taxableSubtotal: Math.round(taxableSubtotal * 100) / 100,
-    vatTotal: Math.round(vatTotal * 100) / 100,
-    grandTotal: Math.round(grandTotal * 100) / 100,
+    subtotal: subtotalHalalas / 100,
+    discountTotal: discountTotalHalalas / 100,
+    taxableSubtotal: taxableSubtotalHalalas / 100,
+    vatTotal: vatTotalHalalas / 100,
+    grandTotal: grandTotalHalalas / 100,
+    subtotalHalalas,
+    discountTotalHalalas,
+    taxableSubtotalHalalas,
+    vatTotalHalalas,
+    grandTotalHalalas,
   };
+}
+
+/** Halalas → "1,234.50" with Latin digits in both languages (matches receipts). */
+export function formatSarAmount(halalas: number, locale: string): string {
+  return formatNumber(halalas / 100, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export function CartView({
@@ -193,12 +283,12 @@ export function CartView({
     !approval &&
     exceedsCashierDiscountLimit(
       items.map((line) => {
-        const pct = line.id === editingDiscountLine?.id ? discountPct : line.discountPercent;
-        const unitPriceHalalas = Math.round(line.unitPrice * 100);
+        const edited =
+          line.id === editingDiscountLine?.id ? { ...line, discountPercent: discountPct } : line;
         return {
-          unitPriceHalalas,
+          unitPriceHalalas: Math.round(line.unitPrice * 100),
           quantity: line.quantity,
-          lineDiscountHalalas: lineDiscountHalalasForPercent(unitPriceHalalas, line.quantity, pct),
+          lineDiscountHalalas: cartLineDiscountHalalas(edited),
         };
       }),
     );
@@ -353,9 +443,8 @@ export function CartView({
           </div>
         ) : (
           items.map((item) => {
-            const lineBase = item.unitPrice * item.quantity;
-            const discountVal = (lineBase * (item.discountPercent || 0)) / 100;
-            const lineTotal = lineBase - discountVal;
+            // Same halala-exact amounts the totals and checkout use.
+            const amounts = calculateCartLineAmounts(item);
 
             return (
               <div
@@ -369,7 +458,7 @@ export function CartView({
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
                       <span className="font-mono">
-                        {item.unitPrice.toFixed(2)} {isAr ? "ر.س / وحدة" : "SAR / unit"}
+                        {formatSarAmount(amounts.unitPriceHalalas, locale)} {isAr ? "ر.س / وحدة" : "SAR / unit"}
                       </span>
                       {item.discountPercent > 0 && (
                         <Badge
@@ -385,11 +474,11 @@ export function CartView({
                   {/* Line Total */}
                   <div className="text-end shrink-0">
                     <div className="font-bold text-xs text-foreground">
-                      {lineTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}
+                      {formatSarAmount(amounts.netHalalas, locale)} {isAr ? "ر.س" : "SAR"}
                     </div>
-                    {item.discountPercent > 0 && (
+                    {amounts.discountHalalas > 0 && (
                       <div className="text-[10px] text-muted-foreground line-through">
-                        {lineBase.toFixed(2)} {isAr ? "ر.س" : "SAR"}
+                        {formatSarAmount(amounts.grossHalalas, locale)} {isAr ? "ر.س" : "SAR"}
                       </div>
                     )}
                   </div>
@@ -409,20 +498,14 @@ export function CartView({
                       >
                         <Minus className="h-4 w-4" />
                       </button>
-                      <input
-                        type="number"
-                        min="1"
-                        aria-label={
+                      <QuantityInput
+                        quantity={item.quantity}
+                        label={
                           isAr
                             ? `كمية ${item.nameAr || item.name}`
                             : `Quantity of ${item.name || item.nameAr}`
                         }
-                        value={item.quantity}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value) || 1;
-                          onUpdateQuantity(item.id, Math.max(1, val));
-                        }}
-                        className="w-10 h-9 text-center text-xs font-bold tabular-data bg-transparent border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        onCommit={(qty) => onUpdateQuantity(item.id, qty)}
                       />
                       <button
                         type="button"
@@ -472,27 +555,27 @@ export function CartView({
       <div className="p-3.5 bg-muted/20 border-t border-border space-y-2">
         <div className="space-y-1.5 text-xs">
           <div className="flex justify-between text-muted-foreground">
-            <span>{isAr ? "المجموع الخاضع للضريبة:" : "Taxable Subtotal:"}</span>
-            <span className="font-mono">{totals.taxableSubtotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
+            <span>{isAr ? "المجموع قبل الضريبة:" : "Subtotal (excl. VAT):"}</span>
+            <span className="font-mono">{formatSarAmount(totals.taxableSubtotalHalalas, locale)} {isAr ? "ر.س" : "SAR"}</span>
           </div>
 
           {totals.discountTotal > 0 && (
             <div className="flex justify-between text-destructive font-medium">
               <span>{isAr ? "إجمالي الخصومات:" : "Discounts:"}</span>
-              <span className="font-mono">-{totals.discountTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
+              <span className="font-mono">-{formatSarAmount(totals.discountTotalHalalas, locale)} {isAr ? "ر.س" : "SAR"}</span>
             </div>
           )}
 
           <div className="flex justify-between text-muted-foreground">
             <span>{isAr ? "ضريبة القيمة المضافة (15%):" : "VAT (15%):"}</span>
-            <span className="font-mono">{totals.vatTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
+            <span className="font-mono">{formatSarAmount(totals.vatTotalHalalas, locale)} {isAr ? "ر.س" : "SAR"}</span>
           </div>
 
           <div className="flex justify-between items-baseline pt-2 border-t border-border/80 font-bold text-base text-foreground">
             <span>{isAr ? "المبلغ الإجمالي:" : "Grand Total:"}</span>
             <div className="text-end">
               <span className="text-xl text-primary font-mono tracking-tight">
-                {totals.grandTotal.toFixed(2)}
+                {formatSarAmount(totals.grandTotalHalalas, locale)}
               </span>
               <span className="text-xs font-normal text-muted-foreground ms-1">{isAr ? "ر.س" : "SAR"}</span>
             </div>
@@ -513,7 +596,7 @@ export function CartView({
               [F4]
             </span>
           </div>
-          <span className="font-mono text-lg">{totals.grandTotal.toFixed(2)} {isAr ? "ر.س" : "SAR"}</span>
+          <span className="font-mono text-lg">{formatSarAmount(totals.grandTotalHalalas, locale)} {isAr ? "ر.س" : "SAR"}</span>
         </Button>
       </div>
 
@@ -523,17 +606,21 @@ export function CartView({
           <DialogHeader>
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
               <Percent className="h-4 w-4 text-primary" />
-              {isAr ? "تطبيق خصم على البند:" : "Apply line discount:"} {editingDiscountLine?.nameAr || editingDiscountLine?.name}
+              {isAr ? "تطبيق خصم على البند:" : "Apply line discount:"}{" "}
+              {isAr
+                ? editingDiscountLine?.nameAr || editingDiscountLine?.name
+                : editingDiscountLine?.name || editingDiscountLine?.nameAr}
             </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1 block">
+              <label htmlFor="pos-line-discount" className="text-xs font-semibold text-foreground mb-1 block">
                 {isAr ? "نسبة الخصم المئوية (%)" : "Discount percentage (%)"}
               </label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="pos-line-discount"
                   type="number"
                   min="0"
                   max="100"
@@ -552,7 +639,10 @@ export function CartView({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setDiscountInput(String(quick))}
+                      onClick={() => {
+                        setDiscountInput(String(quick));
+                        setPinError(null);
+                      }}
                       className="h-10 text-xs px-2.5 font-bold"
                     >
                       {quick}%
@@ -586,9 +676,20 @@ export function CartView({
                     {isAr ? "جارٍ تحميل المشرفين..." : "Loading supervisors..."}
                   </p>
                 ) : approversQuery.error ? (
-                  <p className="text-xs text-destructive">
-                    {isAr ? "تعذر تحميل قائمة المشرفين." : "Could not load supervisors."}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs text-destructive">
+                      {isAr ? "تعذر تحميل قائمة المشرفين." : "Could not load supervisors."}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => void approversQuery.refetch()}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry"}
+                    </Button>
+                  </div>
                 ) : approvers.length === 0 ? (
                   <p className="text-xs text-warning-subtle-foreground">
                     {isAr
@@ -683,5 +784,60 @@ export function CartView({
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * Quantity field that lets the cashier clear it and type a new number. Parsing
+ * on every keystroke turned an emptied field into 1, so typing "5" gave 15.
+ */
+function QuantityInput({
+  quantity,
+  label,
+  onCommit,
+}: {
+  quantity: number;
+  label: string;
+  onCommit: (quantity: number) => void;
+}) {
+  const [draft, setDraft] = useState<string>(String(quantity));
+  useEffect(() => {
+    setDraft(String(quantity));
+  }, [quantity]);
+
+  const commit = () => {
+    // Focus and blur without typing must not round a fractional quantity.
+    if (draft === String(quantity)) return;
+    const parsed = parseInt(draft, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      if (parsed !== quantity) onCommit(parsed);
+      setDraft(String(parsed));
+    } else {
+      setDraft(String(quantity));
+    }
+  };
+
+  return (
+    <input
+      type="number"
+      min="1"
+      step="1"
+      inputMode="numeric"
+      aria-label={label}
+      value={draft}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const parsed = parseInt(e.target.value, 10);
+        if (Number.isFinite(parsed) && parsed >= 1) onCommit(parsed);
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+        }
+      }}
+      className="w-10 h-9 text-center text-xs font-bold tabular-data bg-transparent border-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+    />
   );
 }

@@ -27,21 +27,30 @@ import {
 } from "@/lib/booking/page-config";
 
 const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAY_LABELS_AR = [
+  "الأحد",
+  "الاثنين",
+  "الثلاثاء",
+  "الأربعاء",
+  "الخميس",
+  "الجمعة",
+  "السبت",
+];
 
 const LEAD_TIME_OPTIONS = [
-  { value: 0, label: "No notice needed" },
-  { value: 60, label: "1 hour" },
-  { value: 240, label: "4 hours" },
-  { value: 1440, label: "1 day" },
-  { value: 2880, label: "2 days" },
+  { value: 0, label: "No notice needed", labelAr: "بدون إشعار مسبق" },
+  { value: 60, label: "1 hour", labelAr: "ساعة واحدة" },
+  { value: 240, label: "4 hours", labelAr: "4 ساعات" },
+  { value: 1440, label: "1 day", labelAr: "يوم واحد" },
+  { value: 2880, label: "2 days", labelAr: "يومان" },
 ];
 
 const WINDOW_OPTIONS = [
-  { value: 14, label: "2 weeks" },
-  { value: 30, label: "1 month" },
-  { value: 60, label: "2 months" },
-  { value: 90, label: "3 months" },
-  { value: 180, label: "6 months" },
+  { value: 14, label: "2 weeks", labelAr: "أسبوعان" },
+  { value: 30, label: "1 month", labelAr: "شهر واحد" },
+  { value: 60, label: "2 months", labelAr: "شهران" },
+  { value: 90, label: "3 months", labelAr: "3 أشهر" },
+  { value: 180, label: "6 months", labelAr: "6 أشهر" },
 ];
 
 const inputClass =
@@ -60,8 +69,12 @@ export function BookingTab() {
       setPublishError(null);
       toast.success(
         saved.published
-          ? "Appointment request page published"
-          : "Appointment request page saved"
+          ? isAr
+            ? "تم نشر صفحة طلب المواعيد"
+            : "Appointment request page published"
+          : isAr
+            ? "تم حفظ صفحة طلب المواعيد"
+            : "Appointment request page saved"
       );
       utils.booking.getMyPage.invalidate();
     },
@@ -100,11 +113,16 @@ export function BookingTab() {
     { enabled: slugValid }
   );
   const slugTaken = slugValid && slugCheck.data ? !slugCheck.data.available : false;
+  // Block saving while availability is still being checked, otherwise a fast
+  // click can submit a link that is already taken by another clinic.
+  const slugCheckPending = slugValid && slugCheck.isFetching;
 
   const origin =
     typeof window !== "undefined" ? window.location.origin : "";
   const pageUrl = `${origin}/book/${slug}`;
-  const embedSnippet = `<a href="${pageUrl}">Request an appointment</a>`;
+  const embedSnippet = `<a href="${pageUrl}">${
+    isAr ? "اطلب موعداً" : "Request an appointment"
+  }</a>`;
   const isLive = Boolean(myPage.data?.page?.published);
   const liveUrl = myPage.data?.page
     ? `${origin}/book/${myPage.data.page.slug}`
@@ -146,10 +164,10 @@ export function BookingTab() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(which);
-      toast.success("Copied");
+      toast.success(isAr ? "تم النسخ" : "Copied");
       setTimeout(() => setCopied(null), 2000);
     } catch {
-      toast.error("Could not copy");
+      toast.error(isAr ? "تعذّر النسخ" : "Could not copy");
     }
   }
 
@@ -172,10 +190,27 @@ export function BookingTab() {
   }
 
   function handleSave(nextPublished: boolean) {
-    if (!slugValid || slugTaken) return;
+    if (!slugValid || slugTaken || slugCheckPending) return;
     if (nextPublished && bookableSet.size === 0) {
-      const message =
-        "Select at least one active visit type before publishing the appointment request page.";
+      const message = isAr
+        ? "اختر نوع زيارة نشطاً واحداً على الأقل قبل نشر صفحة طلب المواعيد."
+        : "Select at least one active visit type before publishing the appointment request page.";
+      setPublishError(message);
+      toast.error(message);
+      return;
+    }
+    // The server rejects a day whose closing time is not after its opening
+    // time with a generic validation error; name the day here instead.
+    const invalidDay = config.hours.findIndex(
+      (day) => day !== null && day.open >= day.close
+    );
+    if (invalidDay !== -1) {
+      const dayLabel = isAr
+        ? WEEKDAY_LABELS_AR[invalidDay]
+        : WEEKDAY_LABELS[invalidDay];
+      const message = isAr
+        ? `وقت الانتهاء يوم ${dayLabel} يجب أن يكون بعد وقت البدء.`
+        : `${dayLabel}: the closing time must be after the opening time.`;
       setPublishError(message);
       toast.error(message);
       return;
@@ -188,7 +223,10 @@ export function BookingTab() {
   if (myPage.isLoading || types.isLoading) {
     return (
       <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
+        <Loader2
+          className="h-6 w-6 animate-spin text-gray-400"
+          aria-label={isAr ? "جارٍ التحميل" : "Loading"}
+        />
       </div>
     );
   }
@@ -202,10 +240,14 @@ export function BookingTab() {
             className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-900"
           >
             <p className="text-sm font-semibold">
-              Appointment request settings could not be loaded
+              {isAr
+                ? "تعذّر تحميل إعدادات طلب المواعيد"
+                : "Appointment request settings could not be loaded"}
             </p>
             <p className="mt-1 text-sm text-red-800">
-              Nothing can be changed until the saved settings are available.
+              {isAr
+                ? "لا يمكن تعديل أي شيء حتى تتوفر الإعدادات المحفوظة."
+                : "Nothing can be changed until the saved settings are available."}
             </p>
             <Button
               type="button"
@@ -216,9 +258,9 @@ export function BookingTab() {
               onClick={() => void myPage.refetch()}
             >
               {myPage.isFetching ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
               ) : null}
-              Retry loading settings
+              {isAr ? "إعادة تحميل الإعدادات" : "Retry loading settings"}
             </Button>
           </div>
         ) : null}
@@ -228,11 +270,14 @@ export function BookingTab() {
             className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-900"
           >
             <p className="text-sm font-semibold">
-              Active visit types could not be loaded
+              {isAr
+                ? "تعذّر تحميل أنواع الزيارات النشطة"
+                : "Active visit types could not be loaded"}
             </p>
             <p className="mt-1 text-sm text-red-800">
-              Publishing and editing are unavailable so saved selections are
-              not accidentally erased.
+              {isAr
+                ? "النشر والتعديل غير متاحين حتى لا تُمسح الاختيارات المحفوظة عن طريق الخطأ."
+                : "Publishing and editing are unavailable so saved selections are not accidentally erased."}
             </p>
             <Button
               type="button"
@@ -243,9 +288,9 @@ export function BookingTab() {
               onClick={() => void types.refetch()}
             >
               {types.isFetching ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
               ) : null}
-              Retry loading visit types
+              {isAr ? "إعادة تحميل أنواع الزيارات" : "Retry loading visit types"}
             </Button>
           </div>
         ) : null}
@@ -257,14 +302,13 @@ export function BookingTab() {
     <div className="space-y-6">
       <div>
         <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-          <Globe className="h-5 w-5 text-teal-600" />
-          Online appointment requests
+          <Globe className="h-5 w-5 text-teal-600" aria-hidden="true" />
+          {isAr ? "طلبات المواعيد عبر الإنترنت" : "Online appointment requests"}
         </h2>
         <p className="text-sm text-gray-500 mt-1">
-          Give new and existing clients a simple way to request a preferred
-          appointment time. Every request lands on your schedule for your team
-          to review, assign, and confirm. Share the link, print the QR code, or
-          add the button to your website.
+          {isAr
+            ? "امنح العملاء الجدد والحاليين طريقة سهلة لطلب الوقت المناسب لهم. يصل كل طلب إلى جدولك ليراجعه فريقك ويعيّنه ويؤكده. شارك الرابط، أو اطبع رمز QR، أو أضف الزر إلى موقعك."
+            : "Give new and existing clients a simple way to request a preferred appointment time. Every request lands on your schedule for your team to review, assign, and confirm. Share the link, print the QR code, or add the button to your website."}
         </p>
       </div>
 
@@ -274,7 +318,7 @@ export function BookingTab() {
           htmlFor="booking-page-slug"
           className="block text-sm font-medium text-gray-700"
         >
-          Your appointment request link
+          {isAr ? "رابط طلب المواعيد الخاص بك" : "Your appointment request link"}
         </label>
         <div className="flex items-center gap-2" dir="ltr">
           <span className="text-sm text-gray-500 shrink-0">{origin}/book/</span>
@@ -295,18 +339,22 @@ export function BookingTab() {
               </span>
             ) : slugTaken ? (
               <span className="flex items-center gap-1 text-xs text-red-600">
-                <X className="h-3.5 w-3.5" /> Taken
+                <X className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                {isAr ? "مستخدم" : "Taken"}
               </span>
             ) : (
               <span className="flex items-center gap-1 text-xs text-emerald-600">
-                <Check className="h-3.5 w-3.5" /> Available
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                {isAr ? "متاح" : "Available"}
               </span>
             )
           )}
         </div>
         {slug && !slugValid && (
           <p className="text-xs text-red-600">
-            Use 3 to 64 lowercase letters, numbers, and dashes.
+            {isAr
+              ? "استخدم من 3 إلى 64 حرفاً إنجليزياً صغيراً أو أرقاماً أو شرطات."
+              : "Use 3 to 64 lowercase letters, numbers, and dashes."}
           </p>
         )}
 
@@ -319,16 +367,16 @@ export function BookingTab() {
               onClick={() => copyText(liveUrl, "link")}
             >
               {copied === "link" ? (
-                <Check className="h-3.5 w-3.5 mr-1.5" />
+                <Check className="h-3.5 w-3.5 me-1.5" />
               ) : (
-                <Copy className="h-3.5 w-3.5 mr-1.5" />
+                <Copy className="h-3.5 w-3.5 me-1.5" />
               )}
-              Copy link
+              {isAr ? "نسخ الرابط" : "Copy link"}
             </Button>
             <Button type="button" variant="outline" size="sm" asChild>
               <a href={liveUrl} target="_blank" rel="noopener noreferrer">
-                <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
-                Open page
+                <ExternalLink className="h-3.5 w-3.5 me-1.5" />
+                {isAr ? "فتح الصفحة" : "Open page"}
               </a>
             </Button>
             <Button
@@ -338,11 +386,11 @@ export function BookingTab() {
               onClick={() => copyText(embedSnippet, "embed")}
             >
               {copied === "embed" ? (
-                <Check className="h-3.5 w-3.5 mr-1.5" />
+                <Check className="h-3.5 w-3.5 me-1.5" />
               ) : (
-                <Copy className="h-3.5 w-3.5 mr-1.5" />
+                <Copy className="h-3.5 w-3.5 me-1.5" />
               )}
-              Copy website button
+              {isAr ? "نسخ زر الموقع" : "Copy website button"}
             </Button>
           </div>
         )}
@@ -351,16 +399,22 @@ export function BookingTab() {
       {/* Hours */}
       <div className="rounded-xl border border-gray-200 p-4 space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-gray-900">Request hours</h3>
+          <h3 className="text-sm font-semibold text-gray-900">
+            {isAr ? "ساعات استقبال الطلبات" : "Request hours"}
+          </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            When clients can request times online. Uses your practice timezone.
+            {isAr
+              ? "الأوقات التي يمكن للعملاء طلبها عبر الإنترنت، بحسب المنطقة الزمنية للعيادة."
+              : "When clients can request times online. Uses your practice timezone."}
           </p>
         </div>
         <div className="space-y-2">
-          {WEEKDAY_LABELS.map((label, day) => {
+          {WEEKDAY_LABELS.map((enLabel, day) => {
             const hours = config.hours[day];
+            const label = isAr ? WEEKDAY_LABELS_AR[day]! : enLabel;
+            const hoursInvalid = Boolean(hours && hours.open >= hours.close);
             return (
-              <div key={label} className="flex items-center gap-3">
+              <div key={enLabel} className="flex flex-wrap items-center gap-3">
                 <label className="flex w-24 items-center gap-2 text-sm text-gray-700">
                   <input
                     type="checkbox"
@@ -390,7 +444,7 @@ export function BookingTab() {
                       }
                       className="rounded-md border border-gray-300 px-2 py-1 text-sm"
                     />
-                    <span className="text-gray-400">to</span>
+                    <span className="text-gray-400">{isAr ? "إلى" : "to"}</span>
                     <input
                       type="time"
                       aria-label={
@@ -400,11 +454,21 @@ export function BookingTab() {
                       onChange={(e) =>
                         setHours(day, { ...hours, close: e.target.value })
                       }
+                      aria-invalid={hoursInvalid || undefined}
                       className="rounded-md border border-gray-300 px-2 py-1 text-sm"
                     />
+                    {hoursInvalid ? (
+                      <span className="text-xs text-red-600">
+                        {isAr
+                          ? "يجب أن يكون الانتهاء بعد البدء"
+                          : "Must close after it opens"}
+                      </span>
+                    ) : null}
                   </div>
                 ) : (
-                  <span className="text-sm text-gray-400">Closed</span>
+                  <span className="text-sm text-gray-400">
+                    {isAr ? "مغلق" : "Closed"}
+                  </span>
                 )}
               </div>
             );
@@ -416,16 +480,19 @@ export function BookingTab() {
       <div className="rounded-xl border border-gray-200 p-4 space-y-3">
         <div>
           <h3 className="text-sm font-semibold text-gray-900">
-            Requestable visit types
+            {isAr ? "أنواع الزيارات المتاحة للطلب" : "Requestable visit types"}
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            Select each active visit type clients may request online. The public
-            page stays unavailable until at least one type is selected.
+            {isAr
+              ? "اختر كل نوع زيارة نشط يمكن للعملاء طلبه عبر الإنترنت. تبقى الصفحة العامة غير متاحة حتى تختار نوعاً واحداً على الأقل."
+              : "Select each active visit type clients may request online. The public page stays unavailable until at least one type is selected."}
           </p>
         </div>
         {allTypes.length === 0 ? (
           <p className="text-sm text-gray-500">
-            No appointment types yet. Add them in the Appointment Types tab.
+            {isAr
+              ? "لا توجد أنواع مواعيد بعد. أضفها من تبويب أنواع المواعيد."
+              : "No appointment types yet. Add them in the Appointment Types tab."}
           </p>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
@@ -438,7 +505,9 @@ export function BookingTab() {
                   className="h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
                 />
                 {t.name}
-                <span className="text-gray-400">({t.durationMinutes} min)</span>
+                <span className="text-gray-400">
+                  ({t.durationMinutes} {isAr ? "دقيقة" : "min"})
+                </span>
               </label>
             ))}
           </div>
@@ -455,14 +524,16 @@ export function BookingTab() {
 
       {/* Request rules */}
       <div className="rounded-xl border border-gray-200 p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-gray-900">Request rules</h3>
+        <h3 className="text-sm font-semibold text-gray-900">
+          {isAr ? "قواعد الطلب" : "Request rules"}
+        </h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label
               htmlFor="booking-minimum-notice"
               className="block text-sm font-medium text-gray-700 mb-1.5"
             >
-              Minimum notice
+              {isAr ? "أقل مدة إشعار مسبق" : "Minimum notice"}
             </label>
             <select
               id="booking-minimum-notice"
@@ -477,7 +548,7 @@ export function BookingTab() {
             >
               {LEAD_TIME_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
-                  {o.label}
+                  {isAr ? o.labelAr : o.label}
                 </option>
               ))}
             </select>
@@ -487,7 +558,7 @@ export function BookingTab() {
               htmlFor="booking-window"
               className="block text-sm font-medium text-gray-700 mb-1.5"
             >
-              How far ahead
+              {isAr ? "أقصى مدة للحجز مسبقاً" : "How far ahead"}
             </label>
             <select
               id="booking-window"
@@ -502,7 +573,7 @@ export function BookingTab() {
             >
               {WINDOW_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
-                  {o.label}
+                  {isAr ? o.labelAr : o.label}
                 </option>
               ))}
             </select>
@@ -518,28 +589,37 @@ export function BookingTab() {
             className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
           />
           <span>
-            Let new clients request appointments
+            {isAr
+              ? "السماح للعملاء الجدد بطلب المواعيد"
+              : "Let new clients request appointments"}
             <span className="block text-xs text-gray-500">
-              New clients and their pets are added to your records automatically.
+              {isAr
+                ? "يُضاف العملاء الجدد وحيواناتهم إلى سجلاتك تلقائياً."
+                : "New clients and their pets are added to your records automatically."}
             </span>
           </span>
         </label>
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Requests are never confirmed automatically. Your team reviews the
-          requested time, assigns a doctor and room as needed, and confirms it
-          from the schedule.
+          {isAr
+            ? "لا تُؤكَّد الطلبات تلقائياً أبداً. يراجع فريقك الوقت المطلوب ويعيّن الطبيب والغرفة عند الحاجة ثم يؤكده من الجدول."
+            : "Requests are never confirmed automatically. Your team reviews the requested time, assigns a doctor and room as needed, and confirms it from the schedule."}
         </p>
       </div>
 
       {/* Look and feel */}
       <div className="rounded-xl border border-gray-200 p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-gray-900">Look and feel</h3>
+        <h3 className="text-sm font-semibold text-gray-900">
+          {isAr ? "المظهر" : "Look and feel"}
+        </h3>
         <div>
           <label
             htmlFor="booking-welcome-message"
             className="block text-sm font-medium text-gray-700 mb-1.5"
           >
-            Welcome message <span className="text-gray-400 font-normal">(optional)</span>
+            {isAr ? "رسالة الترحيب" : "Welcome message"}{" "}
+            <span className="text-gray-400 font-normal">
+              {isAr ? "(اختياري)" : "(optional)"}
+            </span>
           </label>
           <textarea
             id="booking-welcome-message"
@@ -549,7 +629,11 @@ export function BookingTab() {
             }
             rows={2}
             maxLength={BOOKING_WELCOME_MAX_LENGTH}
-            placeholder="A short hello shown at the top of your page"
+            placeholder={
+              isAr
+                ? "ترحيب قصير يظهر أعلى صفحتك"
+                : "A short hello shown at the top of your page"
+            }
             className={`${inputClass} resize-none`}
           />
         </div>
@@ -558,7 +642,7 @@ export function BookingTab() {
             htmlFor="booking-accent-color"
             className="text-sm font-medium text-gray-700"
           >
-            Accent color
+            {isAr ? "اللون المميز" : "Accent color"}
           </label>
           <input
             id="booking-accent-color"
@@ -575,9 +659,13 @@ export function BookingTab() {
       {/* QR code, only when live */}
       {isLive && (
         <div className="rounded-xl border border-gray-200 p-4">
-          <h3 className="text-sm font-semibold text-gray-900 mb-1">QR code</h3>
+          <h3 className="text-sm font-semibold text-gray-900 mb-1">
+            {isAr ? "رمز QR" : "QR code"}
+          </h3>
           <p className="text-xs text-gray-500 mb-3">
-            Print it for your front desk. Clients scan it to request a visit.
+            {isAr
+              ? "اطبعه لمكتب الاستقبال، ويمسحه العملاء لطلب زيارة."
+              : "Print it for your front desk. Clients scan it to request a visit."}
           </p>
           <div className="inline-block rounded-lg bg-white p-3 border border-gray-100">
             <QRCodeSVG value={liveUrl} size={144} />
@@ -595,12 +683,18 @@ export function BookingTab() {
         <Button
           type="button"
           onClick={() => handleSave(true)}
-          disabled={!slugValid || slugTaken || save.isPending}
+          disabled={!slugValid || slugTaken || slugCheckPending || save.isPending}
         >
           {save.isPending && published ? (
-            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+            <Loader2 className="h-4 w-4 me-1.5 animate-spin" />
           ) : null}
-          {isLive ? "Save changes" : "Publish page"}
+          {isLive
+            ? isAr
+              ? "حفظ التغييرات"
+              : "Save changes"
+            : isAr
+              ? "نشر الصفحة"
+              : "Publish page"}
         </Button>
         {isLive ? (
           <Button
@@ -609,21 +703,23 @@ export function BookingTab() {
             onClick={() => void handleUnpublish()}
             disabled={save.isPending}
           >
-            Unpublish
+            {isAr ? "إيقاف النشر" : "Unpublish"}
           </Button>
         ) : (
           <Button
             type="button"
             variant="outline"
             onClick={() => handleSave(false)}
-            disabled={!slugValid || slugTaken || save.isPending}
+            disabled={!slugValid || slugTaken || slugCheckPending || save.isPending}
           >
-            Save draft
+            {isAr ? "حفظ كمسودة" : "Save draft"}
           </Button>
         )}
         {published && !isLive && !save.isPending && (
           <span className="text-xs text-gray-500">
-            Publishing makes your page public right away.
+            {isAr
+              ? "النشر يجعل صفحتك متاحة للعامة فوراً."
+              : "Publishing makes your page public right away."}
           </span>
         )}
       </div>

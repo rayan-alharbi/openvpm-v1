@@ -55,7 +55,7 @@ describe("portal booking UI", () => {
 
   it("bounds manual time entry to the selected duration's booking window", () => {
     expect(source).toContain(
-      'import { formatPortalDateInput } from "@/lib/portal/date"'
+      'import { formatPortalDate, formatPortalDateInput } from "@/lib/portal/date"'
     );
     expect(source).toContain(
       "const clientData = client.data"

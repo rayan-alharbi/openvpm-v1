@@ -435,7 +435,7 @@ describe("settings UI states", () => {
       "const settingsTimeZone = verifiedPracticeSettings\n    ? verifiedPracticeSettings.timezone\n    : null",
     );
     expect(source).toContain(
-      "formatSettingsDateTime(deletionRequest.requestedAt, settingsTimeZone)",
+      "formatSettingsDateTime(deletionRequest.requestedAt, settingsTimeZone, locale)",
     );
     expect(source).toContain("const deletionSettingsMissing =");
     expect(source).toContain(

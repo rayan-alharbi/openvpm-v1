@@ -2,7 +2,9 @@ import { WEBHOOK_EVENT_DEFINITIONS } from "@/lib/webhook-events";
 
 export default function AIIntegrationDocs() {
   return (
-    <div className="min-h-screen bg-surface text-foreground">
+    // English developer guide with code samples: keep it left-to-right even
+    // when the app UI is in Arabic.
+    <div dir="ltr" lang="en" className="min-h-screen bg-surface text-foreground">
       <div className="mx-auto max-w-4xl px-6 py-16">
         {/* Header */}
         <div className="mb-12">
@@ -42,10 +44,10 @@ export default function AIIntegrationDocs() {
             For server-to-server automations, create an API key in Settings with
             the <strong className="text-foreground">agent:run</strong> scope and call the REST agent
             endpoint. Use <code>allow_writes: false</code> for read-only
-            summaries. To set <code>allow_writes: true</code>, grant
+            summaries. To set <code>allow_writes: true</code>, grant{" "}
             <strong className="text-foreground">agent:write</strong> as well as the resource scopes the
-            trusted workflow may mutate, such as
-            <strong className="text-foreground">appointments:write</strong> or
+            trusted workflow may mutate, such as{" "}
+            <strong className="text-foreground">appointments:write</strong> or{" "}
             <strong className="text-foreground">records:write</strong>.
           </p>
 
@@ -54,7 +56,7 @@ export default function AIIntegrationDocs() {
   -H "Authorization: Bearer ovpm_<key>" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "instruction": "Summarize today's checked-in appointments and flag overdue vaccines.",
+    "instruction": "Summarize the checked-in appointments for today and flag overdue vaccines.",
     "allow_writes": false
   }'`}
           </CodeBlock>
@@ -215,6 +217,7 @@ Content-Type: application/json`}
           <CodeBlock>
             {`// Webhook payload format
 {
+  "id": "uuid",
   "event": "appointment.created",
   "timestamp": "2026-03-17T09:15:00Z",
   "data": {
@@ -228,7 +231,7 @@ Content-Type: application/json`}
           </CodeBlock>
 
           <p className="mt-4 text-sm text-muted-foreground">
-            Admins can create webhook subscriptions in Settings or through the
+            Admins can create webhook subscriptions in Settings or through the{" "}
             <code>webhooks.create</code> API. The signing secret is returned once
             at creation time.
           </p>

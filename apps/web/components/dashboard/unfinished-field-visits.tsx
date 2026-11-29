@@ -44,7 +44,11 @@ export function UnfinishedFieldVisits() {
                 {isAr ? "زيارات ميدانية غير مكتملة" : "Unfinished field visits"}
               </h2>
               {itemCount > 0 ? (
-                <Badge variant="warning">{formatNumber(itemCount, locale)}</Badge>
+                <Badge variant="warning">
+                  {/* Only one page (20) is loaded; don't present it as the total. */}
+                  {formatNumber(itemCount, locale)}
+                  {visits.data?.hasMore ? "+" : ""}
+                </Badge>
               ) : null}
             </div>
             <p className="mt-0.5 text-sm text-muted-foreground">
@@ -77,6 +81,7 @@ export function UnfinishedFieldVisits() {
         </div>
       ) : (
         <>
+          {itemCount > 0 ? (
           <ul className="mt-4 divide-y divide-border rounded-lg border border-border bg-surface/40">
             {visits.data?.items.map((visit) => (
               <li
@@ -101,6 +106,7 @@ export function UnfinishedFieldVisits() {
               </li>
             ))}
           </ul>
+          ) : null}
           {!visits.data?.items.length ? (
             <p className="mt-4 text-sm text-muted-foreground">
               {isAr

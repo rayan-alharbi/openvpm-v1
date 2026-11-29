@@ -114,6 +114,23 @@ export function PatientDocumentUpload({ patientId }: { patientId: string }) {
           {uploading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Upload className="me-2 h-4 w-4" />}
           {uploading ? (isAr ? "جارٍ الرفع…" : "Uploading…") : attempt ? (isAr ? "إعادة محاولة الرفع" : "Retry upload") : (isAr ? "رفع المستند" : "Upload document")}
         </Button>
+        {attempt && !uploading ? (
+          // The file picker stays locked while a retryable attempt is pending so
+          // the same idempotency key is reused; let staff abandon it explicitly.
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setAttempt(null);
+              setFile(null);
+              setError(null);
+              if (inputRef.current) inputRef.current.value = "";
+            }}
+          >
+            {isAr ? "اختيار ملف آخر" : "Choose a different file"}
+          </Button>
+        ) : null}
       </div>
       {category === "lab-results" && <p className="mt-2 text-xs text-muted-foreground">{isAr ? "يُحفظ التقرير الأصلي في المستندات، ولا تُدخل نتائجه تلقائياً في قيم المختبر." : "The original report is saved in Documents. Results are not automatically entered into lab values."}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}

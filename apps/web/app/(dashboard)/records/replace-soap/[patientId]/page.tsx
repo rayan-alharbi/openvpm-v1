@@ -26,6 +26,7 @@ import {
 } from "@/lib/records/soap-content";
 import { hasUnresolvedSoapTemplatePrompts } from "@/lib/records/soap-templates";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 
 const SoapNoteEditor = dynamic(
   () =>
@@ -53,6 +54,8 @@ export default function ReplaceSoapNotePage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const allowed = canReplaceSoap(session?.user?.role);
   const sourceNoteId = searchParams.get("sourceNoteId") ?? "";
   const returnTarget = searchParams.get("return");
@@ -138,10 +141,16 @@ export default function ReplaceSoapNotePage() {
   const replace = trpc.records.replaceSoapNote.useMutation({
     onSuccess: async (replacement) => {
       initialFingerprint.current = fingerprint(reason, sections);
-      toast.success("Replacement SOAP finalized; original retained in history", {
-        description:
-          "Review the signed discharge separately if owner-facing instructions changed.",
-      });
+      toast.success(
+        isAr
+          ? "اعتُمدت ملاحظة SOAP البديلة؛ والأصل محفوظ في السجل"
+          : "Replacement SOAP finalized; original retained in history",
+        {
+          description: isAr
+            ? "راجع ملخص الخروج الموقّع بشكل منفصل إذا تغيّرت التعليمات الموجهة للمالك."
+            : "Review the signed discharge separately if owner-facing instructions changed.",
+        },
+      );
       router.push(`${returnPath}#soap-note-${replacement.id}`);
     },
     onError: (error) => toast.error(error.message),
@@ -170,7 +179,8 @@ export default function ReplaceSoapNotePage() {
   if (status === "loading") {
     return (
       <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Checking access...
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{" "}
+        {isAr ? "جارٍ التحقق من الصلاحية..." : "Checking access..."}
       </div>
     );
   }
@@ -178,9 +188,16 @@ export default function ReplaceSoapNotePage() {
     return (
       <EmptyState
         icon={ShieldAlert}
-        title="Access denied"
-        description="Only veterinarians and administrators can replace finalized SOAP documentation."
-        action={{ label: "Back to chart", onClick: () => router.push(returnPath) }}
+        title={isAr ? "الوصول مرفوض" : "Access denied"}
+        description={
+          isAr
+            ? "يمكن للأطباء البيطريين والمسؤولين فقط استبدال توثيق SOAP المعتمد."
+            : "Only veterinarians and administrators can replace finalized SOAP documentation."
+        }
+        action={{
+          label: isAr ? "العودة إلى الملف" : "Back to chart",
+          onClick: () => router.push(returnPath),
+        }}
       />
     );
   }
@@ -188,9 +205,16 @@ export default function ReplaceSoapNotePage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Choose a SOAP note"
-        description="Open the finalized note from the patient chart and choose Replace finalized SOAP."
-        action={{ label: "Back to chart", onClick: () => router.push(returnPath) }}
+        title={isAr ? "اختر ملاحظة SOAP" : "Choose a SOAP note"}
+        description={
+          isAr
+            ? "افتح الملاحظة المعتمدة من ملف المريض واختر \"استبدال ملاحظة SOAP المعتمدة\"."
+            : "Open the finalized note from the patient chart and choose Replace finalized SOAP."
+        }
+        action={{
+          label: isAr ? "العودة إلى الملف" : "Back to chart",
+          onClick: () => router.push(returnPath),
+        }}
       />
     );
   }
@@ -199,15 +223,25 @@ export default function ReplaceSoapNotePage() {
       return (
         <EmptyState
           icon={AlertCircle}
-          title="Unable to load the source SOAP"
-          description={patient.error?.message ?? notes.error?.message ?? "The finalized source note is unavailable in this patient chart."}
-          action={{ label: "Back to chart", onClick: () => router.push(returnPath) }}
+          title={isAr ? "تعذّر تحميل ملاحظة SOAP المصدر" : "Unable to load the source SOAP"}
+          description={
+            patient.error?.message ??
+            notes.error?.message ??
+            (isAr
+              ? "الملاحظة المعتمدة المصدر غير متاحة في ملف هذا المريض."
+              : "The finalized source note is unavailable in this patient chart.")
+          }
+          action={{
+            label: isAr ? "العودة إلى الملف" : "Back to chart",
+            onClick: () => router.push(returnPath),
+          }}
         />
       );
     }
     return (
       <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading signed SOAP...
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{" "}
+        {isAr ? "جارٍ تحميل ملاحظة SOAP الموقّعة..." : "Loading signed SOAP..."}
       </div>
     );
   }
@@ -215,9 +249,16 @@ export default function ReplaceSoapNotePage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Finalized source required"
-        description="Only finalized SOAP notes can be replaced."
-        action={{ label: "Back to chart", onClick: () => router.push(returnPath) }}
+        title={isAr ? "يلزم مصدر معتمد" : "Finalized source required"}
+        description={
+          isAr
+            ? "يمكن استبدال ملاحظات SOAP المعتمدة فقط."
+            : "Only finalized SOAP notes can be replaced."
+        }
+        action={{
+          label: isAr ? "العودة إلى الملف" : "Back to chart",
+          onClick: () => router.push(returnPath),
+        }}
       />
     );
   }
@@ -225,47 +266,72 @@ export default function ReplaceSoapNotePage() {
     return (
       <EmptyState
         icon={FilePenLine}
-        title="Replacement already finalized"
-        description="This source already has a signed replacement. Open the current note from the chart."
-        action={{ label: "View chart", onClick: () => router.push(returnPath) }}
+        title={isAr ? "البديل معتمد مسبقًا" : "Replacement already finalized"}
+        description={
+          isAr
+            ? "لهذا المصدر بديل موقّع بالفعل. افتح الملاحظة الحالية من الملف."
+            : "This source already has a signed replacement. Open the current note from the chart."
+        }
+        action={{
+          label: isAr ? "عرض الملف" : "View chart",
+          onClick: () => router.push(returnPath),
+        }}
       />
     );
   }
 
-  const updateSection = (key: keyof Sections, value: string) =>
+  // A failed finalize keeps its operation id for a safe retry of the same
+  // payload; any edit changes the payload, so it needs a fresh id.
+  const updateSection = (key: keyof Sections, value: string) => {
+    operationId.current = null;
     setSections((current) => ({ ...current, [key]: value }));
+  };
+  const sectionLabels: Record<keyof Sections, string> = {
+    subjective: isAr ? "الشكوى والتاريخ (S)" : "Subjective",
+    objective: isAr ? "الفحص السريري (O)" : "Objective",
+    assessment: isAr ? "التقييم والتشخيص (A)" : "Assessment",
+    plan: isAr ? "الخطة العلاجية (P)" : "Plan",
+  };
+  const backToChartLabel = isAr ? "العودة إلى الملف" : "Back to chart";
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <Button variant="ghost" size="sm" onClick={leaveEditor}>
-        <ArrowLeft className="mr-2 h-4 w-4" /> Back to chart
+        <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />{" "}
+        {backToChartLabel}
       </Button>
 
       <div>
         <h1 className="font-heading text-2xl font-semibold">
-          Replace finalized SOAP
+          {isAr ? "استبدال ملاحظة SOAP المعتمدة" : "Replace finalized SOAP"}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Patient: {patient.data?.name ?? "Unknown patient"}
+          {isAr ? "المريض:" : "Patient:"}{" "}
+          {patient.data?.name ?? (isAr ? "مريض غير معروف" : "Unknown patient")}
         </p>
       </div>
 
       <div role="alert" className="rounded-lg border border-amber-400/60 bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
-        <p className="font-semibold">This creates a new signed clinical record.</p>
+        <p className="font-semibold">
+          {isAr
+            ? "ينشئ هذا سجلًا سريريًا موقّعًا جديدًا."
+            : "This creates a new signed clinical record."}
+        </p>
         <p className="mt-1">
-          The original remains permanently visible as entered in error. The
-          replacement becomes the current SOAP immediately. A completed visit,
-          invoice, payment, discharge, and signed handoffs are not reopened or
-          rewritten.
+          {isAr
+            ? "يبقى الأصل ظاهرًا بشكل دائم على أنه أُدخل بالخطأ، ويصبح البديل ملاحظة SOAP الحالية فورًا. لا تُعاد فتح أو كتابة الزيارة المكتملة أو الفاتورة أو الدفعة أو ملخص الخروج أو التسليمات الموقّعة."
+            : "The original remains permanently visible as entered in error. The replacement becomes the current SOAP immediately. A completed visit, invoice, payment, discharge, and signed handoffs are not reopened or rewritten."}
         </p>
         <p className="mt-2 font-medium">
-          This page is not an autosaved draft. Finish or copy your work before leaving.
+          {isAr
+            ? "هذه الصفحة ليست مسودة محفوظة تلقائيًا. أكمل عملك أو انسخه قبل المغادرة."
+            : "This page is not an autosaved draft. Finish or copy your work before leaving."}
         </p>
       </div>
 
       <div className="rounded-lg border border-border bg-card p-5">
         <label htmlFor="soap-correction-reason" className="text-sm font-semibold">
-          Permanent correction reason
+          {isAr ? "سبب التصحيح الدائم" : "Permanent correction reason"}
         </label>
         <Textarea
           id="soap-correction-reason"
@@ -274,62 +340,76 @@ export default function ReplaceSoapNotePage() {
           maxLength={CLINICAL_CORRECTION_REASON_MAX_LENGTH}
           value={reason}
           disabled={Boolean(source.correctionId)}
-          placeholder="Required. Explain why the original signed note is incorrect."
-          onChange={(event) => setReason(event.currentTarget.value)}
+          placeholder={
+            isAr
+              ? "مطلوب. وضّح لماذا الملاحظة الموقّعة الأصلية غير صحيحة."
+              : "Required. Explain why the original signed note is incorrect."
+          }
+          onChange={(event) => {
+            operationId.current = null;
+            setReason(event.currentTarget.value);
+          }}
         />
         {source.correctionId ? (
           <p className="mt-2 text-xs text-muted-foreground">
-            This reason is already permanent chart history and cannot be changed.
+            {isAr
+              ? "هذا السبب أصبح جزءًا دائمًا من تاريخ الملف ولا يمكن تغييره."
+              : "This reason is already permanent chart history and cannot be changed."}
           </p>
         ) : null}
       </div>
 
-      {(
-        [
-          ["Subjective", "subjective"],
-          ["Objective", "objective"],
-          ["Assessment", "assessment"],
-          ["Plan", "plan"],
-        ] as const
-      ).map(([label, key]) => (
+      {(["subjective", "objective", "assessment", "plan"] as const).map((key) => (
         <section key={key}>
-          <h2 className="mb-2 text-sm font-semibold">{label}</h2>
+          <h2 className="mb-2 text-sm font-semibold">{sectionLabels[key]}</h2>
           <SoapNoteEditor
             value={sections[key]}
             onChange={(value) => updateSection(key, value)}
-            placeholder={`Enter corrected ${label.toLowerCase()} documentation...`}
+            placeholder={
+              isAr
+                ? `أدخل التوثيق المصحّح لقسم ${sectionLabels[key]}...`
+                : `Enter corrected ${key} documentation...`
+            }
           />
         </section>
       ))}
 
       {unresolvedPrompts ? (
         <p role="alert" className="text-sm font-medium text-destructive">
-          Replace or delete every bracketed template prompt before finalizing.
+          {isAr
+            ? "استبدل أو احذف كل موجّه قالب بين أقواس قبل الاعتماد."
+            : "Replace or delete every bracketed template prompt before finalizing."}
         </p>
       ) : null}
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-5">
         <Button variant="outline" disabled={replace.isPending} onClick={leaveEditor}>
-          Cancel
+          {isAr ? "إلغاء" : "Cancel"}
         </Button>
         <Button
           disabled={!valid || replace.isPending}
           onClick={() => setConfirmFinalizeOpen(true)}
         >
           {replace.isPending ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
           ) : (
-            <FilePenLine className="mr-2 h-4 w-4" />
+            <FilePenLine className="me-2 h-4 w-4" aria-hidden="true" />
           )}
-          {replace.isPending ? "Finalizing..." : "Finalize replacement"}
+          {replace.isPending
+            ? isAr ? "جارٍ الاعتماد..." : "Finalizing..."
+            : isAr ? "اعتماد البديل" : "Finalize replacement"}
         </Button>
       </div>
 
       <ActionConfirmationDialog
         open={confirmFinalizeOpen}
-        title="Finalize replacement SOAP note"
-        description="Finalize this replacement SOAP now? It cannot be edited after signing; later clarification requires an attributed addendum."
-        confirmLabel="Finalize replacement"
+        title={isAr ? "اعتماد ملاحظة SOAP البديلة" : "Finalize replacement SOAP note"}
+        description={
+          isAr
+            ? "هل تريد اعتماد ملاحظة SOAP البديلة الآن؟ لا يمكن تعديلها بعد التوقيع؛ أي توضيح لاحق يتطلب ملحقًا باسم كاتبه."
+            : "Finalize this replacement SOAP now? It cannot be edited after signing; later clarification requires an attributed addendum."
+        }
+        confirmLabel={isAr ? "اعتماد البديل" : "Finalize replacement"}
         isPending={replace.isPending}
         onCancel={() => setConfirmFinalizeOpen(false)}
         onConfirm={() => {
@@ -347,9 +427,13 @@ export default function ReplaceSoapNotePage() {
 
       <ActionConfirmationDialog
         open={Boolean(pendingLeaveDestination)}
-        title="Discard replacement SOAP changes"
-        description="Discard the replacement SOAP changes on this page? This page does not autosave drafts."
-        confirmLabel="Discard changes"
+        title={isAr ? "تجاهل تغييرات ملاحظة SOAP البديلة" : "Discard replacement SOAP changes"}
+        description={
+          isAr
+            ? "هل تريد تجاهل تغييرات ملاحظة SOAP البديلة في هذه الصفحة؟ لا تحفظ هذه الصفحة المسودات تلقائيًا."
+            : "Discard the replacement SOAP changes on this page? This page does not autosave drafts."
+        }
+        confirmLabel={isAr ? "تجاهل التغييرات" : "Discard changes"}
         confirmVariant="destructive"
         onCancel={() => setPendingLeaveDestination(null)}
         onConfirm={() => {

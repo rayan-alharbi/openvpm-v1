@@ -22,8 +22,13 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
-import { useTranslation } from "@/lib/i18n";
-import { formatRiyadhDate, formatRiyadhDateTime } from "@/lib/locale/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  formatTime,
+  useTranslation,
+} from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -150,10 +155,35 @@ export interface LabOrderItem {
     fileSize: string;
     category: string;
     uploadedAt: string;
+    fileUrl?: string | null;
     approvedBy?: string | null;
     approvedAt?: string | null;
   }>;
 }
+
+const RIYADH_TIME_ZONE = "Asia/Riyadh";
+
+const SPECIMEN_STATUS_LABELS: Record<string, { en: string; ar: string }> = {
+  pending_collection: { en: "Pending collection", ar: "بانتظار الجمع" },
+  collected: { en: "Collected", ar: "تم الجمع" },
+  received_at_lab: { en: "Received at lab", ar: "استُلمت في المختبر" },
+  rejected: { en: "Rejected", ar: "مرفوضة" },
+  processed: { en: "Processed", ar: "تمت المعالجة" },
+};
+
+const RESULT_FLAG_LABELS: Record<LabResultItem["resultFlag"], { en: string; ar: string }> = {
+  normal: { en: "Normal", ar: "طبيعي" },
+  abnormal: { en: "Abnormal", ar: "غير طبيعي" },
+  critical: { en: "Critical", ar: "حرج" },
+  unknown: { en: "Unknown", ar: "غير معروف" },
+};
+
+/** Final states that no longer count as active work. */
+const CLOSED_ORDER_STATUSES: ReadonlySet<string> = new Set([
+  "released",
+  "corrected",
+  "cancelled",
+]);
 
 function toIso(val: unknown): string {
   if (!val) return new Date().toISOString();
@@ -278,6 +308,7 @@ function mapServerLabOrder(row: any): LabOrderItem {
         : "PDF",
       category: att.attachmentType ?? "lab_report_pdf",
       uploadedAt: toIso(att.importedAt ?? att.createdAt),
+      fileUrl: att.fileUrl ?? null,
       approvedBy: att.approvedById ?? null,
       approvedAt: att.approvedAt ? toIso(att.approvedAt) : null,
     })),
@@ -290,6 +321,29 @@ export default function LabOrdersPage() {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const utils = trpc.useUtils();
+  // Lab SLAs run on Riyadh time; format in the UI language (Gregorian, Latin digits).
+  const riyadhDate = (value: string) =>
+    formatDate(value, locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      timeZone: RIYADH_TIME_ZONE,
+    });
+  const riyadhTime = (value: string) =>
+    formatTime(value, locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: RIYADH_TIME_ZONE,
+    });
+  const riyadhDateTime = (value: string) =>
+    formatDateTime(value, locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: RIYADH_TIME_ZONE,
+    });
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
@@ -344,7 +398,7 @@ export default function LabOrdersPage() {
   }, [printableOrderId, detailQuery.data, orders]);
 
   // New Order Form State
-  const [newOrderForm, setNewOrderForm] = useState({
+  const initialOrderForm = {
     targetType: "patient" as "patient" | "herd",
     patientId: "",
     herdId: "",
@@ -357,7 +411,8 @@ export default function LabOrdersPage() {
     sampleCount: 2,
     storageCondition: "Chilled (2-8°C)",
     notes: "",
-  });
+  };
+  const [newOrderForm, setNewOrderForm] = useState(initialOrderForm);
 
   // tRPC Mutations
   const reviewAndReleaseMutation = trpc.labOrders.reviewAndRelease.useMutation({
@@ -367,7 +422,7 @@ export default function LabOrdersPage() {
         utils.labOrders.getById.invalidate(),
       ]);
       toast.success(
-        "Order signed off & released · تم اعتماد وإصدار نتائج التحليل بنجاح"
+        isAr ? "تم اعتماد وإصدار نتائج التحليل بنجاح" : "Order signed off & released"
       );
     },
     onError: (err) => toast.error(err.message),
@@ -379,8 +434,10 @@ export default function LabOrdersPage() {
         utils.labOrders.list.invalidate(),
         utils.labOrders.getById.invalidate(),
       ]);
-      toast.success("Order successfully billed · تمت فوترة الطلب بنجاح", {
-        description: "Charges linked idempotently to client ledger.",
+      toast.success(isAr ? "تمت فوترة الطلب بنجاح" : "Order successfully billed", {
+        description: isAr
+          ? "أُضيفت الرسوم إلى حساب العميل مرة واحدة."
+          : "Charges linked idempotently to client ledger.",
       });
     },
     onError: (err) => toast.error(err.message),
@@ -390,9 +447,13 @@ export default function LabOrdersPage() {
     onSuccess: async (created: any) => {
       await utils.labOrders.list.invalidate();
       setIsCreateOpen(false);
-      toast.success("Lab Order Created · تم إنشاء طلب التحليل بنجاح", {
+      // Start the next order from a clean form, not the previous patient/herd.
+      setNewOrderForm(initialOrderForm);
+      toast.success(isAr ? "تم إنشاء طلب التحليل بنجاح" : "Lab Order Created", {
         description: created?.accessionNumber
-          ? `Accession number ${created.accessionNumber} issued.`
+          ? isAr
+            ? `تم إصدار رقم العينة ${created.accessionNumber}.`
+            : `Accession number ${created.accessionNumber} issued.`
           : undefined,
       });
     },
@@ -405,10 +466,13 @@ export default function LabOrdersPage() {
       .filter((o) => o.status === "overdue")
       .map((o) => {
         const target =
-          o.targetType === "herd" && o.herd ? o.herd.name : o.patient?.name || "Unknown";
+          o.targetType === "herd" && o.herd
+            ? o.herd.name
+            : o.patient?.name || (isAr ? "غير معروف" : "Unknown");
+        // Real hours past the SLA deadline (never a made-up floor of 2h).
         const hoursOverdue = Math.max(
-          Math.round((Date.now() - new Date(o.overdueAt).getTime()) / (1000 * 60 * 60)),
-          2
+          0,
+          Math.floor((Date.now() - new Date(o.overdueAt).getTime()) / (1000 * 60 * 60))
         );
         return {
           id: o.id,
@@ -420,7 +484,12 @@ export default function LabOrdersPage() {
           expectedTurnaroundHours: o.expectedTurnaroundHours,
         };
       });
-  }, [orders]);
+  }, [orders, isAr]);
+
+  const activeOrderCount = useMemo(
+    () => orders.filter((o) => !CLOSED_ORDER_STATUSES.has(o.status)).length,
+    [orders]
+  );
 
   // Filtered orders list
   const filteredOrders = useMemo(() => {
@@ -440,7 +509,7 @@ export default function LabOrdersPage() {
       if (sourceFilter !== "all" && order.labSource !== sourceFilter) return false;
 
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+        const q = searchQuery.trim().toLowerCase();
         const matchesAccession = order.accessionNumber.toLowerCase().includes(q);
         const matchesOrderNum = order.orderNumber.toLowerCase().includes(q);
         const matchesVet = order.orderedByName.toLowerCase().includes(q);
@@ -471,8 +540,9 @@ export default function LabOrdersPage() {
   };
 
   // Handle Create Order
-  const handleCreateOrder = async (e: React.FormEvent) => {
+  const handleCreateOrder = (e: React.FormEvent) => {
     e.preventDefault();
+    if (createOrderMutation.isPending) return;
     const patientId =
       newOrderForm.targetType === "patient" ? newOrderForm.patientId || null : null;
     const herdId =
@@ -481,8 +551,12 @@ export default function LabOrdersPage() {
     if (!patientId && !herdId) {
       toast.error(
         newOrderForm.targetType === "herd"
-          ? "Please select a herd / livestock group."
-          : "Please select a patient."
+          ? isAr
+            ? "يرجى اختيار القطيع أو مجموعة الماشية."
+            : "Please select a herd / livestock group."
+          : isAr
+            ? "يرجى اختيار المريض."
+            : "Please select a patient."
       );
       return;
     }
@@ -491,7 +565,9 @@ export default function LabOrdersPage() {
       (h: any) => h.id === herdId
     );
 
-    await createOrderMutation.mutateAsync({
+    // mutate (not mutateAsync): failures are already surfaced by onError, and an
+    // awaited rejection here would escape as an unhandled promise rejection.
+    createOrderMutation.mutate({
       patientId,
       herdId,
       holdingId: selectedHerd?.holdingId ?? null,
@@ -526,9 +602,22 @@ export default function LabOrdersPage() {
     });
   };
 
-  const copyAccession = (accession: string) => {
-    navigator.clipboard.writeText(accession);
-    toast.info(`Copied accession ${accession} to clipboard`);
+  const copyAccession = async (accession: string) => {
+    try {
+      await navigator.clipboard.writeText(accession);
+      toast.info(
+        isAr ? `تم نسخ رقم العينة ${accession}` : `Copied accession ${accession} to clipboard`
+      );
+    } catch {
+      toast.error(isAr ? "تعذر النسخ إلى الحافظة" : "Could not copy to clipboard");
+    }
+  };
+
+  const clearFilters = () => {
+    setActiveFilter("all");
+    setSearchQuery("");
+    setPriorityFilter("all");
+    setSourceFilter("all");
   };
 
   return (
@@ -543,7 +632,7 @@ export default function LabOrdersPage() {
             onClick={() => setIsCreateOpen(true)}
             className="gap-2 shadow-sm"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             <span>{isAr ? "طلب فحص جديد" : "New Lab Order"}</span>
           </Button>
         </div>
@@ -573,7 +662,7 @@ export default function LabOrdersPage() {
           <div className="flex items-center gap-1.5 tabular-nums">
             <Layers className="h-3.5 w-3.5" />
             <span>
-              {orders.length} {isAr ? "طلب نشط" : "Active Orders"}
+              {formatNumber(activeOrderCount, locale)} {isAr ? "طلب نشط" : "Active Orders"}
             </span>
           </div>
         </div>
@@ -596,6 +685,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "all" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "all"}
             onClick={() => setActiveFilter("all")}
             className="text-xs h-8"
           >
@@ -604,6 +694,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "preliminary" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "preliminary"}
             onClick={() => setActiveFilter("preliminary")}
             className="text-xs h-8 gap-1.5"
           >
@@ -616,6 +707,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "needs_review" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "needs_review"}
             onClick={() => setActiveFilter("needs_review")}
             className="text-xs h-8 gap-1.5"
           >
@@ -628,6 +720,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "overdue" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "overdue"}
             onClick={() => setActiveFilter("overdue")}
             className={cn(
               "text-xs h-8 gap-1.5",
@@ -643,6 +736,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "herds" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "herds"}
             onClick={() => setActiveFilter("herds")}
             className="text-xs h-8"
           >
@@ -654,6 +748,7 @@ export default function LabOrdersPage() {
           <Button
             variant={activeFilter === "patients" ? "default" : "outline"}
             size="sm"
+            aria-pressed={activeFilter === "patients"}
             onClick={() => setActiveFilter("patients")}
             className="text-xs h-8"
           >
@@ -667,9 +762,17 @@ export default function LabOrdersPage() {
         {/* Search & Auxiliary Selects */}
         <div className="flex flex-col sm:flex-row items-center gap-3">
           <div className="relative flex-1 w-full">
-            <Search className="absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search
+              className="absolute start-3 top-2.5 h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
-              placeholder="Search by Accession #, Order #, Patient, Herd, Barcode, or Veterinarian..."
+              aria-label={isAr ? "بحث في طلبات التحاليل" : "Search lab orders"}
+              placeholder={
+                isAr
+                  ? "ابحث برقم العينة أو الطلب أو المريض أو القطيع أو الباركود أو الطبيب..."
+                  : "Search by Accession #, Order #, Patient, Herd, Barcode, or Veterinarian..."
+              }
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="ps-9 h-9 text-xs sm:text-sm bg-background"
@@ -682,12 +785,12 @@ export default function LabOrdersPage() {
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value)}
               className="h-9 text-xs"
-              aria-label="Filter by priority"
+              aria-label={isAr ? "تصفية حسب الأولوية" : "Filter by priority"}
             >
-              <option value="all">All Priorities</option>
-              <option value="stat">STAT only (فوري)</option>
-              <option value="urgent">Urgent (عاجل)</option>
-              <option value="routine">Routine (عادي)</option>
+              <option value="all">{isAr ? "كل الأولويات" : "All Priorities"}</option>
+              <option value="stat">{isAr ? "طارئ فوري فقط" : "STAT only"}</option>
+              <option value="urgent">{isAr ? "عاجل" : "Urgent"}</option>
+              <option value="routine">{isAr ? "عادي" : "Routine"}</option>
             </Select>
 
             {/* Source Filter */}
@@ -695,11 +798,11 @@ export default function LabOrdersPage() {
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
               className="h-9 text-xs"
-              aria-label="Filter by source"
+              aria-label={isAr ? "تصفية حسب المختبر" : "Filter by source"}
             >
-              <option value="all">All Lab Sources</option>
-              <option value="internal">Internal Lab (داخلي)</option>
-              <option value="external_lab">External Lab (خارجي)</option>
+              <option value="all">{isAr ? "كل المختبرات" : "All Lab Sources"}</option>
+              <option value="internal">{isAr ? "مختبر داخلي" : "Internal Lab"}</option>
+              <option value="external_lab">{isAr ? "مختبر خارجي" : "External Lab"}</option>
             </Select>
           </div>
         </div>
@@ -719,7 +822,7 @@ export default function LabOrdersPage() {
             <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
             <div>
               <h3 className="text-sm font-semibold text-foreground">
-                Failed to load lab orders
+                {isAr ? "تعذر تحميل طلبات التحاليل" : "Failed to load lab orders"}
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {ordersQuery.error.message}
@@ -732,15 +835,19 @@ export default function LabOrdersPage() {
             onClick={() => ordersQuery.refetch()}
             className="gap-1.5"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Retry</span>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isAr ? "إعادة المحاولة" : "Retry"}</span>
           </Button>
         </div>
       ) : orders.length === 0 ? (
         <EmptyState
           icon={FlaskConical}
-          title="No lab orders yet"
-          description="Create a diagnostic lab order for a patient or livestock herd to track specimens, results, and SLA turnaround."
+          title={isAr ? "لا توجد طلبات تحاليل بعد" : "No lab orders yet"}
+          description={
+            isAr
+              ? "أنشئ طلب تحليل لمريض أو قطيع لمتابعة العينات والنتائج ومدة الإنجاز."
+              : "Create a diagnostic lab order for a patient or livestock herd to track specimens, results, and SLA turnaround."
+          }
           action={{
             label: isAr ? "طلب فحص جديد" : "New Lab Order",
             onClick: () => setIsCreateOpen(true),
@@ -752,36 +859,67 @@ export default function LabOrdersPage() {
           <table className="w-full text-start text-xs border-collapse">
             <thead>
               <tr className="border-b bg-muted/40 text-muted-foreground text-[11px] font-semibold uppercase tracking-wider">
-                <th className="px-4 py-3 text-start">Accession / Priority</th>
-                <th className="px-4 py-3 text-start">Target (Patient vs Herd)</th>
-                <th className="px-4 py-3 text-start">Order Date (Riyadh AST)</th>
-                <th className="px-4 py-3 text-start">Status</th>
-                <th className="px-4 py-3 text-start">Lab Source</th>
-                <th className="px-4 py-3 text-start">Specimens</th>
-                <th className="px-4 py-3 text-start">Billing</th>
-                <th className="px-4 py-3 text-end">Actions</th>
+                <th className="px-4 py-3 text-start">{isAr ? "رقم العينة / الأولوية" : "Accession / Priority"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "المريض أو القطيع" : "Target (Patient vs Herd)"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "تاريخ الطلب (بتوقيت الرياض)" : "Order Date (Riyadh AST)"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "الحالة" : "Status"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "المختبر" : "Lab Source"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "العينات" : "Specimens"}</th>
+                <th className="px-4 py-3 text-start">{isAr ? "الفوترة" : "Billing"}</th>
+                <th className="px-4 py-3 text-end">{isAr ? "الإجراءات" : "Actions"}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-muted-foreground">
-                    <FlaskConical className="h-8 w-8 mx-auto mb-2 opacity-40" />
-                    <p className="font-medium text-sm">No lab orders match the selected filters.</p>
-                    <p className="text-xs text-muted-foreground/80 mt-1">
-                      Try clearing filters or search terms.
+                    <FlaskConical className="h-8 w-8 mx-auto mb-2 opacity-40" aria-hidden="true" />
+                    <p className="font-medium text-sm">
+                      {isAr
+                        ? "لا توجد طلبات مطابقة للتصفية المحددة."
+                        : "No lab orders match the selected filters."}
                     </p>
+                    <p className="text-xs text-muted-foreground/80 mt-1">
+                      {isAr
+                        ? "جرّب مسح التصفية أو كلمات البحث."
+                        : "Try clearing filters or search terms."}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-3"
+                      onClick={clearFilters}
+                    >
+                      {isAr ? "مسح التصفية" : "Clear filters"}
+                    </Button>
                   </td>
                 </tr>
               ) : (
                 filteredOrders.map((order) => {
                   const isHerd = order.targetType === "herd";
                   const targetName = isHerd
-                    ? order.herd?.name || "Herd"
-                    : order.patient?.name || "Patient";
-                  const targetSub = isHerd
-                    ? `${order.herd?.species} · ${order.herd?.holdingCode || "Holding"}${order.herd?.headCountCovered ? ` · ${order.herd.headCountCovered} head` : ""}`
-                    : `${order.patient?.species}${order.patient?.breed ? ` · ${order.patient.breed}` : ""} · ${order.patient?.ownerName || "Owner"}`;
+                    ? order.herd?.name || (isAr ? "قطيع" : "Herd")
+                    : order.patient?.name || (isAr ? "مريض" : "Patient");
+                  // Join only the parts that exist so a missing herd/patient
+                  // never renders as "undefined · …".
+                  const targetSub = (
+                    isHerd
+                      ? [
+                          order.herd?.species,
+                          order.herd?.holdingCode,
+                          order.herd?.headCountCovered
+                            ? `${order.herd.headCountCovered} ${isAr ? "رأس" : "head"}`
+                            : null,
+                        ]
+                      : [
+                          order.patient?.species,
+                          order.patient?.breed,
+                          order.patient?.ownerName,
+                        ]
+                  )
+                    .filter(Boolean)
+                    .join(" · ");
 
                   return (
                     <tr
@@ -800,12 +938,12 @@ export default function LabOrdersPage() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => copyAccession(order.accessionNumber)}
-                              aria-label="Copy accession number"
-                              className="text-muted-foreground hover:text-foreground p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Copy Accession Number"
+                              onClick={() => void copyAccession(order.accessionNumber)}
+                              aria-label={isAr ? "نسخ رقم العينة" : "Copy accession number"}
+                              className="text-muted-foreground hover:text-foreground p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                              title={isAr ? "نسخ رقم العينة" : "Copy Accession Number"}
                             >
-                              <Copy className="h-3 w-3" />
+                              <Copy className="h-3 w-3" aria-hidden="true" />
                             </button>
                           </div>
                           <div className="flex items-center gap-2">
@@ -832,7 +970,7 @@ export default function LabOrdersPage() {
                               variant={isHerd ? "warning" : "info"}
                               className="text-[10px] px-1.5 py-0 font-normal"
                             >
-                              {isHerd ? "Herd · قطيع" : "Patient · فردي"}
+                              {isHerd ? (isAr ? "قطيع" : "Herd") : (isAr ? "فردي" : "Patient")}
                             </Badge>
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">{targetSub}</p>
@@ -843,10 +981,10 @@ export default function LabOrdersPage() {
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
                         <div className="space-y-0.5 tabular-data">
                           <span className="font-medium text-foreground block">
-                            {formatRiyadhDate(order.orderedAt, "en-US")}
+                            {riyadhDate(order.orderedAt)}
                           </span>
                           <span className="text-[11px] text-muted-foreground block">
-                            {formatRiyadhDateTime(order.orderedAt, "en-US").split(",")[1]?.trim() || "AST"}
+                            {riyadhTime(order.orderedAt)}
                           </span>
                         </div>
                       </td>
@@ -869,12 +1007,20 @@ export default function LabOrdersPage() {
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
                         <div className="space-y-0.5">
                           <span className="font-medium text-foreground block tabular-data">
-                            {order.specimens.length} Specimen{order.specimens.length === 1 ? "" : "s"}
+                            {isAr
+                              ? order.specimens.length === 1
+                                ? "عينة واحدة"
+                                : order.specimens.length === 2
+                                  ? "عينتان"
+                                  : `${order.specimens.length} عينات`
+                              : `${order.specimens.length} Specimen${order.specimens.length === 1 ? "" : "s"}`}
                           </span>
                           <span className="text-[11px] text-muted-foreground block truncate max-w-[140px]">
                             {order.specimens.length > 0
-                              ? order.specimens.map((s) => s.specimenType.split(" ")[0]).join(", ")
-                              : "View details"}
+                              ? order.specimens.map((s) => s.specimenType.split(" ")[0]).join(isAr ? "، " : ", ")
+                              : isAr
+                                ? "عرض التفاصيل"
+                                : "View details"}
                           </span>
                         </div>
                       </td>
@@ -896,8 +1042,8 @@ export default function LabOrdersPage() {
                             }}
                             className="h-8 gap-1 text-xs"
                           >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>Details</span>
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{isAr ? "التفاصيل" : "Details"}</span>
                           </Button>
 
                           <Button
@@ -905,10 +1051,14 @@ export default function LabOrdersPage() {
                             size="sm"
                             onClick={() => setPrintableOrderId(order.id)}
                             className="h-8 gap-1 text-xs"
-                            title="Print Requisition & Chain of Custody"
+                            title={
+                              isAr
+                                ? "طباعة نموذج الطلب وتتبع العينات"
+                                : "Print Requisition & Chain of Custody"
+                            }
                           >
-                            <Printer className="h-3.5 w-3.5" />
-                            <span className="sr-only sm:not-sr-only">Print</span>
+                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="sr-only sm:not-sr-only">{isAr ? "طباعة" : "Print"}</span>
                           </Button>
 
                           {(order.status === "preliminary" || order.status === "reviewed") && (
@@ -918,10 +1068,10 @@ export default function LabOrdersPage() {
                               disabled={reviewAndReleaseMutation.isPending}
                               onClick={() => handleReviewAndRelease(order.id)}
                               className="h-8 gap-1 text-xs"
-                              title="Sign off and release results"
+                              title={isAr ? "اعتماد وإصدار النتائج" : "Sign off and release results"}
                             >
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              <span>Release</span>
+                              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{isAr ? "إصدار" : "Release"}</span>
                             </Button>
                           )}
                         </div>
@@ -945,15 +1095,16 @@ export default function LabOrdersPage() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
                     <DialogTitle className="text-lg font-bold">
-                      Order {selectedOrder.orderNumber}
+                      {isAr ? "الطلب" : "Order"} {selectedOrder.orderNumber}
                     </DialogTitle>
                     <span className="font-mono text-xs bg-muted px-2 py-0.5 rounded font-semibold select-all">
                       {selectedOrder.accessionNumber}
                     </span>
                   </div>
                   <DialogDescription className="text-xs">
-                    Ordered by {selectedOrder.orderedByName} on{" "}
-                    {formatRiyadhDateTime(selectedOrder.orderedAt, "en-US")} (Asia/Riyadh AST)
+                    {isAr
+                      ? `طلبه ${selectedOrder.orderedByName} بتاريخ ${riyadhDateTime(selectedOrder.orderedAt)} (بتوقيت الرياض)`
+                      : `Ordered by ${selectedOrder.orderedByName} on ${riyadhDateTime(selectedOrder.orderedAt)} (Asia/Riyadh AST)`}
                   </DialogDescription>
                 </div>
 
@@ -970,40 +1121,63 @@ export default function LabOrdersPage() {
             </DialogHeader>
 
             <div className="space-y-6 pt-2 text-xs">
+              {detailQuery.error && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive-subtle p-3 text-destructive">
+                  <span>
+                    {isAr
+                      ? "تعذر تحميل تفاصيل الطلب الكاملة؛ قد تكون العينات والنتائج غير مكتملة."
+                      : "Could not load the full order details; specimens and results may be incomplete."}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => void detailQuery.refetch()}
+                  >
+                    {isAr ? "إعادة المحاولة" : "Retry"}
+                  </Button>
+                </div>
+              )}
               {/* Target / Subject Info Card */}
               <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
                 <div className="flex justify-between items-center border-b pb-2">
                   <h3 className="font-bold uppercase tracking-wider text-muted-foreground text-[11px]">
-                    Target Information ·{" "}
+                    {isAr ? "بيانات الحالة" : "Target Information"} ·{" "}
                     {selectedOrder.targetType === "herd"
-                      ? "Livestock Herd (قطيع)"
-                      : "Individual Patient (فردي)"}
+                      ? isAr ? "قطيع ماشية" : "Livestock Herd"
+                      : isAr ? "مريض فردي" : "Individual Patient"}
                   </h3>
                   <Badge variant="outline" className="text-[10px]">
-                    {selectedOrder.targetType === "herd" ? "Herd Mode" : "Patient Mode"}
+                    {selectedOrder.targetType === "herd"
+                      ? isAr ? "وضع القطيع" : "Herd Mode"
+                      : isAr ? "وضع المريض" : "Patient Mode"}
                   </Badge>
                 </div>
 
                 {selectedOrder.targetType === "herd" && selectedOrder.herd ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Herd / Flock Name</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "اسم القطيع" : "Herd / Flock Name"}</span>
                       <span className="font-bold text-foreground">{selectedOrder.herd.name}</span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Holding / Farm Code</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "رمز الحيازة / المزرعة" : "Holding / Farm Code"}</span>
                       <span className="font-mono font-semibold text-foreground">
-                        {selectedOrder.herd.holdingCode || "N/A"}
+                        {selectedOrder.herd.holdingCode || (isAr ? "غير محدد" : "N/A")}
                       </span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Species &amp; Head Count</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "النوع وعدد الرؤوس" : "Species & Head Count"}</span>
                       <span className="font-medium text-foreground">
-                        {selectedOrder.herd.species} · {selectedOrder.herd.headCountCovered} head
+                        {selectedOrder.herd.species}
+                        {selectedOrder.herd.headCountCovered != null
+                          ? ` · ${selectedOrder.herd.headCountCovered} ${isAr ? "رأس" : "head"}`
+                          : ""}
                       </span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Breeder / Contact</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "المربي / التواصل" : "Breeder / Contact"}</span>
                       <span className="font-medium text-foreground">
                         {selectedOrder.herd.breederName} ({selectedOrder.herd.breederPhone || "—"})
                       </span>
@@ -1012,23 +1186,23 @@ export default function LabOrdersPage() {
                 ) : selectedOrder.patient ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Patient Name</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "اسم المريض" : "Patient Name"}</span>
                       <span className="font-bold text-foreground">{selectedOrder.patient.name}</span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Species / Breed</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "النوع / السلالة" : "Species / Breed"}</span>
                       <span className="font-medium text-foreground">
                         {selectedOrder.patient.species} {selectedOrder.patient.breed ? `· ${selectedOrder.patient.breed}` : ""}
                       </span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Microchip ID</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "رقم الشريحة" : "Microchip ID"}</span>
                       <span className="font-mono font-semibold text-foreground">
-                        {selectedOrder.patient.microchipId || "None"}
+                        {selectedOrder.patient.microchipId || (isAr ? "لا يوجد" : "None")}
                       </span>
                     </div>
                     <div>
-                      <span className="text-muted-foreground block text-[11px]">Owner / Contact</span>
+                      <span className="text-muted-foreground block text-[11px]">{isAr ? "المالك / التواصل" : "Owner / Contact"}</span>
                       <span className="font-medium text-foreground">
                         {selectedOrder.patient.ownerName} ({selectedOrder.patient.ownerPhone || "—"})
                       </span>
@@ -1040,13 +1214,15 @@ export default function LabOrdersPage() {
                   <div className="border-t pt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                     {selectedOrder.clinicalNotes && (
                       <div>
-                        <span className="font-semibold text-muted-foreground">Clinical Notes: </span>
+                        <span className="font-semibold text-muted-foreground">{isAr ? "ملاحظات سريرية: " : "Clinical Notes: "}</span>
                         <span>{selectedOrder.clinicalNotes}</span>
                       </div>
                     )}
-                    {selectedOrder.specialInstructions && (
+                    {/* New orders store the same note in both fields; show it once. */}
+                    {selectedOrder.specialInstructions &&
+                      selectedOrder.specialInstructions !== selectedOrder.clinicalNotes && (
                       <div>
-                        <span className="font-semibold text-muted-foreground">Special Instructions: </span>
+                        <span className="font-semibold text-muted-foreground">{isAr ? "تعليمات خاصة: " : "Special Instructions: "}</span>
                         <span>{selectedOrder.specialInstructions}</span>
                       </div>
                     )}
@@ -1058,7 +1234,7 @@ export default function LabOrdersPage() {
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <h3 className="font-bold uppercase tracking-wider text-muted-foreground text-[11px]">
-                    Specimens ({selectedOrder.specimens.length})
+                    {isAr ? "العينات" : "Specimens"} ({selectedOrder.specimens.length})
                   </h3>
                 </div>
 
@@ -1067,12 +1243,12 @@ export default function LabOrdersPage() {
                     <table className="w-full text-xs">
                     <thead className="bg-muted/40 border-b text-muted-foreground text-[11px]">
                       <tr>
-                        <th className="px-3 py-2 text-start font-semibold">Specimen #</th>
-                        <th className="px-3 py-2 text-start font-semibold">Barcode</th>
-                        <th className="px-3 py-2 text-start font-semibold">Type</th>
-                        <th className="px-3 py-2 text-start font-semibold">Count</th>
-                        <th className="px-3 py-2 text-start font-semibold">Storage</th>
-                        <th className="px-3 py-2 text-start font-semibold">Status</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "رقم العينة" : "Specimen #"}</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "الباركود" : "Barcode"}</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "النوع" : "Type"}</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "العدد" : "Count"}</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "الحفظ" : "Storage"}</th>
+                        <th className="px-3 py-2 text-start font-semibold">{isAr ? "الحالة" : "Status"}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
@@ -1084,8 +1260,12 @@ export default function LabOrdersPage() {
                           <td className="px-3 py-2 tabular-nums">{spec.sampleCount}</td>
                           <td className="px-3 py-2">{spec.storageCondition}</td>
                           <td className="px-3 py-2">
-                            <Badge variant="outline" className="text-[10px] capitalize">
-                              {spec.status.replace(/_/g, " ")}
+                            <Badge variant="outline" className="text-[10px]">
+                              {SPECIMEN_STATUS_LABELS[spec.status]
+                                ? isAr
+                                  ? SPECIMEN_STATUS_LABELS[spec.status].ar
+                                  : SPECIMEN_STATUS_LABELS[spec.status].en
+                                : spec.status.replace(/_/g, " ")}
                             </Badge>
                           </td>
                         </tr>
@@ -1100,19 +1280,21 @@ export default function LabOrdersPage() {
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <h3 className="font-bold uppercase tracking-wider text-muted-foreground text-[11px]">
-                    Diagnostic Results &amp; Attributed Corrections Audit
+                    {isAr ? "النتائج التشخيصية وسجل التصحيحات" : "Diagnostic Results & Attributed Corrections Audit"}
                   </h3>
                   <span className="text-[10px] text-muted-foreground">
-                    Chronological audit trail preserved
+                    {isAr ? "يُحفظ سجل التدقيق بالترتيب الزمني" : "Chronological audit trail preserved"}
                   </span>
                 </div>
 
                 {selectedOrder.results.length === 0 ? (
                   <div className="rounded-lg border border-dashed p-6 text-center text-muted-foreground">
-                    <Pipette className="h-6 w-6 mx-auto mb-1 opacity-50" />
-                    <p className="font-medium">No results entered yet.</p>
+                    <Pipette className="h-6 w-6 mx-auto mb-1 opacity-50" aria-hidden="true" />
+                    <p className="font-medium">{isAr ? "لم تُدخل نتائج بعد." : "No results entered yet."}</p>
                     <p className="text-[11px] text-muted-foreground/80">
-                      Results will appear once lab analyzers report initial values.
+                      {isAr
+                        ? "ستظهر النتائج عند ورود القيم الأولية من أجهزة المختبر."
+                        : "Results will appear once lab analyzers report initial values."}
                     </p>
                   </div>
                 ) : (
@@ -1121,12 +1303,12 @@ export default function LabOrdersPage() {
                       <table className="w-full text-xs">
                       <thead className="bg-muted/40 border-b text-muted-foreground text-[11px]">
                         <tr>
-                          <th className="px-3 py-2 text-start font-semibold">Test Name</th>
-                          <th className="px-3 py-2 text-start font-semibold">Result Value &amp; Lineage</th>
-                          <th className="px-3 py-2 text-start font-semibold">Unit</th>
-                          <th className="px-3 py-2 text-start font-semibold">Reference Range</th>
-                          <th className="px-3 py-2 text-start font-semibold">Flag</th>
-                          <th className="px-3 py-2 text-start font-semibold">Recorded By</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "اسم الفحص" : "Test Name"}</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "النتيجة وسجلها" : "Result Value & Lineage"}</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "الوحدة" : "Unit"}</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "المدى المرجعي" : "Reference Range"}</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "التصنيف" : "Flag"}</th>
+                          <th className="px-3 py-2 text-start font-semibold">{isAr ? "سجّلها" : "Recorded By"}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -1161,16 +1343,20 @@ export default function LabOrdersPage() {
                                           variant="outline"
                                           className="text-[9px] bg-teal-50 text-teal-800 border-teal-300 dark:bg-teal-950/40 dark:text-teal-300"
                                         >
-                                          Corrected · مصحح
+                                          {isAr ? "مصحح" : "Corrected"}
                                         </Badge>
                                       </div>
 
                                       {/* Previous value struck through */}
                                       <div className="text-[10px] text-muted-foreground flex items-center gap-1">
                                         <span className="line-through opacity-70">
-                                          Was: {res.correction.previousValue}
+                                          {isAr ? "السابق:" : "Was:"} {res.correction.previousValue}
                                         </span>
-                                        <span className="opacity-70">({res.correction.previousFlag})</span>
+                                        <span className="opacity-70">
+                                          ({isAr
+                                            ? RESULT_FLAG_LABELS[res.correction.previousFlag]?.ar ?? res.correction.previousFlag
+                                            : RESULT_FLAG_LABELS[res.correction.previousFlag]?.en ?? res.correction.previousFlag})
+                                        </span>
                                       </div>
                                     </div>
                                   ) : (
@@ -1192,18 +1378,22 @@ export default function LabOrdersPage() {
                                         ? "destructive"
                                         : res.resultFlag === "abnormal"
                                         ? "warning"
-                                        : "success"
+                                        : res.resultFlag === "normal"
+                                        ? "success"
+                                        : "neutral"
                                     }
-                                    className="text-[10px] capitalize"
+                                    className="text-[10px]"
                                   >
-                                    {res.resultFlag}
+                                    {isAr
+                                      ? RESULT_FLAG_LABELS[res.resultFlag]?.ar ?? res.resultFlag
+                                      : RESULT_FLAG_LABELS[res.resultFlag]?.en ?? res.resultFlag}
                                   </Badge>
                                 </td>
 
                                 <td className="px-3 py-2.5 text-muted-foreground text-[11px]">
                                   {res.recordedBy}
                                   <span className="block text-[10px] tabular-nums">
-                                    {formatRiyadhDateTime(res.recordedAt, "en-US")}
+                                    {riyadhDateTime(res.recordedAt)}
                                   </span>
                                 </td>
                               </tr>
@@ -1213,18 +1403,20 @@ export default function LabOrdersPage() {
                                 <tr className="bg-amber-100/40 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200 text-[11px]">
                                   <td colSpan={6} className="px-4 py-2 border-b">
                                     <div className="flex items-start gap-2">
-                                      <History className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+                                      <History className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
                                       <div className="space-y-0.5">
                                         <div>
                                           <span className="font-semibold text-amber-900 dark:text-amber-100">
-                                            Correction Attribution:{" "}
+                                            {isAr ? "سبب التصحيح: " : "Correction Attribution: "}
                                           </span>
                                           <span>{res.correction.correctionReason}</span>
                                         </div>
                                         <div className="text-[10px] opacity-80">
-                                          Authorized by:{" "}
-                                          <span className="font-semibold">{res.correction.correctedBy}</span> on{" "}
-                                          {formatRiyadhDateTime(res.correction.correctedAt, "en-US")} (Asia/Riyadh AST)
+                                          {isAr ? "اعتمده: " : "Authorized by: "}
+                                          <span className="font-semibold">{res.correction.correctedBy}</span>{" "}
+                                          {isAr ? "بتاريخ" : "on"}{" "}
+                                          {riyadhDateTime(res.correction.correctedAt)}{" "}
+                                          {isAr ? "(بتوقيت الرياض)" : "(Asia/Riyadh AST)"}
                                         </div>
                                       </div>
                                     </div>
@@ -1245,13 +1437,13 @@ export default function LabOrdersPage() {
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <h3 className="font-bold uppercase tracking-wider text-muted-foreground text-[11px]">
-                    PDF Attachments ({selectedOrder.attachments.length})
+                    {isAr ? "مرفقات PDF" : "PDF Attachments"} ({selectedOrder.attachments.length})
                   </h3>
                 </div>
 
                 {selectedOrder.attachments.length === 0 ? (
                   <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-[11px]">
-                    No PDF report attachments imported.
+                    {isAr ? "لا توجد تقارير PDF مرفقة." : "No PDF report attachments imported."}
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1261,41 +1453,51 @@ export default function LabOrdersPage() {
                         className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20 text-xs"
                       >
                         <div className="flex items-center gap-2">
-                          <FileText className="h-4 w-4 text-red-500" />
+                          <FileText className="h-4 w-4 text-red-500" aria-hidden="true" />
                           <div>
                             <span className="font-semibold text-foreground">{att.fileName}</span>
                             <span className="block text-[10px] text-muted-foreground">
-                              {att.fileSize} · Uploaded {formatRiyadhDateTime(att.uploadedAt, "en-US")}
+                              {att.fileSize} · {isAr ? "رُفع في" : "Uploaded"} {riyadhDateTime(att.uploadedAt)}
                             </span>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2">
+                          {/* approvedBy is the approver's user id, not a name: show
+                              the approval date instead of a raw identifier. */}
                           {att.approvedBy ? (
                             <Badge
                               variant="outline"
                               className="text-[10px] bg-emerald-50 text-emerald-800 border-emerald-300"
                             >
-                              Approved by {att.approvedBy.split(",")[0]}
+                              {isAr ? "معتمد" : "Approved"}
+                              {att.approvedAt ? ` · ${riyadhDate(att.approvedAt)}` : ""}
                             </Badge>
                           ) : (
                             <Badge variant="outline" className="text-[10px] text-amber-700">
-                              Pending Vet Approval
+                              {isAr ? "بانتظار اعتماد الطبيب" : "Pending Vet Approval"}
                             </Badge>
                           )}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs gap-1"
-                            onClick={() =>
-                              toast.info(`Viewing file: ${att.fileName}`, {
-                                description: "Secure PDF viewer opened with role verification.",
-                              })
-                            }
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>Download PDF</span>
-                          </Button>
+                          {att.fileUrl ? (
+                            <Button asChild variant="outline" size="sm" className="h-7 text-xs gap-1">
+                              <a href={att.fileUrl} target="_blank" rel="noopener noreferrer">
+                                <Download className="h-3 w-3" aria-hidden="true" />
+                                <span>{isAr ? "فتح ملف PDF" : "Open PDF"}</span>
+                              </a>
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs gap-1"
+                              disabled
+                              title={isAr ? "الملف غير متاح" : "File not available"}
+                            >
+                              <Download className="h-3 w-3" aria-hidden="true" />
+                              <span>{isAr ? "فتح ملف PDF" : "Open PDF"}</span>
+                            </Button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1315,8 +1517,8 @@ export default function LabOrdersPage() {
                   }}
                   className="gap-1.5 text-xs"
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Print Requisition Form</span>
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isAr ? "طباعة نموذج الطلب" : "Print Requisition Form"}</span>
                 </Button>
 
                 {!selectedOrder.billed && (
@@ -1327,8 +1529,12 @@ export default function LabOrdersPage() {
                     onClick={() => handleBillOrder(selectedOrder.id)}
                     className="gap-1.5 text-xs border-warning/40 text-warning-subtle-foreground hover:bg-warning-subtle"
                   >
-                    <DollarSign className="h-3.5 w-3.5" />
-                    <span>{billMutation.isPending ? "Billing..." : "Bill Order · فوترة الطلب"}</span>
+                    <DollarSign className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {billMutation.isPending
+                        ? isAr ? "جارٍ الفوترة..." : "Billing..."
+                        : isAr ? "فوترة الطلب" : "Bill Order"}
+                    </span>
                   </Button>
                 )}
               </div>
@@ -1344,11 +1550,11 @@ export default function LabOrdersPage() {
                     onClick={() => handleReviewAndRelease(selectedOrder.id)}
                     className="gap-1.5 text-xs font-medium"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
                       {reviewAndReleaseMutation.isPending
-                        ? "Releasing..."
-                        : "Sign-off & Release · اعتماد وإصدار النتائج"}
+                        ? isAr ? "جارٍ الإصدار..." : "Releasing..."
+                        : isAr ? "اعتماد وإصدار النتائج" : "Sign-off & Release"}
                     </span>
                   </Button>
                 )}
@@ -1358,7 +1564,7 @@ export default function LabOrdersPage() {
                   onClick={() => setIsDetailOpen(false)}
                   className="text-xs"
                 >
-                  Close
+                  {isAr ? "إغلاق" : "Close"}
                 </Button>
               </div>
             </DialogFooter>
@@ -1386,20 +1592,29 @@ export default function LabOrdersPage() {
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">
-              New Diagnostic Lab Order · طلب فحص مخبري جديد
+              {isAr ? "طلب فحص مخبري جديد" : "New Diagnostic Lab Order"}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Create an order with sequence numbering, printable accession barcode, and multi-specimen tracking.
+              {isAr
+                ? "أنشئ طلباً برقم تسلسلي وباركود عينة قابل للطباعة وتتبع لعدة عينات."
+                : "Create an order with sequence numbering, printable accession barcode, and multi-specimen tracking."}
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleCreateOrder} className="space-y-4 text-xs pt-2">
             {/* Target mode selector */}
             <div className="space-y-1.5">
-              <label className="font-semibold text-foreground">Order Target</label>
-              <div className="grid grid-cols-2 gap-2">
+              <span className="font-semibold text-foreground" id="lab-order-target-label">
+                {isAr ? "نوع الطلب" : "Order Target"}
+              </span>
+              <div
+                className="grid grid-cols-2 gap-2"
+                role="group"
+                aria-labelledby="lab-order-target-label"
+              >
                 <button
                   type="button"
+                  aria-pressed={newOrderForm.targetType === "patient"}
                   onClick={() =>
                     setNewOrderForm((f) => ({ ...f, targetType: "patient", herdId: "" }))
                   }
@@ -1410,14 +1625,17 @@ export default function LabOrdersPage() {
                       : "border-input hover:bg-muted/40"
                   )}
                 >
-                  <span className="font-bold text-sm block">Individual Patient</span>
+                  <span className="font-bold text-sm block">{isAr ? "مريض فردي" : "Individual Patient"}</span>
                   <span className="text-muted-foreground text-[11px]">
-                    Falcon, Arabian Horse, Camel, Canine, Feline
+                    {isAr
+                      ? "صقور، خيول عربية، إبل، كلاب، قطط"
+                      : "Falcon, Arabian Horse, Camel, Canine, Feline"}
                   </span>
                 </button>
 
                 <button
                   type="button"
+                  aria-pressed={newOrderForm.targetType === "herd"}
                   onClick={() =>
                     setNewOrderForm((f) => ({ ...f, targetType: "herd", patientId: "" }))
                   }
@@ -1428,9 +1646,11 @@ export default function LabOrdersPage() {
                       : "border-input hover:bg-muted/40"
                   )}
                 >
-                  <span className="font-bold text-sm block">Herd / Livestock Holding</span>
+                  <span className="font-bold text-sm block">{isAr ? "قطيع / حيازة ماشية" : "Herd / Livestock Holding"}</span>
                   <span className="text-muted-foreground text-[11px]">
-                    Dairy Cattle, Sheep Flocks, Breeding Holding Code
+                    {isAr
+                      ? "أبقار حلوب، قطعان أغنام، رمز حيازة التربية"
+                      : "Dairy Cattle, Sheep Flocks, Breeding Holding Code"}
                   </span>
                 </button>
               </div>
@@ -1439,23 +1659,31 @@ export default function LabOrdersPage() {
             {/* Target Record Picker */}
             {newOrderForm.targetType === "patient" ? (
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  Select Patient *
+                <label
+                  htmlFor="lab-order-patient"
+                  className="font-medium text-muted-foreground block mb-1"
+                >
+                  {isAr ? "اختر المريض *" : "Select Patient *"}
                 </label>
                 <Select
+                  id="lab-order-patient"
                   value={newOrderForm.patientId}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, patientId: e.target.value }))
                   }
-                  disabled={patientsQuery.isLoading}
+                  disabled={patientsQuery.isLoading || Boolean(patientsQuery.error)}
                   required
                 >
                   <option value="">
                     {patientsQuery.isLoading
-                      ? "Loading patients..."
+                      ? isAr ? "جارٍ تحميل المرضى..." : "Loading patients..."
+                      : patientsQuery.error
+                      ? isAr ? "تعذر تحميل المرضى" : "Unable to load patients"
                       : (patientsQuery.data?.items?.length ?? 0) === 0
-                      ? "No patients available — create one in Patients first"
-                      : "-- Select Patient --"}
+                      ? isAr
+                        ? "لا يوجد مرضى — أضف مريضاً من صفحة المرضى أولاً"
+                        : "No patients available — create one in Patients first"
+                      : isAr ? "-- اختر المريض --" : "-- Select Patient --"}
                   </option>
                   {(patientsQuery.data?.items ?? []).map((p: any) => (
                     <option key={p.id} value={p.id}>
@@ -1463,75 +1691,118 @@ export default function LabOrdersPage() {
                     </option>
                   ))}
                 </Select>
+                {patientsQuery.error && (
+                  <p className="mt-1 flex items-center gap-2 text-[11px] text-destructive">
+                    {patientsQuery.error.message}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void patientsQuery.refetch()}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry"}
+                    </button>
+                  </p>
+                )}
               </div>
             ) : (
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  Select Herd / Livestock Group *
+                <label
+                  htmlFor="lab-order-herd"
+                  className="font-medium text-muted-foreground block mb-1"
+                >
+                  {isAr ? "اختر القطيع / مجموعة الماشية *" : "Select Herd / Livestock Group *"}
                 </label>
                 <Select
+                  id="lab-order-herd"
                   value={newOrderForm.herdId}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, herdId: e.target.value }))
                   }
-                  disabled={herdsQuery.isLoading}
+                  disabled={herdsQuery.isLoading || Boolean(herdsQuery.error)}
                   required
                 >
                   <option value="">
                     {herdsQuery.isLoading
-                      ? "Loading herds..."
+                      ? isAr ? "جارٍ تحميل القطعان..." : "Loading herds..."
+                      : herdsQuery.error
+                      ? isAr ? "تعذر تحميل القطعان" : "Unable to load herds"
                       : (herdsQuery.data?.items?.length ?? 0) === 0
-                      ? "No herds available — create one in Farms & Herds first"
-                      : "-- Select Herd --"}
+                      ? isAr
+                        ? "لا توجد قطعان — أضف قطيعاً من صفحة المزارع والقطعان أولاً"
+                        : "No herds available — create one in Farms & Herds first"
+                      : isAr ? "-- اختر القطيع --" : "-- Select Herd --"}
                   </option>
                   {(herdsQuery.data?.items ?? []).map((h: any) => (
                     <option key={h.id} value={h.id}>
-                      {h.name} ({h.species} · {h.currentCount ?? 0} head)
+                      {h.name} ({h.species} · {h.currentCount ?? 0} {isAr ? "رأس" : "head"})
                     </option>
                   ))}
                 </Select>
+                {herdsQuery.error && (
+                  <p className="mt-1 flex items-center gap-2 text-[11px] text-destructive">
+                    {herdsQuery.error.message}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void herdsQuery.refetch()}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry"}
+                    </button>
+                  </p>
+                )}
               </div>
             )}
 
             {/* Priority & Lab Source */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t">
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">Order Priority</label>
+                <label htmlFor="lab-order-priority" className="font-medium text-muted-foreground block mb-1">
+                  {isAr ? "أولوية الطلب" : "Order Priority"}
+                </label>
                 <Select
+                  id="lab-order-priority"
                   value={newOrderForm.priority}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, priority: e.target.value as LabOrderPriority }))
                   }
                   className="h-9 text-xs"
                 >
-                  <option value="routine">Routine (عادي) · 24h SLA</option>
-                  <option value="urgent">Urgent (عاجل) · 12h SLA</option>
-                  <option value="stat">STAT (طارئ فوري) · 4h SLA</option>
+                  <option value="routine">{isAr ? "عادي · خلال 24 ساعة" : "Routine · 24h SLA"}</option>
+                  <option value="urgent">{isAr ? "عاجل · خلال 12 ساعة" : "Urgent · 12h SLA"}</option>
+                  <option value="stat">{isAr ? "طارئ فوري · خلال 4 ساعات" : "STAT · 4h SLA"}</option>
                 </Select>
               </div>
 
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">Lab Source</label>
+                <label htmlFor="lab-order-source" className="font-medium text-muted-foreground block mb-1">
+                  {isAr ? "جهة التحليل" : "Lab Source"}
+                </label>
                 <Select
+                  id="lab-order-source"
                   value={newOrderForm.labSource}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, labSource: e.target.value as LabSource }))
                   }
                   className="h-9 text-xs"
                 >
-                  <option value="internal">Internal Practice Laboratory</option>
-                  <option value="external_lab">External Reference Laboratory</option>
+                  <option value="internal">{isAr ? "مختبر العيادة الداخلي" : "Internal Practice Laboratory"}</option>
+                  <option value="external_lab">{isAr ? "مختبر مرجعي خارجي" : "External Reference Laboratory"}</option>
                 </Select>
               </div>
             </div>
 
             {newOrderForm.labSource === "external_lab" && (
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  External Laboratory Name
+                <label htmlFor="lab-order-external-name" className="font-medium text-muted-foreground block mb-1">
+                  {isAr ? "اسم المختبر الخارجي" : "External Laboratory Name"}
                 </label>
                 <Input
-                  placeholder="e.g. Al-Khaldiah Diagnostics / Riyadh Reference Lab"
+                  id="lab-order-external-name"
+                  placeholder={
+                    isAr
+                      ? "مثال: مختبر الرياض المرجعي"
+                      : "e.g. Al-Khaldiah Diagnostics / Riyadh Reference Lab"
+                  }
                   value={newOrderForm.externalLabName}
                   onChange={(e) =>
                     setNewOrderForm((f) => ({ ...f, externalLabName: e.target.value }))
@@ -1543,52 +1814,66 @@ export default function LabOrdersPage() {
 
             {/* Specimen Setup */}
             <div className="space-y-2 pt-1 border-t">
-              <label className="font-semibold text-foreground block">Specimen Details</label>
+              <span className="font-semibold text-foreground block">{isAr ? "بيانات العينة" : "Specimen Details"}</span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="text-[11px] text-muted-foreground block mb-0.5">Specimen Type</label>
+                  <label htmlFor="lab-order-specimen-type" className="text-[11px] text-muted-foreground block mb-0.5">
+                    {isAr ? "نوع العينة" : "Specimen Type"}
+                  </label>
                   <Select
+                    id="lab-order-specimen-type"
                     value={newOrderForm.specimenType}
                     onChange={(e) =>
                       setNewOrderForm((f) => ({ ...f, specimenType: e.target.value }))
                     }
                     className="h-9 text-xs"
                   >
-                    <option value="Whole Blood (EDTA)">Whole Blood (EDTA)</option>
-                    <option value="Serum Separator (SST)">Serum (SST)</option>
-                    <option value="Raw Milk (Quarter Samples)">Raw Milk (Quarter)</option>
-                    <option value="Nasal / Tracheal Swab">Nasal / Swab</option>
-                    <option value="Tissue Biopsy">Tissue Biopsy</option>
-                    <option value="Feces / Coprology">Feces / Coprology</option>
+                    <option value="Whole Blood (EDTA)">{isAr ? "دم كامل (EDTA)" : "Whole Blood (EDTA)"}</option>
+                    <option value="Serum Separator (SST)">{isAr ? "مصل (SST)" : "Serum (SST)"}</option>
+                    <option value="Raw Milk (Quarter Samples)">{isAr ? "حليب خام (عينات الأرباع)" : "Raw Milk (Quarter)"}</option>
+                    <option value="Nasal / Tracheal Swab">{isAr ? "مسحة أنفية / رغامية" : "Nasal / Swab"}</option>
+                    <option value="Tissue Biopsy">{isAr ? "خزعة نسيجية" : "Tissue Biopsy"}</option>
+                    <option value="Feces / Coprology">{isAr ? "براز / فحص طفيليات" : "Feces / Coprology"}</option>
                   </Select>
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-muted-foreground block mb-0.5">Sample Count</label>
+                  <label htmlFor="lab-order-sample-count" className="text-[11px] text-muted-foreground block mb-0.5">
+                    {isAr ? "عدد العينات" : "Sample Count"}
+                  </label>
                   <Input
+                    id="lab-order-sample-count"
                     type="number"
                     min={1}
                     max={100}
+                    step={1}
                     value={newOrderForm.sampleCount}
                     onChange={(e) =>
-                      setNewOrderForm((f) => ({ ...f, sampleCount: Number(e.target.value) || 1 }))
+                      // Typed values bypass min/max: clamp to a whole 1-100.
+                      setNewOrderForm((f) => ({
+                        ...f,
+                        sampleCount: Math.min(100, Math.max(1, Math.trunc(Number(e.target.value)) || 1)),
+                      }))
                     }
                     className="h-9 text-xs tabular-data"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[11px] text-muted-foreground block mb-0.5">Storage Condition</label>
+                  <label htmlFor="lab-order-storage" className="text-[11px] text-muted-foreground block mb-0.5">
+                    {isAr ? "ظروف الحفظ" : "Storage Condition"}
+                  </label>
                   <Select
+                    id="lab-order-storage"
                     value={newOrderForm.storageCondition}
                     onChange={(e) =>
                       setNewOrderForm((f) => ({ ...f, storageCondition: e.target.value }))
                     }
                     className="h-9 text-xs"
                   >
-                    <option value="Chilled (2-8°C)">Chilled (2-8°C)</option>
-                    <option value="Ambient (20-24°C)">Ambient (20-24°C)</option>
-                    <option value="Frozen (-20°C)">Frozen (-20°C)</option>
+                    <option value="Chilled (2-8°C)">{isAr ? "مبرّد (2-8°م)" : "Chilled (2-8°C)"}</option>
+                    <option value="Ambient (20-24°C)">{isAr ? "حرارة الغرفة (20-24°م)" : "Ambient (20-24°C)"}</option>
+                    <option value="Frozen (-20°C)">{isAr ? "مجمّد (-20°م)" : "Frozen (-20°C)"}</option>
                   </Select>
                 </div>
               </div>
@@ -1597,8 +1882,11 @@ export default function LabOrdersPage() {
             {/* Test & Price */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t">
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">Requested Test</label>
+                <label htmlFor="lab-order-test-name" className="font-medium text-muted-foreground block mb-1">
+                  {isAr ? "الفحص المطلوب" : "Requested Test"}
+                </label>
                 <Input
+                  id="lab-order-test-name"
                   value={newOrderForm.testName}
                   onChange={(e) => setNewOrderForm((f) => ({ ...f, testName: e.target.value }))}
                   className="h-9 text-xs"
@@ -1606,15 +1894,21 @@ export default function LabOrdersPage() {
               </div>
 
               <div>
-                <label className="font-medium text-muted-foreground block mb-1">
-                  Estimated Price (SAR)
+                <label htmlFor="lab-order-price" className="font-medium text-muted-foreground block mb-1">
+                  {isAr ? "السعر التقديري (ر.س)" : "Estimated Price (SAR)"}
                 </label>
                 <Input
+                  id="lab-order-price"
                   type="number"
                   min={0}
+                  step="0.01"
                   value={newOrderForm.testPrice}
                   onChange={(e) =>
-                    setNewOrderForm((f) => ({ ...f, testPrice: Number(e.target.value) || 0 }))
+                    // Prices are SAR with 2 decimals; never negative.
+                    setNewOrderForm((f) => ({
+                      ...f,
+                      testPrice: Math.max(0, Math.round((Number(e.target.value) || 0) * 100) / 100),
+                    }))
                   }
                   className="h-9 text-xs tabular-data"
                 />
@@ -1623,12 +1917,17 @@ export default function LabOrdersPage() {
 
             {/* Special notes */}
             <div>
-              <label className="font-medium text-muted-foreground block mb-1">
-                Special Instructions &amp; Clinical Notes
+              <label htmlFor="lab-order-notes" className="font-medium text-muted-foreground block mb-1">
+                {isAr ? "تعليمات خاصة وملاحظات سريرية" : "Special Instructions & Clinical Notes"}
               </label>
               <textarea
+                id="lab-order-notes"
                 rows={2}
-                placeholder="Include relevant clinical signs, suspected pathogens, or rush instructions..."
+                placeholder={
+                  isAr
+                    ? "اذكر العلامات السريرية أو المسببات المشتبه بها أو تعليمات الاستعجال..."
+                    : "Include relevant clinical signs, suspected pathogens, or rush instructions..."
+                }
                 value={newOrderForm.notes}
                 onChange={(e) => setNewOrderForm((f) => ({ ...f, notes: e.target.value }))}
                 className="w-full rounded-md border border-input bg-background p-2 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
@@ -1642,7 +1941,7 @@ export default function LabOrdersPage() {
                 size="sm"
                 onClick={() => setIsCreateOpen(false)}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="submit"
@@ -1655,8 +1954,8 @@ export default function LabOrdersPage() {
                 }
               >
                 {createOrderMutation.isPending
-                  ? "Creating..."
-                  : "Create Lab Order · إنشاء الطلب"}
+                  ? isAr ? "جارٍ الإنشاء..." : "Creating..."
+                  : isAr ? "إنشاء الطلب" : "Create Lab Order"}
               </Button>
             </DialogFooter>
           </form>

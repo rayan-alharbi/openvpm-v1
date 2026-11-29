@@ -67,6 +67,9 @@ describe("billing list input validation", () => {
       currency: "cad",
       country: "CA",
       timezone: "America/Toronto",
+      vatNumber: null,
+      address: null,
+      phone: null,
     });
   });
 

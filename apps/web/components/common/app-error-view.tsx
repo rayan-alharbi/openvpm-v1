@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { reportClientError } from "@/components/common/report-client-error";
 import type { ClientErrorSource } from "@/lib/client-error-report";
+import { useOptionalLocale } from "@/lib/i18n";
 
 export function AppErrorView({
   error,
@@ -17,6 +18,7 @@ export function AppErrorView({
   reset: () => void;
   source: ClientErrorSource;
 }) {
+  const isAr = useOptionalLocale() === "ar";
   React.useEffect(() => {
     reportClientError(source, error);
   }, [error, source]);
@@ -39,26 +41,27 @@ export function AppErrorView({
           id="app-error-title"
           className="mt-4 font-heading text-2xl font-semibold tracking-tight text-foreground"
         >
-          Something went wrong
+          {isAr ? "حدث خطأ ما" : "Something went wrong"}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          We logged the error. Try again, or return to the dashboard if it
-          keeps happening.
+          {isAr
+            ? "سجّلنا الخطأ. حاول مرة أخرى، أو عد إلى لوحة التحكم إذا تكرر."
+            : "We logged the error. Try again, or return to the dashboard if it keeps happening."}
         </p>
         {error?.digest ? (
           <p className="mt-3 inline-block rounded-md border border-border bg-surface-sunken px-2.5 py-1 font-mono text-xs text-muted-foreground">
-            Ref: {error.digest}
+            {isAr ? "المرجع:" : "Ref:"} <bdi>{error.digest}</bdi>
           </p>
         ) : null}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
           <Button onClick={reset} className="gap-2">
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Try Again
+            {isAr ? "حاول مرة أخرى" : "Try Again"}
           </Button>
           <Button variant="outline" asChild className="gap-2">
             <Link href="/">
               <Home className="h-4 w-4" aria-hidden="true" />
-              Dashboard
+              {isAr ? "لوحة التحكم" : "Dashboard"}
             </Link>
           </Button>
         </div>

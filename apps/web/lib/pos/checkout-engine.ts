@@ -32,6 +32,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import {
   calculateSaudiInvoiceTotals,
   type SaudiLineItemInput,
@@ -487,10 +488,10 @@ async function runAtomicCheckout(
 
     if (db) {
       // Query PostgreSQL pos_shifts with FOR UPDATE
-      const shiftRows = await db.execute(`
+      const shiftRows = await db.execute(sql`
         SELECT id, practice_id, register_id, status, expected_cash_halalas, total_sales_halalas, total_net_halalas
         FROM pos_shifts
-        WHERE id = '${input.shiftId}' AND practice_id = '${input.practiceId}'
+        WHERE id = ${input.shiftId} AND practice_id = ${input.practiceId}
         FOR UPDATE
       `);
       const row = shiftRows.rows ? shiftRows.rows[0] : shiftRows[0];
@@ -647,11 +648,11 @@ async function runAtomicCheckout(
 
       if (db) {
         // Query batches from PostgreSQL with row locking FOR UPDATE
-        const batchQuery = `
+        const batchQuery = sql`
           SELECT id, product_id, location_id, batch_number, expiration_date, cost_price, status, stock_quantity, created_at
           FROM inventory_batches
-          WHERE product_id = '${item.productId}'
-            AND practice_id = '${input.practiceId}'
+          WHERE product_id = ${item.productId}
+            AND practice_id = ${input.practiceId}
             AND status = 'active'
             AND (expiration_date IS NULL OR expiration_date > (now() AT TIME ZONE 'Asia/Riyadh')::date)
           ORDER BY expiration_date ASC NULLS LAST, created_at ASC
@@ -689,33 +690,33 @@ async function runAtomicCheckout(
 
         if (db) {
           // Update inventory_batches in PostgreSQL
-          await db.execute(`
+          await db.execute(sql`
             UPDATE inventory_batches
             SET stock_quantity = ${alloc.remainingBatchStock},
-                status = CASE WHEN ${alloc.remainingBatchStock} <= 0 THEN 'depleted'::inventory_batch_status ELSE status END,
+                status = CASE WHEN ${alloc.remainingBatchStock}::numeric <= 0 THEN 'depleted'::inventory_batch_status ELSE status END,
                 updated_at = now()
-            WHERE id = '${alloc.batchId}'
+            WHERE id = ${alloc.batchId} AND practice_id = ${input.practiceId}
           `);
 
           // Insert append-only dispense movement
-          await db.execute(`
+          await db.execute(sql`
             INSERT INTO inventory_movements (
               id, practice_id, product_id, batch_id, movement_type,
               quantity, unit_cost, total_cost, balance_after,
               reference_type, reference_id, idempotency_key, created_by, created_at
             ) VALUES (
-              '${movementId}', '${input.practiceId}', '${item.productId}', '${alloc.batchId}', 'dispense',
+              ${movementId}, ${input.practiceId}, ${item.productId}, ${alloc.batchId}, 'dispense',
               ${-alloc.quantity}, ${alloc.unitCost}, ${-alloc.totalCost}, ${alloc.remainingBatchStock},
-              'sale_line', '${saleLineId}', 'pos-dispense-${input.idempotencyKey}-${alloc.batchId}', '${input.cashierId}', now()
+              'sale_line', ${saleLineId}, ${`pos-dispense-${input.idempotencyKey}-${alloc.batchId}`}, ${input.cashierId}, now()
             )
           `);
 
           // Update product total stock
-          await db.execute(`
+          await db.execute(sql`
             UPDATE products
             SET stock_quantity = stock_quantity - ${alloc.quantity},
                 updated_at = now()
-            WHERE id = '${item.productId}' AND practice_id = '${input.practiceId}'
+            WHERE id = ${item.productId} AND practice_id = ${input.practiceId}
           `);
         } else {
           // Update in-memory batch & product
@@ -769,12 +770,12 @@ async function runAtomicCheckout(
     const invoiceNumber = `INV-POS-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     if (db) {
-      await db.execute(`
+      await db.execute(sql`
         INSERT INTO invoices (
           id, practice_id, client_id, patient_id, invoice_number,
           status, subtotal, tax, total, paid_amount, issue_date, tax_category, created_at, updated_at
         ) VALUES (
-          '${invoiceId}', '${input.practiceId}', ${input.clientId ? `'${input.clientId}'` : "NULL"}, ${input.patientId ? `'${input.patientId}'` : "NULL"}, '${invoiceNumber}',
+          ${invoiceId}, ${input.practiceId}, ${input.clientId || null}, ${input.patientId || null}, ${invoiceNumber},
           'paid', ${invoiceTotals.taxExclusiveAmountSar}, ${invoiceTotals.taxAmountSar}, ${invoiceTotals.totalSar}, ${invoiceTotals.totalSar}, now(), 'standard_15', now(), now()
         )
       `);
@@ -807,13 +808,13 @@ async function runAtomicCheckout(
       }
 
       if (db) {
-        await db.execute(`
+        await db.execute(sql`
           INSERT INTO saudi_payment_ledger (
             id, practice_id, invoice_id, idempotency_key, amount_halalas, amount,
             currency, method, status, transaction_ref, received_by, received_at, created_at, updated_at
           ) VALUES (
-            '${paymentId}', '${input.practiceId}', '${invoiceId}', '${pIdempKey}', ${p.amountHalalas}, ${amountSar},
-            'SAR', '${methodEnumVal}', 'succeeded', ${p.transactionRef ? `'${p.transactionRef}'` : "NULL"}, '${input.cashierId}', now(), now(), now()
+            ${paymentId}, ${input.practiceId}, ${invoiceId}, ${pIdempKey}, ${p.amountHalalas}, ${amountSar},
+            'SAR', ${methodEnumVal}, 'succeeded', ${p.transactionRef || null}, ${input.cashierId}, now(), now(), now()
           )
         `);
       } else {
@@ -862,9 +863,9 @@ async function runAtomicCheckout(
 
       if (db) {
         // Query preceding log to link cryptographic hash chain
-        const lastRows = await db.execute(`
+        const lastRows = await db.execute(sql`
           SELECT metadata FROM pos_cash_drawer_logs
-          WHERE shift_id = '${input.shiftId}'
+          WHERE shift_id = ${input.shiftId} AND practice_id = ${input.practiceId}
           ORDER BY performed_at DESC
           LIMIT 1
         `);
@@ -887,17 +888,17 @@ async function runAtomicCheckout(
           performedAt: now,
           sequence,
         });
-        const metaJson = JSON.stringify(chainedMeta).replace(/'/g, "''");
+        const metaJson = JSON.stringify(chainedMeta);
 
-        await db.execute(`
+        await db.execute(sql`
           INSERT INTO pos_cash_drawer_logs (
             id, practice_id, register_id, shift_id, entry_type,
             amount_halalas, balance_after_halalas, currency, reference_type, reference_id,
             performed_by, performed_at, metadata, created_at, updated_at
           ) VALUES (
-            '${cashDrawerLogId}', '${input.practiceId}', '${input.registerId}', '${input.shiftId}', 'cash_sale',
-            ${totalCashPaidHalalas}, ${newExpectedCash}, 'SAR', 'invoice', '${invoiceId}',
-            '${input.cashierId}', now(), '${metaJson}', now(), now()
+            ${cashDrawerLogId}, ${input.practiceId}, ${input.registerId}, ${input.shiftId}, 'cash_sale',
+            ${totalCashPaidHalalas}, ${newExpectedCash}, 'SAR', 'invoice', ${invoiceId},
+            ${input.cashierId}, now(), ${metaJson}::jsonb, now(), now()
           )
         `);
       } else {
@@ -940,13 +941,13 @@ async function runAtomicCheckout(
 
     // Update shift totals
     if (db) {
-      await db.execute(`
+      await db.execute(sql`
         UPDATE pos_shifts
         SET expected_cash_halalas = ${newExpectedCash},
             total_sales_halalas = ${newTotalSales},
             total_net_halalas = ${newTotalNet},
             updated_at = now()
-        WHERE id = '${input.shiftId}'
+        WHERE id = ${input.shiftId} AND practice_id = ${input.practiceId}
       `);
     } else {
       shiftState.expectedCashHalalas = newExpectedCash;
@@ -958,19 +959,24 @@ async function runAtomicCheckout(
     // 8. Generate ZATCA Phase 1 QR TLV & Receipt Snapshot
     // ------------------------------------------------------------------------
     const sellerName = options.practiceName || "OpenVPM Veterinary Clinic";
-    const rawVat = options.practiceVatNumber || "310122393500003";
-    const vatNumber = isValidSaudiVatNumber(rawVat) ? rawVat : "310122393500003";
+    // A ZATCA QR must carry the clinic's own VAT number. When none is
+    // configured (or it is malformed) the QR is omitted rather than issued
+    // with a placeholder VAT number that belongs to nobody.
+    const rawVat = (options.practiceVatNumber || "").trim();
+    const vatNumber = isValidSaudiVatNumber(rawVat) ? rawVat : null;
 
-    const tlvInput: ZatcaTlvInput = {
-      sellerName,
-      vatNumber,
-      timestamp: now.toISOString(),
-      total: invoiceTotals.totalSar,
-      vatTotal: invoiceTotals.taxAmountSar,
-      isTaxRegistered: true,
-    };
-
-    const zatcaQrPayload = encodeZatcaTlv(tlvInput) || "";
+    let zatcaQrPayload = "";
+    if (vatNumber) {
+      const tlvInput: ZatcaTlvInput = {
+        sellerName,
+        vatNumber,
+        timestamp: now.toISOString(),
+        total: invoiceTotals.totalSar,
+        vatTotal: invoiceTotals.taxAmountSar,
+        isTaxRegistered: true,
+      };
+      zatcaQrPayload = encodeZatcaTlv(tlvInput) || "";
+    }
 
     const receipt: ReceiptSnapshot = {
       invoiceId,

@@ -17,6 +17,7 @@ import { trpc } from "@/lib/trpc";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import { toast } from "sonner";
 import { firstRunMode, suppressWelcomeForBilling } from "@/lib/welcome/first-run";
 import { FUNNEL_EVENTS, isDemoMode } from "@/lib/funnel-analytics";
@@ -41,6 +42,13 @@ import { ChoosePathStep } from "./steps/choose-path";
 import { PracticeBasicsStep } from "./steps/practice-basics";
 import { BringDataStep } from "./steps/bring-data";
 import { AllSetStep } from "./steps/all-set";
+
+const STEP_TITLES_AR: Record<OnboardingJourneyStep["id"], string> = {
+  intent: "منصة مصمّمة فعلًا لعيادتك.",
+  basics: "اجعلها تشبه عيادتك.",
+  data: "انقل سجلاتك بثقة.",
+  allSet: "يومك الأول جاهز.",
+};
 
 interface OnboardingJourneyContextValue {
   /** Open the "Make it yours" guided setup (resumes at the saved step). */
@@ -221,6 +229,8 @@ function JourneyShell({
     JourneyState["migrationCompletedModes"]
   >;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const router = useRouter();
   const completeOnboarding = trpc.settings.completeOnboarding.useMutation();
@@ -352,21 +362,29 @@ function JourneyShell({
       if (isLast) {
         await finish(handleRef.current?.finishPath);
       } else {
+        const next = index + 1;
+        // Clear the step's handler only once the cursor is saved: if saving
+        // fails the user stays on this step, and its Continue must still run
+        // the step's own work (and keep its label) on the retry.
+        await persistCursor(steps[next]!.id, false);
         handleRef.current = null;
         setContinueLabel(null);
         setContinueDisabled(false);
-        const next = index + 1;
-        await persistCursor(steps[next]!.id, false);
         setIndex(next);
       }
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Something went wrong. Try again.",
+        isAr
+          ? "حدث خطأ ما. حاول مرة أخرى."
+          : err instanceof Error
+            ? err.message
+            : "Something went wrong. Try again.",
       );
     } finally {
       setBusy(false);
     }
   }, [
+    isAr,
     busy,
     continueDisabled,
     isLast,
@@ -393,12 +411,17 @@ function JourneyShell({
       setIndex(prev);
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Progress could not be saved.",
+        isAr
+          ? "تعذّر حفظ التقدّم. حاول مرة أخرى."
+          : err instanceof Error
+            ? err.message
+            : "Progress could not be saved.",
       );
     } finally {
       setBusy(false);
     }
   }, [
+    isAr,
     busy,
     continueDisabled,
     state.hasPartialImport,
@@ -419,17 +442,24 @@ function JourneyShell({
       setIndex(null);
       if (state.hasPartialImport) {
         toast.success(
-          "Completed records are saved. Reopen setup or use Settings, then Data, to finish the remaining files.",
+          isAr
+            ? "تم حفظ السجلات المكتملة. أعد فتح الإعداد أو انتقل إلى الإعدادات ثم البيانات لإكمال الملفات المتبقية."
+            : "Completed records are saved. Reopen setup or use Settings, then Data, to finish the remaining files.",
         );
       }
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : "Progress could not be saved.",
+        isAr
+          ? "تعذّر حفظ التقدّم. حاول مرة أخرى."
+          : err instanceof Error
+            ? err.message
+            : "Progress could not be saved.",
       );
     } finally {
       setBusy(false);
     }
   }, [
+    isAr,
     busy,
     continueDisabled,
     step.id,
@@ -453,7 +483,9 @@ function JourneyShell({
           onPointerDownOutside={(event) => event.preventDefault()}
         >
           <DialogPrimitive.Description className="sr-only">
-            Guided setup for your OpenVPM clinic.
+            {isAr
+              ? "الإعداد الموجّه لعيادتك على OpenVPM."
+              : "Guided setup for your OpenVPM clinic."}
           </DialogPrimitive.Description>
           <div className="flex min-h-full items-center justify-center">
             <div
@@ -478,7 +510,9 @@ function JourneyShell({
                 </div>
                 <div className="flex min-w-[132px] items-center gap-3 sm:min-w-[230px]">
                   <span className="shrink-0 text-xs font-medium text-slate-500">
-                    Step {index + 1} of {total}
+                    {isAr
+                      ? `الخطوة ${index + 1} من ${total}`
+                      : `Step ${index + 1} of ${total}`}
                   </span>
                   <div className="flex flex-1 gap-1.5" aria-hidden="true">
                     {steps.map((s, i) => (
@@ -511,7 +545,7 @@ function JourneyShell({
                         : "font-heading text-2xl font-bold sm:text-3xl",
                     )}
                   >
-                    {step.title}
+                    {isAr ? STEP_TITLES_AR[step.id] : step.title}
                   </h2>
                 </DialogPrimitive.Title>
 
@@ -557,13 +591,18 @@ function JourneyShell({
                               : undefined
                           }
                         >
-                          <ArrowLeft className="mr-1.5 h-4 w-4" />
-                          Back
+                          <ArrowLeft
+                            className="me-1.5 h-4 w-4 rtl:rotate-180"
+                            aria-hidden="true"
+                          />
+                          {isAr ? "رجوع" : "Back"}
                         </Button>
                       ) : (
                         <span className="hidden items-center gap-2 text-xs text-slate-500 sm:flex">
-                          <ShieldCheck className="h-4 w-4 text-primary" />
-                          You can change this later.
+                          <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                          {isAr
+                            ? "يمكنك تغيير هذا لاحقًا."
+                            : "You can change this later."}
                         </span>
                       )}
                       {!isLast ? (
@@ -574,8 +613,12 @@ function JourneyShell({
                           className="min-h-10 rounded-lg px-2 text-sm font-medium text-slate-500 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
                         >
                           {state.hasPartialImport
-                            ? "Finish remaining import later"
-                            : "I'll finish later"}
+                            ? isAr
+                              ? "أكمل الاستيراد المتبقي لاحقًا"
+                              : "Finish remaining import later"
+                            : isAr
+                              ? "سأكمل لاحقًا"
+                              : "I'll finish later"}
                         </button>
                       ) : null}
                     </div>
@@ -584,8 +627,9 @@ function JourneyShell({
                         id="onboarding-back-disabled-reason"
                         className="max-w-sm text-xs leading-5 text-slate-500"
                       >
-                        Back is unavailable after records are saved. Finish the
-                        remaining import now or continue it later.
+                        {isAr
+                          ? "لا يمكن الرجوع بعد حفظ السجلات. أكمل الاستيراد المتبقي الآن أو تابعه لاحقًا."
+                          : "Back is unavailable after records are saved. Finish the remaining import now or continue it later."}
                       </p>
                     ) : null}
                   </div>
@@ -597,10 +641,22 @@ function JourneyShell({
                     className="h-auto min-h-12 w-full whitespace-normal rounded-xl bg-primary px-6 py-3 text-center text-sm font-semibold shadow-[0_12px_24px_-14px_rgba(4,120,87,0.8)] transition hover:-translate-y-0.5 hover:bg-primary/90 sm:w-auto"
                   >
                     {busy ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : null}
-                    {continueLabel ?? (isLast ? "Finish" : "Continue")}
-                    {!busy ? <ArrowRight className="ml-2 h-4 w-4" /> : null}
+                    {continueLabel ??
+                      (isLast
+                        ? isAr
+                          ? "إنهاء"
+                          : "Finish"
+                        : isAr
+                          ? "متابعة"
+                          : "Continue")}
+                    {!busy ? (
+                      <ArrowRight
+                        className="ms-2 h-4 w-4 rtl:rotate-180"
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </Button>
                 </div>
               </footer>

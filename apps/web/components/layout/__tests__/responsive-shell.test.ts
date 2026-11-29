@@ -16,13 +16,13 @@ describe("responsive dashboard shell", () => {
   it("keeps the mobile nav button accessible and phone-sized top bar controls compact", () => {
     const source = readFileSync("components/layout/top-bar.tsx", "utf8");
 
-    expect(source).toContain('aria-label="Open navigation"');
+    expect(source).toContain('"Open navigation"');
     expect(source).toContain("lg:hidden");
-    expect(source).toContain('aria-label="Open search"');
+    expect(source).toContain('"Open search"');
     // The search label and the shortcut hint stay hidden on phones; the
     // trigger only takes its comfortable search-bar width from sm up.
     expect(source).toContain('className="hidden sm:inline"');
-    expect(source).toContain('className="ml-auto hidden');
+    expect(source).toContain('className="ms-auto hidden');
     expect(source).toContain("sm:w-64");
   });
 

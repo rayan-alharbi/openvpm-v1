@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   BreederSummary,
   Holding,
@@ -32,6 +33,8 @@ function FarmsPageContent() {
   const { t, dir, locale } = useTranslation();
   const isAr = locale === "ar";
   const searchParams = useSearchParams();
+  const { data: session } = useSession();
+  const canMigrate = session?.user?.role === "admin";
   const utils = trpc.useUtils();
 
   // Drilldown selection state
@@ -202,10 +205,10 @@ function FarmsPageContent() {
       referenceType: row.referenceType ?? undefined,
       referenceId: row.referenceId ?? undefined,
       idempotencyKey: row.idempotencyKey ?? "",
-      recordedBy: row.recordedByName ?? row.recordedBy ?? "النظام",
+      recordedBy: row.recordedByName ?? row.recordedBy ?? (isAr ? "النظام" : "System"),
       createdAt: toIso(row.createdAt),
     }));
-  }, [ledgerQuery.data?.items, selectedHerdQuery.data?.recentLedger]);
+  }, [ledgerQuery.data?.items, selectedHerdQuery.data?.recentLedger, isAr]);
 
   const currentHerdPatientLinks: HerdPatientLink[] = useMemo(() => {
     const rows = selectedHerdQuery.data?.patientLinks ?? [];
@@ -346,6 +349,7 @@ function FarmsPageContent() {
   };
 
   const handleUnlinkPatient = (linkId: string) => {
+    if (unlinkPatientMutation.isPending) return;
     unlinkPatientMutation.mutate({ linkId });
   };
 
@@ -354,13 +358,16 @@ function FarmsPageContent() {
     onError: (err) => toast.error(err.message),
   });
 
-  const handleCommitMigration = (_sampleItems: MigrationPreviewItem[]) => {
-    executeMigrationMutation.mutate(undefined);
-  };
+  const handleCommitMigration = (_sampleItems: MigrationPreviewItem[]) =>
+    // The dialog awaits this so it only announces success after the server
+    // commits; failures are toasted by onError and rethrown to keep it open.
+    executeMigrationMutation.mutateAsync(undefined);
 
   const ChevronIcon = dir === "rtl" ? ChevronLeft : ChevronRight;
 
-  if (breedersQuery.isLoading) {
+  // Holdings and herds feed the head counts; rendering before they load
+  // flashes zero holdings / zero heads as if that were real.
+  if (breedersQuery.isLoading || holdingsQuery.isLoading || herdsQuery.isLoading) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-10 w-full rounded-lg" />
@@ -423,6 +430,7 @@ function FarmsPageContent() {
             setSelectedHoldingId(null);
             setSelectedHerdId(null);
           }}
+          aria-current={!selectedBreeder ? "page" : undefined}
           className={`hover:text-foreground transition-colors flex items-center gap-1 ${
             !selectedBreeder ? "font-bold text-foreground" : ""
           }`}
@@ -440,6 +448,7 @@ function FarmsPageContent() {
                 setSelectedHoldingId(null);
                 setSelectedHerdId(null);
               }}
+              aria-current={!selectedHolding ? "page" : undefined}
               className={`hover:text-foreground transition-colors truncate max-w-[180px] ${
                 !selectedHolding ? "font-bold text-foreground" : ""
               }`}
@@ -455,6 +464,7 @@ function FarmsPageContent() {
             <button
               type="button"
               onClick={() => setSelectedHerdId(null)}
+              aria-current={!selectedHerd ? "page" : undefined}
               className={`hover:text-foreground transition-colors truncate max-w-[180px] ${
                 !selectedHerd ? "font-bold text-foreground" : ""
               }`}
@@ -476,6 +486,36 @@ function FarmsPageContent() {
           </>
         )}
       </nav>
+
+      {/* The herd card silently showed an empty ledger / no linked animals
+          when its detail queries failed. */}
+      {selectedHerd && (selectedHerdQuery.error || ledgerQuery.error) && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive-subtle px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 text-sm text-foreground">
+            <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
+            <span>
+              {isAr
+                ? "تعذر تحميل سجل حركة القطيع أو الحيوانات المرتبطة."
+                : "Couldn't load this herd's ledger or linked animals."}
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              selectedHerdQuery.refetch();
+              ledgerQuery.refetch();
+            }}
+            className="gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{t.errors.tryAgain}</span>
+          </Button>
+        </div>
+      )}
 
       {/* 3-Level Routing View Switcher */}
       {selectedHerd && selectedHolding && selectedBreeder ? (
@@ -518,6 +558,7 @@ function FarmsPageContent() {
         <BreedersList
           breeders={breeders}
           onSelectBreeder={handleSelectBreeder}
+          canMigrate={canMigrate}
           onOpenMigration={() => setMigrationOpen(true)}
         />
       )}
@@ -527,6 +568,7 @@ function FarmsPageContent() {
         open={migrationOpen}
         onOpenChange={setMigrationOpen}
         onCommit={handleCommitMigration}
+        canCommit={canMigrate}
       />
     </div>
   );

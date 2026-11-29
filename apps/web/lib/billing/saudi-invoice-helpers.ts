@@ -44,6 +44,15 @@ export function parseLineDiscountInput(
 }
 
 /**
+ * Calendar year in Saudi Arabia (Asia/Riyadh, UTC+3, no DST). Servers run in
+ * UTC, so documents issued between 00:00 and 03:00 Riyadh on 1 January used
+ * to be numbered with the previous year.
+ */
+export function riyadhYear(date: Date): number {
+  return new Date(date.getTime() + 3 * 60 * 60 * 1000).getUTCFullYear();
+}
+
+/**
  * Generate sequential invoice number: INV-YYYY-XXXXX
  */
 export async function generateSequentialInvoiceNumber(
@@ -51,7 +60,7 @@ export async function generateSequentialInvoiceNumber(
   practiceId: string,
   date: Date = new Date(),
 ): Promise<string> {
-  const year = date.getFullYear();
+  const year = riyadhYear(date);
   const prefix = `INV-${year}-`;
 
   try {
@@ -97,7 +106,7 @@ export async function generateSequentialCreditNoteNumber(
   practiceId: string,
   date: Date = new Date(),
 ): Promise<string> {
-  const year = date.getFullYear();
+  const year = riyadhYear(date);
   const prefix = `CN-${year}-`;
 
   try {

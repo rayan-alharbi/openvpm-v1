@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,6 +16,7 @@ import {
   buildClinicFitDemoUrl,
   buildClinicFitSignupUrl,
 } from "@/lib/funnel-analytics";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
 
 export const metadata: Metadata = {
   title: "Clinic fit and pilot readiness | OpenVPM",
@@ -43,6 +45,64 @@ const NOT_YET = [
   "Automated state or federal regulatory reporting",
 ];
 
+const READY_NOW_AR = [
+  "العملاء والمرضى والمواعيد ولوحة المتابعة والسجلات وملاحظات SOAP والعلامات الحيوية واللقاحات والمختبرات اليدوية والمخزون والفواتير والمدفوعات اليدوية",
+  "بوابة العملاء وطلبات المواعيد التي تراجعها العيادة",
+  "استيراد ملفات CSV بعد مراجعتها للعملاء والمرضى وسجل اللقاحات وملاحظات الزيارات، مع تصدير البيانات والنسخ الاحتياطي",
+  "الاستخدام عبر المتصفح المتصل على الحواسيب والهواتف وأجهزة iPad",
+];
+
+const PILOT_OR_SETUP_AR = [
+  "مدفوعات العملاء بالبطاقة بعد أن تُكمل العيادة إعداد Stripe Connect",
+  "الرسائل النصية المستضافة بعد تسجيل المشغّل ومراجعة الموافقات وموافقة العيادة الصريحة",
+  "عمليات الترحيل الأكبر أو غير المعتادة، أو الخاصة بالمواعيد أو الفواتير أو المرفقات أو بمزوّد معيّن",
+];
+
+const NOT_YET_AR = [
+  "العمل دون اتصال أو في الميدان بلا تغطية",
+  "سير عمل القطعان أو العلاج الجماعي أو حيوانات الإنتاج",
+  "التشغيل الفعلي في عدة فروع؛ جرّب فرعًا واحدًا فقط خلال التجربة الحالية",
+  "التكامل العام مع IDEXX أو Antech أو Zoetis أو Vetcove أو Rhapsody أو الوصفات الإلكترونية أو المحاسبة",
+  "التقارير التنظيمية الآلية للجهات الحكومية",
+];
+
+const PILOT_STEPS: ReadonlyArray<
+  readonly [string, { en: string; ar: string }, { en: string; ar: string }]
+> = [
+  [
+    "1",
+    { en: "Confirm fit", ar: "تأكّد من الملاءمة" },
+    {
+      en: "Name the workflow, location, devices, staff roles, and blockers.",
+      ar: "حدّد سير العمل والفرع والأجهزة وأدوار الموظفين والعوائق.",
+    },
+  ],
+  [
+    "2",
+    { en: "Bring a small sample", ar: "ابدأ بعيّنة صغيرة" },
+    {
+      en: "Dry-run a few real clients and patients before a larger import.",
+      ar: "جرّب عددًا قليلًا من العملاء والمرضى الحقيقيين قبل استيراد أكبر.",
+    },
+  ],
+  [
+    "3",
+    { en: "Complete a real visit", ar: "أكمل زيارة حقيقية" },
+    {
+      en: "Book, chart, close out, invoice or record no charge, and verify handoff.",
+      ar: "احجز ووثّق وأغلق الزيارة وأصدر فاتورة أو سجّل عدم وجود رسوم، ثم تحقّق من التسليم.",
+    },
+  ],
+  [
+    "4",
+    { en: "Run a pilot week", ar: "شغّل أسبوعًا تجريبيًا" },
+    {
+      en: "Validate exports, roles, payments, communications, recovery, and support.",
+      ar: "تحقّق من التصدير والأدوار والمدفوعات والتواصل والاستعادة والدعم.",
+    },
+  ],
+];
+
 type ClinicFitPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
@@ -67,6 +127,10 @@ export default async function ClinicFitPage({
   const inboundAttribution = toUrlSearchParams(await searchParams);
   const clinicFitSignupUrl = buildClinicFitSignupUrl(inboundAttribution);
   const clinicFitDemoUrl = buildClinicFitDemoUrl(inboundAttribution);
+  // Public, server-rendered page: follow the UI language cookie the root
+  // layout uses so the Arabic site does not drop into English here.
+  const isAr = (await cookies()).get(LOCALE_COOKIE_NAME)?.value === "ar";
+  const tr = (en: string, ar: string) => (isAr ? ar : en);
 
   return (
     <div className="min-h-screen bg-surface text-foreground">
@@ -83,12 +147,12 @@ export default async function ClinicFitPage({
           </Link>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" asChild>
-              <Link href={clinicFitDemoUrl}>Open demo</Link>
+              <Link href={clinicFitDemoUrl}>{tr("Open demo", "افتح العرض التجريبي")}</Link>
             </Button>
             <Button size="sm" asChild>
               <Link href={clinicFitSignupUrl}>
-                Start free
-                <ArrowRight className="ms-1.5 h-4 w-4" />
+                {tr("Start free", "ابدأ مجانًا")}
+                <ArrowRight className="ms-1.5 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               </Link>
             </Button>
           </div>
@@ -100,31 +164,38 @@ export default async function ClinicFitPage({
           <div className="mx-auto max-w-4xl px-6 py-16 text-center sm:py-20">
             <span className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success-subtle px-3 py-1 text-xs font-semibold text-success-subtle-foreground">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Honest clinic-readiness check
+              {tr("Honest clinic-readiness check", "فحص صريح لجاهزية العيادة")}
             </span>
             <h1 className="mt-5 font-heading text-4xl font-bold tracking-tight sm:text-5xl">
-              Know what is ready before you move clinic work.
+              {tr(
+                "Know what is ready before you move clinic work.",
+                "اعرف ما هو جاهز قبل أن تنقل عمل عيادتك.",
+              )}
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-muted-foreground sm:text-lg">
-              OpenVPM is strongest today for companion-animal and house-call
-              clinics that can work in a connected browser and start alongside
-              their current PIMS. Explore the free shared demo, or start a 14-day Cloud trial with
-              your card on file.
+              {tr(
+                "OpenVPM is strongest today for companion-animal and house-call clinics that can work in a connected browser and start alongside their current PIMS. Explore the free shared demo, or start a 14-day Cloud trial with your card on file.",
+                "يناسب OpenVPM اليوم أكثر عيادات الحيوانات الأليفة والزيارات المنزلية التي تعمل عبر متصفح متصل ويمكنها البدء بجانب نظامها الحالي. استكشف العرض التجريبي المشترك المجاني، أو ابدأ تجربة سحابية لمدة 14 يومًا مع حفظ بطاقتك.",
+              )}
             </p>
             <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
               <Button size="lg" asChild>
                 <Link href={clinicFitSignupUrl}>
-                  Start a 14-day trial
-                  <ArrowRight className="ms-2 h-4 w-4" />
+                  {tr("Start a 14-day trial", "ابدأ تجربة لمدة 14 يومًا")}
+                  <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                 </Link>
               </Button>
               <Button size="lg" variant="outline" asChild>
-                <Link href={clinicFitDemoUrl}>Open the live demo</Link>
+                <Link href={clinicFitDemoUrl}>
+                  {tr("Open the live demo", "افتح العرض التجريبي المباشر")}
+                </Link>
               </Button>
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              The shared demo is free. Cloud trials require a card, with no charge
-              today. Keep your current PIMS in place while you validate a real visit.
+              {tr(
+                "The shared demo is free. Cloud trials require a card, with no charge today. Keep your current PIMS in place while you validate a real visit.",
+                "العرض التجريبي المشترك مجاني. تتطلب التجربة السحابية بطاقة دون أي خصم اليوم. أبقِ نظامك الحالي يعمل حتى تتحقق من زيارة حقيقية.",
+              )}
             </p>
           </div>
         </section>
@@ -133,23 +204,23 @@ export default async function ClinicFitPage({
           <div className="grid gap-5 lg:grid-cols-3">
             <CapabilityCard
               icon={<CheckCircle2 className="h-5 w-5" />}
-              eyebrow="Ready now"
-              title="Connected clinic-day work"
-              items={READY_NOW}
+              eyebrow={tr("Ready now", "جاهز الآن")}
+              title={tr("Connected clinic-day work", "العمل اليومي للعيادة عبر الاتصال")}
+              items={isAr ? READY_NOW_AR : READY_NOW}
               tone="ready"
             />
             <CapabilityCard
               icon={<AlertTriangle className="h-5 w-5" />}
-              eyebrow="Setup or supported pilot"
-              title="Validate before depending on it"
-              items={PILOT_OR_SETUP}
+              eyebrow={tr("Setup or supported pilot", "يتطلب إعدادًا أو تجربة مدعومة")}
+              title={tr("Validate before depending on it", "تحقّق منه قبل الاعتماد عليه")}
+              items={isAr ? PILOT_OR_SETUP_AR : PILOT_OR_SETUP}
               tone="pilot"
             />
             <CapabilityCard
               icon={<CircleX className="h-5 w-5" />}
-              eyebrow="Not available yet"
-              title="Keep another workflow in place"
-              items={NOT_YET}
+              eyebrow={tr("Not available yet", "غير متاح بعد")}
+              title={tr("Keep another workflow in place", "أبقِ بديلًا آخر لهذا العمل")}
+              items={isAr ? NOT_YET_AR : NOT_YET}
               tone="later"
             />
           </div>
@@ -158,38 +229,19 @@ export default async function ClinicFitPage({
         <section className="border-y border-border bg-card">
           <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
             <div>
-              <Laptop className="h-8 w-8 text-primary" />
+              <Laptop className="h-8 w-8 text-primary" aria-hidden="true" />
               <h2 className="mt-4 font-heading text-3xl font-bold">
-                Prove one workflow first.
+                {tr("Prove one workflow first.", "أثبت سير عمل واحدًا أولًا.")}
               </h2>
               <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                A safe pilot earns the switch. It does not ask your team to
-                trust a feature list.
+                {tr(
+                  "A safe pilot earns the switch. It does not ask your team to trust a feature list.",
+                  "التجربة الآمنة هي ما يبرّر الانتقال، لا قائمة الميزات.",
+                )}
               </p>
             </div>
             <ol className="grid gap-3 sm:grid-cols-2">
-              {[
-                [
-                  "1",
-                  "Confirm fit",
-                  "Name the workflow, location, devices, staff roles, and blockers.",
-                ],
-                [
-                  "2",
-                  "Bring a small sample",
-                  "Dry-run a few real clients and patients before a larger import.",
-                ],
-                [
-                  "3",
-                  "Complete a real visit",
-                  "Book, chart, close out, invoice or record no charge, and verify handoff.",
-                ],
-                [
-                  "4",
-                  "Run a pilot week",
-                  "Validate exports, roles, payments, communications, recovery, and support.",
-                ],
-              ].map(([number, title, description]) => (
+              {PILOT_STEPS.map(([number, title, description]) => (
                 <li
                   key={number}
                   className="rounded-xl border border-border bg-surface p-4"
@@ -197,9 +249,11 @@ export default async function ClinicFitPage({
                   <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground tabular-data">
                     {number}
                   </span>
-                  <p className="mt-3 text-sm font-semibold">{title}</p>
+                  <p className="mt-3 text-sm font-semibold">
+                    {isAr ? title.ar : title.en}
+                  </p>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    {description}
+                    {isAr ? description.ar : description.en}
                   </p>
                 </li>
               ))}
@@ -208,28 +262,33 @@ export default async function ClinicFitPage({
         </section>
 
         <section className="mx-auto max-w-3xl px-6 py-16 text-center">
-          <PawPrint className="mx-auto h-8 w-8 text-primary" />
+          <PawPrint className="mx-auto h-8 w-8 text-primary" aria-hidden="true" />
           <h2 className="mt-4 font-heading text-3xl font-bold">
-            Unsure about one must-have workflow?
+            {tr("Unsure about one must-have workflow?", "غير متأكد من سير عمل أساسي؟")}
           </h2>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            Ask before you move data or change clinic operations. We will tell
-            you plainly whether it is ready, pilot-only, or not supported.
+            {tr(
+              "Ask before you move data or change clinic operations. We will tell you plainly whether it is ready, pilot-only, or not supported.",
+              "اسأل قبل نقل البيانات أو تغيير عمل العيادة. سنخبرك بوضوح إن كان جاهزًا أو متاحًا للتجربة فقط أو غير مدعوم.",
+            )}
           </p>
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <Button asChild>
               <a href="mailto:support@openvpm.com?subject=OpenVPM%20clinic%20fit%20review">
-                Plan a clinic pilot
+                {tr("Plan a clinic pilot", "خطّط لتجربة في عيادتك")}
               </a>
             </Button>
             <Button variant="outline" asChild>
-              <Link href={clinicFitSignupUrl}>Start with sample data</Link>
+              <Link href={clinicFitSignupUrl}>
+                {tr("Start with sample data", "ابدأ ببيانات تجريبية")}
+              </Link>
             </Button>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
-            Do not attach clinic exports or patient/client data to ordinary
-            email. We will arrange a secure transfer method if a migration
-            review needs real data.
+            {tr(
+              "Do not attach clinic exports or patient/client data to ordinary email. We will arrange a secure transfer method if a migration review needs real data.",
+              "لا ترفق ملفات تصدير العيادة أو بيانات المرضى والعملاء في بريد إلكتروني عادي. سنرتّب طريقة نقل آمنة إذا احتاجت مراجعة الترحيل إلى بيانات حقيقية.",
+            )}
           </p>
         </section>
       </main>
@@ -263,14 +322,17 @@ function CapabilityCard({
       >
         {icon}
       </span>
-      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground rtl:normal-case rtl:tracking-normal">
         {eyebrow}
       </p>
       <h2 className="mt-1 font-heading text-xl font-bold">{title}</h2>
       <ul className="mt-4 space-y-3 text-sm leading-6 text-muted-foreground">
         {items.map((item) => (
           <li key={item} className="flex items-start gap-2">
-            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-50" />
+            <span
+              aria-hidden="true"
+              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-50"
+            />
             <span>{item}</span>
           </li>
         ))}

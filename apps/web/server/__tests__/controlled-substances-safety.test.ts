@@ -147,6 +147,24 @@ describe("controlled substance log safety", () => {
     expect(insertValues).not.toHaveBeenCalled();
   });
 
+  it("rejects a waste entry witnessed by the person recording it", async () => {
+    const { db, insertValues } = createDb();
+
+    await expect(
+      callerWithDb(db).create({
+        operationId: OPERATION_ID,
+        drugName: "Ketamine",
+        deaSchedule: "III",
+        action: "wasted",
+        quantity: "0.2",
+        unit: "ml",
+        witnessedBy: USER_ID,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
   it("rejects non-positive quantities", async () => {
     const { db, insertValues } = createDb();
 

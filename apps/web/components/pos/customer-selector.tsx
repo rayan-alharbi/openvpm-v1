@@ -57,10 +57,13 @@ export function CustomerSelector({
 
   // After a sale (or parking a cart) the page resets the customer to the default
   // walk-in; clear the typed name/phone too so they don't leak into the next sale.
+  // Detect the reset by "the customer no longer carries what was typed" rather
+  // than by matching the default name text, which differs per language/dictionary.
   const isDefaultWalkIn =
     customer.isWalkIn &&
+    !customer.id &&
     !customer.phone &&
-    (customer.name === "عميل نقدي عابر" || customer.name === "Walk-in Customer" || customer.name === "Walk-in customer");
+    (walkInName.trim() === "" || customer.name !== walkInName.trim());
   useEffect(() => {
     if (isDefaultWalkIn) {
       setWalkInName("");
@@ -105,8 +108,10 @@ export function CustomerSelector({
       firstName: c.firstName ?? "",
       lastName: c.lastName ?? "",
       phone: c.phone || "",
-      vatNumber: "",
-      type: (c.phone?.startsWith("050") ? "breeder" : "individual") as
+      vatNumber: c.vatNumber || "",
+      // Use the client's recorded type only. Guessing "breeder" from a 050
+      // mobile prefix mislabelled ordinary pet owners.
+      type: (c.type === "breeder" || c.type === "business" ? c.type : "individual") as
         | "individual"
         | "breeder"
         | "business",
@@ -150,6 +155,7 @@ export function CustomerSelector({
           <button
             type="button"
             onClick={selectWalkIn}
+            aria-pressed={customer.isWalkIn}
             className={`px-2.5 py-1 rounded-md transition-all font-medium ${
               customer.isWalkIn
                 ? "bg-background text-foreground shadow-xs font-bold"
@@ -161,6 +167,7 @@ export function CustomerSelector({
           <button
             type="button"
             onClick={() => setIsSearching(true)}
+            aria-pressed={!customer.isWalkIn}
             className={`px-2.5 py-1 rounded-md transition-all font-medium ${
               !customer.isWalkIn
                 ? "bg-background text-foreground shadow-xs font-bold"
@@ -235,8 +242,8 @@ export function CustomerSelector({
               aria-label={isAr ? "بحث عن عميل" : "Search clients"}
               placeholder={
                 isAr
-                  ? "ابحث بالاسم، رقم الجوال أو الرقم الضريبي..."
-                  : "Search by name, mobile, or VAT..."
+                  ? "ابحث بالاسم أو رقم الجوال أو البريد الإلكتروني..."
+                  : "Search by name, mobile, or email..."
               }
               className="ps-8 pe-8 h-9 text-xs"
             />

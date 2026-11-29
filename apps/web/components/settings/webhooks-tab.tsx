@@ -47,6 +47,17 @@ const INITIAL_FORM: NewWebhookForm = {
   events: [],
 };
 
+const EVENT_CATEGORY_LABELS_AR: Record<string, string> = {
+  Appointments: "المواعيد",
+  "Visits & Field": "الزيارات والعمل الميداني",
+  "Clients & Patients": "العملاء والحيوانات",
+  Clinical: "السجلات السريرية",
+  Prescriptions: "الوصفات",
+  "Billing & Invoices": "الفوترة والفواتير",
+  Inventory: "المخزون",
+  Other: "أخرى",
+};
+
 export function WebhooksTab() {
   const utils = trpc.useUtils();
   const [showAddForm, setShowAddForm] = useState(false);
@@ -84,6 +95,11 @@ export function WebhooksTab() {
   // Queries
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  // Riyadh wall-clock time in the UI language, with Latin digits like the
+  // rest of the app (the bare "SA" locale renders Arabic-Indic digits even
+  // for English users).
+  const formatWebhookTime = (value: Date | string) =>
+    formatRiyadhDateTime(value, isAr ? "SA" : "GB", { numberingSystem: "latn" });
   const {
     data: subscriptions = [],
     isLoading: isSubscriptionsLoading,
@@ -91,7 +107,12 @@ export function WebhooksTab() {
     refetch: refetchSubscriptions,
   } = trpc.webhooks.list.useQuery();
 
-  const { data: availableEvents = [] } = trpc.webhooks.events.useQuery();
+  const {
+    data: availableEvents = [],
+    error: eventsError,
+    isFetching: isEventsFetching,
+    refetch: refetchEvents,
+  } = trpc.webhooks.events.useQuery();
 
   const {
     data: deliveries = [],
@@ -115,10 +136,17 @@ export function WebhooksTab() {
       });
       setForm(INITIAL_FORM);
       setShowAddForm(false);
-      toast.success("Webhook endpoint registered successfully");
+      toast.success(
+        isAr
+          ? "تم تسجيل نقطة استقبال الـ Webhook بنجاح"
+          : "Webhook endpoint registered successfully"
+      );
     },
     onError: (err) => {
-      toast.error(err.message || "Failed to create webhook endpoint");
+      toast.error(
+        err.message ||
+          (isAr ? "تعذّر إنشاء نقطة الاستقبال" : "Failed to create webhook endpoint")
+      );
     },
   });
 
@@ -127,23 +155,43 @@ export function WebhooksTab() {
       utils.webhooks.list.invalidate();
       toast.success(
         updated.active
-          ? "Webhook endpoint activated"
-          : "Webhook endpoint paused"
+          ? isAr
+            ? "تم تفعيل نقطة الاستقبال"
+            : "Webhook endpoint activated"
+          : isAr
+            ? "تم إيقاف نقطة الاستقبال مؤقتاً"
+            : "Webhook endpoint paused"
       );
     },
     onError: (err) => {
-      toast.error(err.message || "Failed to update webhook status");
+      toast.error(
+        err.message ||
+          (isAr ? "تعذّر تحديث حالة نقطة الاستقبال" : "Failed to update webhook status")
+      );
     },
   });
 
   const deleteMutation = trpc.webhooks.delete.useMutation({
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       utils.webhooks.list.invalidate();
+      utils.webhooks.deliveries.invalidate();
+      // Drop state that still points at the removed endpoint: a delivery
+      // filter on it would leave the select on a missing option, and its
+      // revealed secret would linger in memory.
+      if (selectedWebhookFilter === variables.id) setSelectedWebhookFilter("all");
+      setRevealedSecrets((prev) => {
+        if (!(variables.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[variables.id];
+        return next;
+      });
       setDeleteTarget(null);
-      toast.success("Webhook endpoint removed");
+      toast.success(isAr ? "تم حذف نقطة الاستقبال" : "Webhook endpoint removed");
     },
     onError: (err) => {
-      toast.error(err.message || "Failed to remove webhook");
+      toast.error(
+        err.message || (isAr ? "تعذّر حذف نقطة الاستقبال" : "Failed to remove webhook")
+      );
     },
   });
 
@@ -158,30 +206,42 @@ export function WebhooksTab() {
       });
       // Update revealed secret cache
       setRevealedSecrets((prev) => ({ ...prev, [res.id]: res.secret }));
-      toast.success("Signing secret rolled successfully (grace period active)");
+      toast.success(
+        isAr
+          ? "تم تغيير مفتاح التوقيع (فترة السماح مفعّلة)"
+          : "Signing secret rolled successfully (grace period active)"
+      );
     },
     onError: (err) => {
-      toast.error(err.message || "Failed to rotate signing secret");
+      toast.error(
+        err.message || (isAr ? "تعذّر تغيير مفتاح التوقيع" : "Failed to rotate signing secret")
+      );
     },
   });
 
   const replayMutation = trpc.webhooks.replayDelivery.useMutation({
     onSuccess: (res) => {
       utils.webhooks.deliveries.invalidate();
-      toast.success(`Delivery replay scheduled (Event ${res.eventId.slice(0, 8)}…)`);
+      toast.success(
+        isAr
+          ? `تمت جدولة إعادة الإرسال (الحدث ${res.eventId.slice(0, 8)}…)`
+          : `Delivery replay scheduled (Event ${res.eventId.slice(0, 8)}…)`
+      );
     },
     onError: (err) => {
-      toast.error(err.message || "Failed to trigger delivery replay");
+      toast.error(
+        err.message || (isAr ? "تعذّر إعادة الإرسال" : "Failed to trigger delivery replay")
+      );
     },
   });
 
   // Copy helper
-  const copyToClipboard = async (text: string, label = "Secret") => {
+  const copyToClipboard = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(`${label} copied to clipboard`);
+      toast.success(isAr ? "تم نسخ مفتاح التوقيع" : "Signing secret copied to clipboard");
     } catch {
-      toast.error("Failed to copy to clipboard");
+      toast.error(isAr ? "تعذّر النسخ إلى الحافظة" : "Failed to copy to clipboard");
     }
   };
 
@@ -202,7 +262,7 @@ export function WebhooksTab() {
       const res = await utils.client.webhooks.getSecret.query({ id: webhookId });
       setRevealedSecrets((prev) => ({ ...prev, [webhookId]: res.secret }));
     } catch (err: any) {
-      toast.error(err.message || "Could not reveal secret");
+      toast.error(err.message || (isAr ? "تعذّر عرض المفتاح" : "Could not reveal secret"));
     } finally {
       setRevealingId(null);
     }
@@ -218,6 +278,7 @@ export function WebhooksTab() {
       Prescriptions: [],
       "Billing & Invoices": [],
       Inventory: [],
+      Other: [],
     };
 
     availableEvents.forEach((item) => {
@@ -243,7 +304,9 @@ export function WebhooksTab() {
       } else if (e.startsWith("inventory.")) {
         categories.Inventory.push(item);
       } else {
-        categories.Appointments.push(item);
+        // Unknown prefixes used to be filed under Appointments, which hid
+        // them among unrelated events.
+        categories.Other.push(item);
       }
     });
 
@@ -280,15 +343,21 @@ export function WebhooksTab() {
     e.preventDefault();
     const url = form.url.trim();
     if (!url) {
-      toast.error("Endpoint URL is required");
+      toast.error(isAr ? "رابط نقطة الاستقبال مطلوب" : "Endpoint URL is required");
       return;
     }
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
-      toast.error("Webhook URL must use http:// or https://");
+      toast.error(
+        isAr
+          ? "يجب أن يبدأ الرابط بـ http:// أو https://"
+          : "Webhook URL must use http:// or https://"
+      );
       return;
     }
     if (form.events.length === 0) {
-      toast.error("Please select at least one event subscription");
+      toast.error(
+        isAr ? "اختر حدثاً واحداً على الأقل للاشتراك" : "Please select at least one event subscription"
+      );
       return;
     }
 
@@ -299,33 +368,36 @@ export function WebhooksTab() {
   };
 
   return (
-    <div className="space-y-8 min-w-0" dir="auto">
+    <div className="space-y-8 min-w-0">
       {/* ── Section: Subscriptions Header ── */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h3 className="font-heading text-lg font-semibold text-foreground flex items-center gap-2">
-            <Webhook className="h-5 w-5 text-primary" />
-            Webhook Subscriptions
+            <Webhook className="h-5 w-5 text-primary" aria-hidden="true" />
+            {isAr ? "اشتراكات الـ Webhook" : "Webhook Subscriptions"}
           </h3>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Deliver real-time transactional event notifications to external automation, n8n workflows, or internal systems.
+            {isAr
+              ? "أرسل إشعارات فورية بأحداث العيادة إلى أنظمة الأتمتة الخارجية أو مسارات n8n أو الأنظمة الداخلية."
+              : "Deliver real-time transactional event notifications to external automation, n8n workflows, or internal systems."}
           </p>
         </div>
 
         <Button
+          type="button"
           onClick={() => setShowAddForm((prev) => !prev)}
           className="shrink-0 gap-1.5"
           size="sm"
         >
           {showAddForm ? (
             <>
-              <X className="h-4 w-4" />
-              Cancel
+              <X className="h-4 w-4" aria-hidden="true" />
+              {isAr ? "إلغاء" : "Cancel"}
             </>
           ) : (
             <>
-              <Plus className="h-4 w-4" />
-              Add Endpoint
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {isAr ? "إضافة نقطة استقبال" : "Add Endpoint"}
             </>
           )}
         </Button>
@@ -339,9 +411,13 @@ export function WebhooksTab() {
         >
           <div className="flex items-center justify-between border-b border-border pb-3">
             <div>
-              <h4 className="font-medium text-sm text-foreground">New Webhook Endpoint</h4>
+              <h4 className="font-medium text-sm text-foreground">
+                {isAr ? "نقطة استقبال جديدة" : "New Webhook Endpoint"}
+              </h4>
               <p className="text-xs text-muted-foreground">
-                Configured with HMAC-SHA256 signature verification and at-least-once transactional outbox delivery.
+                {isAr
+                  ? "مع تحقق من التوقيع عبر HMAC-SHA256 وتسليم مضمون مرة واحدة على الأقل."
+                  : "Configured with HMAC-SHA256 signature verification and at-least-once transactional outbox delivery."}
               </p>
             </div>
             <div className="flex gap-2">
@@ -350,9 +426,10 @@ export function WebhooksTab() {
                 variant="outline"
                 size="sm"
                 onClick={selectAllEvents}
+                disabled={availableEvents.length === 0}
                 className="text-xs h-7 px-2"
               >
-                Select All
+                {isAr ? "تحديد الكل" : "Select All"}
               </Button>
               <Button
                 type="button"
@@ -361,16 +438,18 @@ export function WebhooksTab() {
                 onClick={clearAllEvents}
                 className="text-xs h-7 px-2"
               >
-                Clear
+                {isAr ? "مسح" : "Clear"}
               </Button>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground">
-              Endpoint Destination URL
+            <label htmlFor="webhook-endpoint-url" className="text-xs font-medium text-foreground">
+              {isAr ? "رابط نقطة الاستقبال" : "Endpoint Destination URL"}
             </label>
             <Input
+              id="webhook-endpoint-url"
+              aria-describedby="webhook-endpoint-url-hint"
               type="url"
               dir="ltr"
               placeholder="https://receiver.your-clinic.com/api/webhooks/openvpm"
@@ -379,23 +458,49 @@ export function WebhooksTab() {
               className="font-mono text-sm"
               required
             />
-            <p className="text-[11px] text-muted-foreground">
-              Must be reachable via HTTP/HTTPS. Private network addresses (RFC 1918) and cloud metadata targets are protected against SSRF.
+            <p id="webhook-endpoint-url-hint" className="text-[11px] text-muted-foreground">
+              {isAr
+                ? "يجب أن يكون متاحاً عبر HTTP/HTTPS. عناوين الشبكات الخاصة (RFC 1918) وعناوين بيانات السحابة محمية من هجمات SSRF."
+                : "Must be reachable via HTTP/HTTPS. Private network addresses (RFC 1918) and cloud metadata targets are protected against SSRF."}
             </p>
           </div>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-foreground">
-                Event Subscriptions ({form.events.length} selected)
-              </label>
+              <span className="text-xs font-medium text-foreground">
+                {isAr
+                  ? `الأحداث المشترك بها (المحدد: ${form.events.length})`
+                  : `Event Subscriptions (${form.events.length} selected)`}
+              </span>
             </div>
+
+            {eventsError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive"
+              >
+                <p className="font-medium">
+                  {isAr ? "تعذّر تحميل قائمة الأحداث" : "Could not load the event list"}
+                </p>
+                <p className="mt-1">{eventsError.message}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 h-7 text-xs"
+                  disabled={isEventsFetching}
+                  onClick={() => void refetchEvents()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </Button>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-72 overflow-y-auto p-1 rounded-md border border-border/60 bg-muted/20">
               {eventCategories.map(([category, items]) => (
                 <div key={category} className="space-y-1.5 p-2 rounded-md bg-background border border-border/40">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground block">
-                    {category}
+                    {isAr ? EVENT_CATEGORY_LABELS_AR[category] ?? category : category}
                   </span>
                   <div className="space-y-1">
                     {items.map((item) => {
@@ -415,7 +520,7 @@ export function WebhooksTab() {
                               {item.event}
                             </span>
                             {item.description && (
-                              <span className="text-[11px] text-muted-foreground block truncate">
+                              <span dir="auto" className="text-[11px] text-muted-foreground block truncate">
                                 {item.description}
                               </span>
                             )}
@@ -439,7 +544,7 @@ export function WebhooksTab() {
                 setForm(INITIAL_FORM);
               }}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button
               type="submit"
@@ -448,9 +553,11 @@ export function WebhooksTab() {
             >
               {createMutation.isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Registering...
+                  <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
+                  {isAr ? "جارٍ التسجيل..." : "Registering..."}
                 </>
+              ) : isAr ? (
+                "حفظ وإنشاء المفتاح"
               ) : (
                 "Save & Generate Secret"
               )}
@@ -463,8 +570,8 @@ export function WebhooksTab() {
       <div className="space-y-3">
         {isSubscriptionsLoading ? (
           <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading webhook endpoints...
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isAr ? "جارٍ تحميل نقاط الاستقبال..." : "Loading webhook endpoints..."}
           </div>
         ) : subscriptionsError ? (
           <div
@@ -490,10 +597,14 @@ export function WebhooksTab() {
         ) : subscriptions.length === 0 ? (
           <EmptyState
             icon={Webhook}
-            title="No webhook endpoints configured"
-            description="Subscribe to clinic lifecycle events like appointments, payments, lab tests, and inventory adjustments."
+            title={isAr ? "لا توجد نقاط استقبال بعد" : "No webhook endpoints configured"}
+            description={
+              isAr
+                ? "اشترك في أحداث العيادة مثل المواعيد والمدفوعات والتحاليل وتعديلات المخزون."
+                : "Subscribe to clinic lifecycle events like appointments, payments, lab tests, and inventory adjustments."
+            }
             action={{
-              label: "Add Endpoint",
+              label: isAr ? "إضافة نقطة استقبال" : "Add Endpoint",
               icon: Plus,
               onClick: () => setShowAddForm(true),
             }}
@@ -520,40 +631,48 @@ export function WebhooksTab() {
                         variant={wh.active ? "success" : "secondary"}
                         className="text-[11px] h-5"
                       >
-                        {wh.active ? "Active" : "Paused"}
+                        {wh.active ? (isAr ? "مفعّل" : "Active") : isAr ? "متوقف" : "Paused"}
                       </Badge>
                       {wh.hasPreviousSecret && (
                         <Badge variant="warning" className="text-[11px] h-5">
-                          Dual secret (Grace period)
+                          {isAr ? "مفتاحان (فترة السماح)" : "Dual secret (Grace period)"}
                         </Badge>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Created on {formatRiyadhDateTime(wh.createdAt)} (Asia/Riyadh)
+                      {isAr
+                        ? `أُنشئ في ${formatWebhookTime(wh.createdAt)} (بتوقيت الرياض Asia/Riyadh)`
+                        : `Created on ${formatWebhookTime(wh.createdAt)} (Asia/Riyadh)`}
                       {wh.secretRotatedAt && (
-                        <> · Last rotated {formatRiyadhDateTime(wh.secretRotatedAt)}</>
+                        <>
+                          {" · "}
+                          {isAr ? "آخر تغيير للمفتاح " : "Last rotated "}
+                          {formatWebhookTime(wh.secretRotatedAt)}
+                        </>
                       )}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 self-start shrink-0">
                     <Button
+                      type="button"
                       variant="outline"
                       size="sm"
                       onClick={() => toggleMutation.mutate({ id: wh.id })}
                       disabled={toggleMutation.isPending}
                       className="text-xs h-8"
                     >
-                      {wh.active ? "Pause" : "Enable"}
+                      {wh.active ? (isAr ? "إيقاف مؤقت" : "Pause") : isAr ? "تفعيل" : "Enable"}
                     </Button>
                     <Button
+                      type="button"
                       variant="outline"
                       size="sm"
                       onClick={() => setRotateTarget({ id: wh.id, url: wh.url })}
                       className="text-xs h-8 gap-1"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      Rotate Secret
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      {isAr ? "تغيير المفتاح" : "Rotate Secret"}
                     </Button>
                     <Button
                       variant="ghost"
@@ -575,7 +694,9 @@ export function WebhooksTab() {
                 {/* Subscribed Event Badges */}
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider block">
-                    Subscribed Events ({eventList.length})
+                    {isAr
+                      ? `الأحداث المشترك بها (${eventList.length})`
+                      : `Subscribed Events (${eventList.length})`}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {eventList.map((ev) => (
@@ -593,9 +714,9 @@ export function WebhooksTab() {
                 {/* Secret Management Bar */}
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2 border-t border-border/60 text-xs">
                   <div className="flex items-center gap-2 min-w-0 max-w-full">
-                    <Key className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <Key className="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
                     <span className="text-muted-foreground font-medium shrink-0">
-                      Signing Secret:
+                      {isAr ? "مفتاح التوقيع:" : "Signing Secret:"}
                     </span>
                     <span
                       dir="ltr"
@@ -609,7 +730,24 @@ export function WebhooksTab() {
                       onClick={() => handleToggleRevealSecret(wh.id)}
                       disabled={isRevealing}
                       className="h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-                      title={isRevealed ? "Hide secret" : "Reveal secret"}
+                      title={
+                        isRevealed
+                          ? isAr
+                            ? "إخفاء المفتاح"
+                            : "Hide secret"
+                          : isAr
+                            ? "إظهار المفتاح"
+                            : "Reveal secret"
+                      }
+                      aria-label={
+                        isRevealed
+                          ? isAr
+                            ? "إخفاء المفتاح"
+                            : "Hide secret"
+                          : isAr
+                            ? "إظهار المفتاح"
+                            : "Reveal secret"
+                      }
                     >
                       {isRevealing ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -623,9 +761,10 @@ export function WebhooksTab() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => copyToClipboard(secretValue, "Signing secret")}
+                        onClick={() => copyToClipboard(secretValue)}
                         className="h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-                        title="Copy secret"
+                        title={isAr ? "نسخ المفتاح" : "Copy secret"}
+                        aria-label={isAr ? "نسخ المفتاح" : "Copy secret"}
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
@@ -633,7 +772,9 @@ export function WebhooksTab() {
                   </div>
 
                   <span className="text-[11px] text-muted-foreground">
-                    HMAC-SHA256 (v1 & v2 signatures supported)
+                    {isAr
+                      ? "HMAC-SHA256 (يدعم توقيعات v1 و v2)"
+                      : "HMAC-SHA256 (v1 & v2 signatures supported)"}
                   </span>
                 </div>
               </div>
@@ -647,21 +788,24 @@ export function WebhooksTab() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="font-heading text-lg font-semibold text-foreground flex items-center gap-2">
-              <Clock className="h-5 w-5 text-primary" />
-              Recent Deliveries Telemetry
+              <Clock className="h-5 w-5 text-primary" aria-hidden="true" />
+              {isAr ? "سجل عمليات الإرسال الأخيرة" : "Recent Deliveries Telemetry"}
             </h3>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Minimal delivery log for external subscriptions. Payload privacy is preserved (no patient details retained).
+              {isAr
+                ? "سجل مختصر لعمليات الإرسال الخارجية. تُحفظ خصوصية المحتوى (لا تُخزَّن بيانات المرضى)."
+                : "Minimal delivery log for external subscriptions. Payload privacy is preserved (no patient details retained)."}
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <select
+              aria-label={isAr ? "تصفية حسب نقطة الاستقبال" : "Filter by endpoint"}
               value={selectedWebhookFilter}
               onChange={(e) => setSelectedWebhookFilter(e.target.value)}
               className="text-xs rounded-md border border-input bg-background px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-ring"
             >
-              <option value="all">All Endpoints</option>
+              <option value="all">{isAr ? "كل نقاط الاستقبال" : "All Endpoints"}</option>
               {subscriptions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.url.length > 40 ? `${s.url.slice(0, 37)}...` : s.url}
@@ -670,6 +814,7 @@ export function WebhooksTab() {
             </select>
 
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={() => refetchDeliveries()}
@@ -677,19 +822,20 @@ export function WebhooksTab() {
               className="h-8 px-2 text-xs gap-1"
             >
               <RefreshCw
+                aria-hidden="true"
                 className={`h-3.5 w-3.5 ${
                   isDeliveriesFetching ? "animate-spin text-primary" : ""
                 }`}
               />
-              Refresh
+              {isAr ? "تحديث" : "Refresh"}
             </Button>
           </div>
         </div>
 
         {isDeliveriesLoading ? (
           <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading delivery records...
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isAr ? "جارٍ تحميل سجل الإرسال..." : "Loading delivery records..."}
           </div>
         ) : deliveriesError ? (
           <div
@@ -713,8 +859,12 @@ export function WebhooksTab() {
         ) : deliveries.length === 0 ? (
           <EmptyState
             icon={Clock}
-            title="No deliveries recorded yet"
-            description="Outbound webhook delivery attempts will appear here when triggered by system events."
+            title={isAr ? "لا توجد عمليات إرسال بعد" : "No deliveries recorded yet"}
+            description={
+              isAr
+                ? "ستظهر هنا محاولات الإرسال عند وقوع أحداث في النظام."
+                : "Outbound webhook delivery attempts will appear here when triggered by system events."
+            }
           />
         ) : (
           <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden">
@@ -722,13 +872,15 @@ export function WebhooksTab() {
               <table className="w-full text-xs text-start">
                 <thead className="bg-muted/50 border-b border-border text-muted-foreground font-medium">
                   <tr>
-                    <th className="py-2.5 px-3 text-start">Status</th>
-                    <th className="py-2.5 px-3 text-start">Event</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? "الحالة" : "Status"}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? "الحدث" : "Event"}</th>
                     <th className="py-2.5 px-3 text-start">HTTP</th>
-                    <th className="py-2.5 px-3 text-start">Response Time</th>
-                    <th className="py-2.5 px-3 text-start">Attempt</th>
-                    <th className="py-2.5 px-3 text-start">Delivered At (Asia/Riyadh)</th>
-                    <th className="py-2.5 px-3 text-end">Action</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? "زمن الاستجابة" : "Response Time"}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? "المحاولة" : "Attempt"}</th>
+                    <th className="py-2.5 px-3 text-start">
+                      {isAr ? "وقت الإرسال (بتوقيت الرياض)" : "Delivered At (Asia/Riyadh)"}
+                    </th>
+                    <th className="py-2.5 px-3 text-end">{isAr ? "إجراء" : "Action"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -743,18 +895,24 @@ export function WebhooksTab() {
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           {isDelivered ? (
                             <Badge variant="success" className="gap-1 font-normal text-[11px]">
-                              <CheckCircle2 className="h-3 w-3" />
-                              Delivered
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              {isAr ? "تم الإرسال" : "Delivered"}
                             </Badge>
                           ) : isProcessing ? (
                             <Badge variant="warning" className="gap-1 font-normal text-[11px]">
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                              {delivery.status === "processing" ? "In Flight" : "Pending"}
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              {delivery.status === "processing"
+                                ? isAr
+                                  ? "قيد الإرسال"
+                                  : "In Flight"
+                                : isAr
+                                  ? "بانتظار الإرسال"
+                                  : "Pending"}
                             </Badge>
                           ) : (
                             <Badge variant="destructive" className="gap-1 font-normal text-[11px]">
-                              <AlertTriangle className="h-3 w-3" />
-                              Failed
+                              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                              {isAr ? "فشل" : "Failed"}
                             </Badge>
                           )}
                         </td>
@@ -781,20 +939,21 @@ export function WebhooksTab() {
 
                         <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap font-mono">
                           {delivery.responseTimeMs != null
-                            ? `${delivery.responseTimeMs} ms`
+                            ? `${delivery.responseTimeMs} ${isAr ? "ملي ث" : "ms"}`
                             : "—"}
                         </td>
 
                         <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
-                          Attempt {delivery.attempt}
+                          {isAr ? `المحاولة ${delivery.attempt}` : `Attempt ${delivery.attempt}`}
                         </td>
 
                         <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">
-                          {formatRiyadhDateTime(delivery.createdAt)}
+                          {formatWebhookTime(delivery.createdAt)}
                         </td>
 
                         <td className="py-2.5 px-3 text-end whitespace-nowrap">
                           <Button
+                            type="button"
                             variant="outline"
                             size="sm"
                             onClick={() =>
@@ -802,10 +961,19 @@ export function WebhooksTab() {
                             }
                             disabled={replayMutation.isPending}
                             className="h-7 px-2 text-xs gap-1"
-                            title={`Replay event ${delivery.eventId}`}
+                            title={
+                              isAr
+                                ? `إعادة إرسال الحدث ${delivery.eventId}`
+                                : `Replay event ${delivery.eventId}`
+                            }
                           >
-                            <RotateCcw className="h-3 w-3" />
-                            Replay
+                            {replayMutation.isPending &&
+                            replayMutation.variables?.eventId === delivery.eventId ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {isAr ? "إعادة الإرسال" : "Replay"}
                           </Button>
                         </td>
                       </tr>
@@ -826,11 +994,13 @@ export function WebhooksTab() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-foreground">
-              <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              Webhook Signing Secret
+              <ShieldCheck className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+              {isAr ? "مفتاح توقيع الـ Webhook" : "Webhook Signing Secret"}
             </DialogTitle>
             <DialogDescription>
-              Copy this signing secret now. It is used to verify signatures on incoming HTTP payloads in your receiver application.
+              {isAr
+                ? "انسخ مفتاح التوقيع الآن، فهو يُستخدم للتحقق من توقيع الطلبات الواردة في التطبيق المستقبل."
+                : "Copy this signing secret now. It is used to verify signatures on incoming HTTP payloads in your receiver application."}
             </DialogDescription>
           </DialogHeader>
 
@@ -838,7 +1008,7 @@ export function WebhooksTab() {
             <div className="space-y-4 my-2">
               <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
                 <span className="text-xs text-muted-foreground font-medium block">
-                  Endpoint Destination:
+                  {isAr ? "نقطة الاستقبال:" : "Endpoint Destination:"}
                 </span>
                 <span className="font-mono text-xs text-foreground break-all block" dir="ltr">
                   {newlyCreatedSecret.url}
@@ -847,34 +1017,34 @@ export function WebhooksTab() {
 
               <div className="space-y-1.5">
                 <span className="text-xs font-semibold text-foreground block">
-                  Shared Secret (HMAC-SHA256):
+                  {isAr ? "المفتاح المشترك (HMAC-SHA256):" : "Shared Secret (HMAC-SHA256):"}
                 </span>
                 <div className="flex items-center gap-2">
                   <Input
                     readOnly
                     dir="ltr"
+                    aria-label={isAr ? "مفتاح التوقيع" : "Signing secret"}
                     value={newlyCreatedSecret.secret}
                     className="font-mono text-xs select-all bg-background"
                   />
                   <Button
+                    type="button"
                     size="sm"
-                    onClick={() =>
-                      copyToClipboard(newlyCreatedSecret.secret, "Signing secret")
-                    }
+                    onClick={() => copyToClipboard(newlyCreatedSecret.secret)}
                     className="shrink-0 gap-1"
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isAr ? "نسخ" : "Copy"}
                   </Button>
                 </div>
               </div>
 
               <div className="rounded-md border border-emerald-200 bg-emerald-50 dark:bg-emerald-950/20 dark:border-emerald-800 p-3 text-xs text-emerald-900 dark:text-emerald-200">
-                <p className="font-medium">Verification Headers:</p>
-                <p className="mt-1 font-mono text-[11px]">
+                <p className="font-medium">{isAr ? "ترويسات التحقق:" : "Verification Headers:"}</p>
+                <p className="mt-1 font-mono text-[11px]" dir="ltr">
                   X-Webhook-Signature-V2: v2=&lt;hmac_sha256&gt;
                 </p>
-                <p className="font-mono text-[11px]">
+                <p className="font-mono text-[11px]" dir="ltr">
                   X-Webhook-Timestamp: &lt;unix_seconds&gt; (300s window)
                 </p>
               </div>
@@ -882,8 +1052,12 @@ export function WebhooksTab() {
           )}
 
           <DialogFooter>
-            <Button onClick={() => setNewlyCreatedSecret(null)} className="w-full sm:w-auto">
-              I have saved the secret
+            <Button
+              type="button"
+              onClick={() => setNewlyCreatedSecret(null)}
+              className="w-full sm:w-auto"
+            >
+              {isAr ? "حفظت المفتاح" : "I have saved the secret"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -897,43 +1071,49 @@ export function WebhooksTab() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-foreground">
-              <RefreshCw className="h-5 w-5 text-amber-600" />
-              Rotate Webhook Signing Secret
+              <RefreshCw className="h-5 w-5 text-amber-600" aria-hidden="true" />
+              {isAr ? "تغيير مفتاح توقيع الـ Webhook" : "Rotate Webhook Signing Secret"}
             </DialogTitle>
             <DialogDescription>
-              Are you sure you want to roll the signing secret for{" "}
+              {isAr ? "هل تريد تغيير مفتاح التوقيع لـ " : "Are you sure you want to roll the signing secret for "}
               <span className="font-mono text-foreground font-semibold" dir="ltr">
                 {rotateTarget?.url}
               </span>
-              ?
+              {isAr ? "؟" : "?"}
             </DialogDescription>
           </DialogHeader>
 
           <div className="rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-800 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-            <p className="font-medium">Grace Period Protection:</p>
+            <p className="font-medium">{isAr ? "حماية فترة السماح:" : "Grace Period Protection:"}</p>
             <p>
-              The existing secret will be preserved as a previous secret. Your receiver application will continue accepting webhooks signed with the previous secret during rotation.
+              {isAr
+                ? "سيُحتفظ بالمفتاح الحالي كمفتاح سابق، وسيستمر التطبيق المستقبل في قبول الطلبات الموقّعة به أثناء التغيير."
+                : "The existing secret will be preserved as a previous secret. Your receiver application will continue accepting webhooks signed with the previous secret during rotation."}
             </p>
           </div>
 
           <DialogFooter className="gap-2">
             <Button
+              type="button"
               variant="outline"
               onClick={() => setRotateTarget(null)}
               disabled={rotateMutation.isPending}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button
+              type="button"
               variant="default"
               onClick={() => rotateTarget && rotateMutation.mutate({ id: rotateTarget.id })}
               disabled={rotateMutation.isPending}
             >
               {rotateMutation.isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Rolling Secret...
+                  <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
+                  {isAr ? "جارٍ تغيير المفتاح..." : "Rolling Secret..."}
                 </>
+              ) : isAr ? (
+                "تأكيد تغيير المفتاح"
               ) : (
                 "Confirm Secret Rotation"
               )}
@@ -950,11 +1130,13 @@ export function WebhooksTab() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-foreground">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              New Secret Activated
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+              {isAr ? "تم تفعيل المفتاح الجديد" : "New Secret Activated"}
             </DialogTitle>
             <DialogDescription>
-              A new signing secret has been generated. Update your webhook receiver configuration.
+              {isAr
+                ? "تم إنشاء مفتاح توقيع جديد. حدّث إعدادات التطبيق المستقبل."
+                : "A new signing secret has been generated. Update your webhook receiver configuration."}
             </DialogDescription>
           </DialogHeader>
 
@@ -962,24 +1144,24 @@ export function WebhooksTab() {
             <div className="space-y-4 my-2">
               <div className="space-y-1.5">
                 <span className="text-xs font-semibold text-foreground block">
-                  New Active Secret:
+                  {isAr ? "المفتاح النشط الجديد:" : "New Active Secret:"}
                 </span>
                 <div className="flex items-center gap-2">
                   <Input
                     readOnly
                     dir="ltr"
+                    aria-label={isAr ? "المفتاح النشط الجديد" : "New active secret"}
                     value={rotatedSecret.secret}
                     className="font-mono text-xs select-all bg-background"
                   />
                   <Button
+                    type="button"
                     size="sm"
-                    onClick={() =>
-                      copyToClipboard(rotatedSecret.secret, "New active secret")
-                    }
+                    onClick={() => copyToClipboard(rotatedSecret.secret)}
                     className="shrink-0 gap-1"
                   >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isAr ? "نسخ" : "Copy"}
                   </Button>
                 </div>
               </div>
@@ -987,12 +1169,13 @@ export function WebhooksTab() {
               {rotatedSecret.previousSecret && (
                 <div className="space-y-1">
                   <span className="text-[11px] font-medium text-muted-foreground block">
-                    Previous Secret (Grace Period):
+                    {isAr ? "المفتاح السابق (فترة السماح):" : "Previous Secret (Grace Period):"}
                   </span>
                   <div className="flex items-center gap-2">
                     <Input
                       readOnly
                       dir="ltr"
+                      aria-label={isAr ? "المفتاح السابق" : "Previous secret"}
                       value={rotatedSecret.previousSecret}
                       className="font-mono text-xs select-all bg-muted/40 text-muted-foreground"
                     />
@@ -1003,7 +1186,9 @@ export function WebhooksTab() {
           )}
 
           <DialogFooter>
-            <Button onClick={() => setRotatedSecret(null)}>Done</Button>
+            <Button type="button" onClick={() => setRotatedSecret(null)}>
+              {isAr ? "تم" : "Done"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1016,36 +1201,42 @@ export function WebhooksTab() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
-              <Trash2 className="h-5 w-5" />
-              Remove Webhook Endpoint
+              <Trash2 className="h-5 w-5" aria-hidden="true" />
+              {isAr ? "حذف نقطة الاستقبال" : "Remove Webhook Endpoint"}
             </DialogTitle>
             <DialogDescription>
-              Are you sure you want to remove the webhook subscription for{" "}
+              {isAr ? "هل تريد حذف اشتراك الـ Webhook لـ " : "Are you sure you want to remove the webhook subscription for "}
               <span className="font-mono text-foreground font-semibold" dir="ltr">
                 {deleteTarget?.url}
               </span>
-              ? This action stops all future event deliveries to this URL.
+              {isAr
+                ? "؟ سيتوقف إرسال جميع الأحداث المستقبلية إلى هذا الرابط."
+                : "? This action stops all future event deliveries to this URL."}
             </DialogDescription>
           </DialogHeader>
 
           <DialogFooter className="gap-2">
             <Button
+              type="button"
               variant="outline"
               onClick={() => setDeleteTarget(null)}
               disabled={deleteMutation.isPending}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
             <Button
+              type="button"
               variant="destructive"
               onClick={() => deleteTarget && deleteMutation.mutate({ id: deleteTarget.id })}
               disabled={deleteMutation.isPending}
             >
               {deleteMutation.isPending ? (
                 <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Removing...
+                  <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />
+                  {isAr ? "جارٍ الحذف..." : "Removing..."}
                 </>
+              ) : isAr ? (
+                "حذف نقطة الاستقبال"
               ) : (
                 "Delete Endpoint"
               )}

@@ -73,6 +73,8 @@ interface ReferenceSelectorProps {
   herds?: ReferenceHerdOption[];
   patients?: ReferencePatientOption[];
   readOnly?: boolean;
+  /** Breeder / herd / animal are fixed once the visit is saved on the server. */
+  lockReference?: boolean;
 }
 
 export function ReferenceSelector({
@@ -94,8 +96,10 @@ export function ReferenceSelector({
   herds = [],
   patients = [],
   readOnly = false,
+  lockReference = false,
 }: ReferenceSelectorProps) {
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
+  const referenceDisabled = readOnly || lockReference;
   const isAr = locale === "ar";
   const fieldId = React.useId();
   const head = isAr ? "رأس" : "head";
@@ -149,7 +153,7 @@ export function ReferenceSelector({
         <div className="inline-flex p-1 rounded-lg bg-muted/60 border border-border/80 self-start sm:self-auto">
           <button
             type="button"
-            disabled={readOnly}
+            disabled={referenceDisabled}
             aria-pressed={mode === "herd"}
             onClick={() => onModeChange("herd")}
             className={cn(
@@ -165,7 +169,7 @@ export function ReferenceSelector({
 
           <button
             type="button"
-            disabled={readOnly}
+            disabled={referenceDisabled}
             aria-pressed={mode === "individual"}
             onClick={() => onModeChange("individual")}
             className={cn(
@@ -181,6 +185,17 @@ export function ReferenceSelector({
         </div>
       </div>
 
+      {lockReference && !readOnly && (
+        <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {isAr
+              ? "المربي والقطيع أو الحيوان ثابتة بعد حفظ الزيارة. لتغييرها أنشئ زيارة جديدة."
+              : "The breeder and herd or animal are fixed once the visit is saved. Create a new visit to change them."}
+          </span>
+        </p>
+      )}
+
       {/* Common Client Selector */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
@@ -192,7 +207,7 @@ export function ReferenceSelector({
           </label>
           <Select
             id={`${fieldId}-client`}
-            disabled={readOnly}
+            disabled={referenceDisabled}
             value={clientId}
             onChange={(e) => onClientChange(e.target.value)}
           >
@@ -218,7 +233,7 @@ export function ReferenceSelector({
             </label>
             <Select
               id={`${fieldId}-holding`}
-              disabled={readOnly}
+              disabled={referenceDisabled}
               value={holdingId ?? ""}
               onChange={(e) => onHoldingChange(e.target.value)}
             >
@@ -241,7 +256,7 @@ export function ReferenceSelector({
             </label>
             <Select
               id={`${fieldId}-patient`}
-              disabled={readOnly}
+              disabled={referenceDisabled}
               value={patientId ?? ""}
               onChange={(e) => onPatientChange(e.target.value)}
             >
@@ -271,7 +286,7 @@ export function ReferenceSelector({
               </label>
               <Select
                 id={`${fieldId}-herd`}
-                disabled={readOnly}
+                disabled={referenceDisabled}
                 value={herdId ?? ""}
                 onChange={(e) => onHerdChange(e.target.value)}
               >
@@ -311,9 +326,15 @@ export function ReferenceSelector({
               <div className="flex items-center gap-2">
                 <Tractor className="h-4 w-4 text-success" />
                 <span className="font-semibold">{selectedHerd.name}</span>
-                {(isAr ? selectedHerd.speciesAr : selectedHerd.species) && (
+                {/* speciesAr was never populated, and English showed the raw
+                    enum ("ovine"); use the farms species labels. */}
+                {selectedHerd.species && (
                   <span className="opacity-80">
-                    ({isAr ? selectedHerd.speciesAr : selectedHerd.species})
+                    (
+                    {(t.farms.species as Record<string, string>)[selectedHerd.species] ??
+                      (isAr ? selectedHerd.speciesAr : undefined) ??
+                      selectedHerd.species}
+                    )
                   </span>
                 )}
               </div>
@@ -412,6 +433,7 @@ export function ReferenceSelector({
                   <input
                     id={`${fieldId}-tag`}
                     type="text"
+                    dir="ltr"
                     value={newTagInput}
                     onChange={(e) => setNewTagInput(e.target.value)}
                     placeholder={isAr ? "أدخل رقم وسم أو شريحة..." : "Enter a tag or microchip number..."}

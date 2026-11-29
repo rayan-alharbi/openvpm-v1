@@ -2,8 +2,9 @@
 
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import type { WelcomeCardId } from "@/lib/welcome/cards";
-import { WELCOME_CARD_COPY } from "./welcome-copy";
+import { welcomeCardCopyFor, welcomeCopyFor } from "./welcome-copy";
 import { ImageryBackdrop } from "./vignettes/imagery";
 
 export type WelcomeVariant = "vignette" | "imagery";
@@ -33,7 +34,9 @@ export function PolaroidCard({
   onOpen: () => void;
   children: React.ReactNode;
 }) {
-  const copy = WELCOME_CARD_COPY[card];
+  const { locale } = useTranslation();
+  const copy = welcomeCardCopyFor(locale)[card];
+  const doneBadge = welcomeCopyFor(locale).doneBadge;
   return (
     <button
       type="button"
@@ -45,7 +48,7 @@ export function PolaroidCard({
         } as React.CSSProperties
       }
       className={cn(
-        "group w-56 shrink-0 rounded-sm bg-white p-3 pb-4 text-left shadow-md ring-1 ring-black/5",
+        "group w-56 shrink-0 rounded-sm bg-white p-3 pb-4 text-start shadow-md ring-1 ring-black/5",
         "welcome-card-enter rotate-[var(--tilt)] transition-all duration-300 ease-out",
         "hover:z-10 hover:rotate-0 hover:-translate-y-2 hover:shadow-xl",
         "focus-visible:z-10 focus-visible:rotate-0 focus-visible:-translate-y-2 focus-visible:shadow-xl",
@@ -58,8 +61,8 @@ export function PolaroidCard({
             <ImageryBackdrop card={card} />
             {/* The vignette lays out at the full picture-window size, then
                 scales down into a floating chip so nothing re-wraps or clips. */}
-            <span className="absolute bottom-1.5 right-1.5 block aspect-[4/3] w-3/4 overflow-hidden rounded-md shadow-lg ring-1 ring-black/5">
-              <span className="absolute left-0 top-0 block h-[133.34%] w-[133.34%] origin-top-left scale-75">
+            <span className="absolute bottom-1.5 end-1.5 block aspect-[4/3] w-3/4 overflow-hidden rounded-md shadow-lg ring-1 ring-black/5">
+              <span className="absolute start-0 top-0 block h-[133.34%] w-[133.34%] origin-top-left scale-75 rtl:origin-top-right">
                 {children}
               </span>
             </span>
@@ -68,9 +71,9 @@ export function PolaroidCard({
           children
         )}
         {done ? (
-          <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-primary shadow-sm">
+          <span className="absolute start-1.5 top-1.5 flex items-center gap-1 rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-primary shadow-sm">
             <Check className="h-3 w-3" aria-hidden="true" />
-            Done
+            {doneBadge}
           </span>
         ) : null}
       </span>

@@ -46,6 +46,17 @@ import { ClinicalNotesCard } from "./clinical-notes-card";
 import { CloseoutActions } from "./closeout-actions";
 import { ReopenDialog } from "./reopen-dialog";
 import { AmendmentDialog } from "./amendment-dialog";
+import { SignedOffNotice } from "./signed-off-notice";
+import {
+  closeAfterSaves,
+  createVisitSaveQueue,
+  isClinicalRecordLocked,
+  isClinicallySignedOff,
+  UnsavedVisitError,
+  type SavedVisit,
+  type VisitPatch,
+  type VisitSaveQueue,
+} from "./visit-save-queue";
 import { OfflineSyncIndicator } from "./offline-sync-indicator";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -64,6 +75,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
+import { TRPCClientError } from "@trpc/client";
 import { toast } from "sonner";
 
 function toIsoString(val: unknown): string | null {
@@ -92,6 +104,8 @@ function normalizeFindings(val: unknown): string {
 export function FieldVisitsView() {
   const { t, locale } = useTranslation();
   const isAr = locale === "ar";
+  const vetFallback = isAr ? "الطبيب المعالج" : "Attending vet";
+  const clientFallback = isAr ? "عميل" : "Client";
   const [selectedVisitId, setSelectedVisitId] = useState<string>("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
 
@@ -123,7 +137,8 @@ export function FieldVisitsView() {
   const [localOverrides, setLocalOverrides] = useState<
     Record<string, Partial<FieldVisit>>
   >({});
-  const notesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [saveFailures, setSaveFailures] = useState<Record<string, { blocked: boolean }>>({});
+  const [isFinalizing, setIsFinalizing] = useState(false);
 
   // Modals State
   const [reopenOpen, setReopenOpen] = useState(false);
@@ -230,11 +245,11 @@ export function FieldVisitsView() {
     if (meQuery.data?.id) {
       map.set(
         meQuery.data.id,
-        meQuery.data.name || meQuery.data.email || map.get(meQuery.data.id) || "الطبيب المعالج"
+        meQuery.data.name || meQuery.data.email || map.get(meQuery.data.id) || vetFallback
       );
     }
     return map;
-  }, [doctorsQuery.data, meQuery.data]);
+  }, [doctorsQuery.data, meQuery.data, vetFallback]);
 
   const clientMap = useMemo(
     () => new Map(clientOptions.map((c) => [c.id, c])),
@@ -293,7 +308,7 @@ export function FieldVisitsView() {
           practiceId: c.practiceId,
           fieldVisitId: c.fieldVisitId,
           correctedBy: c.correctedBy,
-          correctedByName: doctorMap.get(c.correctedBy) ?? "الطبيب المعالج",
+          correctedByName: doctorMap.get(c.correctedBy) ?? vetFallback,
           reason: c.reason,
           previousState: c.previousState ?? null,
           newState: c.newState ?? null,
@@ -332,12 +347,12 @@ export function FieldVisitsView() {
           ? row.individualAnimalIds
           : [],
         clientId: row.clientId,
-        clientName: client?.name ?? "عميل",
+        clientName: client?.name ?? clientFallback,
         clientPhone: client?.phone ?? undefined,
         doctorId: row.doctorId ?? "",
         doctorName: row.doctorId
-          ? doctorMap.get(row.doctorId) ?? "الطبيب المعالج"
-          : meQuery.data?.name ?? "الطبيب المعالج",
+          ? doctorMap.get(row.doctorId) ?? vetFallback
+          : meQuery.data?.name ?? vetFallback,
         appointmentId: row.appointmentId ?? null,
         locationId: row.locationId ?? null,
         locationName: row.locationName ?? null,
@@ -370,6 +385,7 @@ export function FieldVisitsView() {
         notes: row.notes ?? "",
         findings: normalizeFindings(row.findings),
         version: row.version ?? 1,
+        revision: row.revision ?? undefined,
         offlineBatchId: row.offlineBatchId ?? null,
         clientDraftId: row.clientDraftId ?? null,
         items,
@@ -397,6 +413,8 @@ export function FieldVisitsView() {
     meQuery.data?.name,
     localOverrides,
     offlineDrafts,
+    vetFallback,
+    clientFallback,
   ]);
 
   // Auto-select first visit when list loads or current selection disappears
@@ -416,6 +434,25 @@ export function FieldVisitsView() {
     }));
   }, [createDialogOpen, clientOptions, meQuery.data?.id, doctorsQuery.data]);
 
+  // Save queue: created once, always calls the latest handlers.
+  const saveHandlersRef = useRef<{
+    save: (id: string, patch: VisitPatch, version: number) => Promise<SavedVisit>;
+    onSaved: (id: string, patch: VisitPatch, saved: SavedVisit) => void;
+  } | null>(null);
+  const saveQueueRef = useRef<VisitSaveQueue | null>(null);
+  if (!saveQueueRef.current) {
+    saveQueueRef.current = createVisitSaveQueue({
+      save: (id, patch, version) => saveHandlersRef.current!.save(id, patch, version),
+      onSaved: (id, patch, saved) => saveHandlersRef.current!.onSaved(id, patch, saved),
+      onFailed: (id, blocked) => setSaveFailures((prev) => ({ ...prev, [id]: { blocked } })),
+      isBlocking: (error) =>
+        error instanceof TRPCClientError &&
+        ["CONFLICT", "PRECONDITION_FAILED"].includes(error.data?.code),
+    });
+  }
+  const saveQueue = saveQueueRef.current;
+  useEffect(() => () => saveQueue.flushAll(), [saveQueue]);
+
   // tRPC Mutations
   const invalidateVisits = useCallback(async () => {
     await Promise.all([
@@ -428,6 +465,7 @@ export function FieldVisitsView() {
     onSuccess: async (created: any) => {
       if (created?.id) {
         setSelectedVisitId(created.id);
+        saveQueue.noteVersion(created.id, created.version ?? 0);
       }
       await invalidateVisits();
     },
@@ -435,11 +473,41 @@ export function FieldVisitsView() {
   });
 
   const updateMutation = trpc.fieldVisits.update.useMutation({
-    onSuccess: async () => {
-      await invalidateVisits();
-    },
     onError: (err) => toast.error(err.message),
   });
+
+  saveHandlersRef.current = {
+    save: async (id, patch, expectedVersion) => {
+      const { findings, ...rest } = patch;
+      const row = await updateMutation.mutateAsync({
+        id,
+        expectedVersion,
+        ...rest,
+        ...(findings === undefined
+          ? {}
+          : { findings: findings ? { summary: findings } : null }),
+      });
+      return { version: row.version, revision: row.revision };
+    },
+    onSaved: async (id, patch, saved) => {
+      setSaveFailures(({ [id]: _cleared, ...rest }) => rest);
+      await invalidateVisits();
+      // Drop the local copy of what was saved once the refetched row has it;
+      // a permanent override hid later server changes (e.g. amendments).
+      const row = utils.fieldVisits.list
+        .getData({ limit: 100, offset: 0 })
+        ?.items.find((v) => v.id === id);
+      if (!row || row.version < saved.version) return;
+      setLocalOverrides((prev) => {
+        if (!prev[id]) return prev;
+        const remaining: Partial<FieldVisit> = { ...prev[id] };
+        for (const key of Object.keys(patch) as (keyof VisitPatch)[]) {
+          if (remaining[key] === patch[key]) delete remaining[key];
+        }
+        return { ...prev, [id]: remaining };
+      });
+    },
+  };
 
   const addItemMutation = trpc.fieldVisits.addItem.useMutation({
     onSuccess: async () => {
@@ -473,7 +541,8 @@ export function FieldVisitsView() {
   });
 
   const closeClinicalMutation = trpc.fieldVisits.closeClinical.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      saveQueue.noteVersion(result.fieldVisit.id, result.fieldVisit.version);
       await invalidateVisits();
       toast.success(
         isAr ? "تم إنهاء العمل السريري واعتماده بنجاح." : "Clinical work finalized."
@@ -483,7 +552,8 @@ export function FieldVisitsView() {
   });
 
   const closeBillingMutation = trpc.fieldVisits.closeBilling.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      saveQueue.noteVersion(result.fieldVisit.id, result.fieldVisit.version);
       await invalidateVisits();
       toast.success(
         isAr
@@ -591,61 +661,82 @@ export function FieldVisitsView() {
         return;
       }
 
+      // Keep only the fields this edit changed. Spreading the whole visit
+      // pinned every field (version, clinical/billing status...) to its
+      // value at the time of the edit, hiding later server updates and
+      // sending a stale expectedVersion on the next save.
+      const changed: Partial<FieldVisit> = {};
+      for (const key of Object.keys(updated) as (keyof FieldVisit)[]) {
+        if (updated[key] !== currentVisit[key]) {
+          (changed as Record<string, unknown>)[key] = updated[key];
+        }
+      }
+      if (Object.keys(changed).length === 0) return;
       setLocalOverrides((prev) => ({
         ...prev,
         [currentVisit.id]: {
           ...prev[currentVisit.id],
-          ...updated,
+          ...changed,
         },
       }));
     },
     [currentVisit, isOffline]
   );
 
-  const persistVisitPatch = useCallback(
-    (
-      visit: FieldVisit,
-      patch: {
-        headCountCovered?: number | null;
-        notes?: string | null;
-        findings?: string | null;
-        individualAnimalIds?: string[] | null;
-      }
-    ) => {
+  const saveVisit = useCallback(
+    (visit: FieldVisit, patch: VisitPatch) => {
       if (isOffline || !isUUID(visit.id)) return;
-      updateMutation.mutate({
-        id: visit.id,
-        expectedVersion: visit.version,
-        ...patch,
-      });
+      saveQueue.schedule(visit.id, patch, visit.version);
     },
-    [isOffline, updateMutation]
+    [isOffline, saveQueue]
   );
 
-  const scheduleNotesSave = useCallback(
-    (visit: FieldVisit, notes: string, findings: string) => {
-      if (isOffline || !isUUID(visit.id)) return;
-      if (notesTimerRef.current) clearTimeout(notesTimerRef.current);
-      notesTimerRef.current = setTimeout(() => {
-        updateMutation.mutate({
-          id: visit.id,
-          expectedVersion: visit.version,
-          notes,
-          findings: findings ? { summary: findings } : null,
-        });
-      }, 800);
-    },
-    [isOffline, updateMutation]
+  const loadServerVersion = (id: string) => {
+    saveQueue.discard(id);
+    setLocalOverrides(({ [id]: _dropped, ...rest }) => rest);
+    setSaveFailures(({ [id]: _dropped, ...rest }) => rest);
+    void invalidateVisits();
+  };
+
+  // The update API has no client / holding / herd / patient fields, so for a
+  // visit already on the server these edits only changed local state: the UI
+  // showed the new herd or animal while the record kept the old one.
+  const referenceLocked = Boolean(
+    currentVisit && !isOffline && isUUID(currentVisit.id)
+  );
+  const warnReferenceLocked = () =>
+    toast.info(
+      isAr
+        ? "لا يمكن تغيير المربي أو القطيع أو الحيوان بعد حفظ الزيارة. أنشئ زيارة جديدة بدلاً من ذلك."
+        : "The breeder, herd or animal can't be changed after the visit is saved. Create a new visit instead."
+    );
+
+  const recordLocked = Boolean(
+    currentVisit && (isClinicalRecordLocked(currentVisit) || isFinalizing)
   );
 
   // Handlers for Visit Actions
-  const handleStartVisit = () => {
+  const warnUnsaved = () =>
+    toast.error(
+      isAr
+        ? "تعذر حفظ آخر التعديلات، لذلك لم يُنفذ الإجراء. النص محفوظ على الشاشة."
+        : "Your latest edits could not be saved, so the action was stopped. Your text is still on screen."
+    );
+
+  const handleStartVisit = async () => {
     if (!currentVisit) return;
     if (!isOffline && isUUID(currentVisit.id)) {
+      let saved: SavedVisit | null;
+      try {
+        saved = await saveQueue.flush(currentVisit.id);
+      } catch {
+        warnUnsaved();
+        return;
+      }
       startMutation.mutate(
         {
           visitId: currentVisit.id,
-          expectedVersion: currentVisit.version,
+          expectedVersion: Math.max(saved?.version ?? 0, currentVisit.version),
         },
         {
           onSuccess: () =>
@@ -672,17 +763,25 @@ export function FieldVisitsView() {
     );
   };
 
-  const handleCloseClinical = () => {
-    if (!currentVisit) return;
+  const handleCloseClinical = async () => {
+    if (!currentVisit || isFinalizing) return;
     if (!isOffline && isUUID(currentVisit.id)) {
-      closeClinicalMutation.mutate({
-        id: currentVisit.id,
-        expectedVersion: currentVisit.version,
-      });
+      const { id, revision } = currentVisit;
+      setIsFinalizing(true);
+      try {
+        await closeAfterSaves(saveQueue, { id, revision }, (expectedRevision) =>
+          closeClinicalMutation.mutateAsync({ id, expectedRevision })
+        );
+      } catch (error) {
+        // A failed closeout is toasted by the mutation's onError.
+        if (error instanceof UnsavedVisitError) warnUnsaved();
+      } finally {
+        setIsFinalizing(false);
+      }
       return;
     }
 
-    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorName = meQuery.data?.name || meQuery.data?.email || vetFallback;
     const actorId = meQuery.data?.id || "";
     updateCurrentVisit((prev) => ({
       ...prev,
@@ -697,62 +796,46 @@ export function FieldVisitsView() {
     );
   };
 
-  const handleCloseBilling = () => {
-    if (!currentVisit) return;
+  const handleCloseBilling = async () => {
+    if (!currentVisit || isFinalizing) return;
     if (!isOffline && isUUID(currentVisit.id)) {
-      closeBillingMutation.mutate({
-        id: currentVisit.id,
-        expectedVersion: currentVisit.version,
-      });
+      const { id, revision } = currentVisit;
+      setIsFinalizing(true);
+      try {
+        await closeAfterSaves(saveQueue, { id, revision }, (expectedRevision) =>
+          closeBillingMutation.mutateAsync({ id, expectedRevision })
+        );
+      } catch (error) {
+        // A failed closeout is toasted by the mutation's onError.
+        if (error instanceof UnsavedVisitError) warnUnsaved();
+      } finally {
+        setIsFinalizing(false);
+      }
       return;
     }
 
-    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
-    const actorId = meQuery.data?.id || "";
-    const invNum = `INV-${new Date().getFullYear()}-${Math.floor(
-      1000 + Math.random() * 9000
-    )}`;
-    updateCurrentVisit((prev) => {
-      const updatedItems = prev.items.map((i) =>
-        i.itemType === "consumable" && i.status === "executed"
-          ? { ...i, inventoryDeducted: true }
-          : i
-      );
-      const shouldComplete = prev.clinicalStatus === "finalized";
-      return {
-        ...prev,
-        stageStatus: shouldComplete ? "completed" : prev.stageStatus,
-        actualEndTime: shouldComplete
-          ? new Date().toISOString()
-          : prev.actualEndTime,
-        billingStatus: "invoiced",
-        billingClosedAt: new Date().toISOString(),
-        billingClosedBy: actorId,
-        billingClosedByName: actorName,
-        invoiceNumber: invNum,
-        items: updatedItems,
-        version: prev.version + 1,
-      };
-    });
-    showToast(
+    // Offline drafts never sync billing: closing it locally showed a made-up
+    // invoice number and "stock deducted" although no invoice or stock
+    // movement was ever created. Invoices are issued by the server only.
+    toast.error(
       isAr
-        ? `تم إصدار الفاتورة (${invNum}) وخصم المستهلكات من المخزون.`
-        : `Invoice ${invNum} issued and consumables deducted from stock.`
+        ? "لا يمكن إصدار الفاتورة دون اتصال. زامن الزيارة أولاً ثم أغلق الفوترة."
+        : "Invoices can't be issued offline. Sync the visit first, then close billing."
     );
   };
 
   const handleConfirmReopen = (reason: string) => {
     if (!currentVisit) return;
     if (!isOffline && isUUID(currentVisit.id)) {
-      reopenMutation.mutate({
+      // Returned so the dialog only closes once the server accepted it.
+      return reopenMutation.mutateAsync({
         id: currentVisit.id,
         reason,
         expectedVersion: currentVisit.version,
       });
-      return;
     }
 
-    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorName = meQuery.data?.name || meQuery.data?.email || vetFallback;
     const actorId = meQuery.data?.id || "";
     updateCurrentVisit((prev) => {
       const correction: FieldVisitCorrection = {
@@ -782,9 +865,18 @@ export function FieldVisitsView() {
 
   const handleConfirmAmend = (reason: string, notesDelta?: string) => {
     if (!currentVisit) return;
-    const amendedText = `${currentVisit.findings || ""}\n[ملحق تعديل]: ${notesDelta || reason}`;
+    const amendmentLine = `${isAr ? "[ملحق تعديل]" : "[Amendment]"}: ${notesDelta || reason}`;
+    // Append to the server's findings, never to an unsaved local edit.
+    const serverRow =
+      isOffline ? undefined : listQuery.data?.items.find((v) => v.id === currentVisit.id);
+    const baseFindings = serverRow
+      ? normalizeFindings(serverRow.findings)
+      : currentVisit.findings;
+    const amendedText = baseFindings
+      ? `${baseFindings}\n${amendmentLine}`
+      : amendmentLine;
     if (!isOffline && isUUID(currentVisit.id)) {
-      amendMutation.mutate({
+      return amendMutation.mutateAsync({
         id: currentVisit.id,
         reason,
         expectedVersion: currentVisit.version,
@@ -792,10 +884,9 @@ export function FieldVisitsView() {
           findings: amendedText,
         },
       });
-      return;
     }
 
-    const actorName = meQuery.data?.name || meQuery.data?.email || "الطبيب المعالج";
+    const actorName = meQuery.data?.name || meQuery.data?.email || vetFallback;
     const actorId = meQuery.data?.id || "";
     updateCurrentVisit((prev) => {
       const correction: FieldVisitCorrection = {
@@ -879,6 +970,12 @@ export function FieldVisitsView() {
       toast.error(isAr ? "يرجى اختيار المربي / العميل أولاً." : "Select a breeder / client first.");
       return;
     }
+    // An individual visit without a patient was saved with no reference and
+    // reloaded as a herd visit.
+    if (newVisitForm.referenceMode === "individual" && !newVisitForm.patientId) {
+      toast.error(isAr ? "يرجى اختيار الحيوان الفردي." : "Select the individual patient.");
+      return;
+    }
 
     const rawHeadCount =
       newVisitForm.headCountCovered.trim() === ""
@@ -950,28 +1047,29 @@ export function FieldVisitsView() {
     const patient = newVisitForm.patientId
       ? patientMap.get(newVisitForm.patientId)
       : undefined;
+    const isHerdDraft = newVisitForm.referenceMode === "herd";
     const draftId = `draft-${Date.now()}`;
     const draft: FieldVisit = {
       id: draftId,
       clientDraftId: draftId,
       referenceMode: newVisitForm.referenceMode,
       clientId: newVisitForm.clientId,
-      clientName: client?.name || "عميل",
+      clientName: client?.name || clientFallback,
       clientPhone: client?.phone ?? undefined,
-      holdingId: newVisitForm.holdingId || null,
-      holdingName: holding?.name ?? null,
-      holdingNumber: holding?.holdingNumber ?? null,
-      herdId: newVisitForm.herdId || null,
-      herdName: herd?.name ?? null,
-      species: herd?.species ?? patient?.species ?? null,
-      herdSnapshotCount: herd?.currentCount ?? null,
-      patientId: newVisitForm.patientId || null,
-      patientName: patient?.name ?? null,
+      holdingId: isHerdDraft ? newVisitForm.holdingId || null : null,
+      holdingName: isHerdDraft ? holding?.name ?? null : null,
+      holdingNumber: isHerdDraft ? holding?.holdingNumber ?? null : null,
+      herdId: isHerdDraft ? newVisitForm.herdId || null : null,
+      herdName: isHerdDraft ? herd?.name ?? null : null,
+      species: (isHerdDraft ? herd?.species : patient?.species) ?? null,
+      herdSnapshotCount: isHerdDraft ? herd?.currentCount ?? null : null,
+      patientId: isHerdDraft ? null : newVisitForm.patientId || null,
+      patientName: isHerdDraft ? null : patient?.name ?? null,
       doctorId: newVisitForm.doctorId || meQuery.data?.id || "",
       doctorName:
         (newVisitForm.doctorId && doctorMap.get(newVisitForm.doctorId)) ||
         meQuery.data?.name ||
-        "الطبيب المعالج",
+        vetFallback,
       locationName: newVisitForm.locationName.trim() || null,
       scheduledStartTime: new Date().toISOString(),
       scheduledEndTime: new Date(Date.now() + 3 * 3600000).toISOString(),
@@ -989,6 +1087,16 @@ export function FieldVisitsView() {
     setOfflineDrafts((prev) => [draft, ...prev]);
     setSelectedVisitId(draftId);
     setCreateDialogOpen(false);
+    setNewVisitForm((f) => ({
+      ...f,
+      referenceMode: "herd",
+      holdingId: "",
+      herdId: "",
+      patientId: "",
+      locationName: "",
+      headCountCovered: "",
+      notes: "",
+    }));
     showToast(
       isAr
         ? "تم حفظ مسودة الزيارة الميدانية محلياً للمزامنة لاحقاً."
@@ -1027,7 +1135,12 @@ export function FieldVisitsView() {
             onManualSync={handleManualSync}
             isSyncing={isSyncing}
             hasConflict={hasConflict}
-            onResolveConflict={() => setHasConflict(false)}
+            onResolveConflict={() => {
+              // Clearing the flag alone resolved nothing; reload the server
+              // copy so the user edits the current version.
+              setHasConflict(false);
+              void invalidateVisits();
+            }}
           />
 
           <Button
@@ -1125,6 +1238,11 @@ export function FieldVisitsView() {
                   id: "completed",
                   label: isAr ? "مكتملة" : "Completed",
                   count: stageCounts.completed,
+                },
+                {
+                  id: "cancelled",
+                  label: isAr ? "ملغاة" : "Cancelled",
+                  count: stageCounts.cancelled,
                 },
               ].map((tab) => (
                 <button
@@ -1331,14 +1449,63 @@ export function FieldVisitsView() {
                 }
               />
 
+              {saveFailures[currentVisit.id] && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-destructive/30 bg-destructive-subtle p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-foreground"
+                >
+                  <p className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-destructive shrink-0" aria-hidden="true" />
+                    <span>
+                      {saveFailures[currentVisit.id].blocked
+                        ? isAr
+                          ? "تغيرت الزيارة على الخادم أو اعتُمد سجلها، فلم تُحفظ تعديلاتك. انسخ نصك قبل تحميل نسخة الخادم."
+                          : "This visit changed on the server or was signed off, so your edits were not saved. Copy your text before loading the server version."
+                        : isAr
+                          ? "لم تُحفظ تعديلاتك بعد. النص ما زال على الشاشة."
+                          : "Your edits are not saved yet. Your text is still on screen."}
+                    </span>
+                  </p>
+                  <div className="flex gap-2">
+                    {!saveFailures[currentVisit.id].blocked && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => void saveQueue.flush(currentVisit.id).catch(() => {})}
+                      >
+                        {isAr ? "إعادة الحفظ" : "Save again"}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => loadServerVersion(currentVisit.id)}
+                    >
+                      {isAr ? "تجاهل تعديلاتي وتحميل نسخة الخادم" : "Discard mine, load server version"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {isClinicallySignedOff(currentVisit.clinicalStatus) && (
+                <SignedOffNotice
+                  isAr={isAr}
+                  canAmend={["admin", "veterinarian"].includes(meQuery.data?.role ?? "")}
+                  onAmend={() => setAmendOpen(true)}
+                />
+              )}
+
               {/* 2. Reference Selector (Herd/Holding vs Individual Patient) */}
               <ReferenceSelector
+                key={`ref-${currentVisit.id}`}
                 clients={clientOptions}
                 holdings={holdingOptions}
                 herds={herdOptions}
                 patients={patientOptions}
                 mode={currentVisit.referenceMode}
                 onModeChange={(newMode: ReferenceMode) => {
+                  if (referenceLocked) return warnReferenceLocked();
                   const nextHead =
                     newMode === "individual" ? 1 : currentVisit.headCountCovered;
                   updateCurrentVisit((prev) => ({
@@ -1347,11 +1514,12 @@ export function FieldVisitsView() {
                     headCountCovered: nextHead,
                   }));
                   if (newMode === "individual") {
-                    persistVisitPatch(currentVisit, { headCountCovered: 1 });
+                    saveVisit(currentVisit, { headCountCovered: 1 });
                   }
                 }}
                 clientId={currentVisit.clientId}
                 onClientChange={(cId) => {
+                  if (referenceLocked) return warnReferenceLocked();
                   const clientObj = clientMap.get(cId);
                   updateCurrentVisit((prev) => ({
                     ...prev,
@@ -1363,6 +1531,7 @@ export function FieldVisitsView() {
                 }}
                 holdingId={currentVisit.holdingId}
                 onHoldingChange={(hId) => {
+                  if (referenceLocked) return warnReferenceLocked();
                   const holdingObj = holdingMap.get(hId);
                   updateCurrentVisit((prev) => ({
                     ...prev,
@@ -1374,17 +1543,19 @@ export function FieldVisitsView() {
                 }}
                 herdId={currentVisit.herdId}
                 onHerdChange={(hrdId) => {
+                  if (referenceLocked) return warnReferenceLocked();
                   const herdObj = herdMap.get(hrdId);
                   updateCurrentVisit((prev) => ({
                     ...prev,
                     herdId: hrdId,
                     herdName: herdObj?.name || null,
                     species: herdObj?.species || null,
-                    herdSnapshotCount: herdObj?.currentCount || null,
+                    herdSnapshotCount: herdObj?.currentCount ?? null,
                   }));
                 }}
                 patientId={currentVisit.patientId}
                 onPatientChange={(pId) => {
+                  if (referenceLocked) return warnReferenceLocked();
                   const patObj = patientMap.get(pId);
                   const tags = patObj
                     ? [patObj.tagNumber, patObj.microchip].filter(
@@ -1398,7 +1569,7 @@ export function FieldVisitsView() {
                     individualAnimalIds: tags,
                     headCountCovered: 1,
                   }));
-                  persistVisitPatch(currentVisit, {
+                  saveVisit(currentVisit, {
                     individualAnimalIds: tags,
                     headCountCovered: 1,
                   });
@@ -1413,7 +1584,7 @@ export function FieldVisitsView() {
                     ...prev,
                     individualAnimalIds: nextTags,
                   }));
-                  persistVisitPatch(currentVisit, {
+                  saveVisit(currentVisit, {
                     individualAnimalIds: nextTags,
                   });
                 }}
@@ -1425,30 +1596,33 @@ export function FieldVisitsView() {
                     ...prev,
                     individualAnimalIds: nextTags,
                   }));
-                  persistVisitPatch(currentVisit, {
+                  saveVisit(currentVisit, {
                     individualAnimalIds: nextTags,
                   });
                 }}
-                readOnly={currentVisit.stageStatus === "completed"}
+                readOnly={recordLocked}
+                lockReference={referenceLocked}
               />
 
               {/* 3. Head Count Covered Card */}
               <HeadCountCoveredCard
+                key={`heads-${currentVisit.id}`}
                 headCountCovered={currentVisit.headCountCovered}
                 onChangeHeadCount={(count) => {
                   updateCurrentVisit((prev) => ({
                     ...prev,
                     headCountCovered: count,
                   }));
-                  persistVisitPatch(currentVisit, { headCountCovered: count });
+                  saveVisit(currentVisit, { headCountCovered: count });
                 }}
                 herdSnapshotCount={currentVisit.herdSnapshotCount}
-                readOnly={currentVisit.stageStatus === "completed"}
+                readOnly={recordLocked}
                 referenceMode={currentVisit.referenceMode}
               />
 
               {/* 4. Items Table (Services, Examinations, Consumables) */}
               <ItemsTable
+                key={`items-${currentVisit.id}`}
                 items={currentVisit.items}
                 onAddItem={(newItem) => {
                   if (!isOffline && isUUID(currentVisit.id)) {
@@ -1509,20 +1683,23 @@ export function FieldVisitsView() {
                     items: prev.items.filter((i) => i.id !== itemId),
                   }));
                 }}
-                readOnly={currentVisit.stageStatus === "completed"}
+                // Once invoiced, line items must not change under the issued
+                // invoice even if the clinical track is still open.
+                readOnly={
+                  currentVisit.stageStatus === "completed" ||
+                  currentVisit.billingStatus === "invoiced" ||
+                  currentVisit.billingStatus === "paid"
+                }
                 defaultHeadCount={currentVisit.headCountCovered}
               />
 
               {/* 5. Clinical Notes & Findings Card */}
               <ClinicalNotesCard
+                key={`notes-${currentVisit.id}`}
                 notes={currentVisit.notes}
                 onNotesChange={(newNotes) => {
                   updateCurrentVisit((prev) => ({ ...prev, notes: newNotes }));
-                  scheduleNotesSave(
-                    currentVisit,
-                    newNotes,
-                    currentVisit.findings || ""
-                  );
+                  saveVisit(currentVisit, { notes: newNotes });
                 }}
                 findings={currentVisit.findings}
                 onFindingsChange={(newFindings) => {
@@ -1530,11 +1707,7 @@ export function FieldVisitsView() {
                     ...prev,
                     findings: newFindings,
                   }));
-                  scheduleNotesSave(
-                    currentVisit,
-                    currentVisit.notes || "",
-                    newFindings
-                  );
+                  saveVisit(currentVisit, { findings: newFindings });
                 }}
                 attachments={currentVisit.attachments}
                 onAddAttachment={(newAtt) => {
@@ -1560,16 +1733,26 @@ export function FieldVisitsView() {
                     ],
                   }));
                 }}
-                onRemoveAttachment={(attId) =>
+                onRemoveAttachment={(attId) => {
+                  // There is no server endpoint to delete an attachment; hiding
+                  // it locally made it look deleted until the next reload.
+                  if (!isOffline && isUUID(currentVisit.id) && isUUID(attId)) {
+                    toast.info(
+                      isAr
+                        ? "المرفقات المحفوظة جزء من السجل السريري ولا يمكن حذفها. أضف ملحقاً تصحيحياً بدلاً من ذلك."
+                        : "Saved attachments are part of the clinical record and can't be deleted. Add an amendment instead."
+                    );
+                    return;
+                  }
                   updateCurrentVisit((prev) => ({
                     ...prev,
                     attachments: (prev.attachments || []).filter(
                       (a) => a.id !== attId
                     ),
-                  }))
-                }
+                  }));
+                }}
                 clinicalStatus={currentVisit.clinicalStatus}
-                readOnly={currentVisit.stageStatus === "completed"}
+                readOnly={recordLocked}
               />
 
               {/* Audit Corrections History (if amended or reopened) */}
@@ -1636,6 +1819,7 @@ export function FieldVisitsView() {
                 onOpenReopenDialog={() => setReopenOpen(true)}
                 onOpenAmendDialog={() => setAmendOpen(true)}
                 isSubmitting={
+                  isFinalizing ||
                   closeClinicalMutation.isPending ||
                   closeBillingMutation.isPending ||
                   reopenMutation.isPending ||
@@ -1657,6 +1841,7 @@ export function FieldVisitsView() {
       {/* Reopen Dialog */}
       {currentVisit && (
         <ReopenDialog
+          key={currentVisit.id}
           isOpen={reopenOpen}
           onClose={() => setReopenOpen(false)}
           onConfirmReopen={handleConfirmReopen}
@@ -1668,6 +1853,7 @@ export function FieldVisitsView() {
       {/* Amendment Dialog */}
       {currentVisit && (
         <AmendmentDialog
+          key={currentVisit.id}
           isOpen={amendOpen}
           onClose={() => setAmendOpen(false)}
           onConfirmAmend={handleConfirmAmend}
@@ -1722,10 +1908,11 @@ export function FieldVisitsView() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">
+              <label htmlFor="fv-create-client" className="block text-xs font-semibold text-foreground mb-1.5">
                 {isAr ? "المربي / العميل *" : "Breeder / Client *"}
               </label>
               <Select
+                id="fv-create-client"
                 value={newVisitForm.clientId}
                 onChange={(e) =>
                   setNewVisitForm((f) => ({
@@ -1750,10 +1937,11 @@ export function FieldVisitsView() {
             {newVisitForm.referenceMode === "herd" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  <label htmlFor="fv-create-holding" className="block text-xs font-semibold text-foreground mb-1.5">
                     {isAr ? "الحيازة الزراعية" : "Holding / Farm"}
                   </label>
                   <Select
+                    id="fv-create-holding"
                     value={newVisitForm.holdingId}
                     onChange={(e) =>
                       setNewVisitForm((f) => ({
@@ -1775,14 +1963,23 @@ export function FieldVisitsView() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  <label htmlFor="fv-create-herd" className="block text-xs font-semibold text-foreground mb-1.5">
                     {isAr ? "القطيع المستهدف" : "Target Herd"}
                   </label>
                   <Select
+                    id="fv-create-herd"
                     value={newVisitForm.herdId}
-                    onChange={(e) =>
-                      setNewVisitForm((f) => ({ ...f, herdId: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const herdId = e.target.value;
+                      // A herd picked without its holding was saved with no
+                      // holding link; fill it from the herd.
+                      const herdHolding = herdId ? herdMap.get(herdId)?.holdingId : null;
+                      setNewVisitForm((f) => ({
+                        ...f,
+                        herdId,
+                        holdingId: f.holdingId || herdHolding || "",
+                      }));
+                    }}
                   >
                     <option value="">{isAr ? "-- اختياري --" : "-- Optional --"}</option>
                     {herdOptions
@@ -1801,14 +1998,16 @@ export function FieldVisitsView() {
               </div>
             ) : (
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1.5">
-                  {isAr ? "الحيوان الفردي" : "Individual Patient"}
+                <label htmlFor="fv-create-patient" className="block text-xs font-semibold text-foreground mb-1.5">
+                  {isAr ? "الحيوان الفردي *" : "Individual Patient *"}
                 </label>
                 <Select
+                  id="fv-create-patient"
                   value={newVisitForm.patientId}
                   onChange={(e) =>
                     setNewVisitForm((f) => ({ ...f, patientId: e.target.value }))
                   }
+                  required
                 >
                   <option value="">{isAr ? "-- اختر الحيوان --" : "-- Select Patient --"}</option>
                   {patientOptions
@@ -1824,10 +2023,11 @@ export function FieldVisitsView() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-foreground mb-1.5">
+                <label htmlFor="fv-create-doctor" className="block text-xs font-semibold text-foreground mb-1.5">
                   {isAr ? "الطبيب البيطري المسؤول" : "Attending Veterinarian"}
                 </label>
                 <Select
+                  id="fv-create-doctor"
                   value={newVisitForm.doctorId}
                   onChange={(e) =>
                     setNewVisitForm((f) => ({ ...f, doctorId: e.target.value }))
@@ -1844,10 +2044,11 @@ export function FieldVisitsView() {
 
               {newVisitForm.referenceMode === "herd" && (
                 <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1.5">
+                  <label htmlFor="fv-create-heads" className="block text-xs font-semibold text-foreground mb-1.5">
                     {isAr ? "عدد الرؤوس المشمولة (اختياري)" : "Heads Covered (optional)"}
                   </label>
                   <Input
+                    id="fv-create-heads"
                     type="number"
                     min={0}
                     value={newVisitForm.headCountCovered}
@@ -1865,10 +2066,11 @@ export function FieldVisitsView() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-foreground mb-1.5">
+              <label htmlFor="fv-create-location" className="block text-xs font-semibold text-foreground mb-1.5">
                 {isAr ? "موقع الزيارة الميداني" : "Visit Location / Site"}
               </label>
               <Input
+                id="fv-create-location"
                 value={newVisitForm.locationName}
                 onChange={(e) =>
                   setNewVisitForm((f) => ({ ...f, locationName: e.target.value }))
@@ -1887,7 +2089,11 @@ export function FieldVisitsView() {
               </Button>
               <Button
                 type="submit"
-                disabled={startMutation.isPending || !newVisitForm.clientId}
+                disabled={
+                  startMutation.isPending ||
+                  !newVisitForm.clientId ||
+                  (newVisitForm.referenceMode === "individual" && !newVisitForm.patientId)
+                }
               >
                 {startMutation.isPending
                   ? isAr ? "جارٍ الحفظ..." : "Saving..."

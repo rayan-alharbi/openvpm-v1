@@ -6,6 +6,7 @@ import { CreditCard, ShieldCheck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import type { StepHandle } from "../journey-types";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 
 /**
  * Optional step: add a card to lock in the plan. Never forced — Continue always
@@ -18,6 +19,8 @@ export function AddACardStep({
 }: {
   register: (h: StepHandle) => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const subscription = trpc.subscription.get.useQuery(undefined, {
     retry: false,
   });
@@ -37,42 +40,56 @@ export function AddACardStep({
     <div className="space-y-5">
       <p className="text-sm leading-6 text-slate-600">
         {alreadyHasCard
-          ? "Billing is connected. Review your trial end date and manage or cancel your subscription in Plan & Billing."
-          : "Add payment details securely through Stripe. If your trial is already running, checkout preserves its original end date."}
+          ? isAr
+            ? "الفوترة متصلة. راجع تاريخ انتهاء التجربة وأدر اشتراكك أو ألغِه من الخطة والفوترة."
+            : "Billing is connected. Review your trial end date and manage or cancel your subscription in Plan & Billing."
+          : isAr
+            ? "أضف بيانات الدفع بأمان عبر Stripe. إذا كانت تجربتك قد بدأت، فسيحافظ الدفع على تاريخ انتهائها الأصلي."
+            : "Add payment details securely through Stripe. If your trial is already running, checkout preserves its original end date."}
       </p>
 
       <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4">
         <div className="flex items-start justify-between gap-4">
           <span className="text-sm text-slate-600">OpenVPM Cloud</span>
-          <div className="text-right">
+          <div className="text-end">
             <p className="font-heading text-lg font-bold text-slate-900">
-              ${unitPrice}
-              <span className="text-sm font-normal text-slate-500">/month</span>
+              <span dir="ltr">${formatNumber(unitPrice, locale)}</span>
+              <span className="text-sm font-normal text-slate-500">
+                {isAr ? " / شهريًا" : "/month"}
+              </span>
             </p>
             <p className="text-sm font-medium text-emerald-700">
-              or ${annualPrice}/year
+              {isAr ? "أو " : "or "}
+              <span dir="ltr">${formatNumber(annualPrice, locale)}</span>
+              {isAr ? " / سنويًا" : "/year"}
             </p>
           </div>
         </div>
         <p className="mt-1 text-xs text-slate-500">
-          Unlimited staff included. Billed only after your free trial.
+          {isAr
+            ? "عدد غير محدود من الموظفين. لا تبدأ الفوترة إلا بعد انتهاء التجربة المجانية."
+            : "Unlimited staff included. Billed only after your free trial."}
         </p>
       </div>
 
       <div className="flex items-center gap-2 text-xs text-slate-500">
-        <ShieldCheck className="h-4 w-4 text-emerald-600" />
-        Payments are handled securely by Stripe. Cancel anytime.
+        <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+        {isAr
+          ? "تتم معالجة المدفوعات بأمان عبر Stripe. يمكنك الإلغاء في أي وقت."
+          : "Payments are handled securely by Stripe. Cancel anytime."}
       </div>
 
       {alreadyHasCard ? (
         <p className="text-sm font-medium text-emerald-700">
-          A card is already on file. You are all set.
+          {isAr
+            ? "توجد بطاقة محفوظة بالفعل. كل شيء جاهز."
+            : "A card is already on file. You are all set."}
         </p>
       ) : (
         <Button asChild type="button" variant="outline">
           <Link href="/settings?tab=billing">
-            <CreditCard className="mr-2 h-4 w-4" />
-            Choose billing plan
+            <CreditCard className="me-2 h-4 w-4" aria-hidden="true" />
+            {isAr ? "اختر خطة الفوترة" : "Choose billing plan"}
           </Link>
         </Button>
       )}

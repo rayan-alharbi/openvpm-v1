@@ -42,15 +42,23 @@ import {
 } from "@/lib/records/soap-navigation";
 import { useOnlineStatus } from "@/lib/use-online-status";
 
+function SoapEditorLoading() {
+  const { locale } = useTranslation();
+  return (
+    <div
+      role="status"
+      className="min-h-32 rounded-lg border border-border bg-muted/20 p-3 text-sm text-muted-foreground"
+    >
+      {locale === "ar" ? "جارٍ تحميل المحرر..." : "Loading editor..."}
+    </div>
+  );
+}
+
 const SoapNoteEditor = dynamic(
   () => import("@/components/SoapNoteEditor").then((mod) => mod.SoapNoteEditor),
   {
     ssr: false,
-    loading: () => (
-      <div className="min-h-32 rounded-lg border border-border bg-muted/20 p-3 text-sm text-muted-foreground">
-        Loading editor...
-      </div>
-    ),
+    loading: SoapEditorLoading,
   },
 );
 
@@ -134,7 +142,7 @@ export default function NewSoapNotePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
   const isAr = locale === "ar";
   const confirm = useConfirm();
   const userRole = session?.user?.role;
@@ -321,7 +329,9 @@ export default function NewSoapNotePage() {
           toast.error(
             error instanceof Error
               ? error.message
-              : "SOAP draft could not be saved",
+              : isAr
+                ? "تعذّر حفظ مسودة SOAP"
+                : "SOAP draft could not be saved",
           );
         }
         return null;
@@ -329,7 +339,7 @@ export default function NewSoapNotePage() {
         if (savePromiseRef.current === request) savePromiseRef.current = null;
       }
     }
-  }, [appointmentId, draftInitialized, params.patientId]);
+  }, [appointmentId, draftInitialized, isAr, params.patientId]);
 
   useEffect(() => {
     const wasOnline = wasOnlineRef.current;
@@ -444,19 +454,35 @@ export default function NewSoapNotePage() {
   async function handleFinalize() {
     if (finalizedElsewhereRef.current) return;
     if (!appointmentId) {
-      toast.error("Open an active visit before finalizing a SOAP note");
+      toast.error(
+        isAr
+          ? "افتح زيارة نشطة قبل اعتماد ملاحظة SOAP"
+          : "Open an active visit before finalizing a SOAP note",
+      );
       return;
     }
     if (!params.patientId || !patient) {
-      toast.error("Load the patient before finalizing a SOAP note");
+      toast.error(
+        isAr
+          ? "حمّل بيانات المريض قبل اعتماد ملاحظة SOAP"
+          : "Load the patient before finalizing a SOAP note",
+      );
       return;
     }
     if (!canSave) {
-      toast.error("Add at least one SOAP section before finalizing");
+      toast.error(
+        isAr
+          ? "أضف قسمًا واحدًا على الأقل من SOAP قبل الاعتماد"
+          : "Add at least one SOAP section before finalizing",
+      );
       return;
     }
     if (hasTemplatePrompts) {
-      toast.error("Replace or delete every draft prompt before finalizing");
+      toast.error(
+        isAr
+          ? "استبدل أو احذف كل موجّه في المسودة قبل الاعتماد"
+          : "Replace or delete every draft prompt before finalizing",
+      );
       return;
     }
     const saved = await persistDraft();
@@ -493,13 +519,15 @@ export default function NewSoapNotePage() {
         setSaveState("conflict");
         return;
       }
-      toast.success("SOAP note finalized");
+      toast.success(isAr ? "اعتُمدت ملاحظة SOAP" : "SOAP note finalized");
       router.push(returnPath);
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "SOAP note could not be finalized",
+          : isAr
+            ? "تعذّر اعتماد ملاحظة SOAP"
+            : "SOAP note could not be finalized",
       );
     }
   }
@@ -593,13 +621,15 @@ export default function NewSoapNotePage() {
         setSaveState("conflict");
         return;
       }
-      toast.success("SOAP draft discarded");
+      toast.success(isAr ? "حُذفت مسودة SOAP" : "SOAP draft discarded");
       router.push(returnPath);
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "SOAP draft could not be discarded",
+          : isAr
+            ? "تعذّر حذف مسودة SOAP"
+            : "SOAP draft could not be discarded",
       );
     }
   }
@@ -617,8 +647,12 @@ export default function NewSoapNotePage() {
     setPlan(next.plan);
     toast.info(
       replaceTemplateContent || !canSave
-        ? `${selectedTemplate.name} draft prompts applied`
-        : `${selectedTemplate.name} draft prompts filled blank sections`,
+        ? isAr
+          ? `طُبّقت موجّهات قالب ${selectedTemplate.name}`
+          : `${selectedTemplate.name} draft prompts applied`
+        : isAr
+          ? `ملأت موجّهات قالب ${selectedTemplate.name} الأقسام الفارغة`
+          : `${selectedTemplate.name} draft prompts filled blank sections`,
     );
   }
 
@@ -727,16 +761,22 @@ export default function NewSoapNotePage() {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
         <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" />
-        <h2 className="font-heading text-xl font-semibold">Access Denied</h2>
+        <h2 className="font-heading text-xl font-semibold">
+          {isAr ? "الوصول مرفوض" : "Access Denied"}
+        </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Only veterinarians and administrators can create SOAP notes.
+          {isAr
+            ? "يمكن للأطباء البيطريين والمسؤولين فقط إنشاء ملاحظات SOAP."
+            : "Only veterinarians and administrators can create SOAP notes."}
         </p>
         <Button
           variant="outline"
           className="mt-4"
           onClick={() => router.push(returnPath)}
         >
-          {appointmentId ? "Back to visit" : "Back to Records"}
+          {appointmentId
+            ? isAr ? "العودة إلى الزيارة" : "Back to visit"
+            : isAr ? "العودة إلى السجلات" : "Back to Records"}
         </Button>
       </div>
     );
@@ -745,8 +785,8 @@ export default function NewSoapNotePage() {
   if (status === "loading") {
     return (
       <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Checking SOAP note access...
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        {isAr ? "جارٍ التحقق من صلاحية ملاحظة SOAP..." : "Checking SOAP note access..."}
       </div>
     );
   }
@@ -755,10 +795,14 @@ export default function NewSoapNotePage() {
     return (
       <EmptyState
         icon={ClipboardList}
-        title="Open an active visit first"
-        description="SOAP notes must be attached to a visit that is currently in exam. Open the appointment from the schedule, start the exam, and write the note from the encounter workspace."
+        title={isAr ? "افتح زيارة نشطة أولاً" : "Open an active visit first"}
+        description={
+          isAr
+            ? "يجب أن ترتبط ملاحظات SOAP بزيارة قيد الفحص حاليًا. افتح الموعد من الجدول، وابدأ الفحص، واكتب الملاحظة من مساحة عمل الزيارة."
+            : "SOAP notes must be attached to a visit that is currently in exam. Open the appointment from the schedule, start the exam, and write the note from the encounter workspace."
+        }
         action={{
-          label: "Back to Records",
+          label: isAr ? "العودة إلى السجلات" : "Back to Records",
           onClick: () => router.push("/records"),
           icon: ArrowLeft,
         }}
@@ -769,8 +813,8 @@ export default function NewSoapNotePage() {
   if (patientLoading) {
     return (
       <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading patient...
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        {isAr ? "جارٍ تحميل بيانات المريض..." : "Loading patient..."}
       </div>
     );
   }
@@ -779,13 +823,15 @@ export default function NewSoapNotePage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Unable to load patient"
+        title={isAr ? "تعذّر تحميل بيانات المريض" : "Unable to load patient"}
         description={
           patientError?.message ??
-          "Choose a patient from Records before creating a SOAP note."
+          (isAr
+            ? "اختر مريضًا من السجلات قبل إنشاء ملاحظة SOAP."
+            : "Choose a patient from Records before creating a SOAP note.")
         }
         action={{
-          label: "Back to Records",
+          label: isAr ? "العودة إلى السجلات" : "Back to Records",
           onClick: () => router.push("/records"),
           icon: ArrowLeft,
         }}
@@ -796,8 +842,8 @@ export default function NewSoapNotePage() {
   if (!draftQuery.error && (draftQuery.isLoading || !draftInitialized)) {
     return (
       <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading saved SOAP draft...
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        {isAr ? "جارٍ تحميل مسودة SOAP المحفوظة..." : "Loading saved SOAP draft..."}
       </div>
     );
   }
@@ -806,10 +852,14 @@ export default function NewSoapNotePage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Unable to load the saved draft"
-        description={`${draftQuery.error.message} Editing is paused to prevent a duplicate clinical record.`}
+        title={isAr ? "تعذّر تحميل المسودة المحفوظة" : "Unable to load the saved draft"}
+        description={`${draftQuery.error.message} ${
+          isAr
+            ? "التحرير متوقف لمنع إنشاء سجل سريري مكرر."
+            : "Editing is paused to prevent a duplicate clinical record."
+        }`}
         action={{
-          label: "Back to visit",
+          label: isAr ? "العودة إلى الزيارة" : "Back to visit",
           onClick: () => router.push(returnPath),
           icon: ArrowLeft,
         }}
@@ -819,10 +869,10 @@ export default function NewSoapNotePage() {
 
   if (finalizedElsewhere) {
     const localSections = [
-      ["Subjective", soapSectionText(subjective)],
-      ["Objective", soapSectionText(objective)],
-      ["Assessment", soapSectionText(assessment)],
-      ["Plan", soapSectionText(plan)],
+      [isAr ? "الشكوى والتاريخ (S)" : "Subjective", soapSectionText(subjective)],
+      [isAr ? "الفحص السريري (O)" : "Objective", soapSectionText(objective)],
+      [isAr ? "التقييم والتشخيص (A)" : "Assessment", soapSectionText(assessment)],
+      [isAr ? "الخطة العلاجية (P)" : "Plan", soapSectionText(plan)],
     ].filter((entry) => Boolean(entry[1]));
     return (
       <div className="space-y-5">
@@ -834,24 +884,28 @@ export default function NewSoapNotePage() {
             <AlertCircle className="mt-0.5 h-6 w-6 shrink-0 text-destructive" />
             <div>
               <h2 className="font-heading text-xl font-semibold text-destructive">
-                SOAP note finalized in another session
+                {isAr
+                  ? "اعتُمدت ملاحظة SOAP في جلسة أخرى"
+                  : "SOAP note finalized in another session"}
               </h2>
               <p className="mt-2 font-medium">
-                Important: the local SOAP text below was NOT included in the
-                finalized note.
+                {isAr
+                  ? "تنبيه مهم: نص SOAP المحلي أدناه لم يُضمَّن في الملاحظة المعتمدة."
+                  : "Important: the local SOAP text below was NOT included in the finalized note."}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Copy it before leaving, compare it with the signed chart, and
-                add any clinically relevant clarification as an attributed
-                addendum. Editing, autosave, AI drafting, templates,
-                finalization, and discard are now disabled.
+                {isAr
+                  ? "انسخه قبل المغادرة، وقارنه بالملف الموقّع، وأضف أي توضيح سريري مهم كملحق باسم كاتبه. التحرير والحفظ التلقائي والصياغة بالذكاء الاصطناعي والقوالب والاعتماد والحذف معطلة الآن."
+                  : "Copy it before leaving, compare it with the signed chart, and add any clinically relevant clarification as an attributed addendum. Editing, autosave, AI drafting, templates, finalization, and discard are now disabled."}
               </p>
             </div>
           </div>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-5">
-          <h3 className="font-semibold">Preserved local SOAP text</h3>
+          <h3 className="font-semibold">
+            {isAr ? "نص SOAP المحلي المحفوظ" : "Preserved local SOAP text"}
+          </h3>
           <div className="mt-4 space-y-4">
             {localSections.length > 0 ? (
               localSections.map(([label, content]) => (
@@ -864,7 +918,7 @@ export default function NewSoapNotePage() {
               ))
             ) : (
               <p className="text-sm text-muted-foreground">
-                No local SOAP text was present.
+                {isAr ? "لم يكن هناك نص SOAP محلي." : "No local SOAP text was present."}
               </p>
             )}
           </div>
@@ -877,21 +931,21 @@ export default function NewSoapNotePage() {
             disabled={localSections.length === 0}
           >
             {localTextCopied ? (
-              <CheckCircle2 className="mr-2 h-4 w-4" />
+              <CheckCircle2 className="me-2 h-4 w-4" aria-hidden="true" />
             ) : (
-              <Copy className="mr-2 h-4 w-4" />
+              <Copy className="me-2 h-4 w-4" aria-hidden="true" />
             )}
             {localTextCopied
-              ? "Local SOAP text copied"
-              : "Copy local SOAP text"}
+              ? isAr ? "تم نسخ نص SOAP المحلي" : "Local SOAP text copied"
+              : isAr ? "نسخ نص SOAP المحلي" : "Copy local SOAP text"}
           </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => void leaveEditorSafely(returnPath)}
           >
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to visit
+            <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
+            {isAr ? "العودة إلى الزيارة" : "Back to visit"}
           </Button>
           <Button
             type="button"
@@ -902,7 +956,7 @@ export default function NewSoapNotePage() {
               )
             }
           >
-            View signed patient chart
+            {isAr ? "عرض ملف المريض الموقّع" : "View signed patient chart"}
           </Button>
         </div>
       </div>
@@ -917,27 +971,33 @@ export default function NewSoapNotePage() {
         onClick={() => void leaveEditorSafely(returnPath)}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to visit
+        <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
+        {isAr ? "العودة إلى الزيارة" : "Back to visit"}
       </Button>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="font-heading text-xl font-semibold">
-            SOAP Documentation
+            {isAr ? "توثيق SOAP" : "SOAP Documentation"}
           </h2>
           {patient && (
             <p className="text-sm text-muted-foreground">
-              Patient: {patient.name}
+              {isAr ? "المريض:" : "Patient:"} {patient.name}
               {patient.species
-                ? ` - ${patient.species.charAt(0).toUpperCase() + patient.species.slice(1)}`
+                ? ` - ${
+                    (t.patients.speciesLabels as Record<string, string> | undefined)?.[
+                      patient.species
+                    ] ??
+                    patient.species.charAt(0).toUpperCase() + patient.species.slice(1)
+                  }`
                 : ""}
               {patient.breed ? ` (${patient.breed})` : ""}
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            Draft changes save automatically. Finalization creates the signed
-            clinical record.
+            {isAr
+              ? "تُحفظ تغييرات المسودة تلقائيًا. الاعتماد ينشئ السجل السريري الموقّع."
+              : "Draft changes save automatically. Finalization creates the signed clinical record."}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -945,11 +1005,14 @@ export default function NewSoapNotePage() {
             {process.env.NEXT_PUBLIC_OFFLINE_WORKSPACE_ENABLED === "true" && appointmentId ? (
               <Button variant="outline" size="sm" asChild>
                 <a href={`/offline/index.html#patientId=${params.patientId}&appointmentId=${appointmentId}`}>
-                  Save chart for offline notes
+                  {isAr ? "حفظ الملف للملاحظات دون اتصال" : "Save chart for offline notes"}
                 </a>
               </Button>
             ) : null}
-            <CapturePhotos patientId={params.patientId} />
+            <CapturePhotos
+              patientId={params.patientId}
+              appointmentId={appointmentId}
+            />
             <Button
               variant="outline"
               size="sm"
@@ -959,9 +1022,9 @@ export default function NewSoapNotePage() {
               }
             >
               {draftWithAi.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Sparkles className="mr-2 h-4 w-4" />
+                <Sparkles className="me-2 h-4 w-4" aria-hidden="true" />
               )}
               {draftWithAi.isPending
                 ? isAr ? "جارٍ الصياغة..." : "Drafting..."
@@ -970,27 +1033,35 @@ export default function NewSoapNotePage() {
           </div>
           {needsAiBillingSetup && !agentStatus.isLoading ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>Add a card to your trial to try AI.</span>
+              <span>
+                {isAr
+                  ? "أضف بطاقة إلى فترتك التجريبية لتجربة الذكاء الاصطناعي."
+                  : "Add a card to your trial to try AI."}
+              </span>
               {userRole === "admin" ? (
                 <button
                   type="button"
                   className="font-medium text-primary underline-offset-4 hover:underline"
                   onClick={() => router.push("/settings?tab=billing")}
                 >
-                  Add a card
+                  {isAr ? "إضافة بطاقة" : "Add a card"}
                 </button>
               ) : (
-                <span>Ask a practice administrator.</span>
+                <span>{isAr ? "تواصل مع مسؤول العيادة." : "Ask a practice administrator."}</span>
               )}
             </div>
           ) : !canUseAi && !agentStatus.isLoading ? (
             <p className="text-xs text-muted-foreground">
               {agentStatus.data?.accessMessage ??
-                "AI is not available for this workspace."}
+                (isAr
+                  ? "الذكاء الاصطناعي غير متاح لمساحة العمل هذه."
+                  : "AI is not available for this workspace.")}
             </p>
           ) : !aiConfigured && !agentStatus.isLoading ? (
             <p className="text-xs text-muted-foreground">
-              AI is not available right now. Please try again later.
+              {isAr
+                ? "الذكاء الاصطناعي غير متاح حاليًا. يرجى المحاولة لاحقًا."
+                : "AI is not available right now. Please try again later."}
             </p>
           ) : null}
         </div>
@@ -1068,9 +1139,9 @@ export default function NewSoapNotePage() {
             role="status"
             className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
           >
-            Keep this tab open. New SOAP changes remain only in this tab, and
-            OpenVPM will retry the same revision-checked draft automatically
-            when the connection returns.
+            {isAr
+              ? "أبقِ علامة التبويب هذه مفتوحة. تبقى تغييرات SOAP الجديدة في هذه العلامة فقط، وسيعيد OpenVPM محاولة حفظ المسودة نفسها مع التحقق من رقم المراجعة تلقائيًا عند عودة الاتصال."
+              : "Keep this tab open. New SOAP changes remain only in this tab, and OpenVPM will retry the same revision-checked draft automatically when the connection returns."}
           </div>
         ) : null}
 
@@ -1080,16 +1151,18 @@ export default function NewSoapNotePage() {
             className="rounded-lg border border-destructive/40 bg-destructive/5 p-4"
           >
             <h3 className="font-medium">
-              This draft changed in another session
+              {isAr
+                ? "تغيّرت هذه المسودة في جلسة أخرى"
+                : "This draft changed in another session"}
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              The saved draft was updated in another session at{" "}
-              {formatDateTime(conflictDraft.updatedAt, locale)}. Your editor content
-              has been kept unchanged.
+              {isAr
+                ? `حُدّثت المسودة المحفوظة في جلسة أخرى بتاريخ ${formatDateTime(conflictDraft.updatedAt, locale)}. بقي محتوى المحرر لديك دون تغيير.`
+                : `The saved draft was updated in another session at ${formatDateTime(conflictDraft.updatedAt, locale)}. Your editor content has been kept unchanged.`}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" size="sm" onClick={useServerDraft}>
-                Use server version
+                {isAr ? "استخدام نسخة الخادم" : "Use server version"}
               </Button>
               <Button
                 type="button"
@@ -1097,7 +1170,7 @@ export default function NewSoapNotePage() {
                 variant="outline"
                 onClick={() => void overwriteServerDraft()}
               >
-                Overwrite with my version
+                {isAr ? "الكتابة فوقها بنسختي" : "Overwrite with my version"}
               </Button>
             </div>
           </div>
@@ -1132,7 +1205,7 @@ export default function NewSoapNotePage() {
                     setReplaceTemplateContent(event.target.checked)
                   }
                 />
-                Replace existing content
+                {isAr ? "استبدال المحتوى الحالي" : "Replace existing content"}
               </label>
             )}
             <Button
@@ -1141,13 +1214,14 @@ export default function NewSoapNotePage() {
               onClick={handleApplyTemplate}
               disabled={!selectedTemplate}
             >
-              <ClipboardList className="mr-2 h-4 w-4" />
-              Apply template
+              <ClipboardList className="me-2 h-4 w-4" aria-hidden="true" />
+              {isAr ? "تطبيق القالب" : "Apply template"}
             </Button>
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            Templates add drafting prompts, not assumed findings. Replace or
-            delete every prompt before finalizing the clinical record.
+            {isAr
+              ? "تضيف القوالب موجّهات للصياغة وليست نتائج مفترضة. استبدل أو احذف كل موجّه قبل اعتماد السجل السريري."
+              : "Templates add drafting prompts, not assumed findings. Replace or delete every prompt before finalizing the clinical record."}
           </p>
         </div>
 
@@ -1156,68 +1230,86 @@ export default function NewSoapNotePage() {
             role="alert"
             className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
           >
-            This draft still contains template prompts. Replace each prompt with
-            findings verified during this visit, or delete it if it does not
-            apply.
+            {isAr
+              ? "ما زالت هذه المسودة تحتوي على موجّهات قالب. استبدل كل موجّه بنتائج تحققت منها خلال هذه الزيارة، أو احذفه إن لم ينطبق."
+              : "This draft still contains template prompts. Replace each prompt with findings verified during this visit, or delete it if it does not apply."}
           </div>
         ) : null}
 
         <div className="rounded-lg border border-border bg-card p-6 space-y-6">
           {/* Subjective */}
           <div>
-            <label className="block text-sm font-medium mb-1.5">
-              Subjective
-            </label>
+            <h3 className="block text-sm font-medium mb-1.5">
+              {isAr ? "الشكوى والتاريخ (S)" : "Subjective"}
+            </h3>
             <p className="text-xs text-muted-foreground mb-2">
-              Owner&apos;s complaint, history, and symptoms reported
+              {isAr
+                ? "شكوى المالك والتاريخ المرضي والأعراض المبلغ عنها"
+                : "Owner's complaint, history, and symptoms reported"}
             </p>
             <SoapNoteEditor
               value={subjective}
               onChange={setSubjective}
-              placeholder="What the owner reports..."
+              placeholder={isAr ? "ما يذكره المالك..." : "What the owner reports..."}
             />
           </div>
 
           {/* Objective */}
           <div>
-            <label className="block text-sm font-medium mb-1.5">
-              Objective
-            </label>
+            <h3 className="block text-sm font-medium mb-1.5">
+              {isAr ? "الفحص السريري (O)" : "Objective"}
+            </h3>
             <p className="text-xs text-muted-foreground mb-2">
-              Physical examination findings, vitals, and test results
+              {isAr
+                ? "نتائج الفحص السريري والعلامات الحيوية ونتائج التحاليل"
+                : "Physical examination findings, vitals, and test results"}
             </p>
             <SoapNoteEditor
               value={objective}
               onChange={setObjective}
-              placeholder="Physical exam findings, vitals, lab results..."
+              placeholder={
+                isAr
+                  ? "نتائج الفحص، العلامات الحيوية، نتائج المختبر..."
+                  : "Physical exam findings, vitals, lab results..."
+              }
             />
           </div>
 
           {/* Assessment */}
           <div>
-            <label className="block text-sm font-medium mb-1.5">
-              Assessment
-            </label>
+            <h3 className="block text-sm font-medium mb-1.5">
+              {isAr ? "التقييم والتشخيص (A)" : "Assessment"}
+            </h3>
             <p className="text-xs text-muted-foreground mb-2">
-              Diagnosis or differential diagnoses
+              {isAr ? "التشخيص أو التشخيصات التفريقية" : "Diagnosis or differential diagnoses"}
             </p>
             <SoapNoteEditor
               value={assessment}
               onChange={setAssessment}
-              placeholder="Diagnosis, differential diagnoses..."
+              placeholder={
+                isAr ? "التشخيص، التشخيصات التفريقية..." : "Diagnosis, differential diagnoses..."
+              }
             />
           </div>
 
           {/* Plan */}
           <div>
-            <label className="block text-sm font-medium mb-1.5">Plan</label>
+            <h3 className="block text-sm font-medium mb-1.5">
+              {isAr ? "الخطة العلاجية (P)" : "Plan"}
+            </h3>
             <p className="text-xs text-muted-foreground mb-2">
-              Treatment plan, medications, follow-up instructions
+              {isAr
+                ? "خطة العلاج والأدوية وتعليمات المتابعة"
+                : "Treatment plan, medications, follow-up instructions"}
             </p>
             <SoapNoteEditor
               value={plan}
               onChange={setPlan}
-              placeholder="Treatment plan, medications, follow-up..."
+              placeholder={
+                isAr
+                  ? "خطة العلاج، الأدوية، المتابعة..."
+                  : "Treatment plan, medications, follow-up..."
+              }
             />
           </div>
         </div>
@@ -1235,25 +1327,29 @@ export default function NewSoapNotePage() {
               !canSubmit
             }
           >
-            <Save className="mr-2 h-4 w-4" />
+            <Save className="me-2 h-4 w-4" aria-hidden="true" />
             {finalizeMutation.isPending
               ? isAr ? "جارٍ الاعتماد..." : "Finalizing..."
               : isAr ? "اعتماد ملاحظة SOAP" : "Finalize SOAP note"}
           </Button>
           {!canSave ? (
             <p className="text-sm text-muted-foreground">
-              Add at least one section before finalizing.
+              {isAr
+                ? "أضف قسمًا واحدًا على الأقل قبل الاعتماد."
+                : "Add at least one section before finalizing."}
             </p>
           ) : hasTemplatePrompts ? (
             <p className="text-sm text-amber-700 dark:text-amber-300">
-              Replace or delete every draft prompt before finalizing.
+              {isAr
+                ? "استبدل أو احذف كل موجّه في المسودة قبل الاعتماد."
+                : "Replace or delete every draft prompt before finalizing."}
             </p>
           ) : null}
           <Button
             variant="outline"
             onClick={() => void leaveEditorSafely(returnPath)}
           >
-            Cancel
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
         </div>
       </div>

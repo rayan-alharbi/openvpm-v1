@@ -148,9 +148,11 @@ export function ServicesTab() {
     },
   });
   const archiveMutation = trpc.billing.archiveService.useMutation({
-    onSuccess: () => {
+    onSuccess: (_result, variables) => {
       void refreshCatalog();
-      resetEditState();
+      // Only drop the editor when the archived service is the one being
+      // edited; archiving another row must not discard unsaved edits.
+      if (variables.id === editingId) resetEditState();
       toast.success(isAr ? "تمت أرشفة الخدمة" : "Service archived");
     },
     onError: handleMutationError,
@@ -197,9 +199,12 @@ export function ServicesTab() {
 
   if (loadError || dataMissing) {
     return (
-      <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+      <div
+        role="alert"
+        className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+      >
         <div className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div>
             <p className="font-medium">
               {isAr ? "تعذّر تحميل الخدمات" : "Unable to load services"}
@@ -214,6 +219,7 @@ export function ServicesTab() {
               className="mt-3"
               size="sm"
               variant="outline"
+              disabled={activeQuery.isFetching || archivedQuery.isFetching}
               onClick={() => {
                 void activeQuery.refetch();
                 void archivedQuery.refetch();

@@ -18,9 +18,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatCurrency } from "@/lib/locale/format";
 import { Bdi } from "@/lib/i18n/bdi";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 import type { CatalogItem, CatalogItemType } from "@/lib/catalog/types";
 
@@ -34,6 +33,19 @@ export interface UnifiedCatalogPickerProps {
   className?: string;
   autoFocus?: boolean;
   required?: boolean;
+}
+
+/**
+ * SAR price in the UI language. formatCurrency(..., "SA") always used ar-SA,
+ * which prints Arabic-Indic digits even in the English UI; this keeps
+ * Gregorian/Latin-digit locales consistent with the rest of the app.
+ */
+function formatSarPrice(amount: number | string | null | undefined, locale: string) {
+  const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
+  return formatNumber(Number.isFinite(n) ? n : 0, locale, {
+    style: "currency",
+    currency: "SAR",
+  });
 }
 
 const SERVICE_BILLING_LABELS: Record<string, { en: string; ar: string }> = {
@@ -56,7 +68,7 @@ export function getItemTypeBadge(item: CatalogItem, isAr: boolean) {
             variant="secondary"
             className="border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/60 dark:text-emerald-300 font-medium text-[11px] px-1.5 py-0.5"
           >
-            <Boxes className="h-3 w-3 me-1 text-emerald-600 dark:text-emerald-400" />
+            <Boxes className="h-3 w-3 me-1 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <span>{isAr ? "منتج مخزني" : "Inventory product"}</span>
           </Badge>
           {item.inventoryTracked && (
@@ -70,8 +82,17 @@ export function getItemTypeBadge(item: CatalogItem, isAr: boolean) {
                     : "bg-muted text-muted-foreground"
               )}
             >
-              {isLow && !isOut && <AlertTriangle className="h-2.5 w-2.5 me-0.5 text-amber-600" />}
-              {stock} {item.saleUnit ?? "unit"}
+              {isLow && !isOut && (
+                <AlertTriangle
+                  className="h-2.5 w-2.5 me-0.5 text-amber-600"
+                  role="img"
+                  aria-label={isAr ? "مخزون منخفض" : "Low stock"}
+                />
+              )}
+              {isOut ? (
+                <span className="me-1">{isAr ? "نفد:" : "Out:"}</span>
+              ) : null}
+              {stock} {item.saleUnit ?? (isAr ? "وحدة" : "unit")}
               {Number(item.conversionFactor ?? 1) > 1 && (
                 <span className="opacity-75 ms-1">(1:{Number(item.conversionFactor)})</span>
               )}
@@ -88,7 +109,7 @@ export function getItemTypeBadge(item: CatalogItem, isAr: boolean) {
           variant="secondary"
           className="border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/50 dark:bg-blue-950/60 dark:text-blue-300 font-medium text-[11px] px-1.5 py-0.5"
         >
-          <Stethoscope className="h-3 w-3 me-1 text-blue-600 dark:text-blue-400" />
+          <Stethoscope className="h-3 w-3 me-1 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           <span>{isAr ? "خدمة" : "Service"}</span>
           <span className="ms-1 font-normal opacity-80">({label})</span>
         </Badge>
@@ -100,7 +121,7 @@ export function getItemTypeBadge(item: CatalogItem, isAr: boolean) {
           variant="secondary"
           className="border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-900/50 dark:bg-purple-950/60 dark:text-purple-300 font-medium text-[11px] px-1.5 py-0.5"
         >
-          <PackageIcon className="h-3 w-3 me-1 text-purple-600 dark:text-purple-400" />
+          <PackageIcon className="h-3 w-3 me-1 text-purple-600 dark:text-purple-400" aria-hidden="true" />
           <span>{isAr ? "باقة" : "Package"}</span>
         </Badge>
       );
@@ -136,6 +157,7 @@ export function UnifiedCatalogPicker({
   const deferredQuery = useDeferredValue(query);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
@@ -216,6 +238,9 @@ export function UnifiedCatalogPicker({
     onSelect(item);
     setOpen(false);
     setQuery("");
+    // Return focus to the trigger so keyboard users are not dropped on <body>
+    // when the popover unmounts.
+    triggerRef.current?.focus();
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
@@ -240,6 +265,7 @@ export function UnifiedCatalogPicker({
     } else if (event.key === "Escape") {
       setOpen(false);
       setQuery("");
+      triggerRef.current?.focus();
       event.preventDefault();
     }
   }
@@ -252,6 +278,7 @@ export function UnifiedCatalogPicker({
   return (
     <div ref={rootRef} className={cn("relative min-w-0 w-full", className)}>
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
         onClick={() => {
@@ -263,7 +290,7 @@ export function UnifiedCatalogPicker({
         aria-expanded={open}
         aria-required={required}
         className={cn(
-          "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-sm shadow-sm transition-colors",
+          "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-start text-sm shadow-sm transition-colors",
           "hover:border-accent-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
           "disabled:cursor-not-allowed disabled:opacity-50",
           !selectedItem && "text-muted-foreground"
@@ -291,17 +318,17 @@ export function UnifiedCatalogPicker({
         <div className="flex items-center gap-1.5 shrink-0 text-muted-foreground">
           {selectedItem && (
             <span className="text-xs font-semibold tabular-nums text-foreground">
-              <Bdi>{formatCurrency(selectedItem.salePrice, "SAR", "SA")}</Bdi>
+              <Bdi>{formatSarPrice(selectedItem.salePrice, locale)}</Bdi>
             </span>
           )}
-          <ChevronsUpDown className="h-4 w-4 shrink-0" />
+          <ChevronsUpDown className="h-4 w-4 shrink-0" aria-hidden="true" />
         </div>
       </button>
 
       {open && (
         <div className="absolute z-50 mt-1 w-full min-w-[320px] max-w-2xl rounded-md border border-border bg-popover text-popover-foreground shadow-xl">
           <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               ref={inputRef}
               autoFocus={autoFocus}
@@ -329,7 +356,13 @@ export function UnifiedCatalogPicker({
           >
             {results.length === 0 ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                {isAr ? `لم يتم العثور على نتائج لـ "${query}"` : `No catalog items match "${query}"`}
+                {query.trim()
+                  ? isAr
+                    ? `لم يتم العثور على نتائج لـ "${query.trim()}"`
+                    : `No catalog items match "${query.trim()}"`
+                  : isAr
+                    ? "لا توجد عناصر متاحة في الدليل"
+                    : "No catalog items available"}
               </p>
             ) : (
               results.map((item, index) => {
@@ -346,7 +379,7 @@ export function UnifiedCatalogPicker({
                     onMouseEnter={() => setHighlight(index)}
                     onClick={() => choose(item)}
                     className={cn(
-                      "flex w-full items-start gap-3 rounded-md px-3 py-2.5 text-left text-sm transition-colors",
+                      "flex w-full items-start gap-3 rounded-md px-3 py-2.5 text-start text-sm transition-colors",
                       isHighlighted && "bg-accent text-accent-foreground"
                     )}
                   >
@@ -356,7 +389,7 @@ export function UnifiedCatalogPicker({
                         isSelected ? "text-primary font-bold" : "text-transparent"
                       )}
                     >
-                      <Check className="h-4 w-4" />
+                      <Check className="h-4 w-4" aria-hidden="true" />
                     </span>
 
                     <div className="min-w-0 flex-1 space-y-1">
@@ -374,7 +407,7 @@ export function UnifiedCatalogPicker({
                         </div>
                         <div className="text-end shrink-0">
                           <span className="font-semibold tabular-nums text-foreground">
-                            <Bdi>{formatCurrency(item.salePrice, "SAR", "SA")}</Bdi>
+                            <Bdi>{formatSarPrice(item.salePrice, locale)}</Bdi>
                           </span>
                           <span className="ms-1 text-[10px] text-muted-foreground">
                             {item.isTaxInclusive

@@ -379,6 +379,62 @@ describe("posRouter tRPC procedures", () => {
     expect(res.renderedHtml).toContain("فاتورة ضريبية مبسطة");
   });
 
+  it("getReceiptData omits the ZATCA QR when the clinic has no VAT number instead of using a placeholder", async () => {
+    activeMockDb._tables.practices[0].vatNumber = null;
+    const caller = createCaller(activeMockDb);
+    const res = await caller.getReceiptData({ invoiceId: INVOICE_ID, format: "raw" });
+
+    expect(res.receipt.seller.vatNumber).toBe("");
+    expect(res.receipt.zatcaQrBase64).toBeNull();
+    expect(res.receipt.zatcaQrSvg).toBeNull();
+  });
+
+  it("checkout issues no ZATCA QR with a placeholder VAT number when the clinic has none", async () => {
+    activeMockDb._tables.practices[0].vatNumber = null;
+    const caller = createCaller(activeMockDb);
+    const res = await caller.checkout({
+      idempotencyKey: "trpc-checkout-no-vat-01",
+      registerId: REGISTER_ID,
+      shiftId: SHIFT_ID,
+      items: [
+        {
+          productId: "prod-service-1",
+          productName: "Dental Scaling",
+          quantity: 1,
+          unitPriceSar: "200.00",
+          taxCategory: "standard_15",
+          inventoryTracked: false,
+        },
+      ],
+      payments: [{ method: "cash", amountHalalas: 23000, tenderedHalalas: 25000 }],
+    });
+
+    expect(res.status).toBe("paid");
+    expect(res.receipt.zatcaQrPayload).toBe("");
+  });
+
+  it("checkout rejects a negative unit price as BAD_REQUEST", async () => {
+    const caller = createCaller(activeMockDb);
+    const base = {
+      registerId: REGISTER_ID,
+      shiftId: SHIFT_ID,
+      payments: [{ method: "cash" as const, amountHalalas: 100 }],
+    };
+    for (const item of [
+      { unitPriceSar: "-50.00" },
+      { unitPriceHalalas: -5000 },
+      { unitPriceSar: "abc" },
+    ]) {
+      await expect(
+        caller.checkout({
+          ...base,
+          idempotencyKey: `neg-price-${JSON.stringify(item)}`,
+          items: [{ productId: "svc", productName: "Consult", quantity: 1, ...item }],
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
+
   it("getCurrentShift returns active open shift for register", async () => {
     const caller = createCaller(activeMockDb);
     const res = await caller.getCurrentShift({ registerId: REGISTER_ID });

@@ -13,6 +13,13 @@ import {
   sql,
 } from "drizzle-orm";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
+
+/**
+ * Bulk imports and the sample migration write many breeder, holding and herd
+ * rows at once; like the equivalent data-router imports they are admin-only.
+ */
+const herdImportProcedure = protectedProcedure.use(requireRole("admin"));
 import {
   breederProfiles,
   clients,
@@ -166,7 +173,7 @@ export const herdsRouter = createRouter({
     .input(
       z.object({
         clientId: z.string().guid().optional(),
-        search: z.string().trim().optional(),
+        search: z.string().trim().max(200).optional(),
         limit: z.number().int().min(1).max(100).default(50),
         offset: listOffsetInput,
       }),
@@ -183,7 +190,7 @@ export const herdsRouter = createRouter({
       }
 
       if (input.search) {
-        const pattern = `%${input.search}%`;
+        const pattern = containsLikePattern(input.search);
         conditions.push(
           or(
             ilike(holdings.name, pattern),
@@ -488,7 +495,7 @@ export const herdsRouter = createRouter({
   listBreeders: protectedProcedure
     .input(
       z.object({
-        search: z.string().trim().optional(),
+        search: z.string().trim().max(200).optional(),
         region: z.string().trim().optional(),
         breederType: breederTypeInput.optional(),
         limit: z.number().int().min(1).max(100).default(50),
@@ -504,7 +511,7 @@ export const herdsRouter = createRouter({
       ];
 
       if (input.search) {
-        const pattern = `%${input.search}%`;
+        const pattern = containsLikePattern(input.search);
         conditions.push(
           or(
             ilike(clients.firstName, pattern),
@@ -783,7 +790,7 @@ export const herdsRouter = createRouter({
         species: herdSpeciesInput.optional(),
         purpose: herdPurposeInput.optional(),
         status: herdStatusInput.optional(),
-        search: z.string().trim().optional(),
+        search: z.string().trim().max(200).optional(),
         limit: z.number().int().min(1).max(100).default(50),
         offset: listOffsetInput,
       }),
@@ -817,7 +824,7 @@ export const herdsRouter = createRouter({
       }
 
       if (input.search) {
-        const pattern = `%${input.search}%`;
+        const pattern = containsLikePattern(input.search);
         conditions.push(ilike(herds.name, pattern));
       }
 
@@ -1595,6 +1602,16 @@ export const herdsRouter = createRouter({
         });
       }
 
+      // Heads belong to a breeder: moving them into another owner's herd
+      // would silently change animal ownership.
+      if (sourceHerd.clientId !== targetHerd.clientId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Heads can only be transferred between herds of the same breeder.",
+        });
+      }
+
       const sourceCount = sourceHerd.currentCount ?? 0;
       if (sourceCount < input.count) {
         throw new TRPCError({
@@ -2000,7 +2017,7 @@ export const herdsRouter = createRouter({
     )
     .query(async ({ ctx, input }) => {
       const { practiceId, user } = ctx;
-      const pattern = `%${input.query}%`;
+      const pattern = containsLikePattern(input.query);
 
       const [matchingBreeders, matchingHoldings, matchingHerds] =
         await Promise.all([
@@ -2131,7 +2148,7 @@ export const herdsRouter = createRouter({
     .input(
       z
         .object({
-          sampleData: z.array(z.any()).optional(),
+          sampleData: z.array(z.any()).max(500).optional(),
         })
         .optional(),
     )
@@ -2176,7 +2193,7 @@ export const herdsRouter = createRouter({
       };
     }),
 
-  executeMigration: protectedProcedure
+  executeMigration: herdImportProcedure
     .input(
       z
         .object({
@@ -2351,12 +2368,12 @@ export const herdsRouter = createRouter({
       };
     }),
 
-  importBreedersCsv: protectedProcedure
+  importBreedersCsv: herdImportProcedure
     .input(
       z.object({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
-        source: z.string().optional().default("other"),
+        source: z.string().trim().max(64).optional().default("other"),
         locationId: z.string().guid().optional().nullable(),
         previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
@@ -2367,12 +2384,12 @@ export const herdsRouter = createRouter({
       return processBreedersCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
     }),
 
-  importHoldingsCsv: protectedProcedure
+  importHoldingsCsv: herdImportProcedure
     .input(
       z.object({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
-        source: z.string().optional().default("other"),
+        source: z.string().trim().max(64).optional().default("other"),
         locationId: z.string().guid().optional().nullable(),
         previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
@@ -2383,12 +2400,12 @@ export const herdsRouter = createRouter({
       return processHoldingsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
     }),
 
-  importHerdsCsv: protectedProcedure
+  importHerdsCsv: herdImportProcedure
     .input(
       z.object({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
-        source: z.string().optional().default("other"),
+        source: z.string().trim().max(64).optional().default("other"),
         locationId: z.string().guid().optional().nullable(),
         previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
@@ -2399,12 +2416,12 @@ export const herdsRouter = createRouter({
       return processHerdsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
     }),
 
-  importOpeningCountsCsv: protectedProcedure
+  importOpeningCountsCsv: herdImportProcedure
     .input(
       z.object({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
-        source: z.string().optional().default("other"),
+        source: z.string().trim().max(64).optional().default("other"),
         locationId: z.string().guid().optional().nullable(),
         previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),
@@ -2415,12 +2432,12 @@ export const herdsRouter = createRouter({
       return processOpeningCountsCsv(ctx.db, ctx.practiceId, ctx.user.id, input);
     }),
 
-  importLivestockCsv: protectedProcedure
+  importLivestockCsv: herdImportProcedure
     .input(
       z.object({
         csv: z.string().min(1, "CSV text cannot be empty"),
         dryRun: z.boolean().optional().default(false),
-        source: z.string().optional().default("other"),
+        source: z.string().trim().max(64).optional().default("other"),
         locationId: z.string().guid().optional().nullable(),
         previewToken: z.string().guid().optional(),
         migrationProtocol: z.literal("reviewed-v1").optional(),

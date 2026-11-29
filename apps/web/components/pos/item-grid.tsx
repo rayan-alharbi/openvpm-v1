@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, forwardRef, useImperativeHandle, useRef } from "react";
+import React, { useState, useMemo, forwardRef, useImperativeHandle, useRef, useEffect } from "react";
 import {
   Search,
   Package,
@@ -19,7 +19,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { trpc } from "@/lib/trpc";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
+import { lineChargesVat } from "@/components/pos/cart-view";
 import type { CatalogItem, CatalogItemType } from "@/lib/catalog/types";
 
 export interface ItemGridProps {
@@ -41,6 +42,13 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
   const { locale, dir } = useTranslation();
   const isAr = locale === "ar";
   const [search, setSearch] = useState(initialSearch);
+  // Query on a short pause, not on every keystroke (each one refetched and
+  // flashed the skeleton). A scanned code is applied at once.
+  const [querySearch, setQuerySearch] = useState(initialSearch);
+  useEffect(() => {
+    const handle = setTimeout(() => setQuerySearch(search), 250);
+    return () => clearTimeout(handle);
+  }, [search]);
   const [selectedType, setSelectedType] = useState<"all" | CatalogItemType>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -54,6 +62,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
       // A scanned barcode must not be hidden by a category pill picked earlier.
       setSelectedCategory("all");
       setSearch(term);
+      setQuerySearch(term);
     },
   }));
 
@@ -65,13 +74,15 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
     refetch: refetchCatalog,
   } = trpc.catalog.list.useQuery(
     {
-      search: search.trim() || undefined,
+      search: querySearch.trim() || undefined,
       itemType: selectedType === "all" ? undefined : selectedType,
       limit: 60,
     },
     {
       retry: false,
       staleTime: 60_000,
+      // Keep showing the previous results while the next search loads.
+      placeholderData: (previous) => previous,
     }
   );
 
@@ -169,6 +180,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="button"
             size="sm"
             variant={selectedType === "all" ? "default" : "outline"}
+            aria-pressed={selectedType === "all"}
             onClick={() => {
               setSelectedType("all");
               setSelectedCategory("all");
@@ -181,6 +193,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="button"
             size="sm"
             variant={selectedType === "product" ? "default" : "outline"}
+            aria-pressed={selectedType === "product"}
             onClick={() => {
               setSelectedType("product");
               setSelectedCategory("all");
@@ -194,6 +207,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="button"
             size="sm"
             variant={selectedType === "service" ? "default" : "outline"}
+            aria-pressed={selectedType === "service"}
             onClick={() => {
               setSelectedType("service");
               setSelectedCategory("all");
@@ -207,6 +221,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
             type="button"
             size="sm"
             variant={selectedType === "package" ? "default" : "outline"}
+            aria-pressed={selectedType === "package"}
             onClick={() => {
               setSelectedType("package");
               setSelectedCategory("all");
@@ -229,6 +244,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
           <button
             type="button"
             onClick={() => setSelectedCategory("all")}
+            aria-pressed={activeCategory === "all"}
             className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
               activeCategory === "all"
                 ? "bg-primary/15 text-primary font-bold border border-primary/30"
@@ -242,6 +258,7 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
+              aria-pressed={activeCategory === cat}
               className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
                 activeCategory === cat
                   ? "bg-primary/15 text-primary font-bold border border-primary/30"
@@ -322,15 +339,36 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
                 item.inventoryTracked &&
                 (item.stockQuantity ?? 0) > 0 &&
                 (item.stockQuantity ?? 0) <= 5;
+              // Every unit on hand is already in the cart: another tap would
+              // sell stock that isn't there and fail at checkout.
+              const isAtStockLimit =
+                !isOutOfStock &&
+                item.itemType === "product" &&
+                item.inventoryTracked &&
+                inCartQty >= (item.stockQuantity ?? 0);
+              const isDisabled = isOutOfStock || isAtStockLimit;
+              // Same rule as the cart: only standard-rated lines carry VAT, and an
+              // unset inclusive flag means the price already includes it.
+              const chargesVat = lineChargesVat({
+                taxable: item.taxable !== false,
+                taxCategory: item.taxCategory,
+              });
 
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => onSelectItem(item)}
-                  disabled={isOutOfStock}
+                  disabled={isDisabled}
+                  title={
+                    isAtStockLimit
+                      ? isAr
+                        ? "كل الكمية المتوفرة في السلة"
+                        : "All available stock is already in the cart"
+                      : undefined
+                  }
                   className={`group relative flex flex-col justify-between text-start p-3 rounded-lg border transition-all duration-150 select-none ${
-                    isOutOfStock
+                    isDisabled
                       ? "opacity-50 cursor-not-allowed bg-muted/30 border-dashed border-border"
                       : inCartQty > 0
                       ? "bg-emerald-50/40 border-emerald-400 dark:bg-emerald-950/20 dark:border-emerald-700 shadow-xs"
@@ -378,11 +416,15 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
                           </span>
                         ) : isLowStock ? (
                           <span className="text-[10px] font-medium text-warning">
-                            {isAr ? `متبقي: ${item.stockQuantity}` : `Left: ${item.stockQuantity}`}
+                            {isAr
+                              ? `متبقي: ${formatNumber(item.stockQuantity, locale)}`
+                              : `Left: ${formatNumber(item.stockQuantity, locale)}`}
                           </span>
                         ) : (
                           <span className="text-[10px] text-muted-foreground">
-                            {isAr ? `مخزون: ${item.stockQuantity}` : `Stock: ${item.stockQuantity}`}
+                            {isAr
+                              ? `مخزون: ${formatNumber(item.stockQuantity, locale)}`
+                              : `Stock: ${formatNumber(item.stockQuantity, locale)}`}
                           </span>
                         )
                       ) : (
@@ -402,7 +444,9 @@ export const ItemGrid = forwardRef<ItemGridRef, ItemGridProps>(function ItemGrid
                         </span>
                       </div>
                       <div className="text-[9px] text-muted-foreground">
-                        {item.isTaxInclusive
+                        {!chargesVat
+                          ? isAr ? "معفى من الضريبة" : "No VAT"
+                          : item.isTaxInclusive !== false
                           ? isAr ? "شامل الضريبة" : "VAT incl."
                           : isAr ? "+ ضريبة 15%" : "+15% VAT"}
                       </div>

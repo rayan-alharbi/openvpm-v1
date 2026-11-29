@@ -59,6 +59,9 @@ const TYPE_TABS = [
   { id: "package", labelEn: "Packages", labelAr: "الباقات", icon: PackageIcon },
 ] as const;
 
+/** Server maximum page size for catalog.list; the page loads one full page. */
+const CATALOG_PAGE_LIMIT = 200;
+
 export default function CatalogPage() {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
@@ -71,14 +74,14 @@ export default function CatalogPage() {
   };
   const { data: session } = useSession();
   const userRole = (session?.user as { role?: string } | undefined)?.role;
-  const canManage =
-    userRole === "admin" ||
-    userRole === "manager" ||
-    userRole === "accountant";
+  // Catalog writes are admin-only on the server; showing the buttons to other
+  // roles only led to "forbidden" errors after filling in the form.
+  const canManage = userRole === "admin";
 
   // Query & filter states
   const [searchQuery, setSearchQuery] = useState("");
   const deferredSearch = useDeferredValue(searchQuery);
+  const trimmedSearch = deferredSearch.trim();
   const [selectedType, setSelectedType] = useState<CatalogItemType | "all">("all");
   const [selectedStatus, setSelectedStatus] = useState<CatalogItemStatus | "all">("active");
   const [selectedLocation, setSelectedLocation] = useState<string>("all");
@@ -102,14 +105,23 @@ export default function CatalogPage() {
   const catalogQuery = catalogApi?.list?.useQuery
     ? catalogApi.list.useQuery(
         {
-          search: deferredSearch || undefined,
+          search: trimmedSearch || undefined,
           type: selectedType === "all" ? undefined : selectedType,
           status: selectedStatus === "all" ? undefined : selectedStatus,
           locationId: selectedLocation === "all" ? undefined : selectedLocation,
+          // The server defaults to 50 rows; load a full page so items past the
+          // 50th are not silently missing.
+          limit: CATALOG_PAGE_LIMIT,
         },
         { staleTime: 30_000 }
       )
     : { data: undefined, isLoading: false, error: null, refetch: async () => {} };
+
+  // Summary cards count the whole (non-archived) catalog, independent of the
+  // type tab and search, so picking "Services" does not show "0 products".
+  const summaryQuery = catalogApi?.list?.useQuery
+    ? catalogApi.list.useQuery({ limit: CATALOG_PAGE_LIMIT }, { staleTime: 30_000 })
+    : { data: undefined, refetch: async () => {} };
 
   // Fetch locations for branch filter
   const locationsQuery = (trpc as unknown as { settings?: any })?.settings?.getLocations?.useQuery
@@ -122,6 +134,7 @@ export default function CatalogPage() {
         onSuccess: () => {
           toast.success(isAr ? "تمت إضافة العنصر بنجاح" : "Item added");
           catalogQuery.refetch?.();
+          summaryQuery.refetch?.();
         },
         onError: (err: { message: string }) => {
           toast.error(err.message || (isAr ? "تعذرت إضافة العنصر" : "Could not add the item"));
@@ -135,6 +148,7 @@ export default function CatalogPage() {
         onSuccess: () => {
           toast.success(isAr ? "تم تحديث العنصر بنجاح" : "Item updated");
           catalogQuery.refetch?.();
+          summaryQuery.refetch?.();
         },
         onError: (err: { message: string }) => {
           toast.error(err.message || (isAr ? "تعذر تحديث العنصر" : "Could not update the item"));
@@ -152,6 +166,7 @@ export default function CatalogPage() {
               : "Item archived. Past invoices are unchanged.",
           );
           catalogQuery.refetch?.();
+          summaryQuery.refetch?.();
         },
         onError: (err: { message: string }) => {
           toast.error(err.message || (isAr ? "تعذرت أرشفة العنصر" : "Could not archive the item"));
@@ -172,7 +187,7 @@ export default function CatalogPage() {
   // Client-side fallback filter if in-memory filtering needed
   const items = useMemo(() => {
     let result = rawItems;
-    const q = deferredSearch.trim().toLowerCase();
+    const q = trimmedSearch.toLowerCase();
     if (q) {
       result = result.filter((item) => {
         const name = (item.name ?? "").toLowerCase();
@@ -196,25 +211,45 @@ export default function CatalogPage() {
       result = result.filter((item) => item.status === selectedStatus);
     }
     if (selectedLocation !== "all") {
-      result = result.filter((item) => item.locationId === selectedLocation);
+      // Items without a branch are shared by every branch (the server returns
+      // them for any location), so only drop items assigned elsewhere.
+      result = result.filter(
+        (item) => !item.locationId || item.locationId === selectedLocation
+      );
     }
     return result;
-  }, [rawItems, deferredSearch, selectedType, selectedStatus, selectedLocation]);
+  }, [rawItems, trimmedSearch, selectedType, selectedStatus, selectedLocation]);
+
+  const summaryItems: CatalogItem[] =
+    (summaryQuery.data as CatalogItem[] | undefined) ?? rawItems;
+  const hasActiveFilters =
+    Boolean(trimmedSearch) ||
+    selectedType !== "all" ||
+    selectedStatus !== "active" ||
+    selectedLocation !== "all";
+  const resultsTruncated = rawItems.length >= CATALOG_PAGE_LIMIT;
+
+  function clearFilters() {
+    setSearchQuery("");
+    setSelectedType("all");
+    setSelectedStatus("active");
+    setSelectedLocation("all");
+  }
 
   // Summary counts
   const counts = useMemo(() => {
-    const total = rawItems.length;
-    const products = rawItems.filter((i) => i.itemType === "product").length;
-    const services = rawItems.filter((i) => i.itemType === "service").length;
-    const packages = rawItems.filter((i) => i.itemType === "package").length;
-    const lowStock = rawItems.filter(
+    const total = summaryItems.length;
+    const products = summaryItems.filter((i) => i.itemType === "product").length;
+    const services = summaryItems.filter((i) => i.itemType === "service").length;
+    const packages = summaryItems.filter((i) => i.itemType === "package").length;
+    const lowStock = summaryItems.filter(
       (i) =>
         i.itemType === "product" &&
         i.inventoryTracked &&
         Number(i.stockQuantity ?? 0) <= Number(i.reorderPoint ?? 10)
     ).length;
     return { total, products, services, packages, lowStock };
-  }, [rawItems]);
+  }, [summaryItems]);
 
   async function handleSaveItem(formData: CatalogItemFormData) {
     if (editingItem?.id) {
@@ -330,7 +365,11 @@ export default function CatalogPage() {
       {/* Operational Toolbar */}
       <div className="space-y-3">
         {/* Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2">
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2"
+          role="group"
+          aria-label={isAr ? "تصفية حسب النوع" : "Filter by type"}
+        >
           {TYPE_TABS.map((tab) => {
             const Icon = tab.icon;
             const isSelected = selectedType === tab.id;
@@ -338,6 +377,7 @@ export default function CatalogPage() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedType(tab.id as CatalogItemType | "all")}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
                   isSelected
@@ -345,7 +385,7 @@ export default function CatalogPage() {
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{isAr ? tab.labelAr : tab.labelEn}</span>
               </button>
             );
@@ -355,8 +395,13 @@ export default function CatalogPage() {
         {/* Search & Location/Status Selectors */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1">
-            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search
+              className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
+              aria-label={isAr ? "بحث في الدليل" : "Search catalog"}
+              maxLength={200}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
@@ -433,16 +478,25 @@ export default function CatalogPage() {
           icon={Boxes}
           title={isAr ? "لم يتم العثور على أصناف" : "No Catalog Items Found"}
           description={
-            searchQuery
+            trimmedSearch
               ? isAr
-                ? `لا توجد نتائج تطابق "${searchQuery}". جرّب البحث برمز SKU أو الباركود أو اسم مختلف.`
-                : `No catalog items match "${searchQuery}". Try searching by SKU, barcode, or another term.`
+                ? `لا توجد نتائج تطابق "${trimmedSearch}". جرّب البحث برمز SKU أو الباركود أو اسم مختلف.`
+                : `No catalog items match "${trimmedSearch}". Try searching by SKU, barcode, or another term.`
+              : hasActiveFilters
+              ? isAr
+                ? "لا توجد عناصر تطابق التصفية المحددة."
+                : "No catalog items match the selected filters."
               : isAr
               ? "ابدأ بإضافة منتجات مخزنية، خدمات زيارة أو باقات علاجية إلى دليلك الموحد."
               : "Add inventory products, clinical services, or treatment packages to build your clinic catalog."
           }
           action={
-            canManage
+            hasActiveFilters
+              ? {
+                  label: isAr ? "مسح التصفية" : "Clear filters",
+                  onClick: clearFilters,
+                }
+              : canManage
               ? {
                   label: isAr ? "إضافة عنصر جديد" : "Add Item",
                   onClick: () => {
@@ -454,6 +508,14 @@ export default function CatalogPage() {
           }
         />
       ) : (
+        <>
+        {resultsTruncated ? (
+          <p role="status" className="rounded-lg border border-warning/30 bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
+            {isAr
+              ? `تُعرض أول ${CATALOG_PAGE_LIMIT} عنصر فقط. استخدم البحث أو التصفية للوصول إلى بقية العناصر.`
+              : `Only the first ${CATALOG_PAGE_LIMIT} items are shown. Use search or filters to find the rest.`}
+          </p>
+        ) : null}
         <TableScroll className="rounded-xl border border-border bg-card shadow-xs">
           <table className="w-full text-start text-xs border-collapse">
             <thead className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
@@ -561,7 +623,11 @@ export default function CatalogPage() {
                                 {stock} {item.saleUnit ?? (isAr ? "علبة" : "unit")}
                               </span>
                               {isLow && (
-                                <AlertTriangle className="h-3 w-3 text-warning shrink-0" />
+                                <AlertTriangle
+                                  className="h-3 w-3 text-warning shrink-0"
+                                  role="img"
+                                  aria-label={isAr ? "مخزون منخفض" : "Low stock"}
+                                />
                               )}
                             </div>
                             {Number(item.conversionFactor ?? 1) > 1 && (
@@ -662,6 +728,7 @@ export default function CatalogPage() {
             </tbody>
           </table>
         </TableScroll>
+        </>
       )}
 
       {/* Creation / Edit Dialog */}
@@ -673,7 +740,7 @@ export default function CatalogPage() {
         }}
         item={editingItem}
         onSave={handleSaveItem}
-        availableItems={rawItems}
+        availableItems={summaryItems}
       />
 
       {/* Price History Modal */}
@@ -737,12 +804,22 @@ export default function CatalogPage() {
                   <div key={rec.id ?? idx} className="py-2.5 flex items-center justify-between">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono line-through text-muted-foreground">
-                          {rec.previousPrice ? formatSar(rec.previousPrice) : isAr ? "بدء التسعير" : "Initial price"}
+                        {/* A previous price of 0 is a real price; only a missing
+                            one means this is the initial price. */}
+                        {rec.previousPrice != null ? (
+                          <span className="font-mono line-through text-muted-foreground">
+                            <Bdi>{formatSar(rec.previousPrice)}</Bdi>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            {isAr ? "بدء التسعير" : "Initial price"}
+                          </span>
+                        )}
+                        <span className="text-muted-foreground" aria-hidden="true">
+                          {isAr ? "←" : "→"}
                         </span>
-                        <span className="text-muted-foreground">→</span>
                         <span className="font-mono font-semibold text-foreground">
-                          {formatSar(rec.newPrice)}
+                          <Bdi>{formatSar(rec.newPrice)}</Bdi>
                         </span>
                       </div>
                       {rec.changeReason && (

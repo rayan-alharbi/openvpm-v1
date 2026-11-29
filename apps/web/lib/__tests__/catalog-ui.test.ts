@@ -133,7 +133,8 @@ describe("Catalog UI & Unified Picker", () => {
       expect(pickerSource).toContain('isAr ? "باقة" : "Package"');
       expect(pickerSource).toContain('visit: { en: "Visit", ar: "زيارة" }');
       expect(pickerSource).not.toMatch(/"[^"\n]*[؀-ۿ][^"\n]* \/ [A-Z][a-z][^"\n]*"/);
-      expect(pickerSource).toContain("formatCurrency");
+      expect(pickerSource).toContain("function formatSarPrice");
+      expect(pickerSource).toContain(`currency: "SAR"`);
     });
 
     it("matches Arabic name, English name, SKU, and Barcode", () => {

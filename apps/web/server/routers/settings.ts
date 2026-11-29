@@ -1079,6 +1079,9 @@ export const settingsRouter = createRouter({
         name: practices.name,
         logoUrl: practices.logoUrl,
         settings: practices.settings,
+        vatNumber: practices.vatNumber,
+        address: practices.address,
+        phone: practices.phone,
       })
       .from(practices)
       .where(activePracticeWhere(ctx.practiceId))
@@ -1091,6 +1094,10 @@ export const settingsRouter = createRouter({
       name: practice.name,
       logoUrl: practice.logoUrl ?? null,
       brandColor: settings.brandColor ?? null,
+      // Seller details printed on receipts; null when the clinic has none.
+      vatNumber: practice.vatNumber?.trim() || null,
+      address: practice.address?.trim() || null,
+      phone: practice.phone?.trim() || null,
     };
   }),
 

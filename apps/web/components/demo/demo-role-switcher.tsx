@@ -14,14 +14,24 @@ import {
   requestDemoRoleSwitch,
   shouldShowDemoRoleSwitcher,
 } from "@/lib/demo-role-switcher";
+import { useTranslation } from "@/lib/i18n";
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE?.trim() === "true";
+
+const ROLE_LABELS_AR: Record<DemoSwitcherRole, string> = {
+  admin: "مدير العيادة",
+  veterinarian: "طبيب بيطري",
+  technician: "فني بيطري",
+  front_desk: "الاستقبال",
+};
 
 type DemoRoleSwitcherViewProps = {
   currentRole: DemoSwitcherRole;
   pendingRole: DemoSwitcherRole | null;
   error: string | null;
   onRoleChange: (role: DemoSwitcherRole) => void;
+  /** Arabic UI; passed in so the view stays renderable without a provider. */
+  isAr?: boolean;
 };
 
 export function DemoRoleSwitcherView({
@@ -29,9 +39,12 @@ export function DemoRoleSwitcherView({
   pendingRole,
   error,
   onRoleChange,
+  isAr = false,
 }: DemoRoleSwitcherViewProps) {
   const isSwitching = pendingRole !== null;
-  const currentLabel = demoRoleLabel(currentRole);
+  const roleLabel = (role: DemoSwitcherRole) =>
+    isAr ? ROLE_LABELS_AR[role] : demoRoleLabel(role);
+  const currentLabel = roleLabel(currentRole);
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -40,39 +53,43 @@ export function DemoRoleSwitcherView({
           htmlFor="demo-role-switcher"
           className="shrink-0 text-xs font-medium text-muted-foreground"
         >
-          Explore as
+          {isAr ? "استكشف بدور" : "Explore as"}
         </label>
         <div className="relative">
           <UserRoundCog
             aria-hidden="true"
-            className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
           />
           <select
             id="demo-role-switcher"
             value={currentRole}
             disabled={isSwitching}
-            aria-label={`Demo role. Current role: ${currentLabel}`}
+            aria-label={
+              isAr
+                ? `دور العرض التجريبي. الدور الحالي: ${currentLabel}`
+                : `Demo role. Current role: ${currentLabel}`
+            }
             onChange={(event) => {
               const nextRole = event.currentTarget.value;
               if (isDemoSwitcherRole(nextRole)) onRoleChange(nextRole);
             }}
-            className="h-8 max-w-40 appearance-none rounded-md border border-input bg-background py-1 pl-7 pr-7 text-xs font-medium text-foreground disabled:cursor-wait disabled:opacity-60"
+            className="h-8 max-w-40 appearance-none rounded-md border border-input bg-background py-1 ps-7 pe-7 text-xs font-medium text-foreground disabled:cursor-wait disabled:opacity-60"
           >
             {DEMO_ROLE_OPTIONS.map((role) => (
               <option key={role.value} value={role.value}>
-                {role.label}
+                {isAr ? ROLE_LABELS_AR[role.value] : role.label}
               </option>
             ))}
           </select>
           {isSwitching ? (
             <Loader2
               aria-hidden="true"
-              className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground"
+              className="pointer-events-none absolute end-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground"
             />
           ) : (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground"
+              className="pointer-events-none absolute end-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground"
             >
               ▾
             </span>
@@ -81,8 +98,12 @@ export function DemoRoleSwitcherView({
       </div>
       <span className="sr-only" aria-live="polite">
         {pendingRole
-          ? `Switching to ${demoRoleLabel(pendingRole)}`
-          : `Viewing demo as ${currentLabel}`}
+          ? isAr
+            ? `جارٍ التبديل إلى ${roleLabel(pendingRole)}`
+            : `Switching to ${demoRoleLabel(pendingRole)}`
+          : isAr
+            ? `تستعرض العرض التجريبي بدور ${currentLabel}`
+            : `Viewing demo as ${currentLabel}`}
       </span>
       {error ? (
         <p role="alert" className="max-w-64 text-xs text-destructive">
@@ -94,6 +115,8 @@ export function DemoRoleSwitcherView({
 }
 
 export function DemoRoleSwitcher() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const [pendingRole, setPendingRole] =
@@ -117,7 +140,9 @@ export function DemoRoleSwitcher() {
     if (!switched) {
       setPendingRole(null);
       setError(
-        "We couldn't switch roles. Your current role is unchanged. Try again.",
+        isAr
+          ? "تعذّر تبديل الدور. دورك الحالي لم يتغيّر. حاول مرة أخرى."
+          : "We couldn't switch roles. Your current role is unchanged. Try again.",
       );
       return;
     }
@@ -134,7 +159,11 @@ export function DemoRoleSwitcher() {
       window.location.assign(addDemoRoleSwitchMarker(destination));
     } catch {
       setPendingRole(null);
-      setError("Role changed. Refresh this page to finish switching views.");
+      setError(
+        isAr
+          ? "تم تغيير الدور. حدّث الصفحة لإكمال تبديل العرض."
+          : "Role changed. Refresh this page to finish switching views.",
+      );
     }
   }
 
@@ -144,6 +173,7 @@ export function DemoRoleSwitcher() {
       pendingRole={pendingRole}
       error={error}
       onRoleChange={handleRoleChange}
+      isAr={isAr}
     />
   );
 }

@@ -104,4 +104,30 @@ describe("portal date helpers", () => {
       "1 year old"
     );
   });
+
+  it("follows the UI locale with Gregorian dates, never Hijri", () => {
+    const ar = formatPortalDate("2026-06-01", "SA", undefined, "ar");
+    expect(ar).toContain("2026");
+    expect(ar).toContain("يونيو");
+    // A Saudi clinic without a UI locale must not fall back to Hijri.
+    expect(formatPortalDate("2026-06-01", "SA")).toContain("2026");
+    expect(formatPortalDate("2026-06-01", "SA", undefined, "en")).toBe(
+      "1 Jun 2026"
+    );
+    expect(formatPortalDate(null, "SA", undefined, "ar")).toBe("غير متوفر");
+    expect(
+      formatPortalDateTime("2026-07-01T16:00:00.000Z", "SA", "Asia/Riyadh", "ar")
+    ).toContain("2026");
+  });
+
+  it("localizes pet ages in Arabic", () => {
+    const now = new Date(2026, 5, 30);
+    expect(calculatePortalAge("2025-06-30", now, "ar")).toBe("سنة واحدة");
+    expect(calculatePortalAge("2024-06-30", now, "ar")).toBe("سنتان");
+    expect(calculatePortalAge("2021-06-30", now, "ar")).toBe("5 سنوات");
+    expect(calculatePortalAge("2026-03-30", now, "ar")).toBe("3 أشهر");
+    expect(calculatePortalAge("2026-06-20", now, "ar")).toBe("أقل من شهر");
+    expect(calculatePortalAge("2026-06-20", now)).toBe("Under 1 month old");
+    expect(calculatePortalAge(null, now, "ar")).toBe("العمر غير معروف");
+  });
 });

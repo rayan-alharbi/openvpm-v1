@@ -63,7 +63,22 @@ export function ItemsTable({
       ? String(defaultHeadCount)
       : ""
   );
-  const [quantity, setQuantity] = useState<number>(1);
+  // Kept as text: clamping on every keystroke turned a cleared field into
+  // "1", so typing 5 after backspace produced 15.
+  const [quantityInput, setQuantityInput] = useState<string>("1");
+  const parsedQuantity = parseInt(quantityInput, 10);
+  const quantity = Number.isFinite(parsedQuantity) && parsedQuantity >= 1 ? parsedQuantity : 0;
+  const defaultHeadCountText =
+    defaultHeadCount !== null && defaultHeadCount !== undefined
+      ? String(defaultHeadCount)
+      : "";
+
+  // The head-count default was captured once at mount, so after switching
+  // visits (or recounting) new items were pre-filled with a stale count.
+  const openAddForm = () => {
+    setItemHeadCount(defaultHeadCountText);
+    setIsAddOpen(true);
+  };
   const [unitPriceSAR, setUnitPriceSAR] = useState<string>("0");
   const [notes, setNotes] = useState<string>("");
 
@@ -83,6 +98,7 @@ export function ItemsTable({
 
     const unitCents = Math.round(parseFloat(unitPriceSAR || "0") * 100);
     if (!Number.isFinite(unitCents) || unitCents < 0) return;
+    if (quantity < 1) return;
     const parsedHeadCount =
       itemHeadCount.trim() === "" ? null : parseInt(itemHeadCount, 10);
     const totalCents = unitCents * (quantity || 1);
@@ -111,9 +127,10 @@ export function ItemsTable({
 
     // Reset Form
     setIsAddOpen(false);
+    setItemType("service");
     setSelectedCatalogId("");
     setCustomName("");
-    setQuantity(1);
+    setQuantityInput("1");
     setUnitPriceSAR("0");
     setNotes("");
   };
@@ -158,7 +175,7 @@ export function ItemsTable({
         {!readOnly && (
           <Button
             size="sm"
-            onClick={() => setIsAddOpen(true)}
+            onClick={openAddForm}
             className="h-9 px-3.5 gap-1.5 self-start sm:self-auto"
           >
             <Plus className="h-4 w-4" />
@@ -281,10 +298,10 @@ export function ItemsTable({
                 type="number"
                 min="1"
                 required
-                value={quantity}
-                onChange={(e) =>
-                  setQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))
-                }
+                step="1"
+                inputMode="numeric"
+                value={quantityInput}
+                onChange={(e) => setQuantityInput(e.target.value)}
                 className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-background focus:ring-1 focus:ring-primary focus:outline-none"
               />
             </div>
@@ -479,9 +496,23 @@ export function ItemsTable({
                               aria-label={
                                 isAr ? `إلغاء البند ${item.name}` : `Cancel item ${item.name}`
                               }
-                              onClick={() =>
-                                onUpdateItemStatus(item.id, "cancelled")
-                              }
+                              onClick={async () => {
+                                // Cancelling can't be undone from this table
+                                // and drops the line from the invoice total.
+                                if (
+                                  !(await confirm({
+                                    title: isAr ? "إلغاء البند؟" : "Cancel this item?",
+                                    description: isAr
+                                      ? `سيُستبعد البند "${item.name}" من إجمالي الزيارة ويبقى ظاهراً في السجل كبند ملغي.`
+                                      : `"${item.name}" will be excluded from the visit total and kept on record as cancelled.`,
+                                    confirmLabel: isAr ? "إلغاء البند" : "Cancel item",
+                                    cancelLabel: isAr ? "رجوع" : "Back",
+                                    destructive: true,
+                                  }))
+                                )
+                                  return;
+                                onUpdateItemStatus(item.id, "cancelled");
+                              }}
                               className="p-1 rounded text-amber-600 hover:bg-amber-50"
                             >
                               <XCircle className="h-4 w-4" />

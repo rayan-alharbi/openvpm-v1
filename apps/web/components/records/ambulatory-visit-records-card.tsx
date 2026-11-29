@@ -28,8 +28,11 @@ import {
   VaccinationFormFields,
   initialVaccinationForm,
   isVaccinationFormValid,
+  vaccinationRabiesOnlyInput,
 } from "@/components/records/vaccination-form-fields";
 import { trpc } from "@/lib/trpc";
+import { formatClinicalDate } from "@/lib/records/clinical-dates";
+import { useTranslation } from "@/lib/i18n";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { useOnlineStatus } from "@/lib/use-online-status";
 import { useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard";
@@ -101,6 +104,8 @@ export function AmbulatoryVisitRecordsCard({
   timeZone?: string | null;
 }) {
   const { data: session } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const isOnline = useOnlineStatus();
   const [openForm, setOpenForm] = useState<OpenForm>(null);
@@ -139,7 +144,9 @@ export function AmbulatoryVisitRecordsCard({
     prescription.instructions.trim().length > 0;
   useUnsavedChangesGuard(
     anyUnsaved,
-    "Visit records have not been saved on the server. Leave and lose these values?",
+    isAr
+      ? "لم تُحفظ سجلات الزيارة على الخادم بعد. هل تريد المغادرة وفقدان هذه القيم؟"
+      : "Visit records have not been saved on the server. Leave and lose these values?",
   );
 
   async function refreshVisitRecords() {
@@ -157,7 +164,7 @@ export function AmbulatoryVisitRecordsCard({
       setProblemDescription("");
       setOpenForm(null);
       await refreshVisitRecords();
-      toast.success("Problem added");
+      toast.success(isAr ? "أُضيفت المشكلة الصحية" : "Problem added");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -166,7 +173,7 @@ export function AmbulatoryVisitRecordsCard({
       setVaccination(initialVaccinationForm());
       setOpenForm(null);
       await refreshVisitRecords();
-      toast.success("Vaccination recorded");
+      toast.success(isAr ? "تم تسجيل التطعيم" : "Vaccination recorded");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -176,7 +183,7 @@ export function AmbulatoryVisitRecordsCard({
       prescriptionOperationId.current = null;
       setOpenForm(null);
       await refreshVisitRecords();
-      toast.success("Prescription created");
+      toast.success(isAr ? "أُنشئت الوصفة الطبية" : "Prescription created");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -238,25 +245,34 @@ export function AmbulatoryVisitRecordsCard({
   return (
     <Card id="ambulatory-visit-records" className="scroll-mt-4">
       <CardHeader>
-        <CardTitle>Problems, vaccines, and prescriptions</CardTitle>
+        <CardTitle>
+          {isAr ? "المشكلات الصحية واللقاحات والوصفات" : "Problems, vaccines, and prescriptions"}
+        </CardTitle>
         <CardDescription>
-          Add common visit records in place. Problems remain on the permanent
-          chart; vaccines and prescriptions also reconcile to this visit.
+          {isAr
+            ? "أضف سجلات الزيارة الشائعة هنا مباشرة. تبقى المشكلات الصحية في الملف الدائم، بينما تُطابق اللقاحات والوصفات أيضًا مع هذه الزيارة."
+            : "Add common visit records in place. Problems remain on the permanent chart; vaccines and prescriptions also reconcile to this visit."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         {!isOnline ? (
-          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-            Offline — keep this page open. New records require server
-            confirmation before they become part of the chart.
+          <div
+            role="status"
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+          >
+            {isAr
+              ? "غير متصل — أبقِ هذه الصفحة مفتوحة. تحتاج السجلات الجديدة إلى تأكيد الخادم قبل أن تصبح جزءًا من الملف."
+              : "Offline — keep this page open. New records require server confirmation before they become part of the chart."}
           </div>
         ) : null}
 
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <ClipboardList className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-semibold">Active problems</h3>
+              <ClipboardList className="h-4 w-4 text-primary" aria-hidden="true" />
+              <h3 className="text-sm font-semibold">
+                {isAr ? "المشكلات الصحية النشطة" : "Active problems"}
+              </h3>
               <Badge variant="secondary">{activeProblems.length}</Badge>
             </div>
             {canRecord && visitOpen ? (
@@ -264,17 +280,25 @@ export function AmbulatoryVisitRecordsCard({
                 type="button"
                 size="sm"
                 variant="outline"
+                aria-expanded={openForm === "problem"}
                 onClick={() =>
                   setOpenForm(openForm === "problem" ? null : "problem")
                 }
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Add problem
+                <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                {isAr ? "إضافة مشكلة" : "Add problem"}
               </Button>
             ) : null}
           </div>
           {problems.error ? (
-            <p className="text-sm text-destructive">Problems unavailable.</p>
+            <RecordsQueryError
+              message={isAr ? "تعذّر تحميل المشكلات الصحية." : "Problems unavailable."}
+              retryLabel={isAr ? "إعادة المحاولة" : "Retry"}
+              isFetching={problems.isFetching}
+              onRetry={() => void problems.refetch()}
+            />
+          ) : problems.isLoading ? (
+            <RecordsQueryLoading label={isAr ? "جارٍ التحميل..." : "Loading..."} />
           ) : activeProblems.length ? (
             <div className="flex flex-wrap gap-2">
               {activeProblems.map((problem) => (
@@ -285,7 +309,7 @@ export function AmbulatoryVisitRecordsCard({
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              No active problems recorded.
+              {isAr ? "لا توجد مشكلات صحية نشطة مسجلة." : "No active problems recorded."}
             </p>
           )}
           {openForm === "problem" ? (
@@ -296,6 +320,7 @@ export function AmbulatoryVisitRecordsCard({
                 if (
                   !visitOpen ||
                   !isOnline ||
+                  createProblem.isPending ||
                   !isProblemRequiredTextInputValid(
                     problemDescription,
                     PROBLEM_DESCRIPTION_MAX_LENGTH,
@@ -313,7 +338,8 @@ export function AmbulatoryVisitRecordsCard({
               <Input
                 value={problemDescription}
                 maxLength={PROBLEM_DESCRIPTION_MAX_LENGTH}
-                placeholder="Problem or diagnosis"
+                aria-label={isAr ? "المشكلة أو التشخيص" : "Problem or diagnosis"}
+                placeholder={isAr ? "المشكلة أو التشخيص" : "Problem or diagnosis"}
                 onChange={(event) => setProblemDescription(event.target.value)}
               />
               <Button
@@ -329,9 +355,9 @@ export function AmbulatoryVisitRecordsCard({
                 }
               >
                 {createProblem.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : null}
-                Save
+                {isAr ? "حفظ" : "Save"}
               </Button>
             </form>
           ) : null}
@@ -340,39 +366,53 @@ export function AmbulatoryVisitRecordsCard({
         <section className="space-y-3 border-t border-border pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Syringe className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-semibold">Vaccinations</h3>
+              <Syringe className="h-4 w-4 text-primary" aria-hidden="true" />
+              <h3 className="text-sm font-semibold">
+                {isAr ? "التطعيمات" : "Vaccinations"}
+              </h3>
             </div>
             {canRecord && visitOpen ? (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                aria-expanded={openForm === "vaccination"}
                 onClick={() =>
                   setOpenForm(openForm === "vaccination" ? null : "vaccination")
                 }
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Record vaccine
+                <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                {isAr ? "تسجيل لقاح" : "Record vaccine"}
               </Button>
             ) : null}
           </div>
-          {recentVaccinations.length ? (
+          {vaccinations.error ? (
+            <RecordsQueryError
+              message={isAr ? "تعذّر تحميل سجل التطعيمات." : "Vaccination history unavailable."}
+              retryLabel={isAr ? "إعادة المحاولة" : "Retry"}
+              isFetching={vaccinations.isFetching}
+              onRetry={() => void vaccinations.refetch()}
+            />
+          ) : vaccinations.isLoading ? (
+            <RecordsQueryLoading label={isAr ? "جارٍ التحميل..." : "Loading..."} />
+          ) : recentVaccinations.length ? (
             <div className="grid gap-2 sm:grid-cols-3">
               {recentVaccinations.map((record) => (
                 <div key={record.id} className="rounded-md border p-2 text-sm">
                   <p className="font-medium">{record.vaccineName}</p>
                   <p className="text-xs text-muted-foreground">
                     {record.nextDueDate
-                      ? `Due ${record.nextDueDate}`
-                      : "No due date"}
+                      ? isAr
+                        ? `الجرعة القادمة ${formatClinicalDate(record.nextDueDate, timeZone, "--", locale)}`
+                        : `Due ${formatClinicalDate(record.nextDueDate, timeZone, "--", locale)}`
+                      : isAr ? "لا يوجد موعد قادم" : "No due date"}
                   </p>
                 </div>
               ))}
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              No vaccination history recorded.
+              {isAr ? "لا يوجد سجل تطعيمات." : "No vaccination history recorded."}
             </p>
           )}
           {openForm === "vaccination" ? (
@@ -383,7 +423,9 @@ export function AmbulatoryVisitRecordsCard({
                 if (
                   !visitOpen ||
                   !isOnline ||
-                  !isVaccinationFormValid(vaccination)
+                  !isVaccinationFormValid(vaccination) ||
+                  !rabiesProviderStateReady ||
+                  createVaccination.isPending
                 ) {
                   return;
                 }
@@ -394,16 +436,8 @@ export function AmbulatoryVisitRecordsCard({
                   productName: vaccination.productName.trim() || undefined,
                   lotNumber: vaccination.lotNumber.trim() || undefined,
                   manufacturer: vaccination.manufacturer.trim() || undefined,
-                  productExpirationDate:
-                    vaccination.productExpirationDate || undefined,
-                  doseType: vaccination.doseType || undefined,
-                  licensedDurationMonths: optionalNumber(
-                    vaccination.licensedDurationMonths,
-                  ),
-                  rabiesTagNumber:
-                    vaccination.rabiesTagNumber.trim() || undefined,
-                  supervisingVeterinarianId:
-                    vaccination.supervisingVeterinarianId || undefined,
+                  // Hidden rabies-only fields must not be submitted for other vaccines.
+                  ...vaccinationRabiesOnlyInput(vaccination),
                   nextDueDate: vaccination.nextDueDate || undefined,
                 });
               }}
@@ -426,9 +460,9 @@ export function AmbulatoryVisitRecordsCard({
                   }
                 >
                   {createVaccination.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : null}
-                  Save vaccination
+                  {isAr ? "حفظ التطعيم" : "Save vaccination"}
                 </Button>
               </div>
             </form>
@@ -438,26 +472,38 @@ export function AmbulatoryVisitRecordsCard({
         <section className="space-y-3 border-t border-border pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Pill className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-semibold">Active prescriptions</h3>
+              <Pill className="h-4 w-4 text-primary" aria-hidden="true" />
+              <h3 className="text-sm font-semibold">
+                {isAr ? "الوصفات النشطة" : "Active prescriptions"}
+              </h3>
             </div>
             {canPrescribe && visitOpen ? (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                aria-expanded={openForm === "prescription"}
                 onClick={() =>
                   setOpenForm(
                     openForm === "prescription" ? null : "prescription",
                   )
                 }
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Prescribe
+                <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                {isAr ? "وصف دواء" : "Prescribe"}
               </Button>
             ) : null}
           </div>
-          {activePrescriptions.length ? (
+          {prescriptions.error ? (
+            <RecordsQueryError
+              message={isAr ? "تعذّر تحميل الوصفات." : "Prescriptions unavailable."}
+              retryLabel={isAr ? "إعادة المحاولة" : "Retry"}
+              isFetching={prescriptions.isFetching}
+              onRetry={() => void prescriptions.refetch()}
+            />
+          ) : prescriptions.isLoading ? (
+            <RecordsQueryLoading label={isAr ? "جارٍ التحميل..." : "Loading..."} />
+          ) : activePrescriptions.length ? (
             <div className="grid gap-2 sm:grid-cols-3">
               {activePrescriptions.map((record) => (
                 <div key={record.id} className="rounded-md border p-2 text-sm">
@@ -472,7 +518,7 @@ export function AmbulatoryVisitRecordsCard({
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              No active prescriptions recorded.
+              {isAr ? "لا توجد وصفات نشطة مسجلة." : "No active prescriptions recorded."}
             </p>
           )}
           {openForm === "prescription" ? (
@@ -503,7 +549,7 @@ export function AmbulatoryVisitRecordsCard({
             >
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <FieldInput
-                  label="Medication *"
+                  label={isAr ? "الدواء *" : "Medication *"}
                   value={prescription.medicationName}
                   maxLength={PRESCRIPTION_MEDICATION_NAME_MAX_LENGTH}
                   onChange={(value) => {
@@ -512,19 +558,19 @@ export function AmbulatoryVisitRecordsCard({
                   }}
                 />
                 <FieldInput
-                  label="Dosage *"
+                  label={isAr ? "الجرعة *" : "Dosage *"}
                   value={prescription.dosage}
                   maxLength={PRESCRIPTION_DOSAGE_MAX_LENGTH}
                   onChange={(value) => updatePrescription("dosage", value)}
                 />
                 <FieldInput
-                  label="Frequency *"
+                  label={isAr ? "التكرار *" : "Frequency *"}
                   value={prescription.frequency}
                   maxLength={PRESCRIPTION_FREQUENCY_MAX_LENGTH}
                   onChange={(value) => updatePrescription("frequency", value)}
                 />
                 <FieldInput
-                  label="Quantity"
+                  label={isAr ? "الكمية" : "Quantity"}
                   value={prescription.quantity}
                   type="number"
                   step="0.001"
@@ -533,9 +579,10 @@ export function AmbulatoryVisitRecordsCard({
                   onChange={(value) => updatePrescription("quantity", value)}
                 />
                 <FieldInput
-                  label="Refills"
+                  label={isAr ? "مرات إعادة الصرف" : "Refills"}
                   value={prescription.refillsRemaining}
                   type="number"
+                  step="1"
                   min={PRESCRIPTION_REFILLS_MIN}
                   max={PRESCRIPTION_COUNT_MAX}
                   onChange={(value) =>
@@ -543,13 +590,13 @@ export function AmbulatoryVisitRecordsCard({
                   }
                 />
                 <FieldInput
-                  label="Start date *"
+                  label={isAr ? "تاريخ البدء *" : "Start date *"}
                   value={prescription.startDate}
                   type="date"
                   onChange={(value) => updatePrescription("startDate", value)}
                 />
                 <FieldInput
-                  label="End date"
+                  label={isAr ? "تاريخ الانتهاء" : "End date"}
                   value={prescription.endDate}
                   type="date"
                   min={prescription.startDate}
@@ -557,7 +604,7 @@ export function AmbulatoryVisitRecordsCard({
                 />
                 <label className="space-y-1 sm:col-span-2">
                   <span className="text-xs font-medium text-muted-foreground">
-                    Instructions
+                    {isAr ? "التعليمات" : "Instructions"}
                   </span>
                   <Textarea
                     rows={2}
@@ -572,22 +619,45 @@ export function AmbulatoryVisitRecordsCard({
 
               {medicationName.length >= 2 ? (
                 safety.isFetching ? (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Checking prescription safety...
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 text-sm text-muted-foreground"
+                  >
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    {isAr ? "جارٍ التحقق من سلامة الوصفة..." : "Checking prescription safety..."}
                   </div>
                 ) : safety.error || !safety.data ? (
-                  <div className="rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive">
-                    Prescription safety could not be verified. Saving is locked.
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive bg-destructive/10 p-3 text-sm text-destructive"
+                  >
+                    <span>
+                      {isAr
+                        ? "تعذّر التحقق من سلامة الوصفة. الحفظ مقفل."
+                        : "Prescription safety could not be verified. Saving is locked."}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={safety.isFetching}
+                      onClick={() => void safety.refetch()}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry"}
+                    </Button>
                   </div>
                 ) : safety.data.warnings.length ? (
                   <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                     <div className="flex items-center gap-2 font-medium">
-                      <AlertTriangle className="h-4 w-4" />
-                      Prescription safety warnings
+                      <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                      {isAr ? "تحذيرات سلامة الوصفة" : "Prescription safety warnings"}
                     </div>
                     {safety.data.warnings.map((warning, index) => (
-                      <p key={`${warning.type}-${index}`}>{warning.message}</p>
+                      <p key={`${warning.type}-${warning.title}-${index}`}>
+                        <span className="font-medium">{warning.title}</span>
+                        {warning.title ? " — " : ""}
+                        {warning.message}
+                      </p>
                     ))}
                     {safety.data.requiresOverride ? (
                       <label className="flex items-start gap-2">
@@ -601,22 +671,27 @@ export function AmbulatoryVisitRecordsCard({
                           }
                         />
                         <span>
-                          Clinician reviewed and accepts these warnings.
+                          {isAr
+                            ? "راجع الطبيب هذه التحذيرات ويقبلها."
+                            : "Clinician reviewed and accepts these warnings."}
                         </span>
                       </label>
                     ) : null}
                   </div>
                 ) : (
                   <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-                    <CheckCircle2 className="h-4 w-4" />
-                    No allergy or active-medication warnings found.
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    {isAr
+                      ? "لا توجد تحذيرات حساسية أو تداخل مع الأدوية النشطة."
+                      : "No allergy or active-medication warnings found."}
                   </div>
                 )
               ) : null}
 
               <p className="text-xs text-muted-foreground">
-                Controlled-substance recordkeeping is not automated. Complete
-                the clinic’s required controlled drug log when applicable.
+                {isAr
+                  ? "توثيق الأدوية المراقبة غير مؤتمت. أكمل سجل الأدوية المراقبة المطلوب في العيادة عند الحاجة."
+                  : "Controlled-substance recordkeeping is not automated. Complete the clinic’s required controlled drug log when applicable."}
               </p>
               <div className="flex justify-end">
                 <Button
@@ -625,9 +700,9 @@ export function AmbulatoryVisitRecordsCard({
                   disabled={!canSubmitPrescription}
                 >
                   {createPrescription.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : null}
-                  Save prescription
+                  {isAr ? "حفظ الوصفة" : "Save prescription"}
                 </Button>
               </div>
             </form>
@@ -635,6 +710,42 @@ export function AmbulatoryVisitRecordsCard({
         </section>
       </CardContent>
     </Card>
+  );
+}
+
+function RecordsQueryError({
+  message,
+  retryLabel,
+  isFetching,
+  onRetry,
+}: {
+  message: string;
+  retryLabel: string;
+  isFetching: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+      <span>{message}</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={isFetching}
+        onClick={onRetry}
+      >
+        {retryLabel}
+      </Button>
+    </div>
+  );
+}
+
+function RecordsQueryLoading({ label }: { label: string }) {
+  return (
+    <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      {label}
+    </p>
   );
 }
 

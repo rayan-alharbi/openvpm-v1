@@ -4,7 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { SAMPLE_MIGRATION_PREVIEW } from "@/lib/farms/mock-data";
 import { MigrationPreviewItem } from "@/lib/farms/types";
-import { useTranslation, Bdi } from "@/lib/i18n";
+import { useTranslation, Bdi, formatNumber } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -28,26 +28,33 @@ import {
 interface MigrationPreviewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCommit: (importedItems: MigrationPreviewItem[]) => void;
+  /** The import is admin-only on the server. */
+  canCommit: boolean;
+  /** Resolves once the server has committed the import; rejects on failure. */
+  onCommit: (importedItems: MigrationPreviewItem[]) => Promise<unknown> | void;
 }
 
 export function MigrationPreviewDialog({
   open,
   onOpenChange,
+  canCommit,
   onCommit,
 }: MigrationPreviewDialogProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [search, setSearch] = useState("");
   const [isCommitting, setIsCommitting] = useState(false);
   const [isCommitted, setIsCommitted] = useState(false);
 
-  const filteredItems = SAMPLE_MIGRATION_PREVIEW.filter(
-    (item) =>
-      item.breederName.includes(search) ||
-      item.holdingName.includes(search) ||
-      item.mewaHoldingNumber.toLowerCase().includes(search.toLowerCase()) ||
-      item.city.includes(search) ||
-      item.region.includes(search)
+  const query = search.trim().toLowerCase();
+  const filteredItems = SAMPLE_MIGRATION_PREVIEW.filter((item) =>
+    [
+      item.breederName,
+      item.holdingName,
+      item.mewaHoldingNumber,
+      item.city,
+      item.region,
+    ].some((value) => (value ?? "").toLowerCase().includes(query))
   );
 
   const totalBreeders = new Set(
@@ -59,22 +66,35 @@ export function MigrationPreviewDialog({
     0
   );
 
-  const handleCommit = () => {
+  const handleCommit = async () => {
+    if (!canCommit || isCommitting || isCommitted) return;
     setIsCommitting(true);
-    setTimeout(() => {
+    try {
+      // Only report success once the server has actually committed the
+      // import; a failure is toasted by the caller and the dialog stays open.
+      await onCommit(SAMPLE_MIGRATION_PREVIEW);
+    } catch {
       setIsCommitting(false);
-      setIsCommitted(true);
-      onCommit(SAMPLE_MIGRATION_PREVIEW);
-      toast.success(t.farms.modals.migrationCommittedSuccess);
-      setTimeout(() => {
-        onOpenChange(false);
-        setIsCommitted(false);
-      }, 700);
-    }, 600);
+      return;
+    }
+    setIsCommitting(false);
+    setIsCommitted(true);
+    toast.success(t.farms.modals.migrationCommittedSuccess);
+    setTimeout(() => {
+      onOpenChange(false);
+      setIsCommitted(false);
+      setSearch("");
+    }, 700);
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    // Closing mid-commit would hide the outcome of the import.
+    if (!next && isCommitting) return;
+    onOpenChange(next);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-4xl max-h-[88vh] flex flex-col p-6">
         <DialogHeader className="shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -99,7 +119,7 @@ export function MigrationPreviewDialog({
               {t.farms.breeders}
             </span>
             <span className="text-lg font-bold text-foreground">
-              {totalBreeders}
+              {formatNumber(totalBreeders, locale)}
             </span>
           </div>
           <div className="rounded-lg border border-border bg-card p-3 text-center">
@@ -107,7 +127,7 @@ export function MigrationPreviewDialog({
               {t.farms.holdings}
             </span>
             <span className="text-lg font-bold text-foreground">
-              {totalHoldings}
+              {formatNumber(totalHoldings, locale)}
             </span>
           </div>
           <div className="rounded-lg border border-border bg-card p-3 text-center">
@@ -115,7 +135,7 @@ export function MigrationPreviewDialog({
               {t.farms.herds}
             </span>
             <span className="text-lg font-bold text-foreground">
-              {SAMPLE_MIGRATION_PREVIEW.length}
+              {formatNumber(SAMPLE_MIGRATION_PREVIEW.length, locale)}
             </span>
           </div>
           <div className="rounded-lg border border-border bg-card p-3 text-center">
@@ -123,16 +143,21 @@ export function MigrationPreviewDialog({
               {t.farms.fields.currentCount}
             </span>
             <span className="text-lg font-bold text-primary">
-              {totalHeads} {t.farms.badges.headCount}
+              {formatNumber(totalHeads, locale)} {t.farms.badges.headCount}
             </span>
           </div>
         </div>
 
         {/* Search Input */}
         <div className="shrink-0 relative my-2">
-          <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
-            placeholder="البحث في عينة الاستيراد..."
+            type="search"
+            aria-label={isAr ? "البحث في عينة الاستيراد" : "Search the import sample"}
+            placeholder={isAr ? "البحث في عينة الاستيراد..." : "Search the import sample..."}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="ps-9 h-9"
@@ -160,11 +185,20 @@ export function MigrationPreviewDialog({
                   {t.farms.fields.currentCount}
                 </th>
                 <th className="px-3 py-2.5 text-start font-semibold text-muted-foreground">
-                  حالة التحقق
+                  {isAr ? "حالة التحقق" : "Validation"}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
+              {filteredItems.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
+                    {isAr
+                      ? "لا توجد سجلات تطابق البحث."
+                      : "No records match your search."}
+                  </td>
+                </tr>
+              )}
               {filteredItems.map((item) => (
                 <tr key={item.id} className="hover:bg-muted/30 transition-colors">
                   <td className="px-3 py-2.5">
@@ -205,12 +239,12 @@ export function MigrationPreviewDialog({
                     </div>
                   </td>
                   <td className="px-3 py-2.5 font-bold text-foreground">
-                    {item.headCount} {t.farms.badges.headCount}
+                    {formatNumber(item.headCount, locale)} {t.farms.badges.headCount}
                   </td>
                   <td className="px-3 py-2.5">
                     <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-0.5 rounded-full font-medium">
                       <CheckCircle2 className="h-3 w-3" />
-                      مطابق ومعتمد
+                      {isAr ? "مطابق ومعتمد" : "Matched"}
                     </span>
                   </td>
                 </tr>
@@ -221,19 +255,22 @@ export function MigrationPreviewDialog({
 
         <DialogFooter className="shrink-0 pt-4 flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground hidden sm:block">
-            سيتم استيراد {filteredItems.length} سجلات حيازات وقطعان وإنشاء ملفات المربين تلقائياً.
+            {isAr
+              ? `سيتم استيراد ${formatNumber(totalHoldings, locale)} سجلات حيازات وقطعان وإنشاء ملفات المربين تلقائياً.`
+              : `${formatNumber(totalHoldings, locale)} holding and herd records will be imported and breeder profiles created automatically.`}
           </p>
           <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
+              disabled={isCommitting}
             >
               {t.farms.actions.cancel}
             </Button>
             <Button
               onClick={handleCommit}
-              disabled={isCommitting || isCommitted}
+              disabled={!canCommit || isCommitting || isCommitted}
               className="bg-emerald-600 hover:bg-emerald-700 text-white"
             >
               {isCommitting ? (
@@ -243,7 +280,11 @@ export function MigrationPreviewDialog({
               ) : (
                 <CheckCircle2 className="h-4 w-4 me-2" />
               )}
-              {isCommitted ? "تم الاستيراد بنجاح" : t.farms.actions.executeMigration}
+              {isCommitted
+                ? isAr
+                  ? "تم الاستيراد بنجاح"
+                  : "Imported"
+                : t.farms.actions.executeMigration}
             </Button>
           </div>
         </DialogFooter>

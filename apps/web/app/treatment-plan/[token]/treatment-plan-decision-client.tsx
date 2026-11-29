@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
-import { intlLocale, useTranslation } from "@/lib/i18n";
+import { formatNumber, intlLocale, useTranslation } from "@/lib/i18n";
 
 type OfferedLine = {
   id: string;
@@ -37,19 +37,44 @@ type ViewState =
   | { kind: "complete" }
   | { kind: "ready"; plan: PendingPlan };
 
-function money(value: string, currency: string, locale: string): string {
+function money(value: string | number, currency: string, locale: string): string {
   const amount = Number(value);
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
   // The browser default locale ignored the chosen language; an Arabic owner
   // on an English-language phone saw "SAR 1,150.00" and vice versa.
-  return new Intl.NumberFormat(intlLocale(locale), {
-    style: "currency",
-    currency,
-  }).format(Number.isFinite(amount) ? amount : 0);
+  try {
+    return new Intl.NumberFormat(intlLocale(locale), {
+      style: "currency",
+      currency,
+    }).format(safeAmount);
+  } catch {
+    // An unexpected currency code must not take down the whole plan page.
+    return `${formatNumber(safeAmount, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency.toUpperCase()}`;
+  }
+}
+
+/** "1.000" -> "1", "2.500" -> "2.5" in the UI locale. */
+function quantity(value: string, locale: string): string {
+  const n = Number(value);
+  return Number.isFinite(n)
+    ? formatNumber(n, locale, { maximumFractionDigits: 3 })
+    : value;
+}
+
+/**
+ * Arabic keyboards type Arabic-Indic digits and "٫" as the decimal mark;
+ * normalise them so "١٫٥" is accepted as 1.5 instead of rejected.
+ */
+function normalizeQuantityInput(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٫,]/g, ".");
 }
 
 /** A positive decimal no larger than what the clinic offered. */
 function isAcceptedQuantityValid(value: string, offered: string): boolean {
-  const trimmed = value.trim();
+  const trimmed = normalizeQuantityInput(value).trim();
   if (!/^\d+(\.\d{1,3})?$/.test(trimmed)) return false;
   const quantity = Number(trimmed);
   return quantity > 0 && quantity <= Number(offered);
@@ -189,13 +214,28 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
     );
   });
   const canContinue = allDecided && quantitiesValid;
+  // Pre-tax value of what the owner is accepting so far, so a partial
+  // acceptance does not leave them reading only the full offered total.
+  const acceptedSubtotal = plan.lines.reduce((sum, line) => {
+    const choice = decisions[line.id];
+    if (choice?.decision !== "accepted") return sum;
+    if (!isAcceptedQuantityValid(choice.acceptedQuantity, line.offeredQuantity)) {
+      return sum;
+    }
+    const qty = Number(normalizeQuantityInput(choice.acceptedQuantity).trim());
+    const unit = Number(line.unitPrice);
+    return Number.isFinite(unit) ? sum + qty * unit : sum;
+  }, 0);
+  const anyAccepted = plan.lines.some(
+    (line) => decisions[line.id]?.decision === "accepted",
+  );
 
   async function continueToSignature() {
     if (!canContinue || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const response = await fetch(`/api/treatment-plan/${token}`, {
+      const response = await fetch(`/api/treatment-plan/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -206,7 +246,7 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
               decision: choice.decision,
               acceptedQuantity:
                 choice.decision === "accepted"
-                  ? choice.acceptedQuantity
+                  ? normalizeQuantityInput(choice.acceptedQuantity).trim()
                   : "0.000",
               declineReason:
                 choice.decision === "declined"
@@ -277,7 +317,7 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
                     {line.description}
                   </p>
                   <p className="mt-1 text-sm text-gray-500">
-                    {line.offeredQuantity} ×{" "}
+                    {quantity(line.offeredQuantity, locale)} ×{" "}
                     {money(line.unitPrice, plan.currency, locale)}
                   </p>
                 </div>
@@ -324,8 +364,8 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
               {choice?.decision === "accepted" ? (
                 <label className="mt-3 block text-sm text-gray-700">
                   {isAr
-                    ? `الكمية المقبولة (الحد الأقصى ${line.offeredQuantity})`
-                    : `Accepted quantity (maximum ${line.offeredQuantity})`}
+                    ? `الكمية المقبولة (الحد الأقصى ${quantity(line.offeredQuantity, locale)})`
+                    : `Accepted quantity (maximum ${quantity(line.offeredQuantity, locale)})`}
                   <input
                     inputMode="decimal"
                     aria-invalid={quantityInvalid}
@@ -345,8 +385,8 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
                   {quantityInvalid ? (
                     <span id={quantityErrorId} className="mt-1 block text-xs text-red-600">
                       {isAr
-                        ? `أدخل كمية أكبر من صفر ولا تتجاوز ${line.offeredQuantity}.`
-                        : `Enter a quantity greater than 0 and no more than ${line.offeredQuantity}.`}
+                        ? `أدخل كمية أكبر من صفر ولا تتجاوز ${quantity(line.offeredQuantity, locale)}.`
+                        : `Enter a quantity greater than 0 and no more than ${quantity(line.offeredQuantity, locale)}.`}
                     </span>
                   ) : null}
                 </label>
@@ -389,6 +429,18 @@ export function TreatmentPlanDecisionClient({ token }: { token: string }) {
             <dt>{isAr ? "إجمالي العرض" : "Total offered"}</dt>
             <dd>{money(plan.total, plan.currency, locale)}</dd>
           </div>
+          {anyAccepted ? (
+            <div className="flex justify-between pt-1 text-teal-800">
+              <dt>
+                {isAr
+                  ? "قيمة البنود المقبولة (قبل الضريبة)"
+                  : "Accepted items (before tax)"}
+              </dt>
+              <dd className="tabular-nums">
+                {money(acceptedSubtotal, plan.currency, locale)}
+              </dd>
+            </div>
+          ) : null}
         </dl>
       </div>
 

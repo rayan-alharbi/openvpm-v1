@@ -277,6 +277,14 @@ export async function issueAndEnqueueZatcaInvoice(
         params.documentType === "credit_note" ||
         params.documentType === "debit_note";
 
+      // Sample buyer data is for the offline "local" environment only. A
+      // document that can reach ZATCA must name its real buyer.
+      if (isStandardDoc && !params.ublInput?.buyer && egsUnit.environment !== "local") {
+        throw new Error(
+          "Buyer details, including the buyer's VAT number, are required for a standard ZATCA document."
+        );
+      }
+
       const defaultBuyer = isStandardDoc
         ? {
             name: "Saudi Agricultural & Livestock Trading Co",
@@ -1081,7 +1089,22 @@ export async function getEgsUnitsList(params: {
 export async function onboardEgsDevice(params: OnboardEgsParams) {
   const targetDb = params.db || defaultDb;
 
-  const vatNumber = params.vatNumber || "300075588700003";
+  // The device is bound to the clinic's own tax identity: the number passed
+  // in, else the one on the clinic profile, never a placeholder.
+  let vatNumber = params.vatNumber?.trim();
+  if (!vatNumber) {
+    const [practice] = await targetDb
+      .select({ vatNumber: practices.vatNumber })
+      .from(practices)
+      .where(eq(practices.id, params.practiceId))
+      .limit(1);
+    vatNumber = practice?.vatNumber?.trim();
+  }
+  if (!vatNumber) {
+    throw new Error(
+      "A Saudi VAT number is required to register a ZATCA device. Add it to the clinic profile first."
+    );
+  }
   if (!isValidSaudiVatNumber(vatNumber)) {
     throw new Error(`Invalid Saudi VAT Number: ${vatNumber}. Must be 15 digits starting and ending with 3.`);
   }

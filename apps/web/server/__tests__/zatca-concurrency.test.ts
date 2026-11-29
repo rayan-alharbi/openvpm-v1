@@ -536,6 +536,40 @@ describe("ZATCA Concurrency & EGS Sequence Locking Engine", () => {
       expect(unitInDb).toBeDefined();
     });
 
+    it("zatca.getEgsUnits: never returns the device private key or CSID secrets", async () => {
+      const caller = appRouter.createCaller(createTestContext() as any);
+      const units = await caller.zatca.getEgsUnits();
+      expect(units.length).toBeGreaterThan(0);
+      for (const unit of units as any[]) {
+        expect(unit).not.toHaveProperty("privateKeyEncrypted");
+        expect(unit).not.toHaveProperty("complianceSecret");
+        expect(unit).not.toHaveProperty("productionSecret");
+        expect(JSON.stringify(unit)).not.toContain("sec_test_secret_1");
+      }
+    });
+
+    it("zatca device onboarding and invoice issuing require an authorized role", async () => {
+      const ctxFor = (role: string) => ({
+        ...createTestContext(),
+        userRole: role,
+        session: { user: { practiceId: PRACTICE_ID, role, id: "user-123" } },
+      });
+      const technician = appRouter.createCaller(ctxFor("technician") as any);
+      await expect(
+        technician.zatca.onboardEgs({ unitIdentifier: "EGS-X", otp: "123456", environment: "local" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(technician.zatca.processOutbox({ batchSize: 1 })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(
+        technician.zatca.reconcileInvoice({ invoiceId: randomUUID() }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      const cashier = appRouter.createCaller(ctxFor("cashier") as any);
+      await expect(
+        cashier.zatca.onboardEgs({ unitIdentifier: "EGS-X", otp: "123456", environment: "local" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
     it("zatca.getInvoiceZatcaStatus: retrieves status and outbox info", async () => {
       const invoiceId = randomUUID();
       await issueAndEnqueueZatcaInvoice(
@@ -633,6 +667,20 @@ describe("ZATCA Concurrency & EGS Sequence Locking Engine", () => {
       expect(json.data.invoiceId).toBe(invoiceId);
       expect(json.data.icv).toBe(1);
       expect(json.data.zatcaStatus).toBe("pending_clearance");
+    });
+
+    it("GET /api/v1/billing/zatca?action=egs-units does not expose device keys or CSID secrets", async () => {
+      const req = new Request("http://localhost/api/v1/billing/zatca?action=egs-units", {
+        headers: { "x-api-key": "test-key-read", "x-practice-id": PRACTICE_ID },
+      });
+      const res = await getZatcaStatusRest(req);
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data.length).toBeGreaterThan(0);
+      const body = JSON.stringify(json);
+      expect(body).not.toContain("privateKeyEncrypted");
+      expect(body).not.toContain("productionSecret");
+      expect(body).not.toContain("sec_test_secret_1");
     });
 
     it("POST /api/v1/billing/zatca/process-outbox processes outbox queue", async () => {

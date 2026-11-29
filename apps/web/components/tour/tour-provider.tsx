@@ -11,6 +11,7 @@ import {
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import type { GuideId } from "@/lib/welcome/cards";
 import { markGuideCompleted } from "@/lib/welcome/local-state";
 import { buildTourSteps } from "./tour-steps";
@@ -71,6 +72,7 @@ interface ActiveRun {
 }
 
 export function TourProvider({ children }: { children: React.ReactNode }) {
+  const { locale } = useTranslation();
   const router = useRouter();
   const pathname = usePathname();
   const { data: session, status } = useSession();
@@ -95,6 +97,15 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
 
   // null = no guide running; otherwise the active recipe + step cursor.
   const [run, setRun] = useState<ActiveRun | null>(null);
+  // Mirrors `run` synchronously so step handlers can do their side effects
+  // (navigation, persistence, completion events) outside the state updater.
+  // Updaters must stay pure: React may call them twice (Strict Mode), which
+  // double-pushed routes and double-persisted tour status.
+  const runRef = useRef<ActiveRun | null>(null);
+  const commitRun = useCallback((next: ActiveRun | null) => {
+    runRef.current = next;
+    setRun(next);
+  }, []);
   // Auto-start runs at most once per mount, so finishing/skipping never relaunches.
   const autoStarted = useRef(false);
 
@@ -160,18 +171,19 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
           agentConfigured:
             ctx.agentConfigured ??
             Boolean(agentStatus.data?.configured && agentStatus.data?.canUseAi),
+          locale,
         });
         prefetchSteps(steps);
-        setRun({ recipe, steps, index: 0 });
+        commitRun({ recipe, steps, index: 0 });
         persist("in_progress", steps[0]!.id);
         return;
       }
-      const steps = buildGuideSteps(recipe, ctx);
+      const steps = buildGuideSteps(recipe, { ...ctx, locale });
       if (steps.length === 0) return;
       prefetchSteps(steps);
-      setRun({ recipe, steps, index: 0 });
+      commitRun({ recipe, steps, index: 0 });
     },
-    [isAdmin, persist, prefetchSteps, welcomeCtx.data, agentStatus.data],
+    [isAdmin, persist, prefetchSteps, welcomeCtx.data, agentStatus.data, locale],
   );
 
   // Start ONLY on an explicit ?tour=start deep-link. Onboarding is opt-in: a
@@ -212,46 +224,42 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   }, [run?.index, run?.recipe]);
 
   const onNext = useCallback(() => {
-    setRun((r) => {
-      if (!r) return r;
-      const next = nextShowable(r.steps, r.index + 1, 1);
-      if (next >= r.steps.length) {
-        if (r.recipe === "tour") {
-          persist("completed");
-        } else {
-          markGuideCompleted(userId, r.recipe);
-          emitGuideCompleted(r.recipe);
-        }
-        return null;
+    const r = runRef.current;
+    if (!r) return;
+    const next = nextShowable(r.steps, r.index + 1, 1);
+    if (next >= r.steps.length) {
+      commitRun(null);
+      if (r.recipe === "tour") {
+        persist("completed");
+      } else {
+        markGuideCompleted(userId, r.recipe);
+        emitGuideCompleted(r.recipe);
       }
-      // Navigate WITH the step change (not as a trailing effect) so rapid
-      // Next clicks always land on the newest step's route.
-      const nextStep = r.steps[next]!;
-      if (nextStep.route) router.push(nextStep.route);
-      if (r.recipe === "tour") persist("in_progress", nextStep.id);
-      return { ...r, index: next };
-    });
-  }, [persist, router, userId]);
+      return;
+    }
+    // Navigate WITH the step change (not as a trailing effect) so rapid
+    // Next clicks always land on the newest step's route.
+    const nextStep = r.steps[next]!;
+    commitRun({ ...r, index: next });
+    if (nextStep.route) router.push(nextStep.route);
+    if (r.recipe === "tour") persist("in_progress", nextStep.id);
+  }, [commitRun, persist, router, userId]);
 
-  const onBack = useCallback(
-    () =>
-      setRun((r) => {
-        if (!r || r.index <= 0) return r;
-        const prev = nextShowable(r.steps, r.index - 1, -1);
-        if (prev < 0) return r;
-        const prevStep = r.steps[prev]!;
-        if (prevStep.route) router.push(prevStep.route);
-        return { ...r, index: prev };
-      }),
-    [router],
-  );
+  const onBack = useCallback(() => {
+    const r = runRef.current;
+    if (!r || r.index <= 0) return;
+    const prev = nextShowable(r.steps, r.index - 1, -1);
+    if (prev < 0) return;
+    const prevStep = r.steps[prev]!;
+    commitRun({ ...r, index: prev });
+    if (prevStep.route) router.push(prevStep.route);
+  }, [commitRun, router]);
 
   const onSkip = useCallback(() => {
-    setRun((r) => {
-      if (r?.recipe === "tour") persist("skipped");
-      return null;
-    });
-  }, [persist]);
+    const r = runRef.current;
+    commitRun(null);
+    if (r?.recipe === "tour") persist("skipped");
+  }, [commitRun, persist]);
 
   // Auto-advance the active step when product code emits its signal (e.g. an
   // agent run succeeded, a portal link was copied). Next still works, so a

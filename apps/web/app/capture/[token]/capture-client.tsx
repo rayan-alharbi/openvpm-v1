@@ -13,6 +13,20 @@ const EXPIRED_MESSAGE =
   "This link has expired. Ask the front desk for a new code.";
 const EXPIRED_MESSAGE_AR =
   "انتهت صلاحية هذا الرابط. اطلب رمزًا جديدًا من موظف الاستقبال.";
+const IMAGE_UPLOAD_POLICY_MESSAGE_AR =
+  "يجب أن تكون الصور بصيغة JPG أو PNG أو WebP وبحجم 10 ميغابايت أو أقل.";
+/** A stalled mobile upload must fail (and offer a retry) instead of spinning. */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+function policyMessage(isAr: boolean): string {
+  return isAr ? IMAGE_UPLOAD_POLICY_MESSAGE_AR : IMAGE_UPLOAD_POLICY_MESSAGE;
+}
+
+function arabicPhotoCount(count: number): string {
+  if (count === 2) return "صورتان";
+  if (count >= 3 && count <= 10) return `${count} صور`;
+  return `${count} صورة`;
+}
 
 type UploadStatus = "uploading" | "done" | "error";
 
@@ -37,7 +51,11 @@ function errorMessageForStatus(status: number, isAr: boolean): string {
     return isAr
       ? "لا يقبل رابط الالتقاط هذا صورًا إضافية. اطلب رابطًا جديدًا من العيادة."
       : "This capture link cannot accept another photo. Ask the clinic for a new link.";
-  if (status === 400 || status === 413) return IMAGE_UPLOAD_POLICY_MESSAGE;
+  if (status === 400 || status === 413) return policyMessage(isAr);
+  if (status === 0)
+    return isAr
+      ? "انقطع الاتصال أثناء الرفع. تحقق من الشبكة ثم حاول مرة أخرى."
+      : "The connection dropped during the upload. Check your network and try again.";
   return isAr
     ? "فشل الرفع. حاول مرة أخرى."
     : "The upload failed. Please try again.";
@@ -64,7 +82,10 @@ function uploadWithProgress(
         ok: xhr.status >= 200 && xhr.status < 300,
         status: xhr.status,
       });
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
     xhr.onerror = () => resolve({ ok: false, status: 0 });
+    xhr.ontimeout = () => resolve({ ok: false, status: 0 });
+    xhr.onabort = () => resolve({ ok: false, status: 0 });
     const formData = new FormData();
     formData.append("file", file);
     xhr.send(formData);
@@ -81,6 +102,7 @@ export function CaptureClient({ token }: { token: string }) {
 
   const uploadingCount = items.filter((i) => i.status === "uploading").length;
   const doneCount = items.filter((i) => i.status === "done").length;
+  const errorCount = items.filter((i) => i.status === "error").length;
   const allSettled = items.length > 0 && uploadingCount === 0;
 
   function updateItem(id: string, patch: Partial<UploadItem>) {
@@ -131,7 +153,7 @@ export function CaptureClient({ token }: { token: string }) {
           progress: 0,
           status: "error",
           retryable: false,
-          message: IMAGE_UPLOAD_POLICY_MESSAGE,
+          message: policyMessage(isAr),
         },
       ]);
       return;
@@ -314,13 +336,17 @@ export function CaptureClient({ token }: { token: string }) {
               {isAr
                 ? doneCount === 1
                   ? "أُضيفت صورتك إلى سجل الزيارة."
-                  : `أُضيفت ${formatNumber(doneCount, locale)} صور إلى سجل الزيارة.`
+                  : `أُضيفت ${arabicPhotoCount(doneCount)} إلى سجل الزيارة.`
                 : doneCount === 1
                   ? "Your photo was added to the visit record."
                   : `Your ${doneCount} photos were added to the visit record.`}{" "}
-              {isAr
-                ? "يمكنك إغلاق هذه الصفحة أو إضافة المزيد."
-                : "You can close this page or add more."}
+              {errorCount > 0
+                ? isAr
+                  ? "لم تُرفع بعض الصور؛ أعد المحاولة عليها قبل إغلاق الصفحة."
+                  : "Some photos did not upload; retry them before closing this page."
+                : isAr
+                  ? "يمكنك إغلاق هذه الصفحة أو إضافة المزيد."
+                  : "You can close this page or add more."}
             </p>
           </div>
         </div>

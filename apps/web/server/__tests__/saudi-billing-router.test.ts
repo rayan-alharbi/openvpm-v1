@@ -99,6 +99,7 @@ function createMockBillingDb() {
     saudiCreditNotes: [] as any[],
     saudiCreditNoteLines: [] as any[],
     saudiPaymentLedger: [] as any[],
+    payments: [] as any[],
     patients: [] as any[],
     practices: [
       {
@@ -145,6 +146,7 @@ function createMockBillingDb() {
     if (name === "saudi_credit_note_lines" || name === "saudiCreditNoteLines") return "saudiCreditNoteLines";
     if (name === "saudi_payment_ledger" || name === "saudiPaymentLedger") return "saudiPaymentLedger";
     if (name === "clients") return "clients";
+    if (name === "payments") return "payments";
     if (name === "patients") return "patients";
     if (name === "practices") return "practices";
     return "invoices";
@@ -793,6 +795,86 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
 
       const invoiceAfterCredit = await caller.getInvoice({ id: issued.id });
       expect(invoiceAfterCredit.status).toBe("credited");
+    });
+
+    async function issueSimpleInvoice() {
+      const draft = await caller.createDraftInvoice({
+        clientId: CLIENT_ID,
+        lines: [{ description: "Grooming", quantity: 1, unitPrice: "100.00" }],
+      });
+      return caller.issueInvoice({ invoiceId: draft.id });
+    }
+
+    it("replays a repeated submission with the same idempotency key instead of issuing a second credit note", async () => {
+      const issued = await issueSimpleInvoice();
+      const request = {
+        invoiceId: issued.id,
+        reasonCode: "discount" as const,
+        reasonText: "Loyalty discount",
+        amount: "20.00",
+        isTaxInclusive: true,
+        idempotencyKey: "cn-double-submit-1",
+      };
+
+      const first = await caller.createCreditNote(request);
+      const second = await caller.createCreditNote(request);
+
+      expect(first.idempotent).toBe(false);
+      expect(second.idempotent).toBe(true);
+      expect(second.creditNote.id).toBe(first.creditNote.id);
+      expect(second.creditNote.creditNoteNumber).toBe(first.creditNote.creditNoteNumber);
+      expect(
+        mockDb._tables.saudiCreditNotes.filter((cn: any) => cn.originalInvoiceId === issued.id),
+      ).toHaveLength(1);
+    });
+
+    it("rejects reusing an idempotency key with a different credit amount", async () => {
+      const issued = await issueSimpleInvoice();
+      await caller.createCreditNote({
+        invoiceId: issued.id,
+        reasonCode: "discount",
+        reasonText: "Loyalty discount",
+        amount: "20.00",
+        isTaxInclusive: true,
+        idempotencyKey: "cn-key-reuse",
+      });
+
+      await expect(
+        caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "discount",
+          reasonText: "Loyalty discount",
+          amount: "40.00",
+          isTaxInclusive: true,
+          idempotencyKey: "cn-key-reuse",
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(
+        mockDb._tables.saudiCreditNotes.filter((cn: any) => cn.originalInvoiceId === issued.id),
+      ).toHaveLength(1);
+    });
+
+    it("rejects an identical keyless credit note submitted twice in a row", async () => {
+      const issued = await issueSimpleInvoice();
+      const request = {
+        invoiceId: issued.id,
+        reasonCode: "return" as const,
+        reasonText: "Returned item",
+        amount: "10.00",
+        isTaxInclusive: true,
+      };
+      await caller.createCreditNote(request);
+      await expect(caller.createCreditNote(request)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+    });
+
+    it("derives the credit note id per practice so keys never collide across clinics", async () => {
+      const { creditNoteIdForIdempotencyKey } = await import("../routers/saudi-billing");
+      const a = creditNoteIdForIdempotencyKey(PRACTICE_ID, "same-key");
+      expect(a).toBe(creditNoteIdForIdempotencyKey(PRACTICE_ID, "same-key"));
+      expect(a).not.toBe(creditNoteIdForIdempotencyKey(OTHER_PRACTICE_ID, "same-key"));
+      expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     });
   });
 

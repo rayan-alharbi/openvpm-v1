@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { PartyPopper } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import {
   canRunAgentGuideRole,
@@ -36,7 +37,7 @@ import {
 } from "@/components/tour/guide-signals";
 import { WelcomeSurface } from "./welcome-surface";
 import type { WelcomeVariant } from "./polaroid-card";
-import { WELCOME_COPY } from "./welcome-copy";
+import { welcomeCopyFor } from "./welcome-copy";
 import { stripDemoRoleSwitchMarker } from "@/lib/demo-role-switcher";
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE?.trim() === "true";
@@ -64,9 +65,11 @@ export function useWelcome() {
  *   wizard used (not finished, not dismissed, not an established
  *   practice), so exactly one of the two auto-opens per firstRunMode().
  * - Invited staff (any role): auto-opens once per user per device.
- * - Afterwards: reachable from Guides in the sidebar, or ?guides=1.
+ * - Afterwards: reachable from Guides in Settings, or ?guides=1.
  */
 export function WelcomeProvider({ children }: { children: React.ReactNode }) {
+  const { locale } = useTranslation();
+  const copy = welcomeCopyFor(locale);
   const router = useRouter();
   const pathname = usePathname();
   const { data: session, status } = useSession();
@@ -233,13 +236,15 @@ export function WelcomeProvider({ children }: { children: React.ReactNode }) {
     ),
   };
 
+  const practiceName = welcomeContext.data?.practiceName?.trim();
+  const firstName = session?.user?.name?.trim().split(/\s+/)[0];
   const headline = isAdmin
-    ? WELCOME_COPY.headlineAdmin(
-        welcomeContext.data?.practiceName ?? "your clinic",
-      )
-    : session?.user?.name
-      ? WELCOME_COPY.headlineStaff(session.user.name.split(" ")[0]!)
-      : WELCOME_COPY.headlineFallback;
+    ? practiceName
+      ? copy.headlineAdmin(practiceName)
+      : copy.headlineFallback
+    : firstName
+      ? copy.headlineStaff(firstName)
+      : copy.headlineFallback;
 
   const completed = new Set(Object.keys(readWelcomeState(userId).guides ?? {}));
 
@@ -261,6 +266,7 @@ export function WelcomeProvider({ children }: { children: React.ReactNode }) {
       ) : null}
       {setupOfferOpen ? (
         <SetupOffer
+          copy={copy}
           onAccept={() => {
             setSetupOfferOpen(false);
             openJourney();
@@ -290,34 +296,56 @@ function resolveVariant(): WelcomeVariant {
 }
 
 function SetupOffer({
+  copy,
   onAccept,
   onLater,
 }: {
+  copy: ReturnType<typeof welcomeCopyFor>;
   onAccept: () => void;
   onLater: () => void;
 }) {
+  const acceptRef = useRef<HTMLButtonElement>(null);
+  const onLaterRef = useRef(onLater);
+  onLaterRef.current = onLater;
+  // Modal: move focus into it and let Escape mean "Later".
+  useEffect(() => {
+    acceptRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onLaterRef.current();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
   return (
     <div className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-900/50 p-4">
       <div
         role="dialog"
-        aria-label={WELCOME_COPY.allDone.title}
+        aria-modal="true"
+        aria-labelledby="welcome-setup-offer-title"
+        aria-describedby="welcome-setup-offer-body"
         className="w-full max-w-sm rounded-xl border border-border bg-card p-6 text-center shadow-xl"
       >
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
           <PartyPopper className="h-5 w-5" aria-hidden="true" />
         </span>
-        <h2 className="mt-3 font-heading text-lg font-semibold">
-          {WELCOME_COPY.allDone.title}
+        <h2
+          id="welcome-setup-offer-title"
+          className="mt-3 font-heading text-lg font-semibold"
+        >
+          {copy.allDone.title}
         </h2>
-        <p className="mt-1.5 text-sm leading-6 text-muted-foreground">
-          {WELCOME_COPY.allDone.body}
+        <p
+          id="welcome-setup-offer-body"
+          className="mt-1.5 text-sm leading-6 text-muted-foreground"
+        >
+          {copy.allDone.body}
         </p>
         <div className="mt-5 flex items-center justify-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onLater}>
-            {WELCOME_COPY.allDone.later}
+          <Button type="button" variant="ghost" size="sm" onClick={onLater}>
+            {copy.allDone.later}
           </Button>
-          <Button size="sm" onClick={onAccept}>
-            {WELCOME_COPY.allDone.accept}
+          <Button ref={acceptRef} type="button" size="sm" onClick={onAccept}>
+            {copy.allDone.accept}
           </Button>
         </div>
       </div>

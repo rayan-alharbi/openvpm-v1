@@ -49,6 +49,8 @@ function UploadReport({
   onDone: (reportId: string) => void;
   onCancel: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [attempt, setAttempt] = useState<ManagedUploadAttempt | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,7 +60,9 @@ function UploadReport({
     if (!attempt || inFlight.current) return;
     if (attempt.file.size > LAB_REPORT_MAX_BYTES) {
       setError(
-        "Lab reports must be 4 MB or smaller. Download a smaller report from your lab portal.",
+        isAr
+          ? "يجب ألا يتجاوز حجم تقرير المختبر 4 ميجابايت. نزّل نسخة أصغر من بوابة المختبر."
+          : "Lab reports must be 4 MB or smaller. Download a smaller report from your lab portal.",
       );
       return;
     }
@@ -80,17 +84,27 @@ function UploadReport({
         throw new Error(
           data?.error ||
             (response.status === 413
-              ? "Lab reports must be 4 MB or smaller."
-              : "Import failed. Try again."),
+              ? isAr
+                ? "يجب ألا يتجاوز حجم تقرير المختبر 4 ميجابايت."
+                : "Lab reports must be 4 MB or smaller."
+              : isAr
+                ? "فشل الاستيراد. حاول مرة أخرى."
+                : "Import failed. Try again."),
         );
       if (!data?.reportId)
         throw new Error(
-          "Import outcome is unclear. Retry this upload to verify it.",
+          isAr
+            ? "نتيجة الاستيراد غير واضحة. أعد الرفع للتحقق."
+            : "Import outcome is unclear. Retry this upload to verify it.",
         );
       toast.success(
         data.duplicate
-          ? "This PDF is already in the inbox. No duplicate report was added."
-          : "PDF uploaded. Confirm the patient next.",
+          ? isAr
+            ? "ملف PDF هذا موجود مسبقاً في التقارير، ولم تُضف نسخة مكررة."
+            : "This PDF is already in the inbox. No duplicate report was added."
+          : isAr
+            ? "تم رفع الملف. أكّد المريض في الخطوة التالية."
+            : "PDF uploaded. Confirm the patient next.",
       );
       setAttempt(null);
       if (fileInput.current) fileInput.current.value = "";
@@ -99,7 +113,9 @@ function UploadReport({
       setError(
         error instanceof Error
           ? error.message
-          : "Connection interrupted. Retry this upload.",
+          : isAr
+            ? "انقطع الاتصال. أعد محاولة الرفع."
+            : "Connection interrupted. Retry this upload.",
       );
     } finally {
       inFlight.current = false;
@@ -110,23 +126,33 @@ function UploadReport({
     <Card id="import-report">
       <CardHeader>
         <CardTitle className="text-lg">
-          {previous ? "Upload revised PDF" : "Upload a lab PDF"}
+          {previous
+            ? isAr ? "رفع نسخة معدّلة" : "Upload revised PDF"
+            : isAr ? "رفع ملف PDF للمختبر" : "Upload a lab PDF"}
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          Choose the original report from your lab portal. You’ll confirm the
-          patient before review.
+          {isAr
+            ? "اختر التقرير الأصلي من بوابة المختبر. ستؤكد المريض قبل المراجعة."
+            : "Choose the original report from your lab portal. You’ll confirm the patient before review."}
         </p>
         {previous ? (
-          <p className="break-words text-sm">
-            Revises: <strong>{previous.fileName}</strong>. Both versions will
-            remain available; the new version needs its own patient match and
-            review.
-          </p>
+          isAr ? (
+            <p className="break-words text-sm">
+              يعدّل: <strong>{previous.fileName}</strong>. تبقى النسختان متاحتين،
+              وتحتاج النسخة الجديدة إلى مطابقة مريض ومراجعة خاصة بها.
+            </p>
+          ) : (
+            <p className="break-words text-sm">
+              Revises: <strong>{previous.fileName}</strong>. Both versions will
+              remain available; the new version needs its own patient match and
+              review.
+            </p>
+          )
         ) : null}
         <label className="block text-sm font-medium">
-          Report PDF (up to 4 MB)
+          {isAr ? "ملف التقرير PDF (حتى 4 ميجابايت)" : "Report PDF (up to 4 MB)"}
           <Input
             ref={fileInput}
             autoFocus
@@ -143,10 +169,14 @@ function UploadReport({
         </label>
         <div className="flex flex-wrap gap-2">
           <Button onClick={upload} disabled={!attempt || busy}>
-            {busy ? "Uploading…" : error ? "Retry upload" : "Upload PDF"}
+            {busy
+              ? isAr ? "جارٍ الرفع…" : "Uploading…"
+              : error
+                ? isAr ? "إعادة الرفع" : "Retry upload"
+                : isAr ? "رفع الملف" : "Upload PDF"}
           </Button>
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            Cancel
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
         </div>
         {error ? (
@@ -190,14 +220,16 @@ function ReportCard({
   const [reason, setReason] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
   const attempt = useRef<{ payload: string; id: string } | null>(null);
+  const trimmedSearch = search.trim();
   const people = trpc.patients.search.useQuery(
-    { query: search },
+    // Search the trimmed text: a trailing space should not change the results.
+    { query: trimmedSearch },
     {
       enabled:
         expanded &&
         canManage &&
         report.state === "unmatched" &&
-        search.trim().length >= 2,
+        trimmedSearch.length >= 2,
     },
   );
   const history = trpc.labReports.history.useQuery(
@@ -217,7 +249,7 @@ function ReportCard({
         utils.labReports.list.invalidate(),
         utils.labReports.history.invalidate(),
       ]);
-      toast.success("Report updated");
+      toast.success(isAr ? "تم تحديث التقرير" : "Report updated");
     },
   });
   function save(
@@ -255,23 +287,32 @@ function ReportCard({
           {isAr ? "تاريخ الاستيراد" : "Imported"}{" "}
           {formatDateTime(report.receivedAt, locale)}
           {report.patientName
-            ? ` · ${report.patientName} · ${report.ownerFirstName ?? ""} ${report.ownerLastName ?? ""}`
+            ? ` · ${[
+                report.patientName,
+                [report.ownerFirstName, report.ownerLastName]
+                  .filter(Boolean)
+                  .join(" "),
+              ]
+                .filter(Boolean)
+                .join(" · ")}`
             : ""}
         </p>
         {report.supersedesId ? (
           <p className="text-sm">
-            Revised report ·{" "}
+            {isAr ? "تقرير معدّل" : "Revised report"} ·{" "}
             <Link className="underline" href={detailHref(report.supersedesId)}>
-              Previous version
+              {isAr ? "النسخة السابقة" : "Previous version"}
             </Link>
           </p>
         ) : null}
         {report.revisionIds.length ? (
           <p className="text-sm font-medium">
-            A newer report was imported.{" "}
-            {report.revisionIds.map((id) => (
+            {isAr ? "تم استيراد تقرير أحدث." : "A newer report was imported."}{" "}
+            {report.revisionIds.map((id, index) => (
               <Link key={id} className="me-2 underline" href={detailHref(id)}>
                 {isAr ? "فتح النسخة المعدّلة" : "Open revision"}
+                {/* Number multiple revisions so each link is distinguishable. */}
+                {report.revisionIds.length > 1 ? ` ${index + 1}` : ""}
               </Link>
             ))}
           </p>
@@ -298,24 +339,27 @@ function ReportCard({
           {expanded && report.patientId ? (
             <Button asChild variant="ghost" size="sm">
               <Link href={`/patients/${report.patientId}?tab=records`}>
-                Patient chart
+                {isAr ? "ملف المريض" : "Patient chart"}
               </Link>
             </Button>
           ) : null}
         </div>
         {unavailable ? (
           <p role="alert" className="text-sm text-destructive">
-            File storage needs attention. Matching and review are paused until
-            the original is available.
+            {isAr
+              ? "تخزين الملف يحتاج إلى متابعة. المطابقة والمراجعة متوقفتان حتى يتوفر الملف الأصلي."
+              : "File storage needs attention. Matching and review are paused until the original is available."}
           </p>
         ) : null}
         {expanded && canManage && report.state === "unmatched" ? (
           <div className="space-y-3 rounded-md border p-3">
             <p className="text-sm">
-              Open the PDF, then check the patient and owner.
+              {isAr
+                ? "افتح ملف PDF، ثم تحقق من المريض والمالك."
+                : "Open the PDF, then check the patient and owner."}
             </p>
             <FormField
-              label="Find patient or owner"
+              label={isAr ? "ابحث عن المريض أو المالك" : "Find patient or owner"}
               htmlFor={`patient-search-${report.id}`}
             >
               <Input
@@ -323,7 +367,7 @@ function ReportCard({
                 className="mt-1"
                 value={search}
                 maxLength={100}
-                placeholder="Type at least 2 characters"
+                placeholder={isAr ? "اكتب حرفين على الأقل" : "Type at least 2 characters"}
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setChosen(null);
@@ -333,19 +377,39 @@ function ReportCard({
             </FormField>
             {people.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                Patient search failed. Change the search to retry.
+                {isAr ? "فشل البحث عن المريض." : "Patient search failed."}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  disabled={people.isFetching}
+                  onClick={() => void people.refetch()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </button>
               </p>
             ) : null}
-            {people.isFetching ? <p className="text-sm">Searching…</p> : null}
-            {!people.isFetching &&
-            search.trim().length >= 2 &&
-            people.data?.length === 0 ? (
-              <p className="text-sm">No matching patients.</p>
+            {people.isFetching ? (
+              <p className="text-sm" role="status">
+                {isAr ? "جارٍ البحث…" : "Searching…"}
+              </p>
             ) : null}
-            {people.data && search.trim().length >= 2 ? (
+            {!people.isFetching &&
+            trimmedSearch.length >= 2 &&
+            people.data?.length === 0 ? (
+              <p className="text-sm">{isAr ? "لا يوجد مرضى مطابقون." : "No matching patients."}</p>
+            ) : null}
+            {people.data && trimmedSearch.length >= 2 ? (
               <div className="flex flex-col gap-1">
                 {people.data.map((patient) => {
-                  const label = `${patient.name} · ${patient.species} · ${patient.clientFirstName ?? ""} ${patient.clientLastName ?? ""}`;
+                  const label = [
+                    patient.name,
+                    patient.species,
+                    [patient.clientFirstName, patient.clientLastName]
+                      .filter(Boolean)
+                      .join(" "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <Button
                       key={patient.id}
@@ -367,14 +431,18 @@ function ReportCard({
             ) : null}
             {chosen ? (
               <>
-                <p className="text-sm font-medium">Selected: {chosen.label}</p>
+                <p className="text-sm font-medium">
+                  {isAr ? "المختار:" : "Selected:"} {chosen.label}
+                </p>
                 <label className="flex items-start gap-2 text-sm">
                   <Checkbox
                     className="mt-0.5 shrink-0"
                     checked={checked}
                     onChange={(e) => setChecked(e.target.checked)}
                   />
-                  I checked the patient and owner against the original report.
+                  {isAr
+                    ? "تحققت من المريض والمالك مقارنةً بالتقرير الأصلي."
+                    : "I checked the patient and owner against the original report."}
                 </label>
               </>
             ) : null}
@@ -394,8 +462,12 @@ function ReportCard({
         {expanded && report.state === "matched" ? (
           <p className="text-sm text-muted-foreground">
             {canReview
-              ? "Ready for clinical review."
-              : "A veterinarian or administrator needs to review this report."}
+              ? isAr
+                ? "جاهز للمراجعة السريرية."
+                : "Ready for clinical review."
+              : isAr
+                ? "يحتاج هذا التقرير إلى مراجعة طبيب بيطري أو مدير النظام."
+                : "A veterinarian or administrator needs to review this report."}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -408,16 +480,16 @@ function ReportCard({
               disabled={unavailable || decide.isPending}
               onClick={() => setReviewOpen(true)}
             >
-              Review report
+              {isAr ? "مراجعة التقرير" : "Review report"}
             </Button>
           ) : null}
         </div>
         {reviewOpen ? (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm">
-              Confirm that you reviewed the original PDF for this patient.
-              Record any needed values and follow-up in the patient’s clinical
-              record.
+              {isAr
+                ? "أكّد أنك راجعت ملف PDF الأصلي لهذا المريض. سجّل القيم والمتابعة اللازمة في السجل السريري للمريض."
+                : "Confirm that you reviewed the original PDF for this patient. Record any needed values and follow-up in the patient’s clinical record."}
             </p>
             <Button
               size="sm"
@@ -429,6 +501,7 @@ function ReportCard({
             <Button
               size="sm"
               variant="ghost"
+              disabled={decide.isPending}
               onClick={() => setReviewOpen(false)}
             >
               {isAr ? "إلغاء" : "Cancel"}
@@ -438,7 +511,7 @@ function ReportCard({
         {expanded ? (
           <details className="border-t pt-3">
             <summary className="cursor-pointer text-sm font-medium">
-              More actions &amp; history
+              {isAr ? "إجراءات إضافية والسجل" : "More actions & history"}
             </summary>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -447,7 +520,9 @@ function ReportCard({
                 aria-expanded={historyOpen}
                 onClick={() => setHistoryOpen(!historyOpen)}
               >
-                {historyOpen ? "Hide history" : "Decision history"}
+                {historyOpen
+                  ? isAr ? "إخفاء السجل" : "Hide history"
+                  : isAr ? "سجل القرارات" : "Decision history"}
               </Button>
               {canManage ? (
                 <>
@@ -456,7 +531,7 @@ function ReportCard({
                     size="sm"
                     onClick={() => revise(report)}
                   >
-                    Import revision
+                    {isAr ? "استيراد نسخة معدّلة" : "Import revision"}
                   </Button>
                   <Button
                     variant="ghost"
@@ -473,10 +548,10 @@ function ReportCard({
                     }}
                   >
                     {report.state === "unmatched"
-                      ? "Dismiss report"
+                      ? isAr ? "استبعاد التقرير" : "Dismiss report"
                       : report.state === "dismissed"
-                        ? "Reopen report"
-                        : "Correct patient match"}
+                        ? isAr ? "إعادة فتح التقرير" : "Reopen report"
+                        : isAr ? "تصحيح مطابقة المريض" : "Correct patient match"}
                   </Button>
                 </>
               ) : null}
@@ -487,21 +562,25 @@ function ReportCard({
           <div className="space-y-2 rounded-md border p-3">
             <label className="block text-sm font-medium">
               {correction === "dismissed"
-                ? "Reason for dismissal"
+                ? isAr ? "سبب الاستبعاد" : "Reason for dismissal"
                 : report.state === "dismissed"
-                  ? "Reason for reopening"
-                  : "Reason for correction"}
+                  ? isAr ? "سبب إعادة الفتح" : "Reason for reopening"
+                  : isAr ? "سبب التصحيح" : "Reason for correction"}
               <Input
+                className="mt-1"
                 maxLength={500}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />
             </label>
             <p className="text-sm text-muted-foreground">
-              The original document and all previous decisions remain in
-              history.
+              {isAr
+                ? "يبقى المستند الأصلي وكل القرارات السابقة في السجل."
+                : "The original document and all previous decisions remain in history."}
               {correction === "unmatched" && report.state !== "dismissed"
-                ? " This removes the current match and clears its review status."
+                ? isAr
+                  ? " سيؤدي هذا إلى إزالة المطابقة الحالية ومسح حالة مراجعتها."
+                  : " This removes the current match and clears its review status."
                 : ""}
             </p>
             <Button
@@ -510,17 +589,18 @@ function ReportCard({
               onClick={() => save(correction, null, reason.trim())}
             >
               {correction === "dismissed"
-                ? "Dismiss report"
+                ? isAr ? "استبعاد التقرير" : "Dismiss report"
                 : report.state === "dismissed"
-                  ? "Reopen report"
-                  : "Clear patient match"}
+                  ? isAr ? "إعادة فتح التقرير" : "Reopen report"
+                  : isAr ? "إزالة مطابقة المريض" : "Clear patient match"}
             </Button>
             <Button
               size="sm"
               variant="ghost"
+              disabled={decide.isPending}
               onClick={() => setCorrection(null)}
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         ) : null}
@@ -639,11 +719,25 @@ function ReportInbox() {
     setPrevious(null);
   }
   if (!enabled)
-    return <p>Lab report import is not enabled for this installation.</p>;
+    return (
+      <p>
+        {isAr
+          ? "استيراد تقارير المختبر غير مفعّل في هذا النظام."
+          : "Lab report import is not enabled for this installation."}
+      </p>
+    );
   if (sessionStatus === "loading")
-    return <p role="status">Loading lab reports…</p>;
+    return (
+      <p role="status">{isAr ? "جارٍ تحميل تقارير المختبر…" : "Loading lab reports…"}</p>
+    );
   if (!canRead)
-    return <p>Clinical report access is unavailable for this account.</p>;
+    return (
+      <p>
+        {isAr
+          ? "لا يملك هذا الحساب صلاحية الوصول إلى التقارير السريرية."
+          : "Clinical report access is unavailable for this account."}
+      </p>
+    );
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -783,25 +877,33 @@ function ReportInbox() {
             />
             <CardTitle>
               {reportId
-                ? "Report unavailable"
+                ? isAr ? "التقرير غير متاح" : "Report unavailable"
                 : patientId
-                  ? "No reports in this view"
+                  ? isAr ? "لا توجد تقارير في هذا العرض" : "No reports in this view"
                   : filter === "unmatched"
-                    ? "No PDFs waiting for a match"
+                    ? isAr ? "لا توجد ملفات بانتظار المطابقة" : "No PDFs waiting for a match"
                     : filter === "unreviewed"
-                      ? "No reports waiting for review"
-                      : "No lab PDFs yet"}
+                      ? isAr ? "لا توجد تقارير بانتظار المراجعة" : "No reports waiting for review"
+                      : isAr ? "لا توجد ملفات مختبر بعد" : "No lab PDFs yet"}
             </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-sm text-muted-foreground">
               {reportId
-                ? "Return to the reports list or refresh to try again."
+                ? isAr
+                  ? "عد إلى قائمة التقارير أو حدّث الصفحة للمحاولة مرة أخرى."
+                  : "Return to the reports list or refresh to try again."
                 : patientId
-                  ? "Reports appear here after the patient match is confirmed."
+                  ? isAr
+                    ? "تظهر التقارير هنا بعد تأكيد مطابقة المريض."
+                    : "Reports appear here after the patient match is confirmed."
                   : filter === "unreviewed"
-                    ? "Matched reports appear here for a veterinarian or administrator to review."
-                    : "Upload a report from your lab portal, or choose another view to find existing reports."}
+                    ? isAr
+                      ? "تظهر التقارير المطابقة هنا ليراجعها طبيب بيطري أو مدير النظام."
+                      : "Matched reports appear here for a veterinarian or administrator to review."
+                    : isAr
+                      ? "ارفع تقريراً من بوابة المختبر، أو اختر عرضاً آخر للعثور على التقارير الحالية."
+                      : "Upload a report from your lab portal, or choose another view to find existing reports."}
             </p>
           </CardContent>
         </Card>
@@ -844,8 +946,9 @@ function ReportInbox() {
         </nav>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Original PDFs stay intact. Record lab values and follow-up separately in
-        the patient chart.
+        {isAr
+          ? "تبقى ملفات PDF الأصلية كما هي. سجّل قيم المختبر والمتابعة بشكل منفصل في ملف المريض."
+          : "Original PDFs stay intact. Record lab values and follow-up separately in the patient chart."}
       </p>
     </div>
   );
@@ -856,8 +959,15 @@ function LabReportsRoute() {
 }
 
 export default function LabReportsPage() {
+  const { locale } = useTranslation();
   return (
-    <Suspense fallback={<p>Loading lab reports…</p>}>
+    <Suspense
+      fallback={
+        <p role="status">
+          {locale === "ar" ? "جارٍ تحميل تقارير المختبر…" : "Loading lab reports…"}
+        </p>
+      }
+    >
       <LabReportsRoute />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useId } from "react";
 import { toast } from "sonner";
 import { Herd } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
@@ -40,8 +40,18 @@ export function TransferHeadsDialog({
   allHerds,
   onSuccess,
 }: TransferHeadsDialogProps) {
-  const { t } = useTranslation();
-  const candidateDestinations = allHerds.filter((h) => h.id !== sourceHerd.id);
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fieldId = useId();
+  // Heads can only move into an active herd of the same breeder; archived
+  // herds and other owners' herds were offered before.
+  const candidateDestinations = allHerds.filter(
+    (h) =>
+      h.id !== sourceHerd.id &&
+      h.status !== "archived" &&
+      h.clientId === sourceHerd.clientId
+  );
+  const defaultReason = isAr ? "مناقلة رؤوس بين القطعان" : "Transfer between herds";
   const [destinationHerdId, setDestinationHerdId] = useState<string>(
     candidateDestinations[0]?.id || ""
   );
@@ -54,22 +64,34 @@ export function TransferHeadsDialog({
   });
   const isSubmitting = transferHeadsMutation.isPending;
 
+  // The initial destination is captured on mount; if that herd is no longer
+  // a valid candidate (archived, list reloaded) the form would submit to it.
+  useEffect(() => {
+    if (!open) return;
+    if (!candidateDestinations.some((h) => h.id === destinationHerdId)) {
+      setDestinationHerdId(candidateDestinations[0]?.id || "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, candidateDestinations.map((h) => h.id).join("|")]);
+
   const destinationHerd = candidateDestinations.find(
     (h) => h.id === destinationHerdId
   );
 
   const isQuantityTooHigh = quantity > (sourceHerd.currentCount || 0);
-  const isInvalid = !destinationHerdId || quantity <= 0 || isQuantityTooHigh;
+  const isInvalid = !destinationHerd || quantity <= 0 || isQuantityTooHigh;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!destinationHerdId) {
-      toast.error("يرجى اختيار قطيع الوجهة");
+    if (!destinationHerd) {
+      toast.error(isAr ? "يرجى اختيار قطيع الوجهة" : "Select a destination herd");
       return;
     }
     if (quantity <= 0 || isQuantityTooHigh) {
       toast.error(
-        `الكمية غير صالحة. الحد الأقصى للنقل هو ${sourceHerd.currentCount} رأس`
+        isAr
+          ? `الكمية غير صالحة. الحد الأقصى للنقل هو ${sourceHerd.currentCount} رأس`
+          : `Invalid quantity. You can transfer at most ${sourceHerd.currentCount} heads`
       );
       return;
     }
@@ -81,7 +103,7 @@ export function TransferHeadsDialog({
         sourceHerdId: sourceHerd.id,
         targetHerdId: destinationHerdId,
         count: quantity,
-        reason: reason.trim() || "مناقلة رؤوس بين القطعان",
+        reason: reason.trim() || defaultReason,
         notes: notes.trim() || null,
         idempotencyKey,
       });
@@ -90,12 +112,14 @@ export function TransferHeadsDialog({
         sourceHerdId: sourceHerd.id,
         destinationHerdId,
         quantity,
-        reason: reason.trim() || "مناقلة رؤوس بين القطعان",
+        reason: reason.trim() || defaultReason,
         notes: notes.trim() || undefined,
         idempotencyKey,
       });
       toast.success(
-        `تم نقل ${quantity} رأس بنجاح إلى "${destinationHerd?.name || "قطيع الوجهة"}" في عملية ذرية موحدة`
+        isAr
+          ? `تم نقل ${quantity} رأس بنجاح إلى "${destinationHerd.name}"`
+          : `${quantity} heads transferred to "${destinationHerd.name}"`
       );
       onOpenChange(false);
       setReason("");
@@ -121,15 +145,21 @@ export function TransferHeadsDialog({
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
           {/* Destination Herd */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-destination`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.modals.destinationHerd} *
             </label>
             {candidateDestinations.length === 0 ? (
               <p className="text-xs text-muted-foreground p-3 rounded border border-border bg-muted/40">
-                لا توجد قطعان أخرى متاحة للنقل إليها حالياً.
+                {isAr
+                  ? "لا توجد قطعان نشطة أخرى لهذا المربي للنقل إليها حالياً."
+                  : "This breeder has no other active herds to transfer into."}
               </p>
             ) : (
               <select
+                id={`${fieldId}-destination`}
                 value={destinationHerdId}
                 onChange={(e) => setDestinationHerdId(e.target.value)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -137,7 +167,7 @@ export function TransferHeadsDialog({
               >
                 {candidateDestinations.map((h) => (
                   <option key={h.id} value={h.id}>
-                    {h.name} ({h.currentCount} رأس - {t.farms.species[h.species]})
+                    {h.name} ({h.currentCount} {isAr ? "رأس" : "heads"} - {t.farms.species[h.species]})
                   </option>
                 ))}
               </select>
@@ -146,11 +176,16 @@ export function TransferHeadsDialog({
 
           {/* Quantity */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
-              {t.farms.modals.quantity} (الحد الأقصى: {sourceHerd.currentCount}) *
+            <label
+              htmlFor={`${fieldId}-quantity`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
+              {t.farms.modals.quantity} ({isAr ? "الحد الأقصى:" : "max:"} {sourceHerd.currentCount}) *
             </label>
             <Input
+              id={`${fieldId}-quantity`}
               type="number"
+              inputMode="numeric"
               min={1}
               max={sourceHerd.currentCount}
               value={quantity || ""}
@@ -163,28 +198,30 @@ export function TransferHeadsDialog({
           {destinationHerd && (
             <div className="rounded-lg border border-border bg-muted/40 p-3.5 space-y-2.5">
               <div className="text-xs font-semibold text-foreground flex items-center justify-between">
-                <span>معاينة الرصيد بعد المناقلة الذرية:</span>
+                <span>
+                  {isAr ? "معاينة الرصيد بعد المناقلة:" : "Balance preview after transfer:"}
+                </span>
                 <span className="text-[11px] text-muted-foreground">
-                  عملية ذرية (Atomic)
+                  {isAr ? "عملية واحدة متكاملة" : "Single atomic operation"}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">
-                  القطيع الحالي ({sourceHerd.name}):
+                  {isAr ? "القطيع الحالي" : "This herd"} ({sourceHerd.name}):
                 </span>
-                <span className="font-semibold text-rose-600">
-                  {sourceHerd.currentCount} ➔{" "}
-                  {Math.max(0, sourceHerd.currentCount - (quantity || 0))} رأس (-
+                <span dir="ltr" className="font-semibold text-rose-600">
+                  {sourceHerd.currentCount} →{" "}
+                  {Math.max(0, sourceHerd.currentCount - (quantity || 0))} (-
                   {quantity || 0})
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">
-                  قطيع الوجهة ({destinationHerd.name}):
+                  {isAr ? "قطيع الوجهة" : "Destination herd"} ({destinationHerd.name}):
                 </span>
-                <span className="font-semibold text-emerald-600">
-                  {destinationHerd.currentCount} ➔{" "}
-                  {destinationHerd.currentCount + (quantity || 0)} رأس (+
+                <span dir="ltr" className="font-semibold text-emerald-600">
+                  {destinationHerd.currentCount} →{" "}
+                  {destinationHerd.currentCount + (quantity || 0)} (+
                   {quantity || 0})
                 </span>
               </div>
@@ -192,33 +229,49 @@ export function TransferHeadsDialog({
           )}
 
           {isQuantityTooHigh && (
-            <div className="flex items-center gap-1.5 text-xs text-destructive">
+            <div role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>الكمية المطلوبة تتجاوز عدد رؤوس القطيع المتوفرة!</span>
+              <span>
+                {isAr
+                  ? "الكمية المطلوبة تتجاوز عدد رؤوس القطيع المتوفرة!"
+                  : "The quantity exceeds the heads available in this herd."}
+              </span>
             </div>
           )}
 
           {/* Reason */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-reason`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.modals.reason}
             </label>
             <Input
+              id={`${fieldId}-reason`}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="مثال: نقل لمرحلة التسمين، مناقلة حظائر داخلية..."
+              placeholder={
+                isAr
+                  ? "مثال: نقل لمرحلة التسمين، مناقلة حظائر داخلية..."
+                  : "e.g. moved to fattening, internal pen transfer..."
+              }
             />
           </div>
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-notes`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.modals.notes}
             </label>
             <Textarea
+              id={`${fieldId}-notes`}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="ملاحظات توثيقية إضافية..."
+              placeholder={isAr ? "ملاحظات توثيقية إضافية..." : "Additional notes..."}
               rows={2}
             />
           </div>

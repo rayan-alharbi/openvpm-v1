@@ -25,6 +25,7 @@ import {
 export function CalendarSubscribe() {
   const { data: session } = useSession();
   const isAdmin = session?.user?.role === "admin";
+  const isViewer = session?.user?.role === "viewer";
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const utils = trpc.useUtils();
@@ -156,6 +157,15 @@ export function CalendarSubscribe() {
               </p>
             ) : null}
           </>
+        ) : isViewer ? (
+          // Viewers are read-only: the server's mutation guard rejects
+          // turning the feed on, so offer the next step instead of a button
+          // that can only fail.
+          <p className="mt-3 text-xs text-muted-foreground">
+            {isAr
+              ? "رابط التقويم غير مفعّل بعد. اطلب من أحد أعضاء الفريق تفعيله."
+              : "The calendar link is not turned on yet. Ask a team member to turn it on."}
+          </p>
         ) : (
           <Button
             size="sm"

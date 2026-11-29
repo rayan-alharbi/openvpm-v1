@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useId } from "react";
 import { toast } from "sonner";
 import { Herd, Holding, LivestockSpecies, LivestockPurpose } from "@/lib/farms/types";
 import { useTranslation } from "@/lib/i18n";
@@ -31,16 +31,23 @@ export function AddHerdDialog({
   holding,
   onSuccess,
 }: AddHerdDialogProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fieldId = useId();
   const [name, setName] = useState("");
   const [species, setSpecies] = useState<LivestockSpecies>("ovine");
   const [purpose, setPurpose] = useState<LivestockPurpose>("meat");
   const [ageGroup, setAgeGroup] = useState("");
-  const [currentCount, setCurrentCount] = useState<number>(50);
-  const [mewaHerdTag, setMewaHerdTag] = useState(
-    `MEWA-HRD-${Math.floor(10000 + Math.random() * 90000)}`
-  );
+  // Kept as text so an opening count of 0 can be entered (a numeric state
+  // rendered 0 as empty and the required input then blocked submission).
+  const [countInput, setCountInput] = useState("");
+  // Never pre-fill a made-up MEWA number: it would be saved as the herd's
+  // official identifier if the user did not notice and clear it.
+  const [mewaHerdTag, setMewaHerdTag] = useState("");
   const [notes, setNotes] = useState("");
+  const currentCount = /^\d+$/.test(countInput.trim())
+    ? parseInt(countInput.trim(), 10)
+    : -1;
   const utils = trpc.useUtils();
   const createHerdMutation = trpc.herds.createHerd.useMutation({
     onError: (err) => toast.error(err.message),
@@ -107,11 +114,18 @@ export function AddHerdDialog({
       await utils.herds.invalidate();
       onSuccess(newHerd);
       toast.success(
-        `تم تسجيل القطيع "${newHerd.name}" بنجاح (${newHerd.currentCount} رأس)`
+        isAr
+          ? `تم تسجيل القطيع "${newHerd.name}" بنجاح (${newHerd.currentCount} رأس)`
+          : `Herd "${newHerd.name}" registered (${newHerd.currentCount} heads)`
       );
       onOpenChange(false);
+      // Reset everything: a kept MEWA number would be reused on the next herd.
       setName("");
+      setSpecies("ovine");
+      setPurpose("meat");
       setAgeGroup("");
+      setCountInput("");
+      setMewaHerdTag("");
       setNotes("");
     } catch {
       // Handled by createHerdMutation.onError
@@ -127,20 +141,31 @@ export function AddHerdDialog({
             {t.farms.actions.addHerd}
           </DialogTitle>
           <DialogDescription>
-            إضافة وتسجيل قطيع مواشي جديد ضمن الحيازة ({holding.name})
+            {isAr
+              ? "إضافة وتسجيل قطيع مواشي جديد ضمن الحيازة"
+              : "Register a new livestock herd in the holding"}{" "}
+            (<bdi>{holding.name}</bdi>)
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
           {/* Herd Name */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-name`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.fields.name} *
             </label>
             <Input
+              id={`${fieldId}-name`}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="مثال: قطيع نعيمي مواليد الربيع، قطيع أبقار حلوب 2..."
+              placeholder={
+                isAr
+                  ? "مثال: قطيع نعيمي مواليد الربيع، قطيع أبقار حلوب 2..."
+                  : "e.g. Naimi spring lambs, dairy cows 2..."
+              }
               required
             />
           </div>
@@ -148,10 +173,14 @@ export function AddHerdDialog({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Species */}
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+              <label
+                htmlFor={`${fieldId}-species`}
+                className="block text-xs font-semibold text-muted-foreground mb-1.5"
+              >
                 {t.farms.fields.species} *
               </label>
               <select
+                id={`${fieldId}-species`}
                 value={species}
                 onChange={(e) => setSpecies(e.target.value as LivestockSpecies)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -168,10 +197,14 @@ export function AddHerdDialog({
 
             {/* Purpose */}
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+              <label
+                htmlFor={`${fieldId}-purpose`}
+                className="block text-xs font-semibold text-muted-foreground mb-1.5"
+              >
                 {t.farms.fields.purpose} *
               </label>
               <select
+                id={`${fieldId}-purpose`}
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value as LivestockPurpose)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -191,26 +224,36 @@ export function AddHerdDialog({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Current Count */}
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
-                {t.farms.fields.currentCount} (رأس) *
+              <label
+                htmlFor={`${fieldId}-count`}
+                className="block text-xs font-semibold text-muted-foreground mb-1.5"
+              >
+                {t.farms.fields.currentCount} ({isAr ? "رأس" : "heads"}) *
               </label>
               <Input
+                id={`${fieldId}-count`}
                 type="number"
                 min={0}
-                value={currentCount || ""}
-                onChange={(e) =>
-                  setCurrentCount(parseInt(e.target.value, 10) || 0)
-                }
+                step={1}
+                inputMode="numeric"
+                value={countInput}
+                onChange={(e) => setCountInput(e.target.value)}
+                placeholder={isAr ? "مثال: 50" : "e.g. 50"}
                 required
               />
             </div>
 
             {/* MEWA Herd Tag */}
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+              <label
+                htmlFor={`${fieldId}-mewa`}
+                className="block text-xs font-semibold text-muted-foreground mb-1.5"
+              >
                 {t.farms.mewaLabels.mewaHerdNumber}
               </label>
               <Input
+                id={`${fieldId}-mewa`}
+                dir="ltr"
                 value={mewaHerdTag}
                 onChange={(e) => setMewaHerdTag(e.target.value)}
                 placeholder="MEWA-HRD-XXXXX"
@@ -220,25 +263,41 @@ export function AddHerdDialog({
 
           {/* Age Group */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-age`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.fields.ageGroup}
             </label>
             <Input
+              id={`${fieldId}-age`}
               value={ageGroup}
               onChange={(e) => setAgeGroup(e.target.value)}
-              placeholder="مثال: مواليد 3-6 أشهر، بالغات منتجة، فحول..."
+              placeholder={
+                isAr
+                  ? "مثال: مواليد 3-6 أشهر، بالغات منتجة، فحول..."
+                  : "e.g. 3-6 month lambs, productive ewes, sires..."
+              }
             />
           </div>
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-notes`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.fields.notes}
             </label>
             <Textarea
+              id={`${fieldId}-notes`}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="بيانات الحظيرة، مصدر الشراء، أو ملاحظات صحية..."
+              placeholder={
+                isAr
+                  ? "بيانات الحظيرة، مصدر الشراء، أو ملاحظات صحية..."
+                  : "Pen details, purchase source or health notes..."
+              }
               rows={2}
             />
           </div>

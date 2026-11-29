@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import {
   AlertTriangle,
@@ -67,6 +67,46 @@ function titleCase(value: string): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+// Arabic for the archive status / kind / document-type enums. The server sends
+// some with underscores and some already spaced, so look them up normalized.
+const ARCHIVE_STATUS_AR: Record<string, string> = {
+  "co owner": "مالك مشارك",
+  "authorized contact": "جهة اتصال مفوّضة",
+  "billing contact": "جهة اتصال الفوترة",
+  "emergency contact": "جهة اتصال للطوارئ",
+  other: "أخرى",
+  completed: "مكتمل",
+  cancelled: "ملغى",
+  "no show": "لم يحضر",
+  unknown: "غير معروف",
+  active: "نشط",
+  expired: "منتهي",
+  ordered: "مطلوب",
+  partial: "جزئي",
+  final: "نهائي",
+  corrected: "مصحّح",
+  open: "مفتوح",
+  paid: "مدفوع",
+  void: "ملغى",
+  invoice: "فاتورة",
+  "credit note": "إشعار دائن",
+  estimate: "عرض سعر",
+  "patient record": "سجل مريض",
+  "lab report": "تقرير مختبر",
+  prescription: "وصفة",
+  appointment: "موعد",
+  financial: "مالي",
+  linked: "مرتبط",
+  "needs review": "بحاجة إلى مراجعة",
+  matched: "مطابق",
+};
+
+function archiveStatusLabel(value: string, isAr: boolean): string {
+  if (!isAr) return titleCase(value);
+  const key = value.replaceAll("_", " ").trim().toLowerCase();
+  return ARCHIVE_STATUS_AR[key] ?? titleCase(value);
+}
+
 export default function MigrationArchivePage() {
   const formatCurrency = useCurrencyFormatter();
   const { locale } = useTranslation();
@@ -105,6 +145,14 @@ export default function MigrationArchivePage() {
     setPage(0);
     setSelectedId(null);
   }
+
+  const detailRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!selectedId || !canExpand) return;
+    // Below xl the detail card renders after the whole list, out of sight.
+    if (window.matchMedia("(min-width: 1280px)").matches) return;
+    detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [selectedId, canExpand]);
 
   const activeSection = sections.find((item) => item.id === section)!;
   const sectionLabel = isAr
@@ -397,7 +445,7 @@ export default function MigrationArchivePage() {
                                 ? isAr
                                   ? "بحاجة إلى مراجعة"
                                   : "Needs review"
-                                : titleCase(item.status)}
+                                : archiveStatusLabel(item.status, isAr)}
                             </Badge>
                           </div>
                           <p className="mt-1 text-sm text-muted-foreground">
@@ -513,8 +561,12 @@ export default function MigrationArchivePage() {
                       />
                       {isAr ? "السابق" : "Previous"}
                     </Button>
-                    <span className="text-sm tabular-nums text-muted-foreground">
-                      {page + 1} / {totalPages}
+                    <span
+                      className="text-sm tabular-nums text-muted-foreground"
+                      aria-live="polite"
+                    >
+                      {isAr ? "صفحة " : "Page "}
+                      {metric(page + 1, locale)} / {metric(totalPages, locale)}
                     </span>
                     <Button
                       size="sm"
@@ -535,6 +587,7 @@ export default function MigrationArchivePage() {
 
             {selectedId && canExpand ? (
               <aside
+                ref={detailRef}
                 aria-label={isAr ? "تفاصيل السجل المستورد" : "Imported record details"}
                 className="min-w-0"
               >
@@ -680,7 +733,9 @@ function ArchiveDetail({
                       : isAr
                         ? "الكمية غير متوفرة"
                         : "Quantity unavailable"}
-                    {entry.status ? ` · ${entry.status}` : ""}
+                    {entry.status
+                      ? ` · ${archiveStatusLabel(entry.status, isAr)}`
+                      : ""}
                   </p>
                 </li>
               ))}
@@ -734,7 +789,8 @@ function ArchiveDetail({
     <div className="space-y-4 text-sm">
       <div>
         <p className="font-medium">
-          {data.record.documentNumber ?? titleCase(data.record.documentType)}
+          {data.record.documentNumber ??
+            archiveStatusLabel(data.record.documentType, isAr)}
         </p>
         <p className="text-muted-foreground">{data.record.clientName}</p>
       </div>
@@ -750,13 +806,20 @@ function ArchiveDetail({
       </dl>
       <div>
         <p className="font-medium">{isAr ? "البنود" : "Line items"}</p>
+        {data.entries.length === 0 ? (
+          <p className="mt-1 text-muted-foreground">
+            {isAr
+              ? "لا توجد بنود في ملف التصدير."
+              : "No line items in the source export."}
+          </p>
+        ) : (
         <ul className="mt-2 divide-y divide-border rounded-md border border-border">
           {data.entries.map((entry) => (
             <li key={entry.id} className="flex justify-between gap-3 p-3">
               <div className="min-w-0">
                 <p className="break-words">{entry.description}</p>
                 <p className="text-xs text-muted-foreground">
-                  {entry.quantity} × {formatCurrency(entry.unitPrice)}
+                  <bdi>{entry.quantity}</bdi> × {formatCurrency(entry.unitPrice)}
                 </p>
               </div>
               <span className="shrink-0 font-medium">
@@ -765,6 +828,7 @@ function ArchiveDetail({
             </li>
           ))}
         </ul>
+        )}
       </div>
       {data.allocations.length ? (
         <div>

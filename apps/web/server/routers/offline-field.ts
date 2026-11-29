@@ -39,6 +39,7 @@ import {
   visitWorkItems,
 } from "@openpims/db";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
 import { effectiveAmbulatoryWorkspaceSettings } from "../ambulatory-rollout";
 import {
   fieldPacketSchema,
@@ -182,8 +183,8 @@ export const offlineFieldRouter = createRouter({
             isNull(patients.deletedAt),
             input.query
               ? or(
-                  ilike(patients.name, `%${input.query}%`),
-                  ilike(clients.lastName, `%${input.query}%`),
+                  ilike(patients.name, containsLikePattern(input.query)),
+                  ilike(clients.lastName, containsLikePattern(input.query)),
                 )
               : undefined,
           ),

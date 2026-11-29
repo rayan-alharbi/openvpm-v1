@@ -112,7 +112,17 @@ export function BarcodeScannerWedge({
         target &&
         target !== inputRef.current &&
         (target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
           (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "button"));
+
+      // Keys typed into the scanner field itself (by hand or by the scanner)
+      // are submitted by its form with the whole value. Buffering them here too
+      // scanned only the fast tail of a code typed with a pause ("ABC…DEF" -> "DEF").
+      if (target && target === inputRef.current) {
+        bufferRef.current = "";
+        return;
+      }
 
       // Scanner keystroke timing: Hardware scanners output characters with ~5ms - 45ms gap.
       // If typing speed is fast (< 55ms) or buffer is already rolling, capture into wedge buffer.
@@ -158,9 +168,17 @@ export function BarcodeScannerWedge({
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
-      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     };
   }, [disabled, triggerScan]);
+
+  // Clear the status timer on unmount only. Clearing it whenever the listener
+  // re-subscribed (every cart change gives a new onScan) left the green
+  // "scanned" state stuck on after the first scan.
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    };
+  }, []);
 
   // Autofocus input
   useEffect(() => {
@@ -234,15 +252,18 @@ export function BarcodeScannerWedge({
       </form>
 
       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-        {scanStatus === "success" && lastScanned && (
-          <Badge
-            variant="outline"
-            className="bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 text-[11px] py-0.5 px-2 flex items-center gap-1 animate-in fade-in"
-          >
-            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-            <span className="font-mono">{lastScanned}</span>
-          </Badge>
-        )}
+        <span role="status" aria-live="polite">
+          {scanStatus === "success" && lastScanned && (
+            <Badge
+              variant="outline"
+              className="bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 text-[11px] py-0.5 px-2 flex items-center gap-1 animate-in fade-in"
+            >
+              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+              <span className="sr-only">{isAr ? "تم المسح:" : "Scanned:"}</span>
+              <span className="font-mono">{lastScanned}</span>
+            </Badge>
+          )}
+        </span>
 
         <Button
           type="button"

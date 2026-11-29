@@ -194,6 +194,9 @@ export async function POST(req: Request) {
     if (issueActionParsed.success) {
       const { invoiceId } = issueActionParsed.data;
       return await withTenant(db, practiceId, async (tx) => {
+        await tx.execute(
+          sql`select id from invoices where id = ${invoiceId} and practice_id = ${practiceId} for update`,
+        );
         const fullInvoice = await loadFullSaudiInvoice(invoiceId, practiceId, tx);
         if (fullInvoice.status === "issued" || fullInvoice.lockedAt !== null) {
           return NextResponse.json(fullInvoice, { status: 200 });
@@ -226,6 +229,31 @@ export async function POST(req: Request) {
           (await generateSequentialInvoiceNumber(tx, practiceId));
         const now = new Date();
 
+        // Line snapshots first: the database refuses line changes once issued.
+        for (let i = 0; i < totals.lines.length; i++) {
+          const calcLine = totals.lines[i];
+          const dbLine = lines[i];
+          if (dbLine) {
+            await tx
+              .update(invoiceItems)
+              .set({
+                total: calcLine.lineTotalSar,
+                taxRate: (calcLine.rateBasisPoints / 10000).toFixed(4),
+                taxAmount: calcLine.taxSar,
+                grossAmount: calcLine.grossLineAmountSar,
+                discount: calcLine.totalDiscountSar,
+                isTaxInclusive: calcLine.isTaxInclusive,
+                taxCategory: calcLine.taxCategory,
+              })
+              .where(
+                and(
+                  eq(invoiceItems.id, dbLine.id),
+                  eq(invoiceItems.invoiceId, invoiceId),
+                ),
+              );
+          }
+        }
+
         await tx
           .update(invoices)
           .set({
@@ -250,31 +278,6 @@ export async function POST(req: Request) {
               eq(invoices.status, "draft"),
             ),
           );
-
-        // Lock line items
-        for (let i = 0; i < totals.lines.length; i++) {
-          const calcLine = totals.lines[i];
-          const dbLine = lines[i];
-          if (dbLine) {
-            await tx
-              .update(invoiceItems)
-              .set({
-                total: calcLine.lineTotalSar,
-                taxRate: (calcLine.rateBasisPoints / 10000).toFixed(4),
-                taxAmount: calcLine.taxSar,
-                grossAmount: calcLine.grossLineAmountSar,
-                discount: calcLine.totalDiscountSar,
-                isTaxInclusive: calcLine.isTaxInclusive,
-                taxCategory: calcLine.taxCategory,
-              })
-              .where(
-                and(
-                  eq(invoiceItems.id, dbLine.id),
-                  eq(invoiceItems.invoiceId, invoiceId),
-                ),
-              );
-          }
-        }
 
         const issued = await loadFullSaudiInvoice(invoiceId, practiceId, tx);
         return NextResponse.json(issued, { status: 200 });

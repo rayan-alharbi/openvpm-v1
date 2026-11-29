@@ -13,14 +13,22 @@ import {
   portalCalendarDayDifference,
 } from "@/lib/portal/date";
 import { formatNumber, useTranslation } from "@/lib/i18n";
+import {
+  portalSexLabel,
+  portalSeverityLabel,
+  portalSpeciesLabel,
+} from "@/components/portal/pet-labels";
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
+// The vaccination certificate PDF is English-only, so its dates default to
+// English; on-screen dates pass the UI locale.
 function formatDate(
   d: string | Date | null,
-  timeZone?: string | null
+  timeZone?: string | null,
+  locale: string = "en"
 ): string {
-  return formatPortalDate(d, undefined, timeZone);
+  return formatPortalDate(d, undefined, timeZone, locale);
 }
 
 type Tab = "vaccinations" | "prescriptions" | "weights";
@@ -123,7 +131,9 @@ export default function PetDetailPage() {
         patientName: certificate.patient.name,
         species: certificate.patient.species,
         breed: certificate.patient.breed ?? undefined,
-        sex: certificate.patient.sex?.replace("_", " "),
+        sex: certificate.patient.sex
+          ? portalSexLabel(certificate.patient.sex, false)
+          : undefined,
         dob: certificate.patient.dob
           ? formatDate(certificate.patient.dob, certificateTimeZone)
           : undefined,
@@ -209,13 +219,19 @@ export default function PetDetailPage() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">{data.name}</h1>
           <p className="text-muted-foreground">
-            {[data.breed || data.species, data.color, calculatePortalAge(data.dob)]
+            {[
+              data.breed || portalSpeciesLabel(data.species, isAr),
+              data.color,
+              calculatePortalAge(data.dob, undefined, locale),
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
-          <p className="text-sm text-muted-foreground/80 capitalize">
-            {data.sex?.replace("_", " ")}
-          </p>
+          {data.sex ? (
+            <p className="text-sm text-muted-foreground/80">
+              {portalSexLabel(data.sex, isAr)}
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -240,9 +256,7 @@ export default function PetDetailPage() {
                       : "bg-warning-subtle text-warning-subtle-foreground"
                   }`}
                 >
-                  {isAr
-                    ? ({ mild: "خفيفة", moderate: "متوسطة", severe: "شديدة" } as Record<string, string>)[a.severity] ?? a.severity
-                    : a.severity}
+                  {portalSeverityLabel(a.severity, isAr)}
                 </span>
               </li>
             ))}
@@ -312,10 +326,10 @@ export default function PetDetailPage() {
                       <tr key={v.id}>
                         <td className="py-3 font-medium text-foreground">{v.vaccineName}</td>
                         <td className="py-3 text-muted-foreground tabular-data">
-                          {formatDate(v.administeredAt, practiceTimeZone)}
+                          {formatDate(v.administeredAt, practiceTimeZone, locale)}
                         </td>
                         <td className="py-3 text-muted-foreground tabular-data">
-                          {formatDate(v.nextDueDate, practiceTimeZone)}
+                          {formatDate(v.nextDueDate, practiceTimeZone, locale)}
                         </td>
                         <td className="py-3">
                           <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}>
@@ -383,7 +397,7 @@ export default function PetDetailPage() {
                       <td className="py-3 text-muted-foreground">{rx.frequency}</td>
                       <td className="py-3 text-muted-foreground tabular-data">{rx.refillsRemaining}</td>
                       <td className="py-3 text-muted-foreground tabular-data">
-                        {formatDate(rx.endDate, practiceTimeZone)}
+                        {formatDate(rx.endDate, practiceTimeZone, locale)}
                       </td>
                     </tr>
                   ))}
@@ -423,7 +437,14 @@ export default function PetDetailPage() {
                     ? parseFloat(data.weights[i + 1]!.weightKg)
                     : null;
                 const currentWeight = parseFloat(w.weightKg);
-                const diff = prevWeight !== null ? currentWeight - prevWeight : null;
+                // Round before choosing the sign/colour so a 0.04 kg change
+                // does not render as a green "+0.0 kg".
+                const diff =
+                  prevWeight !== null &&
+                  Number.isFinite(prevWeight) &&
+                  Number.isFinite(currentWeight)
+                    ? Math.round((currentWeight - prevWeight) * 10) / 10
+                    : null;
                 return (
                   <div
                     key={w.id}
@@ -439,7 +460,7 @@ export default function PetDetailPage() {
                         </span>
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {formatDate(w.recordedAt, practiceTimeZone)}
+                        {formatDate(w.recordedAt, practiceTimeZone, locale)}
                       </p>
                     </div>
                     {diff !== null && (

@@ -145,25 +145,27 @@ function displayMeasurement(
 function displayClinicalTemperature(
   value: number | string | null | undefined,
   measurementSystem: MeasurementSystem,
+  isAr = false,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "—";
   return measurementSystem === "us_customary"
-    ? `${roundClinicalMeasurement(celsiusToFahrenheit(parsed))} F`
-    : `${roundClinicalMeasurement(parsed)} C`;
+    ? `${roundClinicalMeasurement(celsiusToFahrenheit(parsed))} ${isAr ? "°ف" : "F"}`
+    : `${roundClinicalMeasurement(parsed)} ${isAr ? "°م" : "C"}`;
 }
 
 function displayClinicalWeight(
   value: number | string | null | undefined,
   measurementSystem: MeasurementSystem,
+  isAr = false,
 ): string {
   if (value === null || value === undefined || value === "") return "—";
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return "—";
   return measurementSystem === "us_customary"
-    ? `${roundClinicalMeasurement(kilogramsToPounds(parsed))} lb`
-    : `${roundClinicalMeasurement(parsed, 3)} kg`;
+    ? `${roundClinicalMeasurement(kilogramsToPounds(parsed))} ${isAr ? "رطل" : "lb"}`
+    : `${roundClinicalMeasurement(parsed, 3)} ${isAr ? "كجم" : "kg"}`;
 }
 
 function VitalNumberInput({
@@ -274,7 +276,9 @@ export function EncounterVitalsCard({
   );
   useUnsavedChangesGuard(
     hasContent,
-    "Vitals have not been recorded on the server. Leave and lose these values?",
+    isAr
+      ? "لم تُسجَّل العلامات الحيوية على الخادم بعد. هل تريد المغادرة وفقدان هذه القيم؟"
+      : "Vitals have not been recorded on the server. Leave and lose these values?",
   );
   const vitalsReady = Boolean(vitalsQuery.data) && !vitalsQuery.error;
   const canonicalTemperature = canonicalMeasurementInput(
@@ -422,7 +426,11 @@ export function EncounterVitalsCard({
                 onChange={updateField}
               />
               <VitalNumberInput
-                label={`BCS (1-${bodyConditionScale})`}
+                label={
+                  isAr
+                    ? `حالة الجسم BCS (1-${bodyConditionScale})`
+                    : `BCS (1-${bodyConditionScale})`
+                }
                 name="bodyConditionScore"
                 min={VITALS_BODY_CONDITION_MIN}
                 max={bodyConditionScale}
@@ -551,30 +559,48 @@ export function EncounterVitalsCard({
                   </p>
                   <dl className="grid grid-cols-3 gap-x-3 gap-y-2 text-sm sm:grid-cols-6">
                     <div>
-                      <dt className="text-xs text-muted-foreground">Temp</dt>
+                      <dt className="text-xs text-muted-foreground">
+                        {isAr ? "الحرارة" : "Temp"}
+                      </dt>
                       <dd>
                         {displayClinicalTemperature(
                           vital.temperatureC,
                           measurementSystem,
+                          isAr,
                         )}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-muted-foreground">HR</dt>
-                      <dd>{displayMeasurement(vital.heartRateBpm, " bpm")}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">RR</dt>
+                      <dt className="text-xs text-muted-foreground">
+                        {isAr ? "النبض" : "HR"}
+                      </dt>
                       <dd>
-                        {displayMeasurement(vital.respiratoryRateBpm, " bpm")}
+                        {displayMeasurement(
+                          vital.heartRateBpm,
+                          isAr ? " نبضة/د" : " bpm",
+                        )}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-muted-foreground">Weight</dt>
+                      <dt className="text-xs text-muted-foreground">
+                        {isAr ? "التنفس" : "RR"}
+                      </dt>
+                      <dd>
+                        {displayMeasurement(
+                          vital.respiratoryRateBpm,
+                          isAr ? " نفَس/د" : " bpm",
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        {isAr ? "الوزن" : "Weight"}
+                      </dt>
                       <dd>
                         {displayClinicalWeight(
                           vital.weightKg,
                           measurementSystem,
+                          isAr,
                         )}
                       </dd>
                     </div>
@@ -588,14 +614,20 @@ export function EncounterVitalsCard({
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-xs text-muted-foreground">Pain</dt>
+                      <dt className="text-xs text-muted-foreground">
+                        {isAr ? "الألم" : "Pain"}
+                      </dt>
                       <dd>{displayMeasurement(vital.painScore)}</dd>
                     </div>
                   </dl>
                   {vital.mucousMembrane || vital.capillaryRefillSec ? (
                     <p className="mt-2 text-xs text-muted-foreground">
-                      MM {vital.mucousMembrane ?? "—"} · CRT{" "}
-                      {displayMeasurement(vital.capillaryRefillSec, " sec")}
+                      {isAr ? "الأغشية المخاطية" : "MM"} {vital.mucousMembrane ?? "—"} ·{" "}
+                      {isAr ? "زمن امتلاء الشعيرات" : "CRT"}{" "}
+                      {displayMeasurement(
+                        vital.capillaryRefillSec,
+                        isAr ? " ث" : " sec",
+                      )}
                     </p>
                   ) : null}
                   {vital.notes ? (

@@ -101,9 +101,9 @@ describe("reports export UI", () => {
     );
 
     expect(source).toContain('import { EmptyState } from "@/components/common/empty-state"');
-    expect(revenueBlock).toContain('title="No collections for this period"');
-    expect(appointmentsBlock).toContain('title="No doctor breakdown available"');
-    expect(inventoryBlock).toContain('title="All stock levels OK"');
+    expect(revenueBlock).toContain('"No collections for this period"');
+    expect(appointmentsBlock).toContain('"No doctor breakdown available"');
+    expect(inventoryBlock).toContain('"All stock levels OK"');
   });
 
   it("does not leave report tabs loading forever when payloads are missing", () => {
@@ -127,7 +127,7 @@ describe("reports export UI", () => {
     ];
 
     expect(source).toContain("function ReportMissingData");
-    expect(source).toContain('title="Could not load report data"');
+    expect(source).toContain('"Could not load report data"');
     expect(source).not.toContain("isLoading || !data");
     expect(source).toContain("const settingsMissingData =");
     expect(source).toContain("reportSettings === undefined");

@@ -66,9 +66,11 @@ const DUE_FILTER_LABELS: Record<ReminderDueFilter, { en: string; ar: string }> =
 
 export default function CareRemindersPage() {
   const { data: session } = useSession();
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
   const isAr = locale === "ar";
   const utils = trpc.useUtils();
+  const outreachPanelRef = useRef<HTMLDivElement>(null);
+  const dismissPanelRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<ReminderStatusFilter>("open");
   const [due, setDue] = useState<ReminderDueFilter>("all");
   const [showCreate, setShowCreate] = useState(false);
@@ -90,7 +92,12 @@ export default function CareRemindersPage() {
   const [outreachChannel, setOutreachChannel] =
     useState<OutreachChannel>("email");
   const outreachRequestId = useRef<string | null>(null);
-  const query = trpc.careReminders.list.useQuery({ status, due, limit: 1000 });
+  // Keep the current list on screen while a new filter loads; without this
+  // every filter click blanked the whole page to a loading spinner.
+  const query = trpc.careReminders.list.useQuery(
+    { status, due, limit: 1000 },
+    { placeholderData: (previous) => previous },
+  );
   const patientSearch = trpc.patients.search.useQuery(
     { query: patientQuery, status: "active" },
     {
@@ -175,6 +182,21 @@ export default function CareRemindersPage() {
     setShowDismiss(false);
     setDismissalReason("");
   }, [status, due]);
+
+  // The composer and dismissal panels render above the table; when opened
+  // from a row far down the list they appeared off-screen and the click
+  // looked like it did nothing.
+  const outreachReminderId = outreachTarget?.reminderId ?? null;
+  useEffect(() => {
+    if (outreachReminderId) {
+      outreachPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [outreachReminderId]);
+  useEffect(() => {
+    if (showDismiss) {
+      dismissPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [showDismiss]);
 
   if (query.isLoading) {
     return (
@@ -300,7 +322,7 @@ export default function CareRemindersPage() {
                   patientId: selectedPatient.id,
                   title: title.trim(),
                   dueDate,
-                  notes: notes || undefined,
+                  notes: notes.trim() || undefined,
                 });
               }}
             >
@@ -356,6 +378,16 @@ export default function CareRemindersPage() {
                         {isAr
                           ? "تعذّر البحث عن المرضى. حاول مرة أخرى."
                           : "Patient search failed. Please try again."}
+                      </p>
+                    ) : null}
+                    {patientQuery.trim().length >= 2 &&
+                    !patientSearch.isFetching &&
+                    !patientSearch.error &&
+                    patientSearch.data?.length === 0 ? (
+                      <p className="text-xs text-muted-foreground" role="status">
+                        {isAr
+                          ? "لا يوجد مريض نشط يطابق البحث."
+                          : "No active patients match this search."}
                       </p>
                     ) : null}
                     {patientSearch.data?.length ? (
@@ -467,6 +499,7 @@ export default function CareRemindersPage() {
       ) : null}
 
       {showDismiss && selectedItems.length > 0 ? (
+        <div ref={dismissPanelRef} className="scroll-mt-4">
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0">
             <div>
@@ -543,9 +576,11 @@ export default function CareRemindersPage() {
             </form>
           </CardContent>
         </Card>
+        </div>
       ) : null}
 
       {outreachTarget ? (
+        <div ref={outreachPanelRef} className="scroll-mt-4">
         <Card>
           <CardHeader className="flex-row items-start justify-between space-y-0">
             <div>
@@ -660,6 +695,7 @@ export default function CareRemindersPage() {
             </form>
           </CardContent>
         </Card>
+        </div>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -739,7 +775,10 @@ export default function CareRemindersPage() {
             ) : null}
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent
+          aria-busy={query.isPlaceholderData}
+          className={query.isPlaceholderData ? "opacity-60 transition-opacity" : undefined}
+        >
           {status === "open" && manageable && items.length > 0 ? (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 p-3">
               <span className="text-sm text-muted-foreground">
@@ -893,7 +932,10 @@ export default function CareRemindersPage() {
                               variant="outline"
                               className="mt-2 capitalize"
                             >
-                              {item.patientStatus}
+                              {(t.patients.statusLabels as
+                                | Record<string, string>
+                                | undefined)?.[item.patientStatus] ??
+                                item.patientStatus}
                             </Badge>
                           ) : null}
                         </td>

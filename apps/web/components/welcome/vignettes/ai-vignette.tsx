@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Bot } from "lucide-react";
-import { AI_VIGNETTE } from "../welcome-copy";
+import { useTranslation } from "@/lib/i18n";
+import { aiVignetteFor } from "../welcome-copy";
 
 /**
  * The animated Polaroid image for the AI card: the question bubble POPS in
@@ -30,6 +31,9 @@ function useInViewport(ref: React.RefObject<Element | null>): boolean {
 }
 
 export function AiVignette() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const AI_VIGNETTE = aiVignetteFor(locale);
   const rootRef = useRef<HTMLDivElement>(null);
   const inView = useInViewport(rootRef);
 
@@ -38,10 +42,14 @@ export function AiVignette() {
       ref={rootRef}
       data-paused={inView ? undefined : ""}
       className="ai-vignette flex h-full w-full flex-col justify-center gap-2 bg-gradient-to-br from-violet-50 to-emerald-50 p-3"
-      aria-label={`Example: you ask "${AI_VIGNETTE.question}" and the AI answers "${AI_VIGNETTE.answer}"`}
+      aria-label={
+        isAr
+          ? `مثال: تسأل «${AI_VIGNETTE.question}» فيجيب الذكاء الاصطناعي «${AI_VIGNETTE.answer}»`
+          : `Example: you ask "${AI_VIGNETTE.question}" and the AI answers "${AI_VIGNETTE.answer}"`
+      }
     >
       <div className="flex justify-end">
-        <span className="ai-vignette-question max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-1.5 text-left text-xs leading-5 text-primary-foreground">
+        <span className="ai-vignette-question max-w-[85%] rounded-2xl rounded-ee-sm bg-primary px-3 py-1.5 text-start text-xs leading-5 text-primary-foreground">
           <span className="ai-vignette-qtext block">{AI_VIGNETTE.question}</span>
         </span>
       </div>
@@ -49,7 +57,7 @@ export function AiVignette() {
         <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-primary shadow-sm">
           <Bot className="h-3 w-3" aria-hidden="true" />
         </span>
-        <span className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-3 py-1.5 text-xs leading-5 text-foreground shadow-sm">
+        <span className="max-w-[85%] rounded-2xl rounded-ss-sm bg-white px-3 py-1.5 text-xs leading-5 text-foreground shadow-sm">
           {AI_VIGNETTE.answer}
         </span>
       </div>
@@ -69,6 +77,10 @@ export function AiVignette() {
           transform-origin: top left;
           animation: ai-vignette-pop-a 9s ease-out infinite;
         }
+        /* RTL: grow from the mirrored corners and type from the right. */
+        [dir="rtl"] .ai-vignette-question { transform-origin: bottom left; }
+        [dir="rtl"] .ai-vignette-answer { transform-origin: top right; }
+        [dir="rtl"] .ai-vignette-qtext { animation-name: ai-vignette-type-rtl; }
         .ai-vignette[data-paused] .ai-vignette-question,
         .ai-vignette[data-paused] .ai-vignette-qtext,
         .ai-vignette[data-paused] .ai-vignette-answer {
@@ -82,6 +94,10 @@ export function AiVignette() {
         }
         @keyframes ai-vignette-type {
           0%, 3% { clip-path: inset(0 100% 0 0); }
+          26%, 100% { clip-path: inset(0 0 0 0); }
+        }
+        @keyframes ai-vignette-type-rtl {
+          0%, 3% { clip-path: inset(0 0 0 100%); }
           26%, 100% { clip-path: inset(0 0 0 0); }
         }
         @keyframes ai-vignette-pop-a {

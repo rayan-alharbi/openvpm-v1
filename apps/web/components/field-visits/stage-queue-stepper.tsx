@@ -6,7 +6,8 @@ import { FieldVisitStageStatus } from "./types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { formatTime, useTranslation } from "@/lib/i18n";
+import { useTranslation } from "@/lib/i18n";
+import { formatRiyadhTime } from "./utils";
 
 interface StageQueueStepperProps {
   currentStage: FieldVisitStageStatus;
@@ -127,15 +128,19 @@ export function StageQueueStepper({
           </span>
         </div>
       ) : (
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 relative">
+        <ol
+          aria-label={isAr ? "مراحل الزيارة" : "Visit stages"}
+          className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 relative"
+        >
           {STAGES.map((stage, idx) => {
             const isCompleted = currentOrder > stage.order || currentStage === "completed";
             const isCurrent = currentStage === stage.key;
             const isPending = currentOrder < stage.order && !isCompleted;
 
             return (
-              <div
+              <li
                 key={stage.key}
+                aria-current={isCurrent ? "step" : undefined}
                 className={cn(
                   "relative flex flex-col p-3.5 rounded-lg border transition-all",
                   isCurrent &&
@@ -180,18 +185,18 @@ export function StageQueueStepper({
                 {/* Timestamps */}
                 {stage.key === "in_progress" && actualStartTime && (
                   <div className="mt-2 text-[11px] font-mono text-muted-foreground pt-1.5 border-t border-border/40">
-                    {isAr ? "بدأت:" : "Started:"} {formatTime(actualStartTime, locale)}
+                    {isAr ? "بدأت:" : "Started:"} {formatRiyadhTime(actualStartTime, locale)}
                   </div>
                 )}
                 {stage.key === "completed" && actualEndTime && (
                   <div className="mt-2 text-[11px] font-mono text-muted-foreground pt-1.5 border-t border-border/40">
-                    {isAr ? "اكتملت:" : "Completed:"} {formatTime(actualEndTime, locale)}
+                    {isAr ? "اكتملت:" : "Completed:"} {formatRiyadhTime(actualEndTime, locale)}
                   </div>
                 )}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ol>
       )}
     </div>
   );

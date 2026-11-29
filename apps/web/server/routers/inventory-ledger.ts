@@ -2,6 +2,7 @@ import { z } from "zod";
 import { and, desc, asc, eq, isNull, ilike, sql, type SQL, or, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
 import { randomUUID } from "node:crypto";
 import {
   inventoryBatches,
@@ -110,6 +111,41 @@ const stockQuantityInput = z
   .max(POSTGRES_INTEGER_MAX)
   .refine(isSupportedQuantity, "Use at most three decimal places.");
 
+/**
+ * Lock a count session that can still be edited. Submit, record and approve
+ * all take this row lock first, so the status read here cannot go stale.
+ */
+async function lockOpenCycleCount(
+  tx: Pick<Database, "select">,
+  practiceId: string,
+  cycleCountId: string
+) {
+  const [session] = await tx
+    .select({ id: inventoryCycleCounts.id, status: inventoryCycleCounts.status })
+    .from(inventoryCycleCounts)
+    .where(
+      and(
+        eq(inventoryCycleCounts.id, cycleCountId),
+        eq(inventoryCycleCounts.practiceId, practiceId),
+        isNull(inventoryCycleCounts.deletedAt)
+      )
+    )
+    .limit(1)
+    .for("update");
+  if (!session) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Cycle count session not found" });
+  }
+  // An approved count has already been applied to stock; changing it would
+  // let it be approved (and applied) a second time.
+  if (session.status === "approved" || session.status === "rejected") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Cycle count is already ${session.status} and can no longer be changed.`,
+    });
+  }
+  return session;
+}
+
 function formatLedgerRefNumber(prefix: string, createdAt: Date | string, id: string): string {
   const date = createdAt instanceof Date ? createdAt : new Date(createdAt);
   const year = Number.isNaN(date.getTime()) ? new Date().getUTCFullYear() : date.getUTCFullYear();
@@ -161,7 +197,7 @@ export const inventoryLedgerProcedures = {
         name: z.string().trim().min(1, "Location name is required.").max(255),
         code: z.string().trim().max(64).optional(),
         isDefault: z.boolean().default(false),
-        address: z.string().trim().optional(),
+        address: z.string().trim().max(500).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -223,7 +259,7 @@ export const inventoryLedgerProcedures = {
       }
       if (input.search) {
         conditions.push(
-          sql`(${ilike(inventoryBatches.batchNumber, `%${input.search}%`)} OR ${ilike(products.name, `%${input.search}%`)})`
+          sql`(${ilike(inventoryBatches.batchNumber, containsLikePattern(input.search))} OR ${ilike(products.name, containsLikePattern(input.search))})`
         );
       }
 
@@ -372,7 +408,7 @@ export const inventoryLedgerProcedures = {
         locationId: z.string().guid().optional(),
         unitOfMeasure: z.string().trim().max(64).default("unit"),
         unitConversionFactor: z.number().min(0.001).default(1),
-        notes: z.string().trim().optional(),
+        notes: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -533,7 +569,7 @@ export const inventoryLedgerProcedures = {
     .input(
       z.object({
         batchId: z.string().guid(),
-        reason: z.string().trim().optional(),
+        reason: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -751,7 +787,7 @@ export const inventoryLedgerProcedures = {
               stockQuantity: alloc.remainingBatchStock,
               status: alloc.remainingBatchStock <= 0 ? "depleted" : "active",
             })
-            .where(eq(inventoryBatches.id, alloc.batchId))
+            .where(and(eq(inventoryBatches.id, alloc.batchId), eq(inventoryBatches.practiceId, ctx.practiceId)))
             .returning();
 
           const [movement] = await tx
@@ -917,7 +953,7 @@ export const inventoryLedgerProcedures = {
           )
           .min(1, "At least one item must be included in transfer."),
         idempotencyKey: z.string().trim().min(1, "Idempotency key is required.").max(128),
-        notes: z.string().trim().optional(),
+        notes: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1298,7 +1334,7 @@ export const inventoryLedgerProcedures = {
     .input(
       z.object({
         locationId: z.string().guid(),
-        notes: z.string().trim().optional(),
+        notes: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1357,40 +1393,50 @@ export const inventoryLedgerProcedures = {
         cycleCountId: z.string().guid(),
         itemId: z.string().guid(),
         countedQuantity: z.number().min(0),
-        notes: z.string().trim().optional(),
+        notes: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       await assertActivePractice(ctx);
 
-      const [item] = await ctx.db
-        .select()
-        .from(inventoryCycleCountItems)
-        .where(
-          and(
-            eq(inventoryCycleCountItems.id, input.itemId),
-            eq(inventoryCycleCountItems.practiceId, ctx.practiceId)
+      return ctx.db.transaction(async (tx) => {
+        const session = await lockOpenCycleCount(tx, ctx.practiceId, input.cycleCountId);
+
+        const [item] = await tx
+          .select()
+          .from(inventoryCycleCountItems)
+          .where(
+            and(
+              eq(inventoryCycleCountItems.id, input.itemId),
+              eq(inventoryCycleCountItems.cycleCountId, session.id),
+              eq(inventoryCycleCountItems.practiceId, ctx.practiceId)
+            )
           )
-        )
-        .limit(1);
+          .limit(1);
 
-      if (!item) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Cycle count item not found" });
-      }
+        if (!item) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Cycle count item not found" });
+        }
 
-      const variance = roundQuantity(input.countedQuantity - Number(item.systemQuantity));
+        const variance = roundQuantity(input.countedQuantity - Number(item.systemQuantity));
 
-      const [updated] = await ctx.db
-        .update(inventoryCycleCountItems)
-        .set({
-          countedQuantity: input.countedQuantity,
-          variance,
-          notes: input.notes ?? item.notes,
-        })
-        .where(eq(inventoryCycleCountItems.id, item.id))
-        .returning();
+        const [updated] = await tx
+          .update(inventoryCycleCountItems)
+          .set({
+            countedQuantity: input.countedQuantity,
+            variance,
+            notes: input.notes ?? item.notes,
+          })
+          .where(
+            and(
+              eq(inventoryCycleCountItems.id, item.id),
+              eq(inventoryCycleCountItems.cycleCountId, session.id)
+            )
+          )
+          .returning();
 
-      return updated!;
+        return updated!;
+      });
     }),
 
   submitCycleCount: inventoryManagerProcedure
@@ -1402,7 +1448,7 @@ export const inventoryLedgerProcedures = {
             z.object({
               id: z.string().guid(),
               countedQuantity: z.number().min(0),
-              notes: z.string().trim().optional(),
+              notes: z.string().trim().max(2000).optional(),
             })
           )
           .optional(),
@@ -1412,15 +1458,30 @@ export const inventoryLedgerProcedures = {
       await assertActivePractice(ctx);
 
       return ctx.db.transaction(async (tx) => {
+        const current = await lockOpenCycleCount(tx, ctx.practiceId, input.cycleCountId);
+
         if (input.items && input.items.length > 0) {
           for (const it of input.items) {
+            // Only lines of this session (and clinic) can be counted.
             const [existing] = await tx
               .select({ systemQuantity: inventoryCycleCountItems.systemQuantity })
               .from(inventoryCycleCountItems)
-              .where(eq(inventoryCycleCountItems.id, it.id))
+              .where(
+                and(
+                  eq(inventoryCycleCountItems.id, it.id),
+                  eq(inventoryCycleCountItems.cycleCountId, current.id),
+                  eq(inventoryCycleCountItems.practiceId, ctx.practiceId)
+                )
+              )
               .limit(1);
 
-            if (existing) {
+            if (!existing) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Cycle count line not found in this session.",
+              });
+            }
+            {
               const variance = roundQuantity(it.countedQuantity - Number(existing.systemQuantity));
               await tx
                 .update(inventoryCycleCountItems)
@@ -1429,7 +1490,12 @@ export const inventoryLedgerProcedures = {
                   variance,
                   notes: it.notes ?? null,
                 })
-                .where(eq(inventoryCycleCountItems.id, it.id));
+                .where(
+                  and(
+                    eq(inventoryCycleCountItems.id, it.id),
+                    eq(inventoryCycleCountItems.cycleCountId, current.id)
+                  )
+                );
             }
           }
         }
@@ -1440,12 +1506,16 @@ export const inventoryLedgerProcedures = {
           .where(
             and(
               eq(inventoryCycleCounts.id, input.cycleCountId),
-              eq(inventoryCycleCounts.practiceId, ctx.practiceId)
+              eq(inventoryCycleCounts.practiceId, ctx.practiceId),
+              inArray(inventoryCycleCounts.status, ["draft", "pending_approval"])
             )
           )
           .returning();
+        if (!session) {
+          throw new TRPCError({ code: "CONFLICT", message: "Cycle count changed concurrently." });
+        }
 
-        return session!;
+        return session;
       });
     }),
 
@@ -1480,6 +1550,14 @@ export const inventoryLedgerProcedures = {
         if (!session) {
           throw new TRPCError({ code: "NOT_FOUND", message: "Cycle count session not found" });
         }
+        // Approving applies each variance to stock; a second approval (double
+        // click, two managers) must not apply the same variance twice.
+        if (session.status === "approved" || session.status === "rejected") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `Cycle count is already ${session.status}.`,
+          });
+        }
 
         const items = await tx
           .select()
@@ -1504,7 +1582,7 @@ export const inventoryLedgerProcedures = {
                 stockQuantity: item.countedQuantity,
                 status: Number(item.countedQuantity) <= 0 ? "depleted" : "active",
               })
-              .where(eq(inventoryBatches.id, item.batchId));
+              .where(and(eq(inventoryBatches.id, item.batchId), eq(inventoryBatches.practiceId, ctx.practiceId)));
           }
 
           // Reconcile product stock
@@ -1540,8 +1618,18 @@ export const inventoryLedgerProcedures = {
             approvedBy: ctx.user.id,
             approvedAt: new Date(),
           })
-          .where(eq(inventoryCycleCounts.id, session.id))
+          .where(
+            and(
+              eq(inventoryCycleCounts.id, session.id),
+              eq(inventoryCycleCounts.practiceId, ctx.practiceId),
+              inArray(inventoryCycleCounts.status, ["draft", "pending_approval"])
+            )
+          )
           .returning();
+        if (!approved) {
+          // Throwing rolls back the stock changes made above.
+          throw new TRPCError({ code: "CONFLICT", message: "Cycle count changed concurrently." });
+        }
 
         return approved!;
       });
@@ -1722,7 +1810,7 @@ export const inventoryLedgerProcedures = {
         condition: z.enum(["restockable", "damaged", "expired", "used"]),
         referenceId: z.string().max(128).optional(),
         idempotencyKey: z.string().trim().min(1, "Idempotency key is required.").max(128),
-        reason: z.string().trim().optional(),
+        reason: z.string().trim().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -1758,16 +1846,66 @@ export const inventoryLedgerProcedures = {
           reason: input.reason ?? null,
         });
 
-        let balanceAfterVal = 0;
+        // The product, batch and location must all belong to this clinic
+        // (and the batch to this product) before any stock is touched.
+        const [product] = await tx
+          .select({ id: products.id, stockQuantity: products.stockQuantity })
+          .from(products)
+          .where(
+            and(
+              eq(products.id, input.productId),
+              eq(products.practiceId, ctx.practiceId),
+              isNull(products.deletedAt)
+            )
+          )
+          .limit(1);
+        if (!product) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Product not found." });
+        }
+        if (input.batchId) {
+          const [batch] = await tx
+            .select({ id: inventoryBatches.id })
+            .from(inventoryBatches)
+            .where(
+              and(
+                eq(inventoryBatches.id, input.batchId),
+                eq(inventoryBatches.practiceId, ctx.practiceId),
+                eq(inventoryBatches.productId, input.productId)
+              )
+            )
+            .limit(1);
+          if (!batch) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Batch not found for this product." });
+          }
+        }
+        if (input.locationId) {
+          const [location] = await tx
+            .select({ id: inventoryLocations.id })
+            .from(inventoryLocations)
+            .where(
+              and(
+                eq(inventoryLocations.id, input.locationId),
+                eq(inventoryLocations.practiceId, ctx.practiceId)
+              )
+            )
+            .limit(1);
+          if (!location) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Location not found." });
+          }
+        }
+
+        let balanceAfterVal = Number(product.stockQuantity ?? 0);
 
         if (outcome.affectsSellableStock) {
           // Restock product
-          await tx
+          const [restocked] = await tx
             .update(products)
             .set({
               stockQuantity: sql`${products.stockQuantity} + ${input.quantity}`,
             })
-            .where(and(eq(products.id, input.productId), eq(products.practiceId, ctx.practiceId)));
+            .where(and(eq(products.id, input.productId), eq(products.practiceId, ctx.practiceId)))
+            .returning({ stockQuantity: products.stockQuantity });
+          balanceAfterVal = Number(restocked?.stockQuantity ?? balanceAfterVal);
 
           if (input.batchId) {
             const [updatedBatch] = await tx
@@ -1776,7 +1914,12 @@ export const inventoryLedgerProcedures = {
                 stockQuantity: sql`${inventoryBatches.stockQuantity} + ${input.quantity}`,
                 status: "active",
               })
-              .where(eq(inventoryBatches.id, input.batchId))
+              .where(
+                and(
+                  eq(inventoryBatches.id, input.batchId),
+                  eq(inventoryBatches.practiceId, ctx.practiceId)
+                )
+              )
               .returning();
             balanceAfterVal = Number(updatedBatch?.stockQuantity ?? 0);
           }

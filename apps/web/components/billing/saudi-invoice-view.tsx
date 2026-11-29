@@ -39,8 +39,13 @@ import { PaymentDialog } from "./payment-dialog";
 import { CreditNoteDialog } from "./credit-note-dialog";
 import { InvoicePrintActions } from "./invoice-print-actions";
 import { type ThermalReceiptData } from "./thermal-receipt-view";
-import { halalasToSar } from "@/lib/billing/saudi-tax";
 import { formatRiyadhDateTime } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
+import {
+  halalasToSarString,
+  moneyToHalalas,
+} from "./billing-money";
+import { invoiceLineFigures, splitCreditByInvoice, type LineFigures } from "./invoice-figures";
 import {
   generateSaudiInvoicePdf,
   generateSaudiCreditNotePdf,
@@ -83,6 +88,7 @@ export interface SaudiInvoiceViewProps {
     patientSpecies?: string | null;
     patientBreed?: string | null;
     isTaxInclusive?: boolean;
+    taxCategory?: string | null;
     currency?: string;
     zatcaQrPayload?: string | null;
     taxRegistrationStatus?: "registered" | "unregistered";
@@ -98,6 +104,9 @@ export interface SaudiInvoiceViewProps {
       taxCategory?: string | null;
       vatRate?: number | string | null;
       vatAmount?: number | string | null;
+      taxAmount?: number | string | null;
+      grossAmount?: number | string | null;
+      isTaxInclusive?: boolean | null;
       total: number | string;
       itemType: string;
       productBarcode?: string | null;
@@ -187,19 +196,28 @@ function formatSar(amount: number | string | null | undefined): string {
   return `${n.toFixed(2)} ر.س.`;
 }
 
+function formatHalalas(halalas: number): string {
+  return `${halalasToSarString(halalas)} ر.س.`;
+}
+
 export function SaudiInvoiceView({
   invoice,
-  practiceName = "عيادة الرياض البيطرية المتقدمة",
-  practiceArabicName = "عيادة الرياض البيطرية المتقدمة",
-  practiceVatNumber = "300000000000003",
-  practiceAddress = "طريق الملك فهد، الرياض، المملكة العربية السعودية",
-  practicePhone = "+966 11 234 5678",
+  // No placeholder seller data: a made-up VAT number, address or phone would
+  // be printed on a real clinic's tax invoice and encoded in its ZATCA QR.
+  // Without a valid VAT number the document is shown as unregistered.
+  practiceName = "",
+  practiceArabicName,
+  practiceVatNumber,
+  practiceAddress,
+  practicePhone,
   practiceCrNumber,
-  branchName = "الفرع الرئيسي",
+  branchName,
   taxRegistrationStatus = "registered",
   canManageBilling = true,
   onRefresh,
 }: SaudiInvoiceViewProps) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
 
   // Modals state
@@ -261,22 +279,39 @@ export function SaudiInvoiceView({
     return Number.isFinite(a) ? a : 0;
   }, [invoice.adjustedAmount]);
 
-  const balanceDueNumber = useMemo(() => {
-    const b = totalNumber - paidAmountNumber - adjustedAmountNumber;
-    return b > 0 ? b : 0;
-  }, [totalNumber, paidAmountNumber, adjustedAmountNumber]);
+  // Balance and status are decided in whole halalas: float subtraction such
+  // as 100.10 - 50.05 - 50.05 left a 0.00000000000001 "balance" that kept a
+  // settled invoice partially paid.
+  const totalHalalas = moneyToHalalas(invoice.total);
+  const paidHalalas = moneyToHalalas(invoice.paidAmount);
+  const adjustedHalalas = moneyToHalalas(invoice.adjustedAmount);
+  const balanceDueHalalas = Math.max(0, totalHalalas - paidHalalas - adjustedHalalas);
+  const balanceDueNumber = balanceDueHalalas / 100;
 
   // Determine Saudi display status
   const currentStatus = useMemo((): string => {
     if (invoice.status === "void") return "void";
     if (invoice.status === "draft") return "draft";
-    if (adjustedAmountNumber >= totalNumber && totalNumber > 0) return "credited";
-    if (paidAmountNumber + adjustedAmountNumber >= totalNumber && totalNumber > 0)
+    if (adjustedHalalas >= totalHalalas && totalHalalas > 0) return "credited";
+    if (paidHalalas + adjustedHalalas >= totalHalalas && totalHalalas > 0)
       return "paid";
-    if (paidAmountNumber > 0) return "partially_paid";
+    if (paidHalalas > 0 || adjustedHalalas > 0) return "partially_paid";
     if (invoice.status === "overdue") return "overdue";
     return "issued";
-  }, [invoice.status, totalNumber, paidAmountNumber, adjustedAmountNumber]);
+  }, [invoice.status, totalHalalas, paidHalalas, adjustedHalalas]);
+
+  // Per-line figures from what this invoice charged, not from the clinic's
+  // current VAT registration (that only decides the VAT number and the QR).
+  const figuresById = useMemo(() => invoiceLineFigures(invoice), [invoice]);
+  const lineFigures = (it: { id: string }): LineFigures =>
+    figuresById.get(it.id) ?? {
+      qty: 1,
+      unitHalalas: 0,
+      netHalalas: 0,
+      vatHalalas: 0,
+      grossHalalas: 0,
+      ratePercent: 0,
+    };
 
   const statusMeta = STATUS_CONFIG[currentStatus] ?? STATUS_CONFIG.draft;
   const StatusIcon = statusMeta.icon;
@@ -312,7 +347,7 @@ export function SaudiInvoiceView({
 
       return generateZatcaTlv({
         sellerName: practiceArabicName || practiceName,
-        vatNumber: practiceVatNumber,
+        vatNumber: practiceVatNumber ?? "",
         timestamp: issueTimeStr,
         total: totalNumber.toFixed(2),
         vatTotal: taxNumber.toFixed(2),
@@ -346,7 +381,7 @@ export function SaudiInvoiceView({
         arabicName: practiceArabicName || practiceName,
         vatNumber: isClinicRegistered ? practiceVatNumber : null,
         crNumber: practiceCrNumber || undefined,
-        branchName: branchName || "الفرع الرئيسي",
+        branchName: branchName || null,
         address: practiceAddress,
         phone: practicePhone,
         taxRegistrationStatus: isClinicRegistered ? "registered" : "unregistered",
@@ -366,20 +401,17 @@ export function SaudiInvoiceView({
         : undefined,
       cashierName: "كاشير العيادة",
       items: items.map((it) => {
-        const qty = Number(it.quantity) || 1;
-        const unitP = Number(it.unitPrice) || 0;
-        const lineTotal = Number(it.total) || unitP * qty;
-        const vat = it.taxable !== false ? lineTotal * 0.15 : 0;
+        const line = lineFigures(it);
         return {
           id: it.id,
           code: it.itemType,
           description: it.description,
           arabicDescription: it.arabicDescription,
-          quantity: qty,
-          unitPriceSar: unitP,
-          vatAmountSar: vat,
-          lineTotalSar: lineTotal + vat,
-          vatRatePercent: it.taxable !== false ? 15 : 0,
+          quantity: line.qty,
+          unitPriceSar: halalasToSarString(line.unitHalalas),
+          vatAmountSar: halalasToSarString(line.vatHalalas),
+          lineTotalSar: halalasToSarString(line.grossHalalas),
+          vatRatePercent: line.ratePercent,
           productBarcode: it.productBarcode,
         };
       }),
@@ -427,41 +459,27 @@ export function SaudiInvoiceView({
     paidAmountNumber,
     balanceDueNumber,
     paymentsQuery.data,
+    figuresById,
     zatcaQrPayload,
   ]);
 
   // Mutations
   const issueSaudiInvoice = trpc.saudiBilling.issueInvoice.useMutation();
-  const updateStatusMutation = trpc.billing.updateInvoiceStatus.useMutation();
 
   // Action: Issue Invoice (Locks lines snapshot)
   const handleConfirmIssueInvoice = async () => {
+    if (isIssuing) return;
     setIsIssuing(true);
     try {
-      try {
-        await issueSaudiInvoice.mutateAsync({
-          invoiceId: invoice.id,
-        });
-      } catch (e: any) {
-        // A ZATCA rejection (missing data, wrong status, no permission) must be
-        // shown; marking the invoice "sent" would skip issuance and the line lock.
-        const code = e?.data?.code;
-        if (
-          code === "BAD_REQUEST" ||
-          code === "CONFLICT" ||
-          code === "FORBIDDEN" ||
-          code === "UNAUTHORIZED" ||
-          code === "PRECONDITION_FAILED"
-        ) {
-          throw e;
-        }
-        await updateStatusMutation.mutateAsync({
-          id: invoice.id,
-          status: "sent",
-        });
-      }
+      // No fallback: marking the invoice "sent" after any failure would skip
+      // ZATCA issuance and the line lock while reporting success.
+      await issueSaudiInvoice.mutateAsync({ invoiceId: invoice.id });
 
-      toast.success("تم إصدار الفاتورة الضريبية وقفل البنود بنجاح (ZATCA Locked)");
+      toast.success(
+        isAr
+          ? "تم إصدار الفاتورة الضريبية وقفل البنود بنجاح"
+          : "Tax invoice issued and its lines locked"
+      );
       utils.billing.listInvoices.invalidate();
       utils.billing.getInvoice.invalidate({ id: invoice.id });
       utils.billing.arSummary.invalidate();
@@ -473,7 +491,7 @@ export function SaudiInvoiceView({
       setIsIssueConfirmOpen(false);
     } catch (err: any) {
       console.error("Failed to issue invoice:", err);
-      toast.error(err?.message || "فشل إصدار الفاتورة");
+      toast.error(err?.message || (isAr ? "فشل إصدار الفاتورة" : "Couldn't issue the invoice"));
     } finally {
       setIsIssuing(false);
     }
@@ -509,21 +527,18 @@ export function SaudiInvoiceView({
         patientName: invoice.patientName ?? undefined,
         zatcaQrPayload: isClinicRegistered ? (zatcaQrPayload ?? undefined) : undefined,
         items: items.map((it): SaudiInvoiceLineItem => {
-          const unitP = Number(it.unitPrice) || 0;
-          const qty = Number(it.quantity) || 1;
-          const lineTotal = Number(it.total) || unitP * qty;
-          const vat = it.taxable !== false && isClinicRegistered ? lineTotal * 0.15 : 0;
+          const line = lineFigures(it);
           return {
             id: it.id,
             code: it.code || it.itemType,
             description: it.description,
             arabicDescription: it.arabicDescription ?? undefined,
-            quantity: qty,
-            unitPrice: unitP,
-            vatCategory: it.taxCategory ?? (it.taxable !== false && isClinicRegistered ? "standard" : "exempt"),
-            vatRate: it.taxable !== false && isClinicRegistered ? 15 : 0,
-            vatAmount: vat,
-            lineTotal: lineTotal + vat,
+            quantity: line.qty,
+            unitPrice: line.unitHalalas / 100,
+            vatCategory: line.ratePercent > 0 ? "standard" : it.taxCategory === "standard_15" || !it.taxCategory ? "exempt" : it.taxCategory,
+            vatRate: line.ratePercent,
+            vatAmount: line.vatHalalas / 100,
+            lineTotal: line.grossHalalas / 100,
           };
         }),
         summary: {
@@ -537,10 +552,10 @@ export function SaudiInvoiceView({
 
       const doc = generateSaudiInvoicePdf(pdfData);
       doc.save(`ZATCA-Invoice-${pdfData.invoiceNumber}.pdf`);
-      toast.success("تم تنزيل الفاتورة الضريبية المعتمدة بصيغة PDF");
+      toast.success(isAr ? "تم تنزيل الفاتورة الضريبية بصيغة PDF" : "Tax invoice PDF downloaded");
     } catch (err: any) {
       console.error("Failed to generate PDF:", err);
-      toast.error("فشل تنزيل ملف الفاتورة PDF");
+      toast.error(isAr ? "فشل تنزيل ملف الفاتورة PDF" : "Couldn't download the invoice PDF");
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -554,9 +569,12 @@ export function SaudiInvoiceView({
     createdAt?: Date | string | null;
   }) => {
     try {
-      const amt = Number(adj.amount) || 0;
-      const base = amt / 1.15;
-      const vat = amt - base;
+      // Reverse the VAT this invoice charged, whatever the registration is now.
+      const grossHalalas = Math.max(0, moneyToHalalas(adj.amount));
+      const { netHalalas, vatHalalas, ratePercent } = splitCreditByInvoice(invoice, grossHalalas);
+      const amt = grossHalalas / 100;
+      const base = netHalalas / 100;
+      const vat = vatHalalas / 100;
 
       const creditPdfData = {
         invoiceNumber: `CN-${adj.id.slice(0, 8).toUpperCase()}`,
@@ -587,8 +605,8 @@ export function SaudiInvoiceView({
             description: adj.reason || "إشعار دائن وتسوية ضريبية",
             quantity: 1,
             unitPrice: base,
-            vatCategory: "standard",
-            vatRate: 15,
+            vatCategory: ratePercent > 0 ? "standard" : "exempt",
+            vatRate: ratePercent,
             vatAmount: vat,
             lineTotal: amt,
           },
@@ -604,10 +622,10 @@ export function SaudiInvoiceView({
 
       const doc = generateSaudiCreditNotePdf(creditPdfData);
       doc.save(`ZATCA-CreditNote-${creditPdfData.invoiceNumber}.pdf`);
-      toast.success("تم تنزيل الإشعار الدائن بصيغة PDF");
+      toast.success(isAr ? "تم تنزيل الإشعار الدائن بصيغة PDF" : "Credit note PDF downloaded");
     } catch (e) {
       console.error("Failed to generate credit note PDF:", e);
-      toast.error("فشل تنزيل الإشعار الدائن");
+      toast.error(isAr ? "فشل تنزيل الإشعار الدائن" : "Couldn't download the credit note PDF");
     }
   };
 
@@ -620,8 +638,17 @@ export function SaudiInvoiceView({
 
   const isDraft = currentStatus === "draft";
   const isIssued = currentStatus === "issued" || currentStatus === "sent";
-  const canRecordPayment = canManageBilling && !isDraft && balanceDueNumber > 0.009;
-  const canIssueCreditNote = canManageBilling && !isDraft && totalNumber > 0;
+  const isVoid = currentStatus === "void";
+  // A void invoice takes no payments or credit notes (the server rejects
+  // both), and a fully credited one has nothing left to credit.
+  const canRecordPayment =
+    canManageBilling && !isDraft && !isVoid && balanceDueHalalas > 0;
+  const canIssueCreditNote =
+    canManageBilling &&
+    !isDraft &&
+    !isVoid &&
+    totalHalalas > 0 &&
+    adjustedHalalas < totalHalalas;
 
   return (
     <div
@@ -692,7 +719,7 @@ export function SaudiInvoiceView({
               size="sm"
             >
               <FileCheck className="h-4 w-4" />
-              إصدار الفاتورة الضريبية
+              {isAr ? "إصدار الفاتورة الضريبية" : "Issue tax invoice"}
             </Button>
           )}
 
@@ -705,7 +732,7 @@ export function SaudiInvoiceView({
               size="sm"
             >
               <CreditCard className="h-4 w-4" />
-              تسجيل دفعة (Payment)
+              {isAr ? "تسجيل دفعة" : "Record payment"}
             </Button>
           )}
 
@@ -719,7 +746,7 @@ export function SaudiInvoiceView({
               size="sm"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              إصدار إشعار دائن (Credit Note)
+              {isAr ? "إصدار إشعار دائن" : "Issue credit note"}
             </Button>
           )}
 
@@ -882,11 +909,7 @@ export function SaudiInvoiceView({
             <tbody className="divide-y divide-border/60">
               {items.length > 0 ? (
                 items.map((item, idx) => {
-                  const qty = Number(item.quantity) || 1;
-                  const unitP = Number(item.unitPrice) || 0;
-                  const lineTotal = Number(item.total) || unitP * qty;
-                  const vat = item.taxable !== false && isClinicRegistered ? lineTotal * 0.15 : 0;
-                  const gross = lineTotal + vat;
+                  const line = lineFigures(item);
 
                   return (
                     <tr key={item.id || idx} className="hover:bg-muted/20 transition-colors">
@@ -917,18 +940,18 @@ export function SaudiInvoiceView({
                         {typeof item.quantity === "number" ? item.quantity.toFixed(2) : item.quantity}
                       </td>
                       <td className="py-3 px-3 text-end font-mono tabular-nums">
-                        {formatSar(unitP)}
+                        {formatHalalas(line.unitHalalas)}
                       </td>
                       <td className="py-3 px-3 text-end">
                         <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0">
-                          {item.taxable !== false && isClinicRegistered ? "15% أساسية" : "0% معفاة"}
+                          {line.ratePercent > 0 ? `${line.ratePercent}% أساسية` : "0% معفاة"}
                         </Badge>
                       </td>
                       <td className="py-3 px-3 text-end font-mono tabular-nums text-muted-foreground">
-                        {formatSar(vat)}
+                        {formatHalalas(line.vatHalalas)}
                       </td>
                       <td className="py-3 px-3 text-end font-mono font-bold tabular-nums text-foreground">
-                        {formatSar(gross)}
+                        {formatHalalas(line.grossHalalas)}
                       </td>
                     </tr>
                   );
@@ -1065,12 +1088,34 @@ export function SaudiInvoiceView({
               className="no-print h-7 text-xs gap-1 text-emerald-700 border-emerald-300"
             >
               <CreditCard className="h-3 w-3" />
-              إضافة دفعة
+              {isAr ? "إضافة دفعة" : "Add payment"}
             </Button>
           )}
         </div>
 
-        {paymentsQuery.data && paymentsQuery.data.length > 0 ? (
+        {paymentsQuery.isError ? (
+          <div className="no-print flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
+            <span>
+              {isAr
+                ? "تعذّر تحميل سجل المدفوعات. قد لا يظهر كل ما سُجّل على الفاتورة."
+                : "Couldn't load the payment ledger, so recorded payments may be missing here."}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => void paymentsQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
+          </div>
+        ) : paymentsQuery.isLoading ? (
+          <p className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {isAr ? "جاري تحميل المدفوعات..." : "Loading payments..."}
+          </p>
+        ) : paymentsQuery.data && paymentsQuery.data.length > 0 ? (
           <div className="rounded-lg border border-border overflow-hidden">
             <table className="w-full text-xs">
               <thead className="bg-muted/40 border-b border-border text-muted-foreground">
@@ -1083,7 +1128,11 @@ export function SaudiInvoiceView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {paymentsQuery.data.map((pmt) => (
+                {paymentsQuery.data.map((pmt) => {
+                  // Refunds are stored as negative payments: they must not be
+                  // shown as a completed collection.
+                  const isRefund = moneyToHalalas(pmt.amount) < 0;
+                  return (
                   <tr key={pmt.id} className="hover:bg-muted/10">
                     <td className="py-2 px-3 font-mono">
                       {formatSaudiDateTime(pmt.receivedAt || new Date())}
@@ -1098,22 +1147,37 @@ export function SaudiInvoiceView({
                           ? "بطاقة ائتمانية (Card)"
                           : (pmt.method as string) === "online"
                           ? "دفع إلكتروني (E-Pay)"
-                          : "تحويل / أخرى"}
+                          : (pmt.method as string) === "bank_transfer"
+                          ? "تحويل بنكي (Transfer)"
+                          : (pmt.method as string) === "check"
+                          ? "شيك (Check)"
+                          : "أخرى (Other)"}
                       </Badge>
                     </td>
                     <td className="py-2 px-3 font-mono text-muted-foreground">
                       {pmt.notes || "—"}
                     </td>
-                    <td className="py-2 px-3 text-end font-mono font-bold tabular-nums text-emerald-600">
+                    <td
+                      className={`py-2 px-3 text-end font-mono font-bold tabular-nums ${
+                        isRefund ? "text-destructive" : "text-emerald-600"
+                      }`}
+                    >
                       {formatSar(pmt.amount)}
                     </td>
                     <td className="py-2 px-3 text-end">
-                      <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        مكتملة
-                      </span>
+                      {isRefund ? (
+                        <span className="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-800 dark:bg-red-950 dark:text-red-300">
+                          مستردة (Refund)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                          مكتملة
+                        </span>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1125,6 +1189,24 @@ export function SaudiInvoiceView({
       </div>
 
       {/* 7. Credit Notes History Section */}
+      {adjustmentsQuery.isError && (
+        <div className="no-print flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
+          <span>
+            {isAr
+              ? "تعذّر تحميل الإشعارات الدائنة لهذه الفاتورة."
+              : "Couldn't load this invoice's credit notes."}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            onClick={() => void adjustmentsQuery.refetch()}
+          >
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
+        </div>
+      )}
       {adjustmentsQuery.data && adjustmentsQuery.data.length > 0 && (
         <div className="space-y-3 border-t border-border pt-4">
           <div className="flex items-center gap-2">
@@ -1183,12 +1265,28 @@ export function SaudiInvoiceView({
       {/* Confirmation Dialog for Issuing Draft Invoice */}
       <ActionConfirmationDialog
         open={isIssueConfirmOpen}
-        title="تأكيد إصدار الفاتورة الضريبية / Confirm Invoice Issuance"
-        description="تنبيه: بعد إصدار الفاتورة، ستصبح كافة البنود والكميات والضرائب المحتسبة مثبتة نهائياً وغير قابلة للتعديل أو الحذف وفقاً لاشتراطات هيئة الزكاة والضريبة والجمارك (ZATCA). هل تؤكد رغبتك في إصدار الفاتورة؟"
-        confirmLabel={isIssuing ? "جاري الإصدار..." : "نعم، إصدار الفاتورة وقفل البنود"}
+        title={isAr ? "تأكيد إصدار الفاتورة الضريبية" : "Issue this tax invoice?"}
+        description={
+          isAr
+            ? "تنبيه: بعد إصدار الفاتورة، ستصبح كافة البنود والكميات والضرائب المحتسبة مثبتة نهائياً وغير قابلة للتعديل أو الحذف وفقاً لاشتراطات هيئة الزكاة والضريبة والجمارك (ZATCA). هل تؤكد رغبتك في إصدار الفاتورة؟"
+            : "Once issued, every line, quantity and VAT amount is locked and can't be edited or deleted, as ZATCA requires. Corrections are made with a credit note."
+        }
+        confirmLabel={
+          isIssuing
+            ? isAr
+              ? "جاري الإصدار..."
+              : "Issuing..."
+            : isAr
+              ? "نعم، إصدار الفاتورة وقفل البنود"
+              : "Issue and lock lines"
+        }
         confirmVariant="default"
         isPending={isIssuing}
-        onCancel={() => setIsIssueConfirmOpen(false)}
+        onCancel={() => {
+          // The request keeps running; closing would hide whether it worked.
+          if (isIssuing) return;
+          setIsIssueConfirmOpen(false);
+        }}
         onConfirm={handleConfirmIssueInvoice}
       />
 
@@ -1223,14 +1321,9 @@ export function SaudiInvoiceView({
           paidAmount: invoice.paidAmount,
           balanceDue: balanceDueNumber,
           clientName: clientFullName,
-          items: items.map((it) => ({
-            id: it.id,
-            description: it.description,
-            quantity: Number(it.quantity) || 1,
-            unitPrice: Number(it.unitPrice) || 0,
-            taxable: it.taxable ?? undefined,
-            total: Number(it.total) || 0,
-          })),
+          isTaxInclusive: invoice.isTaxInclusive,
+          taxCategory: invoice.taxCategory,
+          items,
         }}
         onCreditNoteSuccess={() => {
           adjustmentsQuery.refetch();
