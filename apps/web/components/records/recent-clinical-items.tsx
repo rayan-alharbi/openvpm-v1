@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Clock3, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
+import { useTranslation } from "@/lib/i18n";
 
 export function RecentClinicalItems({
   patientId,
@@ -15,6 +16,8 @@ export function RecentClinicalItems({
   appointmentId?: string;
   enabled: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const recordedKey = useRef<string | null>(null);
   const recent = trpc.recentClinicalItems.list.useQuery(undefined, { enabled });
@@ -35,19 +38,19 @@ export function RecentClinicalItems({
   return (
     <nav
       className="mb-4 rounded-lg border border-border bg-card px-3 py-2"
-      aria-label="Recently viewed patients"
+      aria-label={isAr ? "المرضى الذين عُرضوا مؤخراً" : "Recently viewed patients"}
     >
       <div className="flex items-center gap-3 overflow-x-auto">
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
           <Clock3 className="h-3.5 w-3.5" />
-          Recent
+          {isAr ? "الأخيرة" : "Recent"}
         </span>
         {recent.isLoading ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {isAr ? "جارٍ التحميل" : "Loading"}
           </span>
         ) : recent.error ? (
-          <span className="text-xs text-destructive">Unavailable</span>
+          <span className="text-xs text-destructive">{isAr ? "غير متاح" : "Unavailable"}</span>
         ) : recent.data?.length ? (
           recent.data.map((item) => {
             const resumeVisit =
@@ -68,7 +71,7 @@ export function RecentClinicalItems({
                 <span>{item.patientName}</span>
                 {resumeVisit ? (
                   <span className="text-xs font-medium text-primary">
-                    In visit
+                    {isAr ? "في الزيارة" : "In visit"}
                   </span>
                 ) : null}
               </Link>
@@ -76,7 +79,7 @@ export function RecentClinicalItems({
           })
         ) : (
           <span className="text-xs text-muted-foreground">
-            Open another patient to build this list.
+            {isAr ? "افتح ملف مريض آخر لتظهر هنا قائمة آخر المرضى." : "Open another patient to build this list."}
           </span>
         )}
       </div>

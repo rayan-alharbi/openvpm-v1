@@ -31,10 +31,12 @@ import {
 } from "@/lib/messaging/consent";
 
 function EditClientLoadingPanel() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
       <Loader2 className="h-4 w-4 animate-spin" />
-      Loading client...
+      {isAr ? "جارٍ تحميل العميل..." : "Loading client..."}
     </div>
   );
 }
@@ -43,12 +45,14 @@ export default function EditClientPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   if (status === "loading") {
     return (
       <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Checking client access...
+        {isAr ? "جارٍ التحقق من صلاحية الوصول إلى العميل..." : "Checking client access..."}
       </div>
     );
   }
@@ -62,15 +66,19 @@ export default function EditClientPage() {
           onClick={() => router.push(`/clients/${params.id}`)}
           className="mb-4"
         >
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Client
+          <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
+          {isAr ? "العودة إلى العميل" : "Back to Client"}
         </Button>
         <EmptyState
           icon={AlertCircle}
-          title="Client actions are read-only"
-          description="Only staff roles with client write access can edit clients."
+          title={isAr ? "إجراءات العميل للقراءة فقط" : "Client actions are read-only"}
+          description={
+            isAr
+              ? "يقتصر تعديل العملاء على أدوار الموظفين التي تملك صلاحية تعديل بيانات العملاء."
+              : "Only staff roles with client write access can edit clients."
+          }
           action={{
-            label: "Back to Client",
+            label: isAr ? "العودة إلى العميل" : "Back to Client",
             onClick: () => router.push(`/clients/${params.id}`),
           }}
         />
@@ -92,6 +100,7 @@ function canManageClientFormRole(role?: string | null): boolean {
 
 function EditClientForm() {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [form, setForm] = useState({
@@ -142,7 +151,7 @@ function EditClientForm() {
 
   const updateClient = trpc.clients.update.useMutation({
     onSuccess: () => {
-      toast.success("Client updated");
+      toast.success(isAr ? "تم تحديث بيانات العميل" : "Client updated");
       router.push(`/clients/${params.id}`);
     },
     onError: (err) => {
@@ -155,7 +164,11 @@ function EditClientForm() {
   const revokeSms = trpc.clients.revokeSms.useMutation({
     onSuccess: async ({ clientsRevoked }) => {
       toast.success(
-        `Texting revoked for this number${clientsRevoked > 1 ? ` across ${clientsRevoked} matching client records` : ""}.`,
+        isAr
+          ? clientsRevoked > 1
+            ? `تم إيقاف الرسائل النصية لهذا الرقم في ${clientsRevoked} من سجلات العملاء المطابقة.`
+            : "تم إيقاف الرسائل النصية لهذا الرقم."
+          : `Texting revoked for this number${clientsRevoked > 1 ? ` across ${clientsRevoked} matching client records` : ""}.`,
       );
       setSmsConsent(false);
       setSmsConsentTouched(false);
@@ -203,23 +216,35 @@ function EditClientForm() {
     setError(null);
 
     if (!client) {
-      setError("Load the client before saving changes.");
+      setError(
+        isAr
+          ? "حمّل بيانات العميل قبل حفظ التغييرات."
+          : "Load the client before saving changes.",
+      );
       return;
     }
     if (smsConsentTouched && smsConsent && !smsPhoneValid) {
       setError(
-        "Enter a valid mobile phone number before recording SMS consent.",
+        isAr
+          ? "أدخل رقم جوال صحيحاً قبل تسجيل الموافقة على الرسائل النصية."
+          : "Enter a valid mobile phone number before recording SMS consent.",
       );
       return;
     }
     if (smsPreferenceNeedsValidation && !smsPreferenceReady) {
       setError(
-        "Confirm current SMS consent before using text messages for reminders.",
+        isAr
+          ? "أكّد الموافقة الحالية على الرسائل النصية قبل استخدامها للتذكيرات."
+          : "Confirm current SMS consent before using text messages for reminders.",
       );
       return;
     }
     if (!canSubmit) {
-      setError("Check required fields and field lengths.");
+      setError(
+        isAr
+          ? "تحقق من الحقول المطلوبة وأطوال الحقول."
+          : "Check required fields and field lengths.",
+      );
       return;
     }
 
@@ -267,13 +292,15 @@ function EditClientForm() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Unable to load client"
+        title={isAr ? "تعذّر تحميل العميل" : "Unable to load client"}
         description={
           loadError?.message ??
-          "Choose a client from the Clients list before editing."
+          (isAr
+            ? "اختر عميلاً من قائمة العملاء قبل التعديل."
+            : "Choose a client from the Clients list before editing.")
         }
         action={{
-          label: "Back to Clients",
+          label: isAr ? "العودة إلى العملاء" : "Back to Clients",
           onClick: () => router.push("/clients"),
           icon: ArrowLeft,
         }}
@@ -289,13 +316,15 @@ function EditClientForm() {
         onClick={() => router.push(`/clients/${params.id}`)}
         className="mb-4"
       >
-        <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Client
+        <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
+        {isAr ? "العودة إلى العميل" : "Back to Client"}
       </Button>
 
-      <h2 className="font-heading text-xl font-semibold">Edit Client</h2>
+      <h2 className="font-heading text-xl font-semibold">
+        {isAr ? "تعديل العميل" : "Edit Client"}
+      </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Update client information
+        {isAr ? "تحديث بيانات العميل" : "Update client information"}
       </p>
 
       {error && (
@@ -308,13 +337,13 @@ function EditClientForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="firstName">
-              First Name *
+              {isAr ? "الاسم الأول *" : "First Name *"}
             </label>
             <Input
               id="firstName"
               value={form.firstName}
               onChange={(e) => updateField("firstName", e.target.value)}
-              placeholder="First name"
+              placeholder={isAr ? "الاسم الأول" : "First name"}
               className="mt-1"
               maxLength={CLIENT_NAME_MAX_LENGTH}
               required
@@ -322,13 +351,13 @@ function EditClientForm() {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="lastName">
-              Last Name *
+              {isAr ? "اسم العائلة *" : "Last Name *"}
             </label>
             <Input
               id="lastName"
               value={form.lastName}
               onChange={(e) => updateField("lastName", e.target.value)}
-              placeholder="Last name"
+              placeholder={isAr ? "اسم العائلة" : "Last name"}
               className="mt-1"
               maxLength={CLIENT_NAME_MAX_LENGTH}
               required
@@ -339,7 +368,7 @@ function EditClientForm() {
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-sm font-medium" htmlFor="email">
-              Email
+              {isAr ? "البريد الإلكتروني" : "Email"}
             </label>
             <Input
               id="email"
@@ -353,7 +382,7 @@ function EditClientForm() {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="phone">
-              Phone
+              {isAr ? "الجوال / الهاتف" : "Phone"}
             </label>
             <Input
               id="phone"
@@ -371,7 +400,7 @@ function EditClientForm() {
             className="text-sm font-medium"
             htmlFor="preferredContactMethod"
           >
-            Preferred contact for reminders
+            {isAr ? "وسيلة التواصل المفضلة للتذكيرات" : "Preferred contact for reminders"}
           </label>
           <select
             id="preferredContactMethod"
@@ -384,21 +413,25 @@ function EditClientForm() {
             }}
             className="mt-2 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <option value="phone">Phone call</option>
-            <option value="email">Email</option>
-            <option value="sms">Text message</option>
-            <option value="portal">Client portal</option>
+            <option value="phone">{isAr ? "مكالمة هاتفية" : "Phone call"}</option>
+            <option value="email">{isAr ? "بريد إلكتروني" : "Email"}</option>
+            <option value="sms">{isAr ? "رسالة نصية" : "Text message"}</option>
+            <option value="portal">{isAr ? "بوابة العميل" : "Client portal"}</option>
           </select>
           <p className="mt-2 text-xs text-muted-foreground">
-            Text message uses SMS for appointment and vaccination reminders when
-            clinic texting is active. Current permission and a valid mobile
-            number are required.
+            {isAr
+              ? "تُستخدم الرسائل النصية لتذكيرات المواعيد والتطعيمات عند تفعيل الرسائل النصية في العيادة. يلزم وجود موافقة سارية ورقم جوال صحيح."
+              : "Text message uses SMS for appointment and vaccination reminders when clinic texting is active. Current permission and a valid mobile number are required."}
           </p>
           {preferredContactMethod === "sms" && !smsPreferenceReady ? (
             <p className="mt-2 text-xs font-medium text-amber-700">
               {smsPreferenceNeedsValidation
-                ? "Reconfirm the disclosure below before saving text reminders as the preference."
-                : "Text reminders are paused until the client has current SMS consent."}
+                ? isAr
+                  ? "أعد تأكيد الإفصاح أدناه قبل حفظ التذكيرات النصية كوسيلة مفضلة."
+                  : "Reconfirm the disclosure below before saving text reminders as the preference."
+                : isAr
+                  ? "التذكيرات النصية متوقفة حتى تتوفر موافقة سارية من العميل على الرسائل النصية."
+                  : "Text reminders are paused until the client has current SMS consent."}
             </p>
           ) : null}
         </div>
@@ -419,32 +452,44 @@ function EditClientForm() {
           />
           <span>
             <span className="font-medium">
-              I confirm the client explicitly consented to SMS
+              {isAr
+                ? "أؤكد أن العميل وافق صراحةً على تلقي الرسائل النصية"
+                : "I confirm the client explicitly consented to SMS"}
             </span>
             <span className="block text-xs text-muted-foreground">
               {SMS_CONSENT_DISCLOSURE.snapshot}
             </span>
             <span className="mt-1 block text-xs text-muted-foreground">
-              Saving other details does not renew consent. Only check this after
-              the client has read this disclosure or you have read it to them.
+              {isAr
+                ? "حفظ البيانات الأخرى لا يجدد الموافقة. لا تحدد هذا الخيار إلا بعد أن يقرأ العميل هذا الإفصاح أو تقرأه عليه."
+                : "Saving other details does not renew consent. Only check this after the client has read this disclosure or you have read it to them."}
               {phoneChanged
-                ? " The phone number changed, so prior SMS consent will be removed unless the client explicitly re-consents."
+                ? isAr
+                  ? " تغيّر رقم الجوال، لذا ستُزال الموافقة السابقة على الرسائل النصية ما لم يوافق العميل صراحةً من جديد."
+                  : " The phone number changed, so prior SMS consent will be removed unless the client explicitly re-consents."
                 : !smsPhoneValid && !smsConsent
-                  ? " Enter a valid mobile phone number to record consent."
+                  ? isAr
+                    ? " أدخل رقم جوال صحيحاً لتسجيل الموافقة."
+                    : " Enter a valid mobile phone number to record consent."
                   : ""}
             </span>
           </span>
         </label>
 
         <div className="rounded-md border border-border p-3">
-          <p className="text-sm font-medium">Practice-wide do-not-text</p>
+          <p className="text-sm font-medium">
+            {isAr
+              ? "حظر الرسائل النصية على مستوى العيادة"
+              : "Practice-wide do-not-text"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Use this when the client asks staff to stop texts. It immediately
-            suppresses this phone number and clears SMS consent on every active
-            client record that shares it. Saving the client or checking consent
-            later will not silently remove the manual suppression.
+            {isAr
+              ? "استخدم هذا الإجراء عندما يطلب العميل من الموظفين إيقاف الرسائل النصية. يحظر رقم الجوال فوراً ويلغي الموافقة على الرسائل النصية في كل سجل عميل نشط يشترك فيه. لن يؤدي حفظ العميل أو تحديد الموافقة لاحقاً إلى إزالة الحظر اليدوي تلقائياً."
+              : "Use this when the client asks staff to stop texts. It immediately suppresses this phone number and clears SMS consent on every active client record that shares it. Saving the client or checking consent later will not silently remove the manual suppression."}
             {phoneChanged
-              ? " Save or discard the unsaved phone change before using this action."
+              ? isAr
+                ? " احفظ تغيير رقم الجوال أو تراجع عنه قبل استخدام هذا الإجراء."
+                : " Save or discard the unsaved phone change before using this action."
               : ""}
           </p>
           <Button
@@ -459,23 +504,28 @@ function EditClientForm() {
             }}
           >
             {revokeSms.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : (
-              <Ban className="mr-2 h-4 w-4" />
+              <Ban className="me-2 h-4 w-4" />
             )}
-            Do not text this number
+            {isAr ? "إيقاف الرسائل النصية لهذا الرقم" : "Do not text this number"}
           </Button>
         </div>
 
         <div className="rounded-md border border-border p-3">
-          <p className="text-sm font-medium">SMS consent history</p>
+          <p className="text-sm font-medium">
+            {isAr ? "سجل الموافقة على الرسائل النصية" : "SMS consent history"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Append-only evidence for this client. Destination-wide events may
-            affect other client records that share the same phone number.
+            {isAr
+              ? "سجل أدلة غير قابل للتعديل لهذا العميل. قد تؤثر الأحداث الخاصة برقم الجوال على سجلات عملاء آخرين يشتركون في الرقم نفسه."
+              : "Append-only evidence for this client. Destination-wide events may affect other client records that share the same phone number."}
           </p>
           {client.smsConsentHistory.length === 0 ? (
             <p className="mt-3 text-xs text-muted-foreground">
-              No consent events have been recorded yet.
+              {isAr
+                ? "لم تُسجَّل أي أحداث موافقة حتى الآن."
+                : "No consent events have been recorded yet."}
             </p>
           ) : (
             <ol className="mt-3 space-y-2">
@@ -486,8 +536,12 @@ function EditClientForm() {
                 >
                   <p className="font-medium">
                     {event.action === "granted"
-                      ? "Consent granted"
-                      : "Consent revoked"}
+                      ? isAr
+                        ? "تم منح الموافقة"
+                        : "Consent granted"
+                      : isAr
+                        ? "تم سحب الموافقة"
+                        : "Consent revoked"}
                     {` · ${event.destinationE164}`}
                   </p>
                   <p className="mt-0.5 text-muted-foreground">
@@ -497,7 +551,9 @@ function EditClientForm() {
                       ? ` · ${event.actorName}`
                       : event.provider
                         ? ` · ${event.provider}`
-                        : " · system"}
+                        : isAr
+                          ? " · النظام"
+                          : " · system"}
                   </p>
                   {event.detail ? (
                     <p className="mt-1 text-muted-foreground">{event.detail}</p>
@@ -510,13 +566,13 @@ function EditClientForm() {
 
         <div>
           <label className="text-sm font-medium" htmlFor="address">
-            Address
+            {isAr ? "العنوان" : "Address"}
           </label>
           <Input
             id="address"
             value={form.address}
             onChange={(e) => updateField("address", e.target.value)}
-            placeholder="Street address"
+            placeholder={isAr ? "عنوان الشارع" : "Street address"}
             className="mt-1"
             maxLength={CLIENT_ADDRESS_MAX_LENGTH}
           />
@@ -525,39 +581,39 @@ function EditClientForm() {
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="text-sm font-medium" htmlFor="city">
-              City
+              {isAr ? "المدينة" : "City"}
             </label>
             <Input
               id="city"
               value={form.city}
               onChange={(e) => updateField("city", e.target.value)}
-              placeholder="City"
+              placeholder={isAr ? "المدينة" : "City"}
               className="mt-1"
               maxLength={CLIENT_CITY_MAX_LENGTH}
             />
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="state">
-              State
+              {isAr ? "المنطقة" : "State"}
             </label>
             <Input
               id="state"
               value={form.state}
               onChange={(e) => updateField("state", e.target.value)}
-              placeholder="State"
+              placeholder={isAr ? "المنطقة" : "State"}
               className="mt-1"
               maxLength={CLIENT_STATE_MAX_LENGTH}
             />
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="zip">
-              Zip
+              {isAr ? "الرمز البريدي" : "Zip"}
             </label>
             <Input
               id="zip"
               value={form.zip}
               onChange={(e) => updateField("zip", e.target.value)}
-              placeholder="Zip code"
+              placeholder={isAr ? "الرمز البريدي" : "Zip code"}
               className="mt-1"
               maxLength={CLIENT_ZIP_MAX_LENGTH}
             />
@@ -566,23 +622,37 @@ function EditClientForm() {
 
         <div className="flex gap-3 pt-4">
           <Button type="submit" disabled={!canSubmit || updateClient.isPending}>
-            {updateClient.isPending ? "Saving..." : "Save Changes"}
+            {updateClient.isPending
+              ? isAr
+                ? "جارٍ الحفظ..."
+                : "Saving..."
+              : isAr
+                ? "حفظ التغييرات"
+                : "Save Changes"}
           </Button>
           <Button
             type="button"
             variant="outline"
             onClick={() => router.push(`/clients/${params.id}`)}
           >
-            Cancel
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
         </div>
       </form>
 
       <ActionConfirmationDialog
         open={confirmDoNotTextOpen}
-        title="Stop all SMS to this phone number"
-        description="Stop all SMS to this phone number across the practice? This immediately suppresses the number and clears SMS consent on every active client record sharing it."
-        confirmLabel="Stop all SMS"
+        title={
+          isAr
+            ? "إيقاف جميع الرسائل النصية لهذا الرقم"
+            : "Stop all SMS to this phone number"
+        }
+        description={
+          isAr
+            ? "هل تريد إيقاف جميع الرسائل النصية لهذا الرقم على مستوى العيادة؟ سيُحظر الرقم فوراً وتُلغى الموافقة على الرسائل النصية في كل سجل عميل نشط يشترك فيه."
+            : "Stop all SMS to this phone number across the practice? This immediately suppresses the number and clears SMS consent on every active client record sharing it."
+        }
+        confirmLabel={isAr ? "إيقاف جميع الرسائل النصية" : "Stop all SMS"}
         confirmVariant="destructive"
         isPending={revokeSms.isPending}
         onCancel={() => setConfirmDoNotTextOpen(false)}

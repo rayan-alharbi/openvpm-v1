@@ -15,6 +15,13 @@ import {
   PATIENT_NOTE_MAX_LENGTH,
   PATIENT_NOTE_TYPES,
 } from "@/lib/records/patient-note-policy";
+import { formatNumber, useTranslation } from "@/lib/i18n";
+
+const PATIENT_NOTE_LABELS_AR: Record<keyof typeof PATIENT_NOTE_LABELS, string> = {
+  general: "ملاحظة عامة",
+  follow_up: "متابعة",
+  phone_call: "مكالمة هاتفية",
+};
 
 export function PatientNotes({
   patientId,
@@ -27,6 +34,9 @@ export function PatientNotes({
   canWrite: boolean;
   draftScope?: NoteDraftScope | null;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const noteLabels = isAr ? PATIENT_NOTE_LABELS_AR : PATIENT_NOTE_LABELS;
   const recovery = useOfflineNoteDraft(canWrite ? draftScope : null);
   const { content, noteType, operationId } = recovery.draft;
   const isOnline = useOnlineStatus();
@@ -45,7 +55,9 @@ export function PatientNotes({
   });
   useUnsavedChangesGuard(
     Boolean(content) || saving,
-    "This note has not been saved to the chart. Leave this page?",
+    isAr
+      ? "لم تُحفظ هذه الملاحظة في الملف الطبي. هل تريد مغادرة هذه الصفحة؟"
+      : "This note has not been saved to the chart. Leave this page?",
   );
   const tooLong = content.trim().length > PATIENT_NOTE_MAX_LENGTH;
   const editorLocked =
@@ -76,7 +88,7 @@ export function PatientNotes({
         ...pending,
       });
       await recovery.acknowledgeSave();
-      toast.success("Chart note saved");
+      toast.success(isAr ? "تم حفظ ملاحظة الملف" : "Chart note saved");
       await Promise.all([
         notes.refetch(),
         utils.records.searchPatientHistory.invalidate({ patientId }),
@@ -97,10 +109,12 @@ export function PatientNotes({
     >
       <div>
         <h3 id="patient-notes-heading" className="font-heading font-semibold">
-          Chart notes
+          {isAr ? "ملاحظات الملف" : "Chart notes"}
         </h3>
         <p className="text-sm text-muted-foreground">
-          General updates, phone calls and follow-ups. No appointment needed.
+          {isAr
+            ? "التحديثات العامة والمكالمات الهاتفية والمتابعات. لا يلزم وجود موعد."
+            : "General updates, phone calls and follow-ups. No appointment needed."}
         </p>
       </div>
       {canWrite ? (
@@ -117,12 +131,13 @@ export function PatientNotes({
           />
           {!isOnline ? (
             <p role="status" className="text-sm text-muted-foreground">
-              You are offline. Keep writing here, then save to the chart when
-              your connection returns.
+              {isAr
+                ? "أنت غير متصل بالإنترنت. واصل الكتابة هنا، ثم احفظ في الملف الطبي عند عودة الاتصال."
+                : "You are offline. Keep writing here, then save to the chart when your connection returns."}
             </p>
           ) : null}
           <label className="block text-sm font-medium">
-            Note type
+            {isAr ? "نوع الملاحظة" : "Note type"}
             <select
               value={noteType}
               onChange={(event) =>
@@ -135,7 +150,7 @@ export function PatientNotes({
             >
               {PATIENT_NOTE_TYPES.map((type) => (
                 <option key={type} value={type}>
-                  {PATIENT_NOTE_LABELS[type]}
+                  {noteLabels[type]}
                 </option>
               ))}
             </select>
@@ -144,7 +159,7 @@ export function PatientNotes({
             className="block text-sm font-medium"
             htmlFor="patient-note-content"
           >
-            Chart note
+            {isAr ? "ملاحظة الملف" : "Chart note"}
           </label>
           <textarea
             id="patient-note-content"
@@ -154,31 +169,39 @@ export function PatientNotes({
             }
             readOnly={editorLocked}
             rows={6}
-            placeholder="Type or paste the note here..."
+            placeholder={
+              isAr
+                ? "اكتب الملاحظة أو الصقها هنا..."
+                : "Type or paste the note here..."
+            }
             className="block w-full rounded-md border border-input bg-background p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-describedby="patient-note-help"
           />
           <p id="patient-note-help" className="text-xs text-muted-foreground">
-            Saved with your name and the current date. Saved notes stay in the
-            chart; use a new note for a correction. Visit SOAP notes remain in
-            Medical Records.
+            {isAr
+              ? "تُحفظ باسمك والتاريخ الحالي. تبقى الملاحظات المحفوظة في الملف الطبي؛ استخدم ملاحظة جديدة للتصحيح. تبقى ملاحظات SOAP الخاصة بالزيارات في السجلات الطبية."
+              : "Saved with your name and the current date. Saved notes stay in the chart; use a new note for a correction. Visit SOAP notes remain in Medical Records."}
           </p>
           {tooLong ? (
             <p role="alert" className="text-sm text-destructive">
-              The note exceeds {PATIENT_NOTE_MAX_LENGTH.toLocaleString()}{" "}
-              characters. Shorten it before saving; your text has been kept.
+              {isAr
+                ? `تتجاوز الملاحظة ${formatNumber(PATIENT_NOTE_MAX_LENGTH, locale)} حرف. اختصرها قبل الحفظ؛ تم الاحتفاظ بنصك.`
+                : `The note exceeds ${formatNumber(PATIENT_NOTE_MAX_LENGTH, locale)} characters. Shorten it before saving; your text has been kept.`}
             </p>
           ) : null}
           {create.error ? (
             <p role="alert" className="text-sm text-destructive">
-              {create.error.message} Your note has been kept. You can retry
-              saving.
+              {create.error.message}{" "}
+              {isAr
+                ? "تم الاحتفاظ بملاحظتك. يمكنك إعادة محاولة الحفظ."
+                : "Your note has been kept. You can retry saving."}
             </p>
           ) : null}
           {operationId && !saving ? (
             <p role="status" className="text-sm text-muted-foreground">
-              Save not yet confirmed. Retry this same note before making
-              changes; a previous attempt may already have reached the chart.
+              {isAr
+                ? "لم يتأكد الحفظ بعد. أعد محاولة حفظ الملاحظة نفسها قبل إجراء أي تغييرات؛ فقد تكون محاولة سابقة وصلت إلى الملف الطبي."
+                : "Save not yet confirmed. Retry this same note before making changes; a previous attempt may already have reached the chart."}
             </p>
           ) : null}
           <Button
@@ -194,26 +217,39 @@ export function PatientNotes({
             }
           >
             {saving
-              ? "Saving note..."
+              ? isAr
+                ? "جارٍ حفظ الملاحظة..."
+                : "Saving note..."
               : operationId
-                ? "Retry chart note save"
-                : "Save chart note"}
+                ? isAr
+                  ? "إعادة محاولة حفظ ملاحظة الملف"
+                  : "Retry chart note save"
+                : isAr
+                  ? "حفظ ملاحظة الملف"
+                  : "Save chart note"}
           </Button>
         </form>
       ) : null}
       {notes.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading chart notes...</p>
+        <p className="text-sm text-muted-foreground">
+          {isAr ? "جارٍ تحميل ملاحظات الملف..." : "Loading chart notes..."}
+        </p>
       ) : notes.error ? (
         <div role="alert">
           <p className="text-sm text-destructive">
-            Unable to load chart notes. {notes.error.message}
+            {isAr
+              ? "تعذّر تحميل ملاحظات الملف."
+              : "Unable to load chart notes."}{" "}
+            {notes.error.message}
           </p>
           <Button variant="outline" onClick={() => void notes.refetch()}>
-            Retry loading notes
+            {isAr ? "إعادة محاولة تحميل الملاحظات" : "Retry loading notes"}
           </Button>
         </div>
       ) : !notes.data?.pages[0]?.items.length ? (
-        <p className="text-sm text-muted-foreground">No chart notes yet.</p>
+        <p className="text-sm text-muted-foreground">
+          {isAr ? "لا توجد ملاحظات في الملف حتى الآن." : "No chart notes yet."}
+        </p>
       ) : (
         notes.data.pages
           .flatMap((page) => page.items)
@@ -223,10 +259,15 @@ export function PatientNotes({
               className="space-y-2 border-t border-border pt-4"
             >
               <div className="flex flex-wrap justify-between gap-2 text-sm">
-                <strong>{PATIENT_NOTE_LABELS[note.noteType]}</strong>
+                <strong>{noteLabels[note.noteType]}</strong>
                 <span className="text-muted-foreground">
-                  {note.authorName ?? "Unknown author"} ·{" "}
-                  {formatClinicalDateTime(note.createdAt, timeZone)}
+                  {note.authorName ?? (isAr ? "كاتب غير معروف" : "Unknown author")} ·{" "}
+                  {formatClinicalDateTime(
+                    note.createdAt,
+                    timeZone,
+                    undefined,
+                    locale,
+                  )}
                 </span>
               </div>
               <p className="whitespace-pre-wrap break-words text-sm">
@@ -241,7 +282,13 @@ export function PatientNotes({
           disabled={notes.isFetchingNextPage}
           onClick={() => void notes.fetchNextPage()}
         >
-          {notes.isFetchingNextPage ? "Loading..." : "Load older notes"}
+          {notes.isFetchingNextPage
+            ? isAr
+              ? "جارٍ التحميل..."
+              : "Loading..."
+            : isAr
+              ? "تحميل الملاحظات الأقدم"
+              : "Load older notes"}
         </Button>
       ) : null}
     </section>

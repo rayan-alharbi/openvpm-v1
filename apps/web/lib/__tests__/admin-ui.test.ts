@@ -19,9 +19,9 @@ describe("admin UI", () => {
     expect(source).toContain("error, refetch");
     expect(source).toContain('error?.data?.code === "FORBIDDEN"');
     expect(source).toContain("Access Denied");
-    expect(source).toContain('title="Unable to load platform admin"');
-    expect(source).toContain(
-      'action={{ label: "Retry", onClick: () => refetch() }}',
+    expect(source).toContain('"Unable to load platform admin"');
+    expect(compactSource).toContain(
+      'action={{ label: isAr ? "إعادة المحاولة" : "Retry", onClick: () => refetch(), }}',
     );
     expect(source).toContain("if (isLoading) return <PageLoading");
     expect(source).toContain("if (!data)");
@@ -79,7 +79,7 @@ describe("admin UI", () => {
   });
 
   it("labels the overview KPI as active trials", () => {
-    expect(source).toContain('label: "Active trials"');
+    expect(source).toContain('label: isAr ? "التجارب النشطة" : "Active trials"');
     expect(source).toContain("data.totals.activeTrials");
     expect(source).not.toContain('label: "On trial"');
   });
@@ -109,14 +109,18 @@ describe("admin UI", () => {
     expect(source).toContain("{p.onboardingIntent}");
     expect(source).toContain("{p.setupStage}");
     expect(source).toContain("{p.setupHelpRequestedAt ? (");
-    expect(source).toContain(">Source</th>");
-    expect(source).toContain(">Intent</th>");
-    expect(source).toContain(">Setup</th>");
-    expect(source).toContain(">Metrics</th>");
+    expect(source).toContain(': "Source"}</th>');
+    expect(source).toContain(': "Intent"}</th>');
+    expect(source).toContain(': "Setup"}</th>');
+    expect(source).toContain(': "Metrics"}</th>');
     expect(source).toContain("setAnalyticsExcluded.mutate({");
-    expect(source).toContain('{p.analyticsExcluded ? "Excluded" : "Exclude"}');
+    expect(compactSource).toContain(
+      '{p.analyticsExcluded ? isAr ? "مستبعدة" : "Excluded" : isAr ? "استبعاد" : "Exclude"}',
+    );
     expect(source).toContain("href={`mailto:${p.adminEmail}`}");
-    expect(source).toContain('!p.adminEmailVerifiedAt ? " · unverified" : ""');
+    expect(compactSource).toContain(
+      '!p.adminEmailVerifiedAt ? isAr ? " · غير مُتحقق" : " · unverified" : ""',
+    );
   });
 
   it("gives operators an explicit provider-profile inspection and switch", () => {
@@ -153,7 +157,7 @@ describe("admin UI", () => {
     );
     expect(source).toContain("const MESSAGING_HISTORY_LIMIT = 50");
     expect(source).toContain("setMessagingHistorySelection({");
-    expect(source).toMatch(/>\s*History\s*<\/button>/);
+    expect(source).toMatch(/: "History"\}\s*<\/button>/);
     expect(carrierHistory).toContain("messagingHistory.events.map");
     expect(carrierHistory).toContain("messagingHistory.truncated");
     expect(carrierHistory).toContain("redacted operational events");
@@ -181,8 +185,10 @@ describe("admin UI", () => {
     expect(source).toContain("smsOperations.counts.staleWithoutFinal");
     expect(source).toContain("smsOperations.counts.providerAuditFailures");
     expect(source).toContain("item.practiceName");
-    expect(source).toContain('item.locationName ?? "Practice-wide"');
-    expect(source).toContain("formatAgeMinutes(item.ageMinutes)");
+    expect(source).toContain(
+      'item.locationName ?? (isAr ? "على مستوى العيادة" : "Practice-wide")',
+    );
+    expect(source).toContain("formatAgeMinutes(item.ageMinutes, isAr)");
     expect(source).toContain("item.reason");
     expect(source).toContain("item.nextAction");
     expect(source).toContain("No SMS operational exceptions need attention.");
@@ -194,13 +200,13 @@ describe("admin UI", () => {
   });
 
   it("renders practice dates in each practice timezone", () => {
-    expect(source).toContain(
-      "function formatDate(d: Date | string | null, timeZone?: string | null)",
+    expect(compactSource).toContain(
+      "function formatDate( d: Date | string | null, timeZone?: string | null, locale?: string, )",
     );
     expect(source).toContain("if (Number.isNaN(date.getTime())) return");
     expect(source).toContain('timeZone: timeZone?.trim() || "UTC"');
-    expect(source).toContain("formatDate(p.trialEndsAt, p.timezone)");
-    expect(source).toContain("formatDate(p.createdAt, p.timezone)");
+    expect(source).toContain("formatDate(p.trialEndsAt, p.timezone, locale)");
+    expect(source).toContain("formatDate(p.createdAt, p.timezone, locale)");
     expect(source).not.toContain("formatDate(p.trialEndsAt)}</td>");
     expect(source).not.toContain("formatDate(p.createdAt)}</td>");
   });

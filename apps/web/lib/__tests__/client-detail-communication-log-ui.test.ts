@@ -10,8 +10,12 @@ describe("client detail communication log UI", () => {
     expect(source).toContain("function ClientDetailLoadingPanel");
     expect(source).toContain("return <ClientDetailLoadingPanel />");
     expect(source).toContain("if (error || !client)");
-    expect(source).toContain('title="Unable to load client"');
-    expect(source).toContain('label: "Back to Clients"');
+    expect(source).toContain(
+      'title={isAr ? "تعذّر تحميل العميل" : "Unable to load client"}'
+    );
+    expect(source).toContain(
+      'label: isAr ? "العودة إلى العملاء" : "Back to Clients"'
+    );
     expect(source).toContain("router.push(\"/clients\")");
     expect(source).not.toContain(
       'className="text-center text-muted-foreground py-12"'
@@ -31,7 +35,9 @@ describe("client detail communication log UI", () => {
     expect(source).toContain("const statusLabel = communicationStatusLabel(message)");
     expect(source).not.toContain("const communicationStatusLabels =");
     expect(source).toContain("{ clientId }");
-    expect(source).toContain('title="No communication log yet"');
+    expect(source).toContain(
+      'title={isAr ? "لا يوجد سجل تواصل حتى الآن" : "No communication log yet"}'
+    );
     expect(source).toContain(
       "Messages, calls, and portal requests linked to this client will appear here."
     );
@@ -52,7 +58,7 @@ describe("client detail communication log UI", () => {
     expect(source).toContain(") : isCommunicationLogLoading ? (");
     expect(
       source.indexOf("communicationLogError || communicationLogMissing")
-    ).toBeLessThan(source.indexOf('title="No communication log yet"'));
+    ).toBeLessThan(source.indexOf(': "No communication log yet"'));
     expect(source).not.toContain("{error &&");
   });
 

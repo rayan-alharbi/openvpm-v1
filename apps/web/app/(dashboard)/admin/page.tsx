@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { formatDateTime, useTranslation } from "@/lib/i18n";
+import { formatDateTime, intlLocale, useTranslation } from "@/lib/i18n";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/common/empty-state";
 import { PageLoading } from "@/components/common/loading";
@@ -22,6 +22,18 @@ import { SmsRecoveryConsole } from "@/components/admin/sms-recovery-console";
 import { ClinicPilotConsole } from "@/components/admin/clinic-pilot-console";
 import { BUILD_SCENE_LABELS } from "@/lib/build/catalog";
 import { DEMO_DISCLOSURE_FOLLOWUP_V2 } from "@/lib/growth/demo-disclosure";
+
+const BUILD_SCENE_LABELS_AR: Record<string, string> = {
+  practice: "عيادتك",
+  brand: "علامتك التجارية",
+  services: "الخدمات",
+  book: "الحجز",
+  remind: "التذكيرات",
+  visit: "الزيارة",
+  paid: "المدفوعات",
+  records: "سجلاتك",
+  gate: "البدء",
+};
 
 const EMPTY_UUID = "00000000-0000-4000-8000-000000000000";
 const MESSAGING_HISTORY_LIMIT = 50;
@@ -35,7 +47,11 @@ function formatUsd(n: number) {
   }).format(n);
 }
 
-function formatDate(d: Date | string | null, timeZone?: string | null) {
+function formatDate(
+  d: Date | string | null,
+  timeZone?: string | null,
+  locale?: string,
+) {
   if (!d) return "—";
   const date = new Date(d);
   if (Number.isNaN(date.getTime())) return "—";
@@ -46,9 +62,12 @@ function formatDate(d: Date | string | null, timeZone?: string | null) {
     year: "numeric",
   };
   try {
-    return date.toLocaleDateString("en-US", options);
+    return date.toLocaleDateString(intlLocale(locale), options);
   } catch {
-    return date.toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+    return date.toLocaleDateString(intlLocale(locale), {
+      ...options,
+      timeZone: "UTC",
+    });
   }
 }
 
@@ -56,11 +75,13 @@ function formatPct(rate: number) {
   return `${Math.round(rate * 100)}%`;
 }
 
-function formatAgeMinutes(minutes: number | null) {
-  if (minutes === null) return "Current state";
-  if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
-  if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h`;
-  return `${Math.round(minutes / (24 * 60))}d`;
+function formatAgeMinutes(minutes: number | null, isAr = false) {
+  if (minutes === null) return isAr ? "الحالة الحالية" : "Current state";
+  if (minutes < 60)
+    return `${Math.max(1, Math.round(minutes))}${isAr ? " د" : "m"}`;
+  if (minutes < 24 * 60)
+    return `${Math.round(minutes / 60)}${isAr ? " س" : "h"}`;
+  return `${Math.round(minutes / (24 * 60))}${isAr ? " ي" : "d"}`;
 }
 
 const statusStyles: Record<string, string> = {
@@ -86,7 +107,53 @@ const leadTierStyles: Record<string, string> = {
   customer: "bg-green-100 text-green-700",
 };
 
-function recoveryLabel(value: string) {
+// Arabic display labels for enum values shown on this page. Unknown values
+// fall back to the raw value with underscores replaced.
+const ENUM_LABELS_AR: Record<string, string> = {
+  // trial / billing state
+  active: "نشط",
+  ending_soon: "ينتهي قريبًا",
+  expired: "منتهٍ",
+  no_trial: "بلا تجربة",
+  trialing: "فترة تجريبية",
+  past_due: "متأخر السداد",
+  canceled: "ملغى",
+  none: "لا يوجد",
+  // lead tiers
+  hot: "ساخن",
+  warm: "دافئ",
+  nurture: "قيد الرعاية",
+  self_host: "استضافة ذاتية",
+  customer: "عميل",
+  // activation stages
+  registered: "مسجّل",
+  setup_started: "بدأ الإعداد",
+  setup_complete: "اكتمل الإعداد",
+  client_added: "أُضيف عميل",
+  appointment_booked: "حُجز موعد",
+  activated: "مُفعّل",
+  payment_method_collected: "أُضيفت وسيلة دفع",
+  first_positive_payment: "أول دفعة فعلية",
+  // stop reasons
+  card: "لم يرغب بإدخال بطاقة بعد",
+  price: "السعر غير مناسب",
+  timing: "التوقيت غير مناسب",
+  missing_feature: "تنقصه ميزة مطلوبة",
+  other: "سبب آخر",
+  // SMS operations
+  healthy: "سليم",
+  attention: "يحتاج انتباهًا",
+  critical: "حرج",
+  carrier: "المشغّل",
+  profile: "الملف",
+  send_attempt: "محاولة إرسال",
+  delivery_event: "حدث تسليم",
+  provider_event: "حدث المزوّد",
+  "not recorded": "غير مسجّل",
+};
+
+function recoveryLabel(value: string, isAr = false) {
+  if (isAr && ENUM_LABELS_AR[value]) return ENUM_LABELS_AR[value];
   return value.replaceAll("_", " ");
 }
 
@@ -195,7 +262,9 @@ export default function AdminPage() {
       onSuccess: (result) => {
         setMessagingError(
           result.blockers.length > 0
-            ? `Provider profile is not ready: ${result.blockers.join("; ")}.`
+            ? isAr
+              ? `ملف المزوّد غير جاهز: ${result.blockers.join("; ")}.`
+              : `Provider profile is not ready: ${result.blockers.join("; ")}.`
             : null,
         );
         refreshMessagingQueue();
@@ -239,9 +308,13 @@ export default function AdminPage() {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
         <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" />
-        <h2 className="font-heading text-xl font-semibold">Access Denied</h2>
+        <h2 className="font-heading text-xl font-semibold">
+          {isAr ? "الوصول مرفوض" : "Access Denied"}
+        </h2>
         <p className="text-sm text-muted-foreground mt-1">
-          This area is for OpenVPM platform operators only.
+          {isAr
+            ? "هذه المنطقة مخصّصة لمشغّلي منصة OpenVPM فقط."
+            : "This area is for OpenVPM platform operators only."}
         </p>
       </div>
     );
@@ -251,9 +324,14 @@ export default function AdminPage() {
     return (
       <EmptyState
         icon={AlertTriangle}
-        title="Unable to load platform admin"
+        title={
+          isAr ? "تعذّر تحميل إدارة المنصة" : "Unable to load platform admin"
+        }
         description={error.message}
-        action={{ label: "Retry", onClick: () => refetch() }}
+        action={{
+          label: isAr ? "إعادة المحاولة" : "Retry",
+          onClick: () => refetch(),
+        }}
         className="border-destructive/30 bg-destructive/5"
       />
     );
@@ -265,9 +343,18 @@ export default function AdminPage() {
     return (
       <EmptyState
         icon={AlertTriangle}
-        title="Unable to load platform admin"
-        description="The admin overview finished without returning data. Try loading it again."
-        action={{ label: "Retry", onClick: () => refetch() }}
+        title={
+          isAr ? "تعذّر تحميل إدارة المنصة" : "Unable to load platform admin"
+        }
+        description={
+          isAr
+            ? "انتهى تحميل نظرة الإدارة العامة دون بيانات. حاول التحميل مرة أخرى."
+            : "The admin overview finished without returning data. Try loading it again."
+        }
+        action={{
+          label: isAr ? "إعادة المحاولة" : "Retry",
+          onClick: () => refetch(),
+        }}
         className="border-destructive/30 bg-destructive/5"
       />
     );
@@ -275,23 +362,27 @@ export default function AdminPage() {
 
   const kpis = [
     {
-      label: "Practices",
+      label: isAr ? "العيادات" : "Practices",
       value: String(data.totals.practices),
       icon: Building2,
     },
     {
-      label: "Est. MRR",
+      label: isAr ? "الإيراد الشهري المتوقع" : "Est. MRR",
       value: formatUsd(data.totals.estimatedMrr),
       icon: DollarSign,
     },
     {
-      label: "Active trials",
+      label: isAr ? "التجارب النشطة" : "Active trials",
       value: String(data.totals.activeTrials),
       icon: Clock,
     },
-    { label: "Active", value: String(data.totals.active), icon: CheckCircle },
     {
-      label: "Past due",
+      label: isAr ? "نشط" : "Active",
+      value: String(data.totals.active),
+      icon: CheckCircle,
+    },
+    {
+      label: isAr ? "متأخر السداد" : "Past due",
       value: String(data.totals.pastDue),
       icon: AlertTriangle,
     },
@@ -300,9 +391,13 @@ export default function AdminPage() {
   return (
     <div>
       <div>
-        <h2 className="font-heading text-xl font-semibold">Platform Admin</h2>
+        <h2 className="font-heading text-xl font-semibold">
+          {isAr ? "إدارة المنصة" : "Platform Admin"}
+        </h2>
         <p className="text-sm text-muted-foreground">
-          Cross-tenant operations overview
+          {isAr
+            ? "نظرة عامة على العمليات عبر جميع العيادات"
+            : "Cross-tenant operations overview"}
         </p>
       </div>
 
@@ -333,12 +428,14 @@ export default function AdminPage() {
           <div>
             <div className="flex items-center gap-2 text-muted-foreground">
               <MessageSquare className="h-4 w-4" />
-              <span className="text-sm">SMS operations health</span>
+              <span className="text-sm">
+                {isAr ? "سلامة عمليات الرسائل النصية" : "SMS operations health"}
+              </span>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              Read-only carrier, provider-profile, provider-event, send-attempt,
-              and delivery evidence. This monitor never enables sending or
-              changes provider state.
+              {isAr
+                ? "أدلة للقراءة فقط عن المشغّل وملف المزوّد وأحداث المزوّد ومحاولات الإرسال والتسليم. لا تفعّل هذه الشاشة الإرسال ولا تغيّر حالة المزوّد أبدًا."
+                : "Read-only carrier, provider-profile, provider-event, send-attempt, and delivery evidence. This monitor never enables sending or changes provider state."}
             </p>
           </div>
           {smsOperations ? (
@@ -351,14 +448,16 @@ export default function AdminPage() {
                     : "bg-green-100 text-green-800"
               }`}
             >
-              {smsOperations.status}
+              {recoveryLabel(smsOperations.status, isAr)}
             </span>
           ) : null}
         </div>
         {smsConfiguration ? (
           <div className="mt-4 rounded-md border border-border bg-muted/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium">Hosted SMS configuration</p>
+              <p className="text-sm font-medium">
+                {isAr ? "إعدادات الرسائل النصية المستضافة" : "Hosted SMS configuration"}
+              </p>
               <span className="text-xs text-muted-foreground">
                 {smsConfiguration.rolloutIntended
                   ? smsConfiguration.providerIsTelnyx &&
@@ -368,29 +467,47 @@ export default function AdminPage() {
                     smsConfiguration.provisioningScopeExact &&
                     smsConfiguration.sendingScopeExact &&
                     smsConfiguration.inboundEnabled
-                    ? "Rollout configured"
-                    : "Needs attention"
-                  : "Safely deferred"}
+                    ? isAr
+                      ? "الإطلاق مُهيّأ"
+                      : "Rollout configured"
+                    : isAr
+                      ? "يحتاج انتباهًا"
+                      : "Needs attention"
+                  : isAr
+                    ? "مؤجَّل بأمان"
+                    : "Safely deferred"}
               </span>
             </div>
             <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
               {[
-                ["Telnyx provider", smsConfiguration.providerIsTelnyx],
-                ["API key shape", smsConfiguration.apiKeyShapeValid],
                 [
-                  "Webhook key shape",
+                  isAr ? "المزوّد Telnyx" : "Telnyx provider",
+                  smsConfiguration.providerIsTelnyx,
+                ],
+                [
+                  isAr ? "صيغة مفتاح API" : "API key shape",
+                  smsConfiguration.apiKeyShapeValid,
+                ],
+                [
+                  isAr ? "صيغة مفتاح Webhook" : "Webhook key shape",
                   smsConfiguration.webhookPublicKeyShapeValid,
                 ],
                 [
-                  "Registration key shape",
+                  isAr ? "صيغة مفتاح التسجيل" : "Registration key shape",
                   smsConfiguration.registrationEncryptionKeyShapeValid,
                 ],
                 [
-                  "Provisioning scope exact",
+                  isAr ? "نطاق التجهيز مطابق" : "Provisioning scope exact",
                   smsConfiguration.provisioningScopeExact,
                 ],
-                ["Sending scope exact", smsConfiguration.sendingScopeExact],
-                ["Inbound gate enabled", smsConfiguration.inboundEnabled],
+                [
+                  isAr ? "نطاق الإرسال مطابق" : "Sending scope exact",
+                  smsConfiguration.sendingScopeExact,
+                ],
+                [
+                  isAr ? "بوابة الوارد مفعّلة" : "Inbound gate enabled",
+                  smsConfiguration.inboundEnabled,
+                ],
               ].map(([label, valid]) => (
                 <div
                   key={String(label)}
@@ -404,44 +521,51 @@ export default function AdminPage() {
                         : "font-medium text-red-700"
                     }
                   >
-                    {valid ? "Valid" : "Fix"}
+                    {valid ? (isAr ? "صالح" : "Valid") : isAr ? "يحتاج إصلاحًا" : "Fix"}
                   </span>
                 </div>
               ))}
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              Provisioning {smsConfiguration.provisioningEnabled ? "on" : "off"}
-              {" · "}sending {smsConfiguration.sendingEnabled ? "on" : "off"}
-              {" · "}scopes {smsConfiguration.provisioningPracticeScopeCount}/
-              {smsConfiguration.sendingPracticeScopeCount}/
-              {smsConfiguration.sendingLocationScopeCount} (provisioning /
-              sending practice / sending location). No secret values are shown.
+              {isAr
+                ? `التجهيز ${smsConfiguration.provisioningEnabled ? "مفعّل" : "متوقف"} · الإرسال ${smsConfiguration.sendingEnabled ? "مفعّل" : "متوقف"} · النطاقات ${smsConfiguration.provisioningPracticeScopeCount}/${smsConfiguration.sendingPracticeScopeCount}/${smsConfiguration.sendingLocationScopeCount} (التجهيز / عيادات الإرسال / فروع الإرسال). لا تُعرض أي قيم سرّية.`
+                : `Provisioning ${smsConfiguration.provisioningEnabled ? "on" : "off"} · sending ${smsConfiguration.sendingEnabled ? "on" : "off"} · scopes ${smsConfiguration.provisioningPracticeScopeCount}/${smsConfiguration.sendingPracticeScopeCount}/${smsConfiguration.sendingLocationScopeCount} (provisioning / sending practice / sending location). No secret values are shown.`}
             </p>
           </div>
         ) : smsConfigurationError ? (
           <p className="mt-3 text-sm text-red-700">
-            Could not load hosted SMS configuration diagnostics.
+            {isAr
+              ? "تعذّر تحميل تشخيصات إعدادات الرسائل النصية المستضافة."
+              : "Could not load hosted SMS configuration diagnostics."}
           </p>
         ) : null}
         {smsOperations ? (
           <>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {[
-                ["Critical", smsOperations.counts.critical, "text-red-700"],
-                ["Attention", smsOperations.counts.attention, "text-amber-700"],
                 [
-                  "Send exceptions",
+                  isAr ? "حرج" : "Critical",
+                  smsOperations.counts.critical,
+                  "text-red-700",
+                ],
+                [
+                  isAr ? "يحتاج انتباهًا" : "Attention",
+                  smsOperations.counts.attention,
+                  "text-amber-700",
+                ],
+                [
+                  isAr ? "استثناءات الإرسال" : "Send exceptions",
                   smsOperations.counts.sendAttempts,
                   "text-foreground",
                 ],
                 [
-                  "Delivery exceptions",
+                  isAr ? "استثناءات التسليم" : "Delivery exceptions",
                   smsOperations.counts.deliveryEvents +
                     smsOperations.counts.staleWithoutFinal,
                   "text-foreground",
                 ],
                 [
-                  "Provider events",
+                  isAr ? "أحداث المزوّد" : "Provider events",
                   smsOperations.counts.providerEvents,
                   smsOperations.counts.providerEventsQuarantined > 0 ||
                   smsOperations.counts.providerEventConflicts > 0
@@ -463,33 +587,28 @@ export default function AdminPage() {
               ))}
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Carrier {smsOperations.counts.carrier} · Profile{" "}
-              {smsOperations.counts.profile} · Provider audit failures{" "}
-              {smsOperations.counts.providerAuditFailures} · Generated{" "}
-              {formatDateTime(smsOperations.generatedAt, locale)}
+              {isAr
+                ? `المشغّل ${smsOperations.counts.carrier} · الملف ${smsOperations.counts.profile} · إخفاقات تدقيق المزوّد ${smsOperations.counts.providerAuditFailures} · أُنشئ ${formatDateTime(smsOperations.generatedAt, locale)}`
+                : `Carrier ${smsOperations.counts.carrier} · Profile ${smsOperations.counts.profile} · Provider audit failures ${smsOperations.counts.providerAuditFailures} · Generated ${formatDateTime(smsOperations.generatedAt, locale)}`}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Provider events: {smsOperations.counts.providerEventsPending}{" "}
-              pending · {smsOperations.counts.providerEventsRetry} retry ·{" "}
-              {smsOperations.counts.providerEventsBlockedRecovery}{" "}
-              recovery-blocked ·{" "}
-              {smsOperations.counts.providerEventsQuarantined} quarantined ·{" "}
-              {smsOperations.counts.providerEventConflicts} identity conflicts ·{" "}
-              {smsOperations.counts.providerEventsStale} stale
+              {isAr
+                ? `أحداث المزوّد: ${smsOperations.counts.providerEventsPending} قيد الانتظار · ${smsOperations.counts.providerEventsRetry} لإعادة المحاولة · ${smsOperations.counts.providerEventsBlockedRecovery} استرداد محظور · ${smsOperations.counts.providerEventsQuarantined} معزول · ${smsOperations.counts.providerEventConflicts} تعارض هوية · ${smsOperations.counts.providerEventsStale} متقادم`
+                : `Provider events: ${smsOperations.counts.providerEventsPending} pending · ${smsOperations.counts.providerEventsRetry} retry · ${smsOperations.counts.providerEventsBlockedRecovery} recovery-blocked · ${smsOperations.counts.providerEventsQuarantined} quarantined · ${smsOperations.counts.providerEventConflicts} identity conflicts · ${smsOperations.counts.providerEventsStale} stale`}
             </p>
             {smsOperations.items.length > 0 ? (
               <div className="mt-4 overflow-x-auto rounded-md border border-border">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                      <th className="px-3 py-2 font-medium">Priority</th>
+                    <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">{isAr ? "الأولوية" : "Priority"}</th>
                       <th className="px-3 py-2 font-medium">
-                        Clinic / location
+                        {isAr ? "العيادة / الفرع" : "Clinic / location"}
                       </th>
-                      <th className="px-3 py-2 font-medium">Category</th>
-                      <th className="px-3 py-2 font-medium">Age</th>
-                      <th className="px-3 py-2 font-medium">Reason</th>
-                      <th className="px-3 py-2 font-medium">Next action</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "الفئة" : "Category"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "العمر" : "Age"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "السبب" : "Reason"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "الإجراء التالي" : "Next action"}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -512,14 +631,14 @@ export default function AdminPage() {
                         <td className="px-3 py-2">
                           <p className="font-medium">{item.practiceName}</p>
                           <p className="text-xs text-muted-foreground">
-                            {item.locationName ?? "Practice-wide"}
+                            {item.locationName ?? (isAr ? "على مستوى العيادة" : "Practice-wide")}
                           </p>
                         </td>
                         <td className="px-3 py-2 capitalize text-muted-foreground">
-                          {item.category.replaceAll("_", " ")}
+                          {recoveryLabel(item.category, isAr)}
                         </td>
                         <td className="px-3 py-2 tabular-nums text-muted-foreground">
-                          {formatAgeMinutes(item.ageMinutes)}
+                          {formatAgeMinutes(item.ageMinutes, isAr)}
                         </td>
                         <td className="px-3 py-2">{item.reason}</td>
                         <td className="px-3 py-2 font-medium">
@@ -532,21 +651,28 @@ export default function AdminPage() {
               </div>
             ) : (
               <div className="mt-4 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">
-                No SMS operational exceptions need attention.
+                {isAr
+                  ? "لا توجد استثناءات تشغيلية في الرسائل النصية تحتاج انتباهًا."
+                  : "No SMS operational exceptions need attention."}
               </div>
             )}
             {smsOperations.truncated ? (
               <p className="mt-2 text-xs font-medium text-amber-700">
-                Results are bounded. Resolve the oldest items, then refresh for
-                the remaining queue.
+                {isAr
+                  ? "النتائج محدودة. عالج أقدم العناصر ثم حدّث لعرض بقية القائمة."
+                  : "Results are bounded. Resolve the oldest items, then refresh for the remaining queue."}
               </p>
             ) : null}
           </>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
             {smsOperationsError
-              ? "Could not load SMS operations health."
-              : "Loading SMS operations health…"}
+              ? isAr
+                ? "تعذّر تحميل سلامة عمليات الرسائل النصية."
+                : "Could not load SMS operations health."
+              : isAr
+                ? "جارٍ تحميل سلامة عمليات الرسائل النصية…"
+                : "Loading SMS operations health…"}
           </p>
         )}
       </div>
@@ -557,27 +683,28 @@ export default function AdminPage() {
       <div className="mt-6 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2 text-muted-foreground">
           <TrendingUp className="h-4 w-4" />
-          <span className="text-sm">Clinic activation recovery</span>
+          <span className="text-sm">
+            {isAr ? "استعادة تفعيل العيادات" : "Clinic activation recovery"}
+          </span>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Ranked by the next operator action, then by lead score, then by days
-          since a real clinic milestone. Lead score is fit (clinic type and
-          goal) plus intent (what they did); hover a score for its reasons.
-          Internal/test workspaces and sample data are excluded.
+          {isAr
+            ? "مرتّبة حسب إجراء المشغّل التالي، ثم درجة العميل المحتمل، ثم الأيام منذ آخر إنجاز فعلي للعيادة. درجة العميل المحتمل = الملاءمة (نوع العيادة وهدفها) + النية (ما قام به)؛ مرّر المؤشر فوق الدرجة لعرض أسبابها. تُستبعد مساحات العمل الداخلية والتجريبية والبيانات النموذجية."
+            : "Ranked by the next operator action, then by lead score, then by days since a real clinic milestone. Lead score is fit (clinic type and goal) plus intent (what they did); hover a score for its reasons. Internal/test workspaces and sample data are excluded."}
         </p>
         {recoveryQueue ? (
           <div className="mt-4 overflow-x-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Rank</th>
-                  <th className="px-3 py-2 font-medium">Clinic contact</th>
-                  <th className="px-3 py-2 font-medium">Lead</th>
-                  <th className="px-3 py-2 font-medium">Trial</th>
-                  <th className="px-3 py-2 font-medium">Setup</th>
-                  <th className="px-3 py-2 font-medium">Real activity</th>
-                  <th className="px-3 py-2 font-medium">Stage</th>
-                  <th className="px-3 py-2 font-medium">Next action</th>
+                <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">{isAr ? "الترتيب" : "Rank"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "جهة اتصال العيادة" : "Clinic contact"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "العميل المحتمل" : "Lead"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "التجربة" : "Trial"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الإعداد" : "Setup"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "النشاط الفعلي" : "Real activity"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "المرحلة" : "Stage"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الإجراء التالي" : "Next action"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -604,7 +731,9 @@ export default function AdminPage() {
                         </a>
                       ) : (
                         <p className="mt-0.5 text-xs font-medium text-amber-700">
-                          No verified admin contact
+                          {isAr
+                            ? "لا توجد جهة اتصال إدارية مُتحقق منها"
+                            : "No verified admin contact"}
                         </p>
                       )}
                     </td>
@@ -615,11 +744,12 @@ export default function AdminPage() {
                           leadTierStyles.nurture
                         }`}
                       >
-                        {recoveryLabel(clinic.lead.tier)}
+                        {recoveryLabel(clinic.lead.tier, isAr)}
                       </span>
                       <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                        {clinic.lead.total} · fit {clinic.lead.fit} · intent{" "}
-                        {clinic.lead.intent}
+                        {isAr
+                          ? `${clinic.lead.total} · الملاءمة ${clinic.lead.fit} · النية ${clinic.lead.intent}`
+                          : `${clinic.lead.total} · fit ${clinic.lead.fit} · intent ${clinic.lead.intent}`}
                       </p>
                       {clinic.lead.reasons[0] ? (
                         <p className="mt-0.5 max-w-[14rem] text-xs text-muted-foreground">
@@ -634,12 +764,16 @@ export default function AdminPage() {
                           recoveryTrialStyles.no_trial
                         }`}
                       >
-                        {recoveryLabel(clinic.trialState)}
+                        {recoveryLabel(clinic.trialState, isAr)}
                       </span>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {clinic.trialEndsAt
-                          ? `Ends ${formatDate(clinic.trialEndsAt, clinic.timezone)}`
-                          : "No trial end"}
+                          ? isAr
+                            ? `تنتهي ${formatDate(clinic.trialEndsAt, clinic.timezone, locale)}`
+                            : `Ends ${formatDate(clinic.trialEndsAt, clinic.timezone, locale)}`
+                          : isAr
+                            ? "بلا تاريخ انتهاء للتجربة"
+                            : "No trial end"}
                       </p>
                     </td>
                     <td className="px-3 py-2 text-muted-foreground">
@@ -647,22 +781,28 @@ export default function AdminPage() {
                       {clinic.previewArm ? (
                         <p className="mt-0.5 text-xs">
                           {clinic.previewArm === "preview"
-                            ? "Signup: preview before card"
-                            : "Signup: card first"}
+                            ? isAr
+                              ? "التسجيل: معاينة قبل البطاقة"
+                              : "Signup: preview before card"
+                            : isAr
+                              ? "التسجيل: البطاقة أولاً"
+                              : "Signup: card first"}
                         </p>
                       ) : null}
                       {clinic.setupHelpRequestedAt ? (
                         <p className="mt-0.5 text-xs font-medium text-emerald-700">
-                          Help requested{" "}
+                          {isAr ? "طُلبت المساعدة" : "Help requested"}{" "}
                           {formatDate(
                             clinic.setupHelpRequestedAt,
                             clinic.timezone,
+                            locale,
                           )}
                         </p>
                       ) : null}
                       {clinic.stopReason ? (
                         <p className="mt-0.5 max-w-[16rem] text-xs font-medium text-emerald-700">
-                          Stopped: {recoveryLabel(clinic.stopReason)}
+                          {isAr ? "توقف: " : "Stopped: "}
+                          {recoveryLabel(clinic.stopReason, isAr)}
                           {clinic.stopReasonNote
                             ? ` — “${clinic.stopReasonNote}”`
                             : ""}
@@ -671,25 +811,29 @@ export default function AdminPage() {
                     </td>
                     <td className="px-3 py-2">
                       <p className="tabular-nums">
-                        {clinic.realClientCount} clients ·{" "}
-                        {clinic.realAppointmentCount} visits
+                        {isAr
+                          ? `${clinic.realClientCount} عميل · ${clinic.realAppointmentCount} زيارة`
+                          : `${clinic.realClientCount} clients · ${clinic.realAppointmentCount} visits`}
                       </p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Last{" "}
+                        {isAr ? "آخر نشاط" : "Last"}{" "}
                         {formatDate(
                           clinic.lastMeaningfulActivityAt,
                           clinic.timezone,
+                          locale,
                         )}{" "}
-                        · stalled {clinic.stallAgeDays}d
+                        {isAr
+                          ? `· متوقف منذ ${clinic.stallAgeDays} يوم`
+                          : `· stalled ${clinic.stallAgeDays}d`}
                       </p>
                     </td>
                     <td className="px-3 py-2 capitalize text-muted-foreground">
-                      {recoveryLabel(clinic.authoritativeStage)}
+                      {recoveryLabel(clinic.authoritativeStage, isAr)}
                     </td>
                     <td className="px-3 py-2">
                       <p className="font-medium">{clinic.nextAction}</p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        Priority {clinic.nextActionPriority}
+                        {isAr ? "الأولوية" : "Priority"} {clinic.nextActionPriority}
                       </p>
                     </td>
                   </tr>
@@ -700,7 +844,9 @@ export default function AdminPage() {
                       colSpan={8}
                       className="px-3 py-6 text-center text-muted-foreground"
                     >
-                      No clinic workspaces need activation recovery.
+                      {isAr
+                        ? "لا توجد مساحات عمل عيادات تحتاج إلى استعادة التفعيل."
+                        : "No clinic workspaces need activation recovery."}
                     </td>
                   </tr>
                 ) : null}
@@ -710,8 +856,12 @@ export default function AdminPage() {
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
             {recoveryError
-              ? "Could not load activation recovery."
-              : "Loading activation recovery…"}
+              ? isAr
+                ? "تعذّر تحميل استعادة التفعيل."
+                : "Could not load activation recovery."
+              : isAr
+                ? "جارٍ تحميل استعادة التفعيل…"
+                : "Loading activation recovery…"}
           </p>
         )}
       </div>
@@ -721,11 +871,14 @@ export default function AdminPage() {
         <div className="mt-6 rounded-lg border border-border bg-card p-5">
           <div className="flex items-center gap-2 text-muted-foreground">
             <TrendingUp className="h-4 w-4" />
-            <span className="text-sm">Build your clinic</span>
+            <span className="text-sm">
+              {isAr ? "ابنِ عيادتك" : "Build your clinic"}
+            </span>
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            Visitors who reached each scene in the last 30 days, with the
-            median time spent before continuing.
+            {isAr
+              ? "الزوار الذين وصلوا إلى كل مشهد خلال آخر 30 يومًا، مع متوسط الوقت (الوسيط) قبل المتابعة."
+              : "Visitors who reached each scene in the last 30 days, with the median time spent before continuing."}
           </p>
           <div className="mt-4 space-y-1.5">
             {buildFunnel.scenes.map((step) => {
@@ -737,7 +890,10 @@ export default function AdminPage() {
                   className="grid grid-cols-[110px_1fr_110px] items-center gap-3 text-sm"
                 >
                   <span className="text-muted-foreground">
-                    {BUILD_SCENE_LABELS[step.scene]}
+                    {isAr
+                      ? (BUILD_SCENE_LABELS_AR[step.scene] ??
+                        BUILD_SCENE_LABELS[step.scene])
+                      : BUILD_SCENE_LABELS[step.scene]}
                   </span>
                   <div className="h-2.5 overflow-hidden rounded-full bg-muted">
                     <div
@@ -750,7 +906,7 @@ export default function AdminPage() {
                     <span className="text-xs text-muted-foreground">
                       {share}%
                       {step.medianSeconds != null
-                        ? ` · ${step.medianSeconds}s`
+                        ? ` · ${step.medianSeconds}${isAr ? " ث" : "s"}`
                         : ""}
                     </span>
                   </span>
@@ -759,8 +915,9 @@ export default function AdminPage() {
             })}
           </div>
           <p className="mt-3 text-sm tabular-nums">
-            {buildFunnel.submitted} submitted the card step ·{" "}
-            {buildFunnel.addedCard} added a card
+            {isAr
+              ? `${buildFunnel.submitted} أرسلوا خطوة البطاقة · ${buildFunnel.addedCard} أضافوا بطاقة`
+              : `${buildFunnel.submitted} submitted the card step · ${buildFunnel.addedCard} added a card`}
           </p>
         </div>
       ) : null}
@@ -770,18 +927,18 @@ export default function AdminPage() {
         <div className="mt-6 rounded-lg border border-border bg-card p-5">
           <div className="flex items-center gap-2 text-muted-foreground">
             <TrendingUp className="h-4 w-4" />
-            <span className="text-sm">Net Promoter Score</span>
+            <span className="text-sm">
+              {isAr ? "صافي نقاط الترويج (NPS)" : "Net Promoter Score"}
+            </span>
           </div>
           <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1">
             <p className="font-heading text-3xl font-semibold tabular-nums">
               {nps.score}
             </p>
             <p className="text-sm text-muted-foreground tabular-nums">
-              {nps.responses} clinic{nps.responses === 1 ? "" : "s"} ·{" "}
-              {nps.promoters} promoter{nps.promoters === 1 ? "" : "s"} ·{" "}
-              {nps.passives} passive · {nps.detractors} detractor
-              {nps.detractors === 1 ? "" : "s"} (latest answer per clinic, 180
-              days)
+              {isAr
+                ? `${nps.responses} عيادة · ${nps.promoters} مروّج · ${nps.passives} محايد · ${nps.detractors} منتقد (آخر إجابة لكل عيادة، 180 يومًا)`
+                : `${nps.responses} clinic${nps.responses === 1 ? "" : "s"} · ${nps.promoters} promoter${nps.promoters === 1 ? "" : "s"} · ${nps.passives} passive · ${nps.detractors} detractor${nps.detractors === 1 ? "" : "s"} (latest answer per clinic, 180 days)`}
             </p>
           </div>
           <ul className="mt-4 divide-y divide-border rounded-md border border-border text-sm">
@@ -804,8 +961,8 @@ export default function AdminPage() {
                 <div className="min-w-0">
                   <p className="font-medium">
                     {response.practiceName}
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {formatDate(response.answeredAt)}
+                    <span className="ms-2 text-xs font-normal text-muted-foreground">
+                      {formatDate(response.answeredAt, null, locale)}
                     </span>
                   </p>
                   {response.comment ? (
@@ -825,35 +982,44 @@ export default function AdminPage() {
         <div className="mt-6 rounded-lg border border-border bg-card p-5">
           <div className="flex items-center gap-2 text-muted-foreground">
             <TrendingUp className="h-4 w-4" />
-            <span className="text-sm">Preview before card</span>
+            <span className="text-sm">
+              {isAr ? "المعاينة قبل البطاقة" : "Preview before card"}
+            </span>
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            Card-required signups split between exploring a preview first and
-            adding a card first. Card and payment come from Stripe webhooks.
+            {isAr
+              ? "التسجيلات التي تتطلب بطاقة مقسّمة بين استكشاف معاينة أولاً وإضافة بطاقة أولاً. بيانات البطاقة والدفع مصدرها Stripe webhooks."
+              : "Card-required signups split between exploring a preview first and adding a card first. Card and payment come from Stripe webhooks."}
           </p>
           <div className="mt-4 overflow-x-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Signup</th>
-                  <th className="px-3 py-2 font-medium">Registered</th>
-                  <th className="px-3 py-2 font-medium">Finished setup</th>
-                  <th className="px-3 py-2 font-medium">Added card</th>
-                  <th className="px-3 py-2 font-medium">Paying</th>
+                <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">{isAr ? "التسجيل" : "Signup"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "مسجّل" : "Registered"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "أكمل الإعداد" : "Finished setup"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "أضاف بطاقة" : "Added card"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "يدفع" : "Paying"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border tabular-nums">
                 {previewExperiment.map((arm) => (
                   <tr key={arm.arm}>
                     <td className="px-3 py-2 font-medium">
-                      {arm.arm === "preview" ? "Preview first" : "Card first"}
+                      {arm.arm === "preview"
+                        ? isAr
+                          ? "المعاينة أولاً"
+                          : "Preview first"
+                        : isAr
+                          ? "البطاقة أولاً"
+                          : "Card first"}
                     </td>
                     <td className="px-3 py-2">{arm.registered}</td>
                     {[arm.finishedSetup, arm.addedCard, arm.paying].map(
                       (count, i) => (
                         <td key={i} className="px-3 py-2">
                           {count}
-                          <span className="ml-1 text-xs text-muted-foreground">
+                          <span className="ms-1 text-xs text-muted-foreground">
                             {arm.registered
                               ? `${Math.round((count / arm.registered) * 100)}%`
                               : ""}
@@ -873,22 +1039,24 @@ export default function AdminPage() {
       <div className="mt-6 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2 text-muted-foreground">
           <TrendingUp className="h-4 w-4" />
-          <span className="text-sm">Demo leads</span>
+          <span className="text-sm">
+            {isAr ? "العملاء المحتملون من العرض التجريبي" : "Demo leads"}
+          </span>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          People who passed the hosted-demo email gate, most recent first.
-          Follow-up stops when they create an account or when you pause them
-          here to reply personally.
+          {isAr
+            ? "الأشخاص الذين اجتازوا بوابة البريد الإلكتروني للعرض التجريبي المستضاف، الأحدث أولاً. تتوقف المتابعة عند إنشائهم حسابًا أو عند إيقافها هنا للرد عليهم شخصيًا."
+            : "People who passed the hosted-demo email gate, most recent first. Follow-up stops when they create an account or when you pause them here to reply personally."}
         </p>
         {demoLeads ? (
           <div className="mt-4 overflow-x-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Email</th>
-                  <th className="px-3 py-2 font-medium">Seen</th>
-                  <th className="px-3 py-2 font-medium">Explored</th>
-                  <th className="px-3 py-2 font-medium">Follow-up</th>
+                <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">{isAr ? "البريد الإلكتروني" : "Email"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الظهور" : "Seen"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الاستكشاف" : "Explored"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "المتابعة" : "Follow-up"}</th>
                   <th className="px-3 py-2 font-medium" />
                 </tr>
               </thead>
@@ -904,39 +1072,56 @@ export default function AdminPage() {
                       </a>
                       {lead.registered ? (
                         <p className="mt-0.5 text-xs font-medium text-emerald-700">
-                          Created an account
+                          {isAr ? "أنشأ حسابًا" : "Created an account"}
                         </p>
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">
-                      <p>First {formatDate(lead.firstSeenAt)}</p>
                       <p>
-                        Last {formatDate(lead.lastSeenAt)} · {lead.seenCount}{" "}
-                        visit{lead.seenCount === 1 ? "" : "s"}
+                        {isAr ? "أول ظهور" : "First"}{" "}
+                        {formatDate(lead.firstSeenAt, null, locale)}
+                      </p>
+                      <p>
+                        {isAr
+                          ? `آخر ظهور ${formatDate(lead.lastSeenAt, null, locale)} · ${lead.seenCount} زيارة`
+                          : `Last ${formatDate(lead.lastSeenAt, null, locale)} · ${lead.seenCount} visit${lead.seenCount === 1 ? "" : "s"}`}
                       </p>
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">
                       <p className="tabular-nums">
-                        {lead.toolCount} tool{lead.toolCount === 1 ? "" : "s"}
+                        {isAr
+                          ? `${lead.toolCount} أداة`
+                          : `${lead.toolCount} tool${lead.toolCount === 1 ? "" : "s"}`}
                       </p>
                       {lead.firstTool ? (
-                        <p>First: {recoveryLabel(lead.firstTool)}</p>
+                        <p>
+                          {isAr ? "الأولى: " : "First: "}
+                          {recoveryLabel(lead.firstTool)}
+                        </p>
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">
                       <p className="tabular-nums">
-                        {lead.emailsSent} sent
+                        {isAr
+                          ? `${lead.emailsSent} مُرسلة`
+                          : `${lead.emailsSent} sent`}
                         {lead.lastEmailAt
-                          ? ` · last ${formatDate(lead.lastEmailAt)}`
+                          ? isAr
+                            ? ` · آخرها ${formatDate(lead.lastEmailAt, null, locale)}`
+                            : ` · last ${formatDate(lead.lastEmailAt, null, locale)}`
                           : ""}
                       </p>
                       <p>
                         {lead.disclosureVersion === DEMO_DISCLOSURE_FOLLOWUP_V2
-                          ? "Getting-started series"
-                          : "One feedback email"}
+                          ? isAr
+                            ? "سلسلة البدء"
+                            : "Getting-started series"
+                          : isAr
+                            ? "رسالة ملاحظات واحدة"
+                            : "One feedback email"}
                       </p>
                     </td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-3 py-2 text-end">
                       {lead.registered ? null : (
                         <button
                           type="button"
@@ -949,7 +1134,13 @@ export default function AdminPage() {
                           }
                           className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted/40 disabled:opacity-50"
                         >
-                          {lead.pausedAt ? "Resume" : "Pause"}
+                          {lead.pausedAt
+                            ? isAr
+                              ? "استئناف"
+                              : "Resume"
+                            : isAr
+                              ? "إيقاف مؤقت"
+                              : "Pause"}
                         </button>
                       )}
                     </td>
@@ -961,7 +1152,9 @@ export default function AdminPage() {
                       colSpan={5}
                       className="px-3 py-6 text-center text-muted-foreground"
                     >
-                      No demo leads yet.
+                      {isAr
+                        ? "لا يوجد عملاء محتملون من العرض التجريبي بعد."
+                        : "No demo leads yet."}
                     </td>
                   </tr>
                 ) : null}
@@ -971,8 +1164,12 @@ export default function AdminPage() {
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
             {demoLeadsError
-              ? "Could not load demo leads."
-              : "Loading demo leads…"}
+              ? isAr
+                ? "تعذّر تحميل العملاء المحتملين."
+                : "Could not load demo leads."
+              : isAr
+                ? "جارٍ تحميل العملاء المحتملين…"
+                : "Loading demo leads…"}
           </p>
         )}
       </div>
@@ -981,12 +1178,14 @@ export default function AdminPage() {
       <div className="mt-6 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2 text-muted-foreground">
           <MessageSquare className="h-4 w-4" />
-          <span className="text-sm">Messaging carrier registrations</span>
+          <span className="text-sm">
+            {isAr ? "تسجيلات مشغّل الرسائل" : "Messaging carrier registrations"}
+          </span>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Brand and campaign submissions incur Telnyx charges and require an
-          explicit confirmation. Refresh is read-only. Assignment never enables
-          sending.
+          {isAr
+            ? "يترتب على إرسال العلامة التجارية والحملة رسوم لدى Telnyx ويتطلب تأكيدًا صريحًا. التحديث للقراءة فقط. ربط الأرقام لا يفعّل الإرسال أبدًا."
+            : "Brand and campaign submissions incur Telnyx charges and require an explicit confirmation. Refresh is read-only. Assignment never enables sending."}
         </p>
         {messagingError ? (
           <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
@@ -997,13 +1196,13 @@ export default function AdminPage() {
           <div className="mt-4 overflow-x-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Clinic</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 font-medium">Brand</th>
-                  <th className="px-3 py-2 font-medium">Campaign</th>
-                  <th className="px-3 py-2 font-medium">Numbers</th>
-                  <th className="px-3 py-2 font-medium">Operator action</th>
+                <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">{isAr ? "العيادة" : "Clinic"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الحالة" : "Status"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "العلامة التجارية" : "Brand"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الحملة" : "Campaign"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "الأرقام" : "Numbers"}</th>
+                  <th className="px-3 py-2 font-medium">{isAr ? "إجراء المشغّل" : "Operator action"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -1030,7 +1229,7 @@ export default function AdminPage() {
                           {registration.practiceName}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {registration.legalName} · EIN ••••
+                          {registration.legalName} · {isAr ? "الرقم الضريبي" : "EIN"} ••••
                           {registration.taxIdLast4}
                         </p>
                         {registration.lastError ? (
@@ -1040,28 +1239,42 @@ export default function AdminPage() {
                         ) : null}
                       </td>
                       <td className="px-3 py-2 capitalize">
-                        {registration.status.replace("_", " ")}
+                        {isAr
+                          ? recoveryLabel(registration.status, true)
+                          : registration.status.replace("_", " ")}
                       </td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">
-                        {registration.providerBrandStatus ?? "Not submitted"}
+                        {registration.providerBrandStatus ??
+                          (isAr ? "لم يُرسل" : "Not submitted")}
                       </td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">
-                        {registration.providerCampaignStatus ?? "Not submitted"}
+                        {registration.providerCampaignStatus ??
+                          (isAr ? "لم يُرسل" : "Not submitted")}
                       </td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">
                         {registration.senders.length === 0
-                          ? "No number"
+                          ? isAr
+                            ? "لا يوجد رقم"
+                            : "No number"
                           : registration.senders
                               .map(
                                 (sender) =>
                                   `${
                                     sender.senderLast4
-                                      ? `Number ••••${sender.senderLast4}`
-                                      : "Number not assigned"
+                                      ? isAr
+                                        ? `الرقم ••••${sender.senderLast4}`
+                                        : `Number ••••${sender.senderLast4}`
+                                      : isAr
+                                        ? "لم يُخصّص رقم"
+                                        : "Number not assigned"
                                   } (${sender.registrationStatus}; ${
                                     sender.providerProfileReady
-                                      ? "provider ready"
-                                      : "provider not verified"
+                                      ? isAr
+                                        ? "المزوّد جاهز"
+                                        : "provider ready"
+                                      : isAr
+                                        ? "المزوّد غير مُتحقق"
+                                        : "provider not verified"
                                   })${
                                     sender.registrationDetail
                                       ? ` — ${sender.registrationDetail}`
@@ -1082,7 +1295,7 @@ export default function AdminPage() {
                               })
                             }
                           >
-                            History
+                            {isAr ? "السجل" : "History"}
                           </button>
                           {!registration.providerBrandId ? (
                             <button
@@ -1121,8 +1334,12 @@ export default function AdminPage() {
                               }}
                             >
                               {registration.lastError
-                                ? "Retry reviewed brand"
-                                : "Submit brand"}
+                                ? isAr
+                                  ? "إعادة إرسال العلامة بعد المراجعة"
+                                  : "Retry reviewed brand"
+                                : isAr
+                                  ? "إرسال العلامة التجارية"
+                                  : "Submit brand"}
                             </button>
                           ) : null}
                           {registration.providerBrandId &&
@@ -1163,8 +1380,12 @@ export default function AdminPage() {
                               }}
                             >
                               {registration.lastError
-                                ? "Retry reviewed campaign"
-                                : "Submit campaign"}
+                                ? isAr
+                                  ? "إعادة إرسال الحملة بعد المراجعة"
+                                  : "Retry reviewed campaign"
+                                : isAr
+                                  ? "إرسال الحملة"
+                                  : "Submit campaign"}
                             </button>
                           ) : null}
                           {registration.providerCampaignId ? (
@@ -1191,7 +1412,7 @@ export default function AdminPage() {
                                 }
                               }}
                             >
-                              Assign numbers
+                              {isAr ? "ربط الأرقام" : "Assign numbers"}
                             </button>
                           ) : null}
                           {registration.senders.map((sender) =>
@@ -1211,7 +1432,7 @@ export default function AdminPage() {
                                     })
                                   }
                                 >
-                                  Inspect profile
+                                  {isAr ? "فحص الملف" : "Inspect profile"}
                                 </button>
                                 {!sender.providerProfileReady &&
                                 registration.status === "active" &&
@@ -1241,7 +1462,9 @@ export default function AdminPage() {
                                       }
                                     }}
                                   >
-                                    Enable provider profile
+                                    {isAr
+                                      ? "تفعيل ملف المزوّد"
+                                      : "Enable provider profile"}
                                   </button>
                                 ) : null}
                                 <button
@@ -1270,7 +1493,9 @@ export default function AdminPage() {
                                     }
                                   }}
                                 >
-                                  Disable provider profile
+                                  {isAr
+                                    ? "تعطيل ملف المزوّد"
+                                    : "Disable provider profile"}
                                 </button>
                               </span>
                             ) : null,
@@ -1278,7 +1503,11 @@ export default function AdminPage() {
                           {registration.providerBrandId ? (
                             <button
                               type="button"
-                              title="Read current carrier status"
+                              title={
+                                isAr
+                                  ? "قراءة حالة المشغّل الحالية"
+                                  : "Read current carrier status"
+                              }
                               disabled={anyMutationPending}
                               className="inline-flex items-center rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted disabled:opacity-50"
                               onClick={() =>
@@ -1287,7 +1516,8 @@ export default function AdminPage() {
                                 })
                               }
                             >
-                              <RefreshCw className="mr-1 h-3 w-3" /> Refresh
+                              <RefreshCw className="me-1 h-3 w-3" />{" "}
+                              {isAr ? "تحديث" : "Refresh"}
                             </button>
                           ) : null}
                           {busy ? (
@@ -1298,11 +1528,15 @@ export default function AdminPage() {
                                 className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                                 onClick={() => {
                                   const brandId = window.prompt(
-                                    "After reviewing the Telnyx portal, enter the existing brand ID. Cancel if no provider object exists.",
+                                    isAr
+                                      ? "بعد مراجعة بوابة Telnyx، أدخل معرّف العلامة التجارية الموجود. ألغِ إن لم يكن هناك أي كائن لدى المزوّد."
+                                      : "After reviewing the Telnyx portal, enter the existing brand ID. Cancel if no provider object exists.",
                                   );
                                   if (!brandId) return;
                                   const campaignId = window.prompt(
-                                    "Optional: enter the existing campaign ID, or leave blank.",
+                                    isAr
+                                      ? "اختياري: أدخل معرّف الحملة الموجود، أو اتركه فارغًا."
+                                      : "Optional: enter the existing campaign ID, or leave blank.",
                                   );
                                   attachMessagingProviderIds.mutate({
                                     practiceId: registration.practiceId,
@@ -1313,15 +1547,21 @@ export default function AdminPage() {
                                   });
                                 }}
                               >
-                                Recover provider IDs
+                                {isAr
+                                  ? "استعادة معرّفات المزوّد"
+                                  : "Recover provider IDs"}
                               </button>
                               <button
                                 type="button"
                                 disabled={!lockIsStale || anyMutationPending}
                                 title={
                                   lockIsStale
-                                    ? "Use only after confirming no matching object exists in Telnyx"
-                                    : "Available after the 15-minute safety window"
+                                    ? isAr
+                                      ? "استخدمه فقط بعد التأكد من عدم وجود كائن مطابق في Telnyx"
+                                      : "Use only after confirming no matching object exists in Telnyx"
+                                    : isAr
+                                      ? "متاح بعد انقضاء مهلة الأمان البالغة 15 دقيقة"
+                                      : "Available after the 15-minute safety window"
                                 }
                                 className="rounded border border-destructive/40 px-2 py-1 text-xs font-medium text-destructive hover:bg-destructive/5 disabled:opacity-50"
                                 onClick={async () => {
@@ -1351,7 +1591,9 @@ export default function AdminPage() {
                                   }
                                 }}
                               >
-                                No object — clear stale lock
+                                {isAr
+                                  ? "لا يوجد كائن — مسح القفل المعلّق"
+                                  : "No object — clear stale lock"}
                               </button>
                             </>
                           ) : null}
@@ -1366,7 +1608,9 @@ export default function AdminPage() {
                       colSpan={6}
                       className="px-3 py-6 text-center text-muted-foreground"
                     >
-                      No clinics have submitted carrier details yet.
+                      {isAr
+                        ? "لم ترسل أي عيادة بيانات المشغّل بعد."
+                        : "No clinics have submitted carrier details yet."}
                     </td>
                   </tr>
                 ) : null}
@@ -1376,8 +1620,12 @@ export default function AdminPage() {
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
             {messagingQueueError
-              ? "Could not load messaging registrations."
-              : "Loading messaging registrations…"}
+              ? isAr
+                ? "تعذّر تحميل تسجيلات الرسائل."
+                : "Could not load messaging registrations."
+              : isAr
+                ? "جارٍ تحميل تسجيلات الرسائل…"
+                : "Loading messaging registrations…"}
           </p>
         )}
       </div>
@@ -1387,10 +1635,13 @@ export default function AdminPage() {
         <div className="mt-4 rounded-lg border border-border bg-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold">Carrier lifecycle history</p>
+              <p className="text-sm font-semibold">
+                {isAr ? "سجل دورة حياة المشغّل" : "Carrier lifecycle history"}
+              </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {messagingHistorySelection.practiceName} · newest first · at
-                most {MESSAGING_HISTORY_LIMIT} redacted operational events
+                {isAr
+                  ? `${messagingHistorySelection.practiceName} · الأحدث أولاً · بحد أقصى ${MESSAGING_HISTORY_LIMIT} حدثًا تشغيليًا منقّحًا`
+                  : `${messagingHistorySelection.practiceName} · newest first · at most ${MESSAGING_HISTORY_LIMIT} redacted operational events`}
               </p>
             </div>
             <button
@@ -1398,24 +1649,26 @@ export default function AdminPage() {
               className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted"
               onClick={() => setMessagingHistorySelection(null)}
             >
-              Close history
+              {isAr ? "إغلاق السجل" : "Close history"}
             </button>
           </div>
           {messagingHistoryError ? (
             <p className="mt-3 text-sm text-destructive">
-              Could not load carrier lifecycle history.
+              {isAr
+                ? "تعذّر تحميل سجل دورة حياة المشغّل."
+                : "Could not load carrier lifecycle history."}
             </p>
           ) : messagingHistory ? (
             <>
               <div className="mt-4 overflow-x-auto rounded-md border border-border">
                 <table className="w-full text-xs">
                   <thead>
-                    <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                      <th className="px-3 py-2 font-medium">Recorded</th>
-                      <th className="px-3 py-2 font-medium">Lifecycle event</th>
-                      <th className="px-3 py-2 font-medium">Status</th>
+                    <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">{isAr ? "وقت التسجيل" : "Recorded"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "حدث دورة الحياة" : "Lifecycle event"}</th>
+                      <th className="px-3 py-2 font-medium">{isAr ? "الحالة" : "Status"}</th>
                       <th className="px-3 py-2 font-medium">
-                        Operational evidence
+                        {isAr ? "الأدلة التشغيلية" : "Operational evidence"}
                       </th>
                     </tr>
                   </thead>
@@ -1435,29 +1688,38 @@ export default function AdminPage() {
                           <p>
                             {recoveryLabel(
                               event.statusBefore ?? "not recorded",
+                              isAr,
                             )}{" "}
                             →{" "}
-                            {recoveryLabel(event.statusAfter ?? "not recorded")}
+                            {recoveryLabel(
+                              event.statusAfter ?? "not recorded",
+                              isAr,
+                            )}
                           </p>
                           <p className="mt-1 text-muted-foreground">
-                            Brand {event.providerBrandStatus ?? "—"} · campaign{" "}
-                            {event.providerCampaignStatus ?? "—"}
+                            {isAr
+                              ? `العلامة ${event.providerBrandStatus ?? "—"} · الحملة ${event.providerCampaignStatus ?? "—"}`
+                              : `Brand ${event.providerBrandStatus ?? "—"} · campaign ${event.providerCampaignStatus ?? "—"}`}
                           </p>
                         </td>
                         <td className="px-3 py-2 font-mono text-[11px]">
-                          <p className="break-all">event {event.id}</p>
-                          <p className="mt-1 break-all text-muted-foreground">
-                            operation {event.operationId}
+                          <p className="break-all">
+                            {isAr ? "الحدث" : "event"} {event.id}
                           </p>
                           <p className="mt-1 break-all text-muted-foreground">
-                            registration {event.registrationId} · location{" "}
-                            {event.locationId ?? "—"}
+                            {isAr ? "العملية" : "operation"} {event.operationId}
+                          </p>
+                          <p className="mt-1 break-all text-muted-foreground">
+                            {isAr
+                              ? `التسجيل ${event.registrationId} · الفرع ${event.locationId ?? "—"}`
+                              : `registration ${event.registrationId} · location ${event.locationId ?? "—"}`}
                           </p>
                           <p className="mt-1 capitalize text-muted-foreground">
-                            reason {recoveryLabel(event.reasonCode)}
+                            {isAr ? "السبب" : "reason"}{" "}
+                            {recoveryLabel(event.reasonCode)}
                           </p>
                           <p className="mt-1 text-muted-foreground">
-                            actor {event.actorLabel}
+                            {isAr ? "المنفّذ" : "actor"} {event.actorLabel}
                           </p>
                         </td>
                       </tr>
@@ -1468,7 +1730,9 @@ export default function AdminPage() {
                           colSpan={4}
                           className="px-3 py-6 text-center text-muted-foreground"
                         >
-                          No carrier lifecycle evidence has been recorded.
+                          {isAr
+                            ? "لم تُسجَّل أي أدلة لدورة حياة المشغّل."
+                            : "No carrier lifecycle evidence has been recorded."}
                         </td>
                       </tr>
                     ) : null}
@@ -1477,17 +1741,21 @@ export default function AdminPage() {
               </div>
               {messagingHistory.truncated ? (
                 <p className="mt-2 text-xs font-medium text-amber-700">
-                  History is truncated at {MESSAGING_HISTORY_LIMIT} events.
-                  Review the newest evidence before taking any separate operator
-                  action.
+                  {isAr
+                    ? `السجل مقتطع عند ${MESSAGING_HISTORY_LIMIT} حدثًا. راجع أحدث الأدلة قبل اتخاذ أي إجراء منفصل.`
+                    : `History is truncated at ${MESSAGING_HISTORY_LIMIT} events. Review the newest evidence before taking any separate operator action.`}
                 </p>
               ) : null}
             </>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
               {messagingHistoryFetching
-                ? "Loading redacted carrier history…"
-                : "Select History again to load carrier evidence."}
+                ? isAr
+                  ? "جارٍ تحميل سجل المشغّل المنقّح…"
+                  : "Loading redacted carrier history…"
+                : isAr
+                  ? "اختر «السجل» مرة أخرى لتحميل أدلة المشغّل."
+                  : "Select History again to load carrier evidence."}
             </p>
           )}
         </div>
@@ -1497,51 +1765,59 @@ export default function AdminPage() {
       <div className="mt-6 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2 text-muted-foreground">
           <TrendingUp className="h-4 w-4" />
-          <span className="text-sm">Production journey cohorts (30 days)</span>
+          <span className="text-sm">
+            {isAr
+              ? "دفعات رحلة الإنتاج (30 يومًا)"
+              : "Production journey cohorts (30 days)"}
+          </span>
         </div>
         {journey ? (
           <>
             <div className="mt-3 grid gap-4 sm:grid-cols-3 xl:grid-cols-5">
               {[
-                ["Visit", journey.totals.visitors, null],
-                ["Demo", journey.totals.demos, journey.totals.demoRate],
+                [isAr ? "زيارة" : "Visit", journey.totals.visitors, null],
                 [
-                  "Plan started",
+                  isAr ? "العرض التجريبي" : "Demo",
+                  journey.totals.demos,
+                  journey.totals.demoRate,
+                ],
+                [
+                  isAr ? "بدء الخطة" : "Plan started",
                   journey.totals.signupProfileViewed,
                   journey.totals.profileViewRate,
                 ],
                 [
-                  "Plan built",
+                  isAr ? "اكتمال الخطة" : "Plan built",
                   journey.totals.signupProfileCompleted,
                   journey.totals.profileCompletionRate,
                 ],
                 [
-                  "Account form",
+                  isAr ? "نموذج الحساب" : "Account form",
                   journey.totals.signupAccountViewed,
                   journey.totals.accountViewRate,
                 ],
                 [
-                  "Signup submitted",
+                  isAr ? "إرسال التسجيل" : "Signup submitted",
                   journey.totals.signupSubmitted,
                   journey.totals.signupSubmitRate,
                 ],
                 [
-                  "Registered",
+                  isAr ? "مسجّل" : "Registered",
                   journey.totals.registrations,
                   journey.totals.signupSuccessRate,
                 ],
                 [
-                  "Activated",
+                  isAr ? "مُفعّل" : "Activated",
                   journey.totals.activated,
                   journey.totals.activationRate,
                 ],
                 [
-                  "Payment method",
+                  isAr ? "وسيلة الدفع" : "Payment method",
                   journey.totals.paymentMethodCollected,
                   journey.totals.paymentMethodRate,
                 ],
                 [
-                  "First positive payment",
+                  isAr ? "أول دفعة فعلية" : "First positive payment",
                   journey.totals.firstPositivePayment,
                   journey.totals.positivePaymentRate,
                 ],
@@ -1551,7 +1827,7 @@ export default function AdminPage() {
                   <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                     {value}
                     {typeof rate === "number" ? (
-                      <span className="ml-2 text-sm font-normal text-muted-foreground">
+                      <span className="ms-2 text-sm font-normal text-muted-foreground">
                         {formatPct(rate)}
                       </span>
                     ) : null}
@@ -1561,32 +1837,45 @@ export default function AdminPage() {
             </div>
 
             <div className="mt-5 grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 xl:grid-cols-6">
-              <p>Left before trying (7d+): {journey.totals.leftBeforeTrying}</p>
-              <p>Demo without signup (7d+): {journey.totals.demoAbandoned}</p>
               <p>
-                Signup stalled (7d+): {journey.totals.registrationAbandoned}
+                {isAr ? "غادروا قبل التجربة (7 أيام+): " : "Left before trying (7d+): "}
+                {journey.totals.leftBeforeTrying}
               </p>
               <p>
-                Activation stalled (7d+): {journey.totals.activationAbandoned}
+                {isAr ? "عرض تجريبي دون تسجيل (7 أيام+): " : "Demo without signup (7d+): "}
+                {journey.totals.demoAbandoned}
               </p>
               <p>
-                Payment method without positive payment after trial (7d+):{" "}
+                {isAr ? "تعثّر التسجيل (7 أيام+): " : "Signup stalled (7d+): "}
+                {journey.totals.registrationAbandoned}
+              </p>
+              <p>
+                {isAr ? "تعثّر التفعيل (7 أيام+): " : "Activation stalled (7d+): "}
+                {journey.totals.activationAbandoned}
+              </p>
+              <p>
+                {isAr
+                  ? "وسيلة دفع دون دفعة فعلية بعد التجربة (7 أيام+): "
+                  : "Payment method without positive payment after trial (7d+): "}
                 {journey.totals.paymentAbandoned}
               </p>
-              <p>Client errors: {journey.totals.clientErrors}</p>
+              <p>
+                {isAr ? "أخطاء من جهة المتصفح: " : "Client errors: "}
+                {journey.totals.clientErrors}
+              </p>
             </div>
 
             <div className="mt-5 overflow-x-auto rounded-md border border-border">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Cohort week</th>
-                    <th className="px-3 py-2 font-medium">Visit</th>
-                    <th className="px-3 py-2 font-medium">Demo</th>
-                    <th className="px-3 py-2 font-medium">Registered</th>
-                    <th className="px-3 py-2 font-medium">Activated</th>
-                    <th className="px-3 py-2 font-medium">Payment method</th>
-                    <th className="px-3 py-2 font-medium">Positive payment</th>
+                  <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">{isAr ? "أسبوع الدفعة" : "Cohort week"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "زيارة" : "Visit"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "العرض التجريبي" : "Demo"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "مسجّل" : "Registered"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "مُفعّل" : "Activated"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "وسيلة الدفع" : "Payment method"}</th>
+                    <th className="px-3 py-2 font-medium">{isAr ? "دفعة فعلية" : "Positive payment"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -1619,7 +1908,9 @@ export default function AdminPage() {
                         colSpan={7}
                         className="px-3 py-6 text-center text-muted-foreground"
                       >
-                        No first-party journey cohorts recorded yet.
+                        {isAr
+                          ? "لم تُسجَّل أي دفعات رحلة مباشرة بعد."
+                          : "No first-party journey cohorts recorded yet."}
                       </td>
                     </tr>
                   ) : null}
@@ -1627,23 +1918,30 @@ export default function AdminPage() {
               </table>
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Anonymous first touch is carried across openvpm.com, demo, and
-              signup. Rates are visit-to-step for demo and registration, then
-              step-to-step. Stalls require seven full days; an active trial with
-              a collected payment method is not treated as payment-abandoned.
+              {isAr
+                ? "تُتتبّع أول نقطة اتصال مجهولة عبر openvpm.com والعرض التجريبي والتسجيل. النسب للعرض التجريبي والتسجيل محسوبة من الزيارة إلى الخطوة، ثم من خطوة إلى أخرى. يتطلب التعثّر سبعة أيام كاملة؛ ولا تُعدّ التجربة النشطة التي جُمعت لها وسيلة دفع متروكة الدفع."
+                : "Anonymous first touch is carried across openvpm.com, demo, and signup. Rates are visit-to-step for demo and registration, then step-to-step. Stalls require seven full days; an active trial with a collected payment method is not treated as payment-abandoned."}
               {journey.totals.historicalUnattributedRegistrations > 0
-                ? ` ${journey.totals.historicalUnattributedRegistrations} historical registration(s) have no captured journey ID and remain explicitly unknown.`
+                ? isAr
+                  ? ` ${journey.totals.historicalUnattributedRegistrations} تسجيل تاريخي بلا معرّف رحلة مُلتقط ويبقى مجهولاً صراحةً.`
+                  : ` ${journey.totals.historicalUnattributedRegistrations} historical registration(s) have no captured journey ID and remain explicitly unknown.`
                 : ""}
               {journey.totals.repairableAttributionGaps > 0
-                ? ` ${journey.totals.repairableAttributionGaps} registration(s) have a journey ID but are missing a first touch; reconciliation will repair them.`
+                ? isAr
+                  ? ` ${journey.totals.repairableAttributionGaps} تسجيل لديه معرّف رحلة لكن تنقصه أول نقطة اتصال؛ ستصلحه المطابقة.`
+                  : ` ${journey.totals.repairableAttributionGaps} registration(s) have a journey ID but are missing a first touch; reconciliation will repair them.`
                 : ""}
             </p>
           </>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
             {journeyError
-              ? "Could not load journey cohorts."
-              : "Loading journey cohorts..."}
+              ? isAr
+                ? "تعذّر تحميل دفعات الرحلة."
+                : "Could not load journey cohorts."
+              : isAr
+                ? "جارٍ تحميل دفعات الرحلة..."
+                : "Loading journey cohorts..."}
           </p>
         )}
       </div>
@@ -1651,116 +1949,127 @@ export default function AdminPage() {
       <div className="mt-6 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2 text-muted-foreground">
           <TrendingUp className="h-4 w-4" />
-          <span className="text-sm">Trial funnel (30 days)</span>
+          <span className="text-sm">
+            {isAr ? "مسار التجربة (30 يومًا)" : "Trial funnel (30 days)"}
+          </span>
         </div>
         {funnel ? (
           <>
             <div className="mt-3 grid gap-4 sm:grid-cols-3 xl:grid-cols-8">
               <div>
-                <p className="text-sm text-muted-foreground">Signups</p>
+                <p className="text-sm text-muted-foreground">
+                  {isAr ? "التسجيلات" : "Signups"}
+                </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.signups}
                 </p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Setup started</p>
+                <p className="text-sm text-muted-foreground">
+                  {isAr ? "بدأ الإعداد" : "Setup started"}
+                </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.setupStarted}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.setupStartRate)}
                   </span>
                 </p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Setup complete</p>
+                <p className="text-sm text-muted-foreground">
+                  {isAr ? "اكتمل الإعداد" : "Setup complete"}
+                </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.setupCompleted}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.setupCompletionRate)}
                   </span>
                 </p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Activated</p>
+                <p className="text-sm text-muted-foreground">
+                  {isAr ? "مُفعّل" : "Activated"}
+                </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.activated}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.activationRate)}
                   </span>
                 </p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">
-                  First visit done
+                  {isAr ? "اكتملت أول زيارة" : "First visit done"}
                 </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.firstVisitCompleted}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.firstVisitCompletionRate)}
                   </span>
                 </p>
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Payment method</p>
+                <p className="text-sm text-muted-foreground">
+                  {isAr ? "وسيلة الدفع" : "Payment method"}
+                </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.paymentMethodCollected}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.paymentMethodRate)}
                   </span>
                 </p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">
-                  First positive payment
+                  {isAr ? "أول دفعة فعلية" : "First positive payment"}
                 </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.firstPositivePayment}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.positivePaymentRate)}
                   </span>
                 </p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">
-                  Currently active
+                  {isAr ? "نشط حاليًا" : "Currently active"}
                 </p>
                 <p className="mt-1 font-heading text-2xl font-bold tabular-nums">
                   {funnel.totals.currentlyActive}
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  <span className="ms-2 text-sm font-normal text-muted-foreground">
                     {formatPct(funnel.totals.currentlyActiveRate)}
                   </span>
                 </p>
               </div>
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Setup progress comes from the guided clinic setup. Activated =
-              added a real client and booked a real visit. First visit done
-              requires a completed clinical and billing closeout; its rate is
-              measured from activated clinics. Payment method = a signed
-              subscription Checkout completed with collection required. First
-              positive payment = a signed, positive subscription invoice
-              payment. Currently active is current billing state, not a
-              historical conversion milestone.
+              {isAr
+                ? "يأتي تقدّم الإعداد من الإعداد الموجّه للعيادة. مُفعّل = أضاف عميلاً فعليًا وحجز زيارة فعلية. تتطلب «اكتملت أول زيارة» إغلاقًا سريريًا وماليًا مكتملًا، وتُحسب نسبتها من العيادات المُفعّلة. وسيلة الدفع = إتمام صفحة دفع اشتراك موقّعة مع إلزامية التحصيل. أول دفعة فعلية = سداد فاتورة اشتراك موقّعة بمبلغ موجب. «نشط حاليًا» هي حالة الفوترة الحالية وليست إنجاز تحويل تاريخيًا."
+                : "Setup progress comes from the guided clinic setup. Activated = added a real client and booked a real visit. First visit done requires a completed clinical and billing closeout; its rate is measured from activated clinics. Payment method = a signed subscription Checkout completed with collection required. First positive payment = a signed, positive subscription invoice payment. Currently active is current billing state, not a historical conversion milestone."}
             </p>
 
             <div className="mt-4 rounded-lg border border-primary/15 bg-primary/5 p-4">
               <p className="text-sm font-medium">
-                First real visit → billing setup
+                {isAr
+                  ? "أول زيارة فعلية ← إعداد الفوترة"
+                  : "First real visit → billing setup"}
               </p>
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
                 <div>
                   <p className="text-xs text-muted-foreground">
-                    Conversion opportunities
+                    {isAr ? "فرص التحويل" : "Conversion opportunities"}
                   </p>
                   <p className="mt-1 font-heading text-xl font-bold tabular-nums">
                     {funnel.firstVisitBillingConversion.opportunities}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Within 24h</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isAr ? "خلال 24 ساعة" : "Within 24h"}
+                  </p>
                   <p className="mt-1 font-heading text-xl font-bold tabular-nums">
                     {funnel.firstVisitBillingConversion.convertedWithin24Hours}
-                    <span className="ml-2 text-sm font-normal text-muted-foreground">
+                    <span className="ms-2 text-sm font-normal text-muted-foreground">
                       {formatPct(
                         funnel.firstVisitBillingConversion
                           .conversionWithin24HoursRate,
@@ -1769,10 +2078,12 @@ export default function AdminPage() {
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Within 72h</p>
+                  <p className="text-xs text-muted-foreground">
+                    {isAr ? "خلال 72 ساعة" : "Within 72h"}
+                  </p>
                   <p className="mt-1 font-heading text-xl font-bold tabular-nums">
                     {funnel.firstVisitBillingConversion.convertedWithin72Hours}
-                    <span className="ml-2 text-sm font-normal text-muted-foreground">
+                    <span className="ms-2 text-sm font-normal text-muted-foreground">
                       {formatPct(
                         funnel.firstVisitBillingConversion
                           .conversionWithin72HoursRate,
@@ -1782,60 +2093,41 @@ export default function AdminPage() {
                 </div>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                Uses only first real visits at least 72 hours old. Clinics that
-                connected billing before that visit are reported separately (
-                {funnel.firstVisitBillingConversion.alreadyConnectedAtVisit})
-                and are not in the opportunity denominator.
+                {isAr
+                  ? `يعتمد فقط على أول زيارات فعلية مضى عليها 72 ساعة على الأقل. العيادات التي ربطت الفوترة قبل تلك الزيارة تُحتسب منفصلة (${funnel.firstVisitBillingConversion.alreadyConnectedAtVisit}) ولا تدخل في مقام الفرص.`
+                  : `Uses only first real visits at least 72 hours old. Clinics that connected billing before that visit are reported separately (${funnel.firstVisitBillingConversion.alreadyConnectedAtVisit}) and are not in the opportunity denominator.`}
               </p>
             </div>
             <div className="mt-4 rounded-md border border-amber-300/60 bg-amber-50/50 p-3 text-xs text-muted-foreground dark:bg-amber-950/10">
               <p className="font-medium text-foreground">
-                Conversion evidence quality
+                {isAr ? "جودة أدلة التحويل" : "Conversion evidence quality"}
               </p>
               <p className="mt-1">
-                Legacy business-stage rows are excluded; unknown evidence is
-                never counted as zero or assigned a synthetic date.
+                {isAr
+                  ? "تُستبعد صفوف مرحلة الأعمال القديمة؛ ولا تُحتسب الأدلة المجهولة صفرًا ولا يُسند إليها تاريخ مصطنع أبدًا."
+                  : "Legacy business-stage rows are excluded; unknown evidence is never counted as zero or assigned a synthetic date."}
               </p>
               <p className="mt-2 font-medium text-foreground">
-                Jurisdiction cohorts: US{" "}
-                {funnel.jurisdictionCohorts.confirmedUs.signups}
-                {" → "}
-                {funnel.jurisdictionCohorts.confirmedUs.activated} activated (
-                {formatPct(
-                  funnel.jurisdictionCohorts.confirmedUs.activationRate,
-                )}
-                ) · non-US {funnel.jurisdictionCohorts.confirmedNonUs.signups}
-                {" → "}
-                {funnel.jurisdictionCohorts.confirmedNonUs.activated} (
-                {formatPct(
-                  funnel.jurisdictionCohorts.confirmedNonUs.activationRate,
-                )}
-                ) · historical unknown{" "}
-                {funnel.jurisdictionCohorts.unknown.signups}
-                {" → "}
-                {funnel.jurisdictionCohorts.unknown.activated} (
-                {formatPct(funnel.jurisdictionCohorts.unknown.activationRate)})
+                {isAr
+                  ? `دفعات حسب الولاية القضائية: الولايات المتحدة ${funnel.jurisdictionCohorts.confirmedUs.signups} ← ${funnel.jurisdictionCohorts.confirmedUs.activated} مُفعّل (${formatPct(funnel.jurisdictionCohorts.confirmedUs.activationRate)}) · خارج الولايات المتحدة ${funnel.jurisdictionCohorts.confirmedNonUs.signups} ← ${funnel.jurisdictionCohorts.confirmedNonUs.activated} (${formatPct(funnel.jurisdictionCohorts.confirmedNonUs.activationRate)}) · مجهول تاريخيًا ${funnel.jurisdictionCohorts.unknown.signups} ← ${funnel.jurisdictionCohorts.unknown.activated} (${formatPct(funnel.jurisdictionCohorts.unknown.activationRate)})`
+                  : `Jurisdiction cohorts: US ${funnel.jurisdictionCohorts.confirmedUs.signups} → ${funnel.jurisdictionCohorts.confirmedUs.activated} activated (${formatPct(funnel.jurisdictionCohorts.confirmedUs.activationRate)}) · non-US ${funnel.jurisdictionCohorts.confirmedNonUs.signups} → ${funnel.jurisdictionCohorts.confirmedNonUs.activated} (${formatPct(funnel.jurisdictionCohorts.confirmedNonUs.activationRate)}) · historical unknown ${funnel.jurisdictionCohorts.unknown.signups} → ${funnel.jurisdictionCohorts.unknown.activated} (${formatPct(funnel.jurisdictionCohorts.unknown.activationRate)})`}
               </p>
               <p className="mt-2">
-                Legacy rows: {funnel.dataQuality.legacyBusinessStageRows} ·
-                Unknown payment method:{" "}
-                {funnel.dataQuality.unknownPaymentMethodPractices} · Unknown
-                positive payment:{" "}
-                {funnel.dataQuality.unknownPositivePaymentPractices}
-                {" · "}Missing registrations:{" "}
-                {funnel.dataQuality.missingRegistrationMilestones}
-                {" · "}Missing activations:{" "}
-                {funnel.dataQuality.missingActivationMilestones}
-                {" · "}Unprojected Stripe evidence:{" "}
-                {funnel.dataQuality.unprojectedStripeEvidence}
-                {" · "}Unmapped Stripe evidence:{" "}
-                {funnel.dataQuality.unmappedStripeEvidence}
+                {isAr
+                  ? `الصفوف القديمة: ${funnel.dataQuality.legacyBusinessStageRows} · وسيلة دفع مجهولة: ${funnel.dataQuality.unknownPaymentMethodPractices} · دفعة فعلية مجهولة: ${funnel.dataQuality.unknownPositivePaymentPractices} · تسجيلات مفقودة: ${funnel.dataQuality.missingRegistrationMilestones} · تفعيلات مفقودة: ${funnel.dataQuality.missingActivationMilestones} · أدلة Stripe غير مُسقطة: ${funnel.dataQuality.unprojectedStripeEvidence} · أدلة Stripe غير مربوطة: ${funnel.dataQuality.unmappedStripeEvidence}`
+                  : `Legacy rows: ${funnel.dataQuality.legacyBusinessStageRows} · Unknown payment method: ${funnel.dataQuality.unknownPaymentMethodPractices} · Unknown positive payment: ${funnel.dataQuality.unknownPositivePaymentPractices} · Missing registrations: ${funnel.dataQuality.missingRegistrationMilestones} · Missing activations: ${funnel.dataQuality.missingActivationMilestones} · Unprojected Stripe evidence: ${funnel.dataQuality.unprojectedStripeEvidence} · Unmapped Stripe evidence: ${funnel.dataQuality.unmappedStripeEvidence}`}
               </p>
             </div>
           </>
         ) : (
           <p className="mt-3 text-sm text-muted-foreground">
-            {funnelError ? "Could not load the funnel." : "Loading funnel..."}
+            {funnelError
+              ? isAr
+                ? "تعذّر تحميل المسار."
+                : "Could not load the funnel."
+              : isAr
+                ? "جارٍ تحميل المسار..."
+                : "Loading funnel..."}
           </p>
         )}
       </div>
@@ -1843,33 +2135,37 @@ export default function AdminPage() {
       {/* Practices table */}
       {extendTrialError && (
         <div className="mt-6 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          Could not extend the trial: {extendTrialError}
+          {isAr ? "تعذّر تمديد التجربة: " : "Could not extend the trial: "}
+          {extendTrialError}
         </div>
       )}
       {analyticsError && (
         <div className="mt-6 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-          Could not update funnel inclusion: {analyticsError}
+          {isAr
+            ? "تعذّر تحديث الإدراج في المسار: "
+            : "Could not update funnel inclusion: "}
+          {analyticsError}
         </div>
       )}
       <div className="mt-8 overflow-x-auto rounded-lg border border-border">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
-              <th className="px-4 py-2.5 font-medium">Practice</th>
-              <th className="px-4 py-2.5 font-medium">Plan</th>
-              <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="px-4 py-2.5 font-medium">Source</th>
-              <th className="px-4 py-2.5 font-medium">Intent</th>
-              <th className="px-4 py-2.5 font-medium">Setup</th>
-              <th className="px-4 py-2.5 font-medium">Metrics</th>
-              <th className="px-4 py-2.5 font-medium">Trial ends</th>
-              <th className="px-4 py-2.5 font-medium text-right">Locations</th>
-              <th className="px-4 py-2.5 font-medium text-right">Staff</th>
-              <th className="px-4 py-2.5 font-medium text-right">Base MRR</th>
-              <th className="px-4 py-2.5 font-medium text-right">Clients</th>
-              <th className="px-4 py-2.5 font-medium text-right">Patients</th>
-              <th className="px-4 py-2.5 font-medium">Country</th>
-              <th className="px-4 py-2.5 font-medium">Joined</th>
+            <tr className="border-b border-border bg-muted/30 text-start text-muted-foreground">
+              <th className="px-4 py-2.5 font-medium">{isAr ? "العيادة" : "Practice"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "الخطة" : "Plan"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "الحالة" : "Status"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "المصدر" : "Source"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "الهدف" : "Intent"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "الإعداد" : "Setup"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "المقاييس" : "Metrics"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "نهاية التجربة" : "Trial ends"}</th>
+              <th className="px-4 py-2.5 font-medium text-end">{isAr ? "الفروع" : "Locations"}</th>
+              <th className="px-4 py-2.5 font-medium text-end">{isAr ? "الموظفون" : "Staff"}</th>
+              <th className="px-4 py-2.5 font-medium text-end">{isAr ? "الإيراد الشهري الأساسي" : "Base MRR"}</th>
+              <th className="px-4 py-2.5 font-medium text-end">{isAr ? "العملاء" : "Clients"}</th>
+              <th className="px-4 py-2.5 font-medium text-end">{isAr ? "المرضى" : "Patients"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "الدولة" : "Country"}</th>
+              <th className="px-4 py-2.5 font-medium">{isAr ? "تاريخ الانضمام" : "Joined"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -1884,11 +2180,17 @@ export default function AdminPage() {
                     >
                       {p.adminName ? `${p.adminName} · ` : ""}
                       {p.adminEmail}
-                      {!p.adminEmailVerifiedAt ? " · unverified" : ""}
+                      {!p.adminEmailVerifiedAt
+                        ? isAr
+                          ? " · غير مُتحقق"
+                          : " · unverified"
+                        : ""}
                     </a>
                   ) : (
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      No active admin contact
+                      {isAr
+                        ? "لا توجد جهة اتصال إدارية نشطة"
+                        : "No active admin contact"}
                     </p>
                   )}
                 </td>
@@ -1900,7 +2202,9 @@ export default function AdminPage() {
                       "bg-gray-100 text-gray-500"
                     }`}
                   >
-                    {p.billingStatus.replace("_", " ")}
+                    {isAr
+                      ? recoveryLabel(p.billingStatus, true)
+                      : p.billingStatus.replace("_", " ")}
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
@@ -1913,8 +2217,8 @@ export default function AdminPage() {
                   <p>{p.setupStage}</p>
                   {p.setupHelpRequestedAt ? (
                     <p className="mt-0.5 text-xs font-medium text-emerald-700">
-                      Help requested{" "}
-                      {formatDate(p.setupHelpRequestedAt, p.timezone)}
+                      {isAr ? "طُلبت المساعدة" : "Help requested"}{" "}
+                      {formatDate(p.setupHelpRequestedAt, p.timezone, locale)}
                     </p>
                   ) : null}
                 </td>
@@ -1923,8 +2227,12 @@ export default function AdminPage() {
                     type="button"
                     title={
                       p.analyticsExcluded
-                        ? "Include this practice in conversion reporting"
-                        : "Exclude this internal or test practice from conversion reporting"
+                        ? isAr
+                          ? "إدراج هذه العيادة في تقارير التحويل"
+                          : "Include this practice in conversion reporting"
+                        : isAr
+                          ? "استبعاد هذه العيادة الداخلية أو التجريبية من تقارير التحويل"
+                          : "Exclude this internal or test practice from conversion reporting"
                     }
                     aria-pressed={p.analyticsExcluded}
                     disabled={setAnalyticsExcluded.isPending}
@@ -1940,47 +2248,57 @@ export default function AdminPage() {
                         : "border-border text-muted-foreground hover:bg-muted"
                     }`}
                   >
-                    {p.analyticsExcluded ? "Excluded" : "Exclude"}
+                    {p.analyticsExcluded
+                      ? isAr
+                        ? "مستبعدة"
+                        : "Excluded"
+                      : isAr
+                        ? "استبعاد"
+                        : "Exclude"}
                   </button>
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
                   <span className="inline-flex items-center gap-2">
-                    {formatDate(p.trialEndsAt, p.timezone)}
+                    {formatDate(p.trialEndsAt, p.timezone, locale)}
                     {p.billingStatus === "trialing" && (
                       <button
                         type="button"
-                        title="Give this trial 14 more days"
+                        title={
+                          isAr
+                            ? "منح هذه التجربة 14 يومًا إضافيًا"
+                            : "Give this trial 14 more days"
+                        }
                         disabled={extendTrial.isPending}
                         onClick={() =>
                           extendTrial.mutate({ practiceId: p.id, days: 14 })
                         }
                         className="rounded border border-border px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
                       >
-                        +14d
+                        {isAr ? "+14 يومًا" : "+14d"}
                       </button>
                     )}
                   </span>
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">
+                <td className="px-4 py-2.5 text-end tabular-nums">
                   {p.locationCount}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">
+                <td className="px-4 py-2.5 text-end tabular-nums">
                   {p.userCount}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">
+                <td className="px-4 py-2.5 text-end tabular-nums">
                   {formatUsd(p.estimatedMrr)}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">
+                <td className="px-4 py-2.5 text-end tabular-nums">
                   {p.clientCount}
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">
+                <td className="px-4 py-2.5 text-end tabular-nums">
                   {p.patientCount}
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
                   {p.country}
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">
-                  {formatDate(p.createdAt, p.timezone)}
+                  {formatDate(p.createdAt, p.timezone, locale)}
                 </td>
               </tr>
             ))}
@@ -1990,7 +2308,7 @@ export default function AdminPage() {
                   colSpan={15}
                   className="px-4 py-8 text-center text-muted-foreground"
                 >
-                  No practices yet.
+                  {isAr ? "لا توجد عيادات بعد." : "No practices yet."}
                 </td>
               </tr>
             )}

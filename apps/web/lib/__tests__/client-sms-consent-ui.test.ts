@@ -33,7 +33,9 @@ describe("client SMS consent forms", () => {
   it("offers an explicit text-reminder preference in both client forms", () => {
     for (const source of [NEW_CLIENT_SOURCE, EDIT_CLIENT_SOURCE]) {
       expect(source).toContain("Preferred contact for reminders");
-      expect(source).toContain('<option value="sms">Text message</option>');
+      expect(source).toContain(
+        '<option value="sms">{isAr ? "رسالة نصية" : "Text message"}</option>',
+      );
       expect(source).toContain("appointment and vaccination reminders");
       expect(source).toContain("preferredContactMethod");
     }

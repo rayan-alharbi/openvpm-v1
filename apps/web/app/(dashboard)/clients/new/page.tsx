@@ -37,10 +37,12 @@ function canManageClientFormRole(role?: string | null): boolean {
 }
 
 function NewClientPageFallback() {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
       <Loader2 className="h-4 w-4 animate-spin" />
-      Checking client access...
+      {isAr ? "جارٍ التحقق من صلاحية الوصول إلى العميل..." : "Checking client access..."}
     </div>
   );
 }
@@ -57,6 +59,8 @@ function NewClientPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const firstClinicDay = searchParams.get("setup") === "first-visit";
 
   if (status === "loading") {
@@ -72,15 +76,19 @@ function NewClientPageContent() {
           onClick={() => router.push("/clients")}
           className="mb-4"
         >
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Clients
+          <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" />
+          {isAr ? "العودة إلى العملاء" : "Back to Clients"}
         </Button>
         <EmptyState
           icon={AlertCircle}
-          title="Client actions are read-only"
-          description="Only staff roles with client write access can create clients."
+          title={isAr ? "إجراءات العميل للقراءة فقط" : "Client actions are read-only"}
+          description={
+            isAr
+              ? "يقتصر إنشاء العملاء على أدوار الموظفين التي تملك صلاحية تعديل بيانات العملاء."
+              : "Only staff roles with client write access can create clients."
+          }
           action={{
-            label: "Back to Clients",
+            label: isAr ? "العودة إلى العملاء" : "Back to Clients",
             onClick: () => router.push("/clients"),
           }}
         />
@@ -94,7 +102,8 @@ function NewClientPageContent() {
 function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
   const router = useRouter();
   const utils = trpc.useUtils();
-  const { t, isRtl } = useTranslation();
+  const { t, isRtl, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [form, setForm] = useState({
     firstName: "",
     lastName: "",
@@ -113,7 +122,7 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
   const createClient = trpc.clients.create.useMutation({
     onSuccess: async (client) => {
       await utils.clients.list.invalidate();
-      toast.success("Client created");
+      toast.success(isAr ? "تم إنشاء العميل" : "Client created");
       if (firstClinicDay) {
         const ownerName = `${client.firstName} ${client.lastName}`;
         router.push(
@@ -148,18 +157,26 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
 
     if (smsConsent && !smsPhoneValid) {
       setError(
-        "Enter a valid mobile phone number before recording SMS consent.",
+        isAr
+          ? "أدخل رقم جوال صحيحاً قبل تسجيل الموافقة على الرسائل النصية."
+          : "Enter a valid mobile phone number before recording SMS consent.",
       );
       return;
     }
     if (preferredContactMethod === "sms" && !smsConsent) {
       setError(
-        "Confirm the client's SMS consent before using text messages for reminders.",
+        isAr
+          ? "أكّد موافقة العميل على الرسائل النصية قبل استخدامها للتذكيرات."
+          : "Confirm the client's SMS consent before using text messages for reminders.",
       );
       return;
     }
     if (!canSubmit) {
-      setError("Check required fields and field lengths.");
+      setError(
+        isAr
+          ? "تحقق من الحقول المطلوبة وأطوال الحقول."
+          : "Check required fields and field lengths.",
+      );
       return;
     }
 
@@ -202,7 +219,9 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
       <h2 className="font-heading text-xl font-semibold">{t.clients.newClient}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {firstClinicDay
-          ? "First clinic day, step 1 of 3: add one real owner. Their pet is next."
+          ? isAr
+            ? "اليوم الأول في العيادة، الخطوة 1 من 3: أضف مالكاً حقيقياً واحداً. حيوانه الأليف هو التالي."
+            : "First clinic day, step 1 of 3: add one real owner. Their pet is next."
           : t.clients.manageClientsSubtitle}
       </p>
 
@@ -279,7 +298,7 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
             className="text-sm font-medium"
             htmlFor="preferredContactMethod"
           >
-            Preferred contact for reminders
+            {isAr ? "وسيلة التواصل المفضلة للتذكيرات" : "Preferred contact for reminders"}
           </label>
           <select
             id="preferredContactMethod"
@@ -291,20 +310,21 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
             }
             className="mt-2 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <option value="phone">Phone call</option>
-            <option value="email">Email</option>
-            <option value="sms">Text message</option>
-            <option value="portal">Client portal</option>
+            <option value="phone">{isAr ? "مكالمة هاتفية" : "Phone call"}</option>
+            <option value="email">{isAr ? "بريد إلكتروني" : "Email"}</option>
+            <option value="sms">{isAr ? "رسالة نصية" : "Text message"}</option>
+            <option value="portal">{isAr ? "بوابة العميل" : "Client portal"}</option>
           </select>
           <p className="mt-2 text-xs text-muted-foreground">
-            Text message uses SMS for appointment and vaccination reminders when
-            clinic texting is active. The client&apos;s permission below is
-            still required.
+            {isAr
+              ? "تُستخدم الرسائل النصية لتذكيرات المواعيد والتطعيمات عند تفعيل الرسائل النصية في العيادة. ولا تزال موافقة العميل أدناه مطلوبة."
+              : "Text message uses SMS for appointment and vaccination reminders when clinic texting is active. The client's permission below is still required."}
           </p>
           {preferredContactMethod === "sms" && !smsConsent ? (
             <p className="mt-2 text-xs font-medium text-amber-700">
-              Read the disclosure below and confirm consent before saving text
-              reminders as the preference.
+              {isAr
+                ? "اقرأ الإفصاح أدناه وأكّد الموافقة قبل حفظ التذكيرات النصية كوسيلة مفضلة."
+                : "Read the disclosure below and confirm consent before saving text reminders as the preference."}
             </p>
           ) : null}
         </div>
@@ -325,16 +345,21 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
           />
           <span>
             <span className="font-medium">
-              I confirm the client explicitly consented to SMS
+              {isAr
+                ? "أؤكد أن العميل وافق صراحةً على تلقي الرسائل النصية"
+                : "I confirm the client explicitly consented to SMS"}
             </span>
             <span className="block text-xs text-muted-foreground">
               {SMS_CONSENT_DISCLOSURE.snapshot}
             </span>
             <span className="mt-1 block text-xs text-muted-foreground">
-              Only check this after the client has read this disclosure or you
-              have read it to them.
+              {isAr
+                ? "لا تحدد هذا الخيار إلا بعد أن يقرأ العميل هذا الإفصاح أو تقرأه عليه."
+                : "Only check this after the client has read this disclosure or you have read it to them."}
               {!smsPhoneValid
-                ? " Enter a valid mobile phone number to record consent."
+                ? isAr
+                  ? " أدخل رقم جوال صحيحاً لتسجيل الموافقة."
+                  : " Enter a valid mobile phone number to record consent."
                 : ""}
             </span>
           </span>
@@ -370,26 +395,26 @@ function NewClientForm({ firstClinicDay }: { firstClinicDay: boolean }) {
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="state">
-              State
+              {isAr ? "المنطقة" : "State"}
             </label>
             <Input
               id="state"
               value={form.state}
               onChange={(e) => updateField("state", e.target.value)}
-              placeholder="State"
+              placeholder={isAr ? "المنطقة" : "State"}
               className="mt-1"
               maxLength={CLIENT_STATE_MAX_LENGTH}
             />
           </div>
           <div>
             <label className="text-sm font-medium" htmlFor="zip">
-              Zip
+              {isAr ? "الرمز البريدي" : "Zip"}
             </label>
             <Input
               id="zip"
               value={form.zip}
               onChange={(e) => updateField("zip", e.target.value)}
-              placeholder="Zip code"
+              placeholder={isAr ? "الرمز البريدي" : "Zip code"}
               className="mt-1"
               maxLength={CLIENT_ZIP_MAX_LENGTH}
             />

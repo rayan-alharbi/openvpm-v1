@@ -14,12 +14,15 @@ import {
   settleManagedUploadAttempt,
   type ManagedUploadAttempt,
 } from "@/lib/managed-upload-attempt";
+import { useTranslation } from "@/lib/i18n";
 
 type DocumentCategory = "documents" | "lab-results";
 type DocumentAttempt = ManagedUploadAttempt & { category: DocumentCategory };
 
 export function PatientDocumentUpload({ patientId }: { patientId: string }) {
   const { data: session } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const inputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
@@ -34,7 +37,7 @@ export function PatientDocumentUpload({ patientId }: { patientId: string }) {
   async function upload() {
     if (!file || busyRef.current) return;
     if (!isAllowedUploadMimeType(file.type) || file.size > PATIENT_DOCUMENT_MAX_BYTES || file.size === 0) {
-      setError("Choose a PDF, JPG, PNG, or WebP file up to 4 MB. Compress or split large records into smaller PDFs.");
+      setError(isAr ? "اختر ملف PDF أو JPG أو PNG أو WebP بحجم 4 ميجابايت كحد أقصى. اضغط السجلات الكبيرة أو قسّمها إلى ملفات PDF أصغر." : "Choose a PDF, JPG, PNG, or WebP file up to 4 MB. Compress or split large records into smaller PDFs.");
       return;
     }
     const current = attempt ?? { ...selectManagedUploadFile(null, file), category };
@@ -56,18 +59,18 @@ export function PatientDocumentUpload({ patientId }: { patientId: string }) {
         const next = settleManagedUploadAttempt(current, { kind: "response", status: response.status });
         setAttempt(next ? current : null);
         const detail = await response.json().catch(() => null);
-        setError(typeof detail?.error === "string" ? detail.error : "Upload failed. Please try again.");
+        setError(typeof detail?.error === "string" ? detail.error : isAr ? "تعذّر الرفع. حاول مرة أخرى." : "Upload failed. Please try again.");
         return;
       }
       setAttempt(null);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
-      toast.success(current.category === "lab-results" ? "Lab report attached" : "Document uploaded");
+      toast.success(current.category === "lab-results" ? (isAr ? "أُرفق تقرير المختبر" : "Lab report attached") : (isAr ? "رُفع المستند" : "Document uploaded"));
       // The upload has succeeded even if refreshing the list subsequently fails.
       void utils.records.listPatientFiles.invalidate({ patientId });
     } catch {
       setAttempt(current);
-      setError("The upload could not be confirmed. Retry to safely check and finish the same upload.");
+      setError(isAr ? "تعذّر تأكيد الرفع. أعد المحاولة للتحقق من الرفع نفسه وإكماله بأمان." : "The upload could not be confirmed. Retry to safely check and finish the same upload.");
     } finally {
       busyRef.current = false;
       setUploading(false);
@@ -76,41 +79,43 @@ export function PatientDocumentUpload({ patientId }: { patientId: string }) {
 
   return (
     <div className="rounded-lg border border-border bg-card p-4">
-      <h3 className="text-sm font-medium">Add a patient document</h3>
+      <h3 className="text-sm font-medium">{isAr ? "إضافة مستند للمريض" : "Add a patient document"}</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        Attach previous records, referrals, scans, or external lab reports. PDF, JPG, PNG, or WebP; up to 4 MB per file. Compress or split larger files.
+        {isAr
+          ? "أرفق السجلات السابقة أو خطابات الإحالة أو صور الأشعة أو تقارير المختبرات الخارجية. PDF أو JPG أو PNG أو WebP، بحد أقصى 4 ميجابايت للملف. اضغط الملفات الأكبر أو قسّمها."
+          : "Attach previous records, referrals, scans, or external lab reports. PDF, JPG, PNG, or WebP; up to 4 MB per file. Compress or split larger files."}
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="space-y-1 text-xs font-medium">
-          <span className="block">Document category</span>
+          <span className="block">{isAr ? "نوع المستند" : "Document category"}</span>
           <select
-            aria-label="Document category"
+            aria-label={isAr ? "نوع المستند" : "Document category"}
             className="h-9 rounded-md border border-input bg-background px-3 text-sm"
             value={category}
             disabled={uploading || !!attempt}
             onChange={(event) => setCategory(event.target.value as DocumentCategory)}
           >
-            <option value="documents">External record</option>
-            <option value="lab-results">Lab report</option>
+            <option value="documents">{isAr ? "سجل خارجي" : "External record"}</option>
+            <option value="lab-results">{isAr ? "تقرير مختبر" : "Lab report"}</option>
           </select>
         </label>
         <label className="min-w-0 flex-1 space-y-1 text-xs font-medium">
-          <span className="block">File</span>
+          <span className="block">{isAr ? "الملف" : "File"}</span>
           <input
             ref={inputRef}
             type="file"
             accept="application/pdf,image/jpeg,image/png,image/webp"
             disabled={uploading || !!attempt}
-            className="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-2"
+            className="block w-full text-sm file:me-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-2"
             onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(null); }}
           />
         </label>
         <Button type="button" size="sm" onClick={() => void upload()} disabled={!file || uploading}>
-          {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
-          {uploading ? "Uploading…" : attempt ? "Retry upload" : "Upload document"}
+          {uploading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Upload className="me-2 h-4 w-4" />}
+          {uploading ? (isAr ? "جارٍ الرفع…" : "Uploading…") : attempt ? (isAr ? "إعادة محاولة الرفع" : "Retry upload") : (isAr ? "رفع المستند" : "Upload document")}
         </Button>
       </div>
-      {category === "lab-results" && <p className="mt-2 text-xs text-muted-foreground">The original report is saved in Documents. Results are not automatically entered into lab values.</p>}
+      {category === "lab-results" && <p className="mt-2 text-xs text-muted-foreground">{isAr ? "يُحفظ التقرير الأصلي في المستندات، ولا تُدخل نتائجه تلقائياً في قيم المختبر." : "The original report is saved in Documents. Results are not automatically entered into lab values."}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </div>
   );

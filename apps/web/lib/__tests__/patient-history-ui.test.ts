@@ -28,7 +28,7 @@ describe("patient history search UI", () => {
     expect(component).toContain("onSearchModeChange(true)");
     expect(component).toContain("onSearchModeChange(false)");
     expect(component).toContain(
-      "The complete SOAP\n          timeline remains below.",
+      "The complete SOAP timeline remains below.",
     );
   });
 
@@ -64,7 +64,7 @@ describe("patient history search UI", () => {
 
   it("provides responsive accessible filters, result states, counts, and paging", () => {
     for (const marker of [
-      'aria-label="Find in patient history"',
+      'aria-label={isAr ? "البحث في تاريخ المريض" : "Find in patient history"}',
       "aria-pressed={selected}",
       "aria-pressed={state === value}",
       'aria-live="polite"',

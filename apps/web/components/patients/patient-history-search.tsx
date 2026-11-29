@@ -13,6 +13,7 @@ import {
   type PatientHistoryStateFilter,
 } from "@/lib/records/patient-history";
 import { trpc } from "@/lib/trpc";
+import { useTranslation } from "@/lib/i18n";
 
 type HistoryCursor = {
   occurredAt: string;
@@ -40,13 +41,70 @@ const recordTypeLabels: Record<PatientHistoryRecordType, string> = {
   allergy: "Allergies",
 };
 
+const recordTypeLabelsAr: Record<PatientHistoryRecordType, string> = {
+  soap_note: "SOAP",
+  chart_note: "ملاحظات الملف",
+  prescription: "الأدوية",
+  vaccination: "التطعيمات",
+  lab_result: "المختبر",
+  procedure: "الإجراءات",
+  problem: "المشكلات",
+  vital_sign: "العلامات الحيوية",
+  allergy: "الحساسية",
+};
+
 const stateLabels: Record<PatientHistoryStateFilter, string> = {
   all: "All records",
   current: "Current",
   corrected: "Corrected / retained",
 };
 
-function statusLabel(value: string): string {
+const stateLabelsAr: Record<PatientHistoryStateFilter, string> = {
+  all: "جميع السجلات",
+  current: "الحالية",
+  corrected: "مصحّحة / محفوظة",
+};
+
+// Arabic for the fixed English status values and labels the history search
+// returns. Anything not listed (clinical data) is shown as-is.
+const statusLabelsAr: Record<string, string> = {
+  draft: "مسودة",
+  finalized: "نهائية",
+  signed: "موقّعة",
+  recorded: "مسجّلة",
+  active: "نشطة",
+  expired: "منتهية",
+  completed: "مكتملة",
+  cancelled: "ملغاة",
+  discontinued: "متوقفة",
+  pending: "قيد الانتظار",
+  in_progress: "قيد التنفيذ",
+  resulted: "صدرت النتيجة",
+  resolved: "تم حلها",
+  inactive: "غير نشطة",
+  chronic: "مزمنة",
+};
+
+const authorLabelsAr: Record<string, string> = {
+  "Imported by": "استوردها",
+  "Authored by": "كتبها",
+  "Prescribed by": "وصفها",
+  "Administered by": "أعطاها",
+  "Ordered by": "طلبها",
+  "Performed by": "أجراها",
+  "Recorded by": "سجّلها",
+};
+
+const fixedTitlesAr: Record<string, string> = {
+  "SOAP note": "ملاحظة SOAP",
+  "Phone call": "مكالمة هاتفية",
+  "Follow-up": "متابعة",
+  "General note": "ملاحظة عامة",
+  "Vital signs": "العلامات الحيوية",
+};
+
+function statusLabel(value: string, isAr = false): string {
+  if (isAr && statusLabelsAr[value]) return statusLabelsAr[value];
   return value.replaceAll("_", " ");
 }
 
@@ -59,6 +117,9 @@ export function PatientHistorySearch({
   timeZone?: string | null;
   onSearchModeChange: (active: boolean) => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const typeLabels = isAr ? recordTypeLabelsAr : recordTypeLabels;
   const [panelOpen, setPanelOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [recordTypes, setRecordTypes] = useState<PatientHistoryRecordType[]>([
@@ -97,7 +158,11 @@ export function PatientHistorySearch({
   function applyFilters(event: React.FormEvent) {
     event.preventDefault();
     if (fromDate && toDate && fromDate > toDate) {
-      setDateError("To date must be on or after From date.");
+      setDateError(
+        isAr
+          ? "يجب أن يكون تاريخ «إلى» في تاريخ «من» أو بعده."
+          : "To date must be on or after From date.",
+      );
       return;
     }
     setDateError(null);
@@ -160,10 +225,13 @@ export function PatientHistorySearch({
       <div className="rounded-lg border border-primary/20 bg-primary/5 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-medium">Find in patient history</p>
+            <p className="font-medium">
+              {isAr ? "البحث في تاريخ المريض" : "Find in patient history"}
+            </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Reduce a long chart to matching chart notes, SOAP, medications,
-              labs, and other clinical records.
+              {isAr
+                ? "اختصر الملف الطبي الطويل إلى ما يطابق بحثك من ملاحظات الملف وSOAP والأدوية والمختبر وغيرها من السجلات السريرية."
+                : "Reduce a long chart to matching chart notes, SOAP, medications, labs, and other clinical records."}
             </p>
           </div>
           <Button
@@ -172,8 +240,8 @@ export function PatientHistorySearch({
             className="min-h-11 w-full sm:w-auto"
             onClick={() => setPanelOpen(true)}
           >
-            <Search className="mr-2 h-4 w-4" />
-            Find in history
+            <Search className="me-2 h-4 w-4" />
+            {isAr ? "البحث في التاريخ" : "Find in history"}
           </Button>
         </div>
       </div>
@@ -190,15 +258,18 @@ export function PatientHistorySearch({
 
   return (
     <section
-      aria-label="Find in patient history"
+      aria-label={isAr ? "البحث في تاريخ المريض" : "Find in patient history"}
       className="rounded-lg border border-border bg-card p-4"
     >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-semibold">Find in patient history</h3>
+          <h3 className="font-semibold">
+            {isAr ? "البحث في تاريخ المريض" : "Find in patient history"}
+          </h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            Exact text only. Private staff notes and worklists are never
-            searched here.
+            {isAr
+              ? "النص المطابق تماماً فقط. لا يشمل البحث هنا ملاحظات الموظفين الخاصة وقوائم العمل."
+              : "Exact text only. Private staff notes and worklists are never searched here."}
           </p>
         </div>
         <Button
@@ -206,7 +277,7 @@ export function PatientHistorySearch({
           variant="ghost"
           size="icon"
           className="min-h-11 min-w-11"
-          aria-label="Close history filters"
+          aria-label={isAr ? "إغلاق عوامل تصفية التاريخ" : "Close history filters"}
           onClick={() => {
             clearFilters();
             setPanelOpen(false);
@@ -222,7 +293,7 @@ export function PatientHistorySearch({
             htmlFor="patient-history-query"
             className="text-sm font-medium"
           >
-            Search medical history
+            {isAr ? "البحث في التاريخ الطبي" : "Search medical history"}
           </label>
           <div className="mt-1 flex flex-col gap-2 sm:flex-row">
             <Input
@@ -231,7 +302,11 @@ export function PatientHistorySearch({
               value={query}
               maxLength={120}
               autoComplete="off"
-              placeholder="Try carprofen, condition, or procedure"
+              placeholder={
+                isAr
+                  ? "جرّب كاربروفين أو حالة مرضية أو إجراءً"
+                  : "Try carprofen, condition, or procedure"
+              }
               className="min-h-11 flex-1"
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -240,14 +315,22 @@ export function PatientHistorySearch({
               className="min-h-11 w-full sm:w-auto"
               disabled={search.isFetching}
             >
-              <Search className="mr-2 h-4 w-4" />
-              {search.isFetching ? "Searching..." : "Apply filters"}
+              <Search className="me-2 h-4 w-4" />
+              {search.isFetching
+                ? isAr
+                  ? "جارٍ البحث..."
+                  : "Searching..."
+                : isAr
+                  ? "تطبيق عوامل التصفية"
+                  : "Apply filters"}
             </Button>
           </div>
         </div>
 
         <fieldset>
-          <legend className="text-sm font-medium">Record types</legend>
+          <legend className="text-sm font-medium">
+            {isAr ? "أنواع السجلات" : "Record types"}
+          </legend>
           <div className="mt-2 flex flex-wrap gap-2">
             {PATIENT_HISTORY_RECORD_TYPES.map((recordType) => {
               const selected = recordTypes.includes(recordType);
@@ -264,18 +347,22 @@ export function PatientHistorySearch({
                   )}
                   onClick={() => toggleRecordType(recordType)}
                 >
-                  {recordTypeLabels[recordType]}
+                  {typeLabels[recordType]}
                 </button>
               );
             })}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            At least one record type stays selected.
+            {isAr
+              ? "يبقى نوع سجل واحد على الأقل محدداً."
+              : "At least one record type stays selected."}
           </p>
         </fieldset>
 
         <fieldset>
-          <legend className="text-sm font-medium">Record state</legend>
+          <legend className="text-sm font-medium">
+            {isAr ? "حالة السجل" : "Record state"}
+          </legend>
           <div className="mt-2 flex flex-wrap gap-2">
             {(["all", "current", "corrected"] as const).map((value) => (
               <button
@@ -290,17 +377,19 @@ export function PatientHistorySearch({
                 )}
                 onClick={() => setState(value)}
               >
-                {stateLabels[value]}
+                {isAr ? stateLabelsAr[value] : stateLabels[value]}
               </button>
             ))}
           </div>
         </fieldset>
 
         <fieldset>
-          <legend className="text-sm font-medium">Clinical date</legend>
+          <legend className="text-sm font-medium">
+            {isAr ? "التاريخ السريري" : "Clinical date"}
+          </legend>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             <label className="text-sm">
-              <span className="text-muted-foreground">From</span>
+              <span className="text-muted-foreground">{isAr ? "من" : "From"}</span>
               <Input
                 type="date"
                 value={fromDate}
@@ -312,7 +401,7 @@ export function PatientHistorySearch({
               />
             </label>
             <label className="text-sm">
-              <span className="text-muted-foreground">To</span>
+              <span className="text-muted-foreground">{isAr ? "إلى" : "To"}</span>
               <Input
                 type="date"
                 value={toDate}
@@ -333,7 +422,7 @@ export function PatientHistorySearch({
 
         <div className="flex justify-end">
           <Button type="button" variant="ghost" onClick={clearFilters}>
-            Clear filters
+            {isAr ? "مسح عوامل التصفية" : "Clear filters"}
           </Button>
         </div>
       </form>
@@ -349,7 +438,9 @@ export function PatientHistorySearch({
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
                   <p className="font-medium">
-                    Unable to search patient history
+                    {isAr
+                      ? "تعذّر البحث في تاريخ المريض"
+                      : "Unable to search patient history"}
                   </p>
                   <p className="mt-1 text-sm">{search.error.message}</p>
                 </div>
@@ -360,29 +451,38 @@ export function PatientHistorySearch({
                 className="mt-3"
                 onClick={retry}
               >
-                Retry
+                {isAr ? "إعادة المحاولة" : "Retry"}
               </Button>
             </div>
           ) : search.isFetching && !search.data ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              Searching authorized history...
+              {isAr
+                ? "جارٍ البحث في التاريخ المصرّح به..."
+                : "Searching authorized history..."}
             </p>
           ) : search.data ? (
             <>
               <p className="text-sm text-muted-foreground" aria-live="polite">
                 {search.data.total === 0
-                  ? "No matching records"
-                  : `Showing ${pageStart}-${pageEnd} of ${search.data.total} matching records`}
+                  ? isAr
+                    ? "لا توجد سجلات مطابقة"
+                    : "No matching records"
+                  : isAr
+                    ? `عرض ${pageStart}-${pageEnd} من ${search.data.total} سجل مطابق`
+                    : `Showing ${pageStart}-${pageEnd} of ${search.data.total} matching records`}
               </p>
 
               {search.data.items.length === 0 ? (
                 <div className="mt-3 rounded-md border border-dashed border-border p-6 text-center">
                   <p className="font-medium">
-                    No history matches these filters
+                    {isAr
+                      ? "لا يوجد تاريخ يطابق عوامل التصفية هذه"
+                      : "No history matches these filters"}
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Try a different exact term, record type, state, or date
-                    range.
+                    {isAr
+                      ? "جرّب مصطلحاً مطابقاً مختلفاً أو نوع سجل أو حالة أو نطاقاً زمنياً آخر."
+                      : "Try a different exact term, record type, state, or date range."}
                   </p>
                 </div>
               ) : (
@@ -394,44 +494,60 @@ export function PatientHistorySearch({
                     >
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                          <p className="font-medium">{item.title}</p>
+                          <p className="font-medium">
+                            {isAr && item.title
+                              ? fixedTitlesAr[item.title] ?? item.title
+                              : item.title}
+                          </p>
                           <p className="text-xs text-muted-foreground">
-                            {recordTypeLabels[item.recordType]} ·{" "}
-                            {formatClinicalDate(item.occurredAt, timeZone)}
+                            {typeLabels[item.recordType]} ·{" "}
+                            {formatClinicalDate(
+                              item.occurredAt,
+                              timeZone,
+                              undefined,
+                              locale,
+                            )}
                             {item.authorLabel && item.authorName
-                              ? ` · ${item.authorLabel} ${item.authorName}`
+                              ? ` · ${
+                                  isAr
+                                    ? authorLabelsAr[item.authorLabel] ??
+                                      item.authorLabel
+                                    : item.authorLabel
+                                } ${item.authorName}`
                               : ""}
                             {item.finalizerName
-                              ? ` · Finalized by ${item.finalizerName}`
+                              ? isAr
+                                ? ` · اعتمدها ${item.finalizerName}`
+                                : ` · Finalized by ${item.finalizerName}`
                               : ""}
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           <span className="rounded-full bg-muted px-2 py-0.5 text-xs capitalize">
-                            {statusLabel(item.status)}
+                            {statusLabel(item.status, isAr)}
                           </span>
                           {item.imported ? (
                             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                              Imported
+                              {isAr ? "مستورد" : "Imported"}
                             </span>
                           ) : null}
                           {item.corrected ? (
                             <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
-                              Corrected · retained
+                              {isAr ? "مصحّح · محفوظ" : "Corrected · retained"}
                             </span>
                           ) : (
                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300">
-                              Current
+                              {isAr ? "حالي" : "Current"}
                             </span>
                           )}
                           {item.replacesRecordId ? (
                             <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
-                              Current replacement
+                              {isAr ? "البديل الحالي" : "Current replacement"}
                             </span>
                           ) : null}
                           {item.replacementRecordId ? (
                             <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                              Original replaced
+                              {isAr ? "تم استبدال الأصل" : "Original replaced"}
                             </span>
                           ) : null}
                         </div>
@@ -442,7 +558,9 @@ export function PatientHistorySearch({
                         </p>
                       ) : (
                         <p className="mt-3 text-sm text-muted-foreground">
-                          No additional text is stored for this record.
+                          {isAr
+                            ? "لا يوجد نص إضافي محفوظ لهذا السجل."
+                            : "No additional text is stored for this record."}
                         </p>
                       )}
                     </article>
@@ -453,7 +571,7 @@ export function PatientHistorySearch({
               {search.data.total > 0 ? (
                 <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs text-muted-foreground">
-                    Page {pageNumber}
+                    {isAr ? `الصفحة ${pageNumber}` : `Page ${pageNumber}`}
                   </p>
                   <div className="grid grid-cols-2 gap-2 sm:flex">
                     <Button
@@ -463,7 +581,7 @@ export function PatientHistorySearch({
                       disabled={cursorStack.length <= 1 || search.isFetching}
                       onClick={goToPreviousPage}
                     >
-                      Previous
+                      {isAr ? "السابق" : "Previous"}
                     </Button>
                     <Button
                       type="button"
@@ -472,7 +590,7 @@ export function PatientHistorySearch({
                       disabled={!search.data.nextCursor || search.isFetching}
                       onClick={goToNextPage}
                     >
-                      Next
+                      {isAr ? "التالي" : "Next"}
                     </Button>
                   </div>
                 </div>
@@ -482,8 +600,9 @@ export function PatientHistorySearch({
         </div>
       ) : (
         <p className="mt-4 border-t border-border pt-4 text-sm text-muted-foreground">
-          Apply filters to enter the read-only search view. The complete SOAP
-          timeline remains below.
+          {isAr
+            ? "طبّق عوامل التصفية للانتقال إلى عرض البحث للقراءة فقط. يبقى الخط الزمني الكامل لملاحظات SOAP أدناه."
+            : "Apply filters to enter the read-only search view. The complete SOAP timeline remains below."}
         </p>
       )}
     </section>

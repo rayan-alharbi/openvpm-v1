@@ -78,11 +78,11 @@ describe("inventory product form UX", () => {
     expect(source).toContain("isInventoryOptionalCurrencyAmountInputValid");
     expect(source).toContain("isInventoryNonnegativeIntegerInputValid");
     expect(source).toContain("isInventoryOptionalExpirationDateInputValid");
-    expect(source).toContain("formatDateOnly(product.expirationDate)");
+    expect(source).toContain("formatDateOnly(product.expirationDate, locale)");
     expect(source).toContain(
       'import { formatClinicalDate } from "@/lib/records/clinical-dates"'
     );
-    expect(source).toContain('return formatClinicalDate(value, "UTC", value)');
+    expect(source).toContain('return formatClinicalDate(value, "UTC", value, locale)');
     expect(source).not.toContain("new Date(product.expirationDate)");
     expect(source).not.toContain("new Date(year, month - 1, day)");
     expect(source).not.toContain("toLocaleDateString()");

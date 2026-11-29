@@ -51,6 +51,88 @@ const blockerLabels = {
   support_coverage: "Support coverage",
 } as const;
 
+const qualificationLabelsAr: Record<keyof typeof qualificationLabels, string> =
+  {
+    supportedClinicType: "نوع العيادة مدعوم",
+    supportedJurisdictionConfirmed: "تأكيد الولاية القضائية للتجربة في الولايات المتحدة",
+    singleLocation: "نطاق فرع واحد",
+    connectedModeAccepted: "قبول الوضع المتصل",
+    parallelRunAccepted: "قبول التشغيل المتوازي",
+    championConfirmed: "تأكيد مسؤول متابعة داخل العيادة",
+    supportedWorkflowConfirmed: "سير العمل المستهدف مدعوم",
+    noUnsupportedMustHave: "لا توجد متطلبات أساسية غير مدعومة",
+  };
+
+const readinessLabelsAr: Record<keyof typeof readinessLabels, string> = {
+  rolesAndDevicesValidated: "التحقق من الأدوار والأجهزة",
+  migrationPlanAccepted: "قبول خطة نقل البيانات",
+  sampleValidationAccepted: "قبول التحقق من العيّنة",
+  firstVisitScheduled: "جدولة أول زيارة فعلية",
+  exportAndRollbackConfirmed: "تأكيد التصدير والتراجع",
+  supportCadenceConfirmed: "تأكيد وتيرة الدعم",
+};
+
+const blockerLabelsAr: Record<keyof typeof blockerLabels, string> = {
+  workflow_fit: "ملاءمة سير العمل",
+  data_import: "استيراد البيانات",
+  staff_training: "تدريب الموظفين",
+  record_accuracy: "دقة السجلات",
+  billing: "الفوترة",
+  payments: "المدفوعات",
+  email: "البريد الإلكتروني",
+  sms: "الرسائل النصية",
+  permissions: "الصلاحيات",
+  device_connectivity: "الأجهزة/الاتصال",
+  backup_export: "النسخ الاحتياطي/التصدير",
+  support_coverage: "تغطية الدعم",
+};
+
+// Arabic display labels for enum values (stage, decision, next action,
+// reason, contact outcome, workflow, SMS status). Values sent to the server
+// are unchanged.
+const ENUM_LABELS_AR: Record<string, string> = {
+  candidate: "مرشّح",
+  parallel_setup: "إعداد متوازٍ",
+  visit_validation: "التحقق من الزيارة",
+  pilot_week: "أسبوع التجربة",
+  graduation_review: "مراجعة التخرّج",
+  completed: "مكتمل",
+  closed: "مغلق",
+  pending: "قيد الانتظار",
+  eligible: "مؤهّل",
+  approved: "معتمد",
+  paused: "موقوف مؤقتًا",
+  not_a_fit: "غير ملائم",
+  graduated: "متخرّج",
+  confirm_fit: "تأكيد الملاءمة",
+  schedule_setup: "جدولة الإعداد",
+  validate_import: "التحقق من الاستيراد",
+  complete_first_visit: "إكمال أول زيارة",
+  review_communications: "مراجعة الاتصالات",
+  configure_payment: "تهيئة الدفع",
+  review_clinic_week: "مراجعة أسبوع العيادة",
+  resolve_blockers: "حل العوائق",
+  decide_graduation: "اتخاذ قرار التخرّج",
+  support_retention: "دعم الاستبقاء",
+  revisit_fit: "إعادة تقييم الملاءمة",
+  initial_review: "مراجعة أولية",
+  clinic_feedback: "ملاحظات العيادة",
+  product_evidence: "أدلة المنتج",
+  support_review: "مراجعة الدعم",
+  blocker_review: "مراجعة العوائق",
+  graduation_decision: "قرار التخرّج",
+  replied: "ردّ",
+  no_reply: "لا رد",
+  scheduled: "مجدول",
+  declined: "رفض",
+  general_practice: "طب عام",
+  house_call: "زيارة منزلية",
+  not_configured: "غير مُهيّأ",
+  action_required: "يتطلب إجراء",
+  carrier_approved_sending_off: "معتمد من المشغّل والإرسال متوقف",
+  ready: "جاهز",
+};
+
 const stageOptions = [
   "candidate",
   "parallel_setup",
@@ -197,50 +279,56 @@ function validNextActions(draft: Draft): Draft["nextAction"][] {
   return actions[draft.stage];
 }
 
-function stageRequirements(draft: Draft, stage: Draft["stage"]): string[] {
+function stageRequirements(
+  draft: Draft,
+  stage: Draft["stage"],
+  isAr = false,
+): string[] {
   if (stage === "candidate" || stage === "closed") return [];
   const issues: string[] = [];
   const evidence = draft.evidence;
+  const say = (en: string, ar: string) => (isAr ? ar : en);
   if (!Object.values(draft.qualificationChecklist).every(Boolean)) {
-    issues.push("complete clinic fit");
+    issues.push(say("complete clinic fit", "استكمال ملاءمة العيادة"));
   }
   if (stage === "parallel_setup") return issues;
   if (!Object.values(draft.readinessChecklist).every(Boolean)) {
-    issues.push("complete launch readiness");
+    issues.push(say("complete launch readiness", "استكمال جاهزية الإطلاق"));
   }
-  if (!evidence?.verifiedAdmin) issues.push("verify a clinic admin");
-  if (evidence?.activeLocationCount !== 1) issues.push("scope one location");
-  if (!evidence?.setupComplete) issues.push("complete guided setup");
-  if (evidence?.country !== "US") issues.push("use a US clinic");
-  if (draft.blockerCodes.length > 0) issues.push("resolve blockers");
+  if (!evidence?.verifiedAdmin) issues.push(say("verify a clinic admin", "التحقق من مسؤول إداري للعيادة"));
+  if (evidence?.activeLocationCount !== 1) issues.push(say("scope one location", "تحديد فرع واحد"));
+  if (!evidence?.setupComplete) issues.push(say("complete guided setup", "إكمال الإعداد الموجّه"));
+  if (evidence?.country !== "US") issues.push(say("use a US clinic", "استخدام عيادة في الولايات المتحدة"));
+  if (draft.blockerCodes.length > 0) issues.push(say("resolve blockers", "حل العوائق"));
   if (stage === "visit_validation") return issues;
-  if (!evidence?.activatedAt) issues.push("record activation");
+  if (!evidence?.activatedAt) issues.push(say("record activation", "تسجيل التفعيل"));
   if (!evidence?.firstVisitCompletedAt)
-    issues.push("observe a completed visit");
-  if (!draft.firstVisitValidated) issues.push("validate the real visit");
-  if (!draft.communicationTested) issues.push("test communications");
+    issues.push(say("observe a completed visit", "رصد زيارة مكتملة"));
+  if (!draft.firstVisitValidated) issues.push(say("validate the real visit", "التحقق من الزيارة الفعلية"));
+  if (!draft.communicationTested) issues.push(say("test communications", "اختبار الاتصالات"));
   if (
     draft.communicationMode === "email_and_sms" &&
     draft.smsStatus !== "ready"
   ) {
-    issues.push("make SMS operational");
+    issues.push(say("make SMS operational", "تشغيل الرسائل النصية"));
   }
   if (stage === "pilot_week") return issues;
   if ((evidence?.distinctClinicDays ?? 0) < 5) {
-    issues.push("observe five clinic days");
+    issues.push(say("observe five clinic days", "رصد خمسة أيام عمل للعيادة"));
   }
-  if (!draft.clinicUseValidated) issues.push("validate five real clinic days");
+  if (!draft.clinicUseValidated) issues.push(say("validate five real clinic days", "التحقق من خمسة أيام عمل فعلية للعيادة"));
   if (stage === "graduation_review") return issues;
   if (!evidence?.paymentMethodCollectedAt)
-    issues.push("collect a payment method");
-  if (!evidence?.hostedFullAccess) issues.push("restore current hosted access");
+    issues.push(say("collect a payment method", "جمع وسيلة دفع"));
+  if (!evidence?.hostedFullAccess) issues.push(say("restore current hosted access", "استعادة الوصول المستضاف الحالي"));
   if (!draft.clinicAcceptanceConfirmed || !draft.clinicAcceptanceByUserId) {
-    issues.push("record clinic-admin acceptance");
+    issues.push(say("record clinic-admin acceptance", "تسجيل موافقة مسؤول العيادة"));
   }
   return issues;
 }
 
-function humanize(value: string) {
+function humanize(value: string, isAr = false) {
+  if (isAr && ENUM_LABELS_AR[value]) return ENUM_LABELS_AR[value];
   return value.replaceAll("_", " ");
 }
 
@@ -312,7 +400,7 @@ function EvidenceItem({ label, done }: { label: string; done: boolean }) {
   const Icon = done ? CheckCircle2 : Circle;
   return (
     <span className={done ? "text-emerald-700" : "text-muted-foreground"}>
-      <Icon className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
+      <Icon className="me-1 inline h-3.5 w-3.5" aria-hidden="true" />
       {label}
     </span>
   );
@@ -325,6 +413,7 @@ export function ClinicPilotConsole({
 }) {
   const utils = trpc.useUtils();
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const {
     data: pilots,
     error,
@@ -349,7 +438,9 @@ export function ClinicPilotConsole({
   const candidates = practices.filter(
     (practice) => !practice.analyticsExcluded && !enrolledIds.has(practice.id),
   );
-  const draftStageIssues = draft ? stageRequirements(draft, draft.stage) : [];
+  const draftStageIssues = draft
+    ? stageRequirements(draft, draft.stage, isAr)
+    : [];
 
   const editPilot = (pilot: NonNullable<typeof pilots>[number]) => {
     setDraft({
@@ -427,22 +518,30 @@ export function ClinicPilotConsole({
         <div>
           <div className="flex items-center gap-2 text-muted-foreground">
             <FlaskConical className="h-4 w-4" />
-            <span className="text-sm">First supported clinic cohort</span>
+            <span className="text-sm">
+              {isAr
+                ? "أول دفعة من العيادات المدعومة"
+                : "First supported clinic cohort"}
+            </span>
           </div>
           <p className="mt-2 max-w-3xl text-xs text-muted-foreground">
-            Operator decisions are separate from product evidence. Saving here
-            records an immutable, PHI-free snapshot; it never emails a clinic,
-            enables texting, changes billing, or calls a provider.
+            {isAr
+              ? "قرارات المشغّل منفصلة عن أدلة المنتج. الحفظ هنا يسجّل لقطة غير قابلة للتعديل وخالية من المعلومات الصحية المحمية؛ ولا يرسل بريدًا إلى العيادة أبدًا ولا يفعّل الرسائل النصية ولا يغيّر الفوترة ولا يتصل بأي مزوّد."
+              : "Operator decisions are separate from product evidence. Saving here records an immutable, PHI-free snapshot; it never emails a clinic, enables texting, changes billing, or calls a provider."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <select
-            aria-label="Clinic to review for the pilot"
+            aria-label={
+              isAr ? "العيادة المراد مراجعتها للتجربة" : "Clinic to review for the pilot"
+            }
             value={candidateId}
             onChange={(event) => setCandidateId(event.target.value)}
             className="rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <option value="">Select a registered clinic…</option>
+            <option value="">
+              {isAr ? "اختر عيادة مسجّلة…" : "Select a registered clinic…"}
+            </option>
             {candidates.map((practice) => (
               <option key={practice.id} value={practice.id}>
                 {practice.name}
@@ -463,18 +562,19 @@ export function ClinicPilotConsole({
             }}
             className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
           >
-            Review for pilot
+            {isAr ? "مراجعة للتجربة" : "Review for pilot"}
           </button>
         </div>
       </div>
 
       {error ? (
         <p className="mt-4 text-sm text-destructive">
-          Could not load the pilot cohort: {error.message}
+          {isAr ? "تعذّر تحميل دفعة التجربة: " : "Could not load the pilot cohort: "}
+          {error.message}
         </p>
       ) : isLoading ? (
         <p className="mt-4 text-sm text-muted-foreground">
-          Loading pilot operations…
+          {isAr ? "جارٍ تحميل عمليات التجربة…" : "Loading pilot operations…"}
         </p>
       ) : pilots && pilots.length > 0 ? (
         <div className="mt-5 grid gap-3">
@@ -494,9 +594,9 @@ export function ClinicPilotConsole({
                   <div>
                     <p className="font-medium">{pilot.practiceName}</p>
                     <p className="mt-1 text-xs capitalize text-muted-foreground">
-                      {pilot.cohortKey} · {humanize(pilot.workflow)} · operator
-                      stage {humanize(pilot.stage)} · decision{" "}
-                      {humanize(pilot.decision)}
+                      {isAr
+                        ? `${pilot.cohortKey} · ${humanize(pilot.workflow, true)} · مرحلة المشغّل ${humanize(pilot.stage, true)} · القرار ${humanize(pilot.decision, true)}`
+                        : `${pilot.cohortKey} · ${humanize(pilot.workflow)} · operator stage ${humanize(pilot.stage)} · decision ${humanize(pilot.decision)}`}
                     </p>
                   </div>
                   <button
@@ -504,62 +604,85 @@ export function ClinicPilotConsole({
                     onClick={() => editPilot(pilot)}
                     className="rounded border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
                   >
-                    Review
+                    {isAr ? "مراجعة" : "Review"}
                   </button>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
                   <EvidenceItem
-                    label={`Setup: ${pilot.setupStage}`}
+                    label={
+                      isAr
+                        ? `الإعداد: ${pilot.setupStage}`
+                        : `Setup: ${pilot.setupStage}`
+                    }
                     done={pilot.evidence.setupComplete}
                   />
                   <EvidenceItem
-                    label="Activated"
+                    label={isAr ? "مُفعّل" : "Activated"}
                     done={Boolean(pilot.evidence.activatedAt)}
                   />
                   <EvidenceItem
-                    label="First visit"
+                    label={isAr ? "أول زيارة" : "First visit"}
                     done={Boolean(pilot.evidence.firstVisitCompletedAt)}
                   />
                   <EvidenceItem
-                    label={`${pilot.evidence.distinctClinicDays}/5 clinic days`}
+                    label={
+                      isAr
+                        ? `${pilot.evidence.distinctClinicDays}/5 أيام عمل للعيادة`
+                        : `${pilot.evidence.distinctClinicDays}/5 clinic days`
+                    }
                     done={pilot.evidence.distinctClinicDays >= 5}
                   />
                   <EvidenceItem
-                    label="Payment method"
+                    label={isAr ? "وسيلة الدفع" : "Payment method"}
                     done={Boolean(pilot.evidence.paymentMethodCollectedAt)}
                   />
                   <EvidenceItem
-                    label="First positive payment"
+                    label={isAr ? "أول دفعة فعلية" : "First positive payment"}
                     done={Boolean(pilot.evidence.firstPositivePaymentAt)}
                   />
                   <EvidenceItem
-                    label={`Current access: ${pilot.billingStatus}`}
+                    label={
+                      isAr
+                        ? `الوصول الحالي: ${pilot.billingStatus}`
+                        : `Current access: ${pilot.billingStatus}`
+                    }
                     done={pilot.evidence.hostedFullAccess}
                   />
                   <span className="capitalize text-muted-foreground">
-                    SMS: {humanize(pilot.smsStatus)}
+                    {isAr ? "الرسائل النصية: " : "SMS: "}
+                    {humanize(pilot.smsStatus, isAr)}
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                   <span className="capitalize">
-                    Next: {humanize(pilot.nextAction)}
+                    {isAr ? "التالي: " : "Next: "}
+                    {humanize(pilot.nextAction, isAr)}
                   </span>
                   <span>
-                    Review:{" "}
+                    {isAr ? "المراجعة:" : "Review:"}{" "}
                     {pilot.nextReviewAt
                       ? formatDateTime(pilot.nextReviewAt, locale)
-                      : "closed"}
+                      : isAr
+                        ? "مغلقة"
+                        : "closed"}
                   </span>
-                  <span>Blockers: {pilot.blockerCodes.length}</span>
                   <span>
-                    Audit: {formatDateTime(pilot.lastChangedAt, locale)} by{" "}
-                    {pilot.lastChangedBy}
+                    {isAr ? "العوائق: " : "Blockers: "}
+                    {pilot.blockerCodes.length}
                   </span>
-                  <span>Owner: {pilot.ownerIdentity}</span>
+                  <span>
+                    {isAr
+                      ? `التدقيق: ${formatDateTime(pilot.lastChangedAt, locale)} بواسطة ${pilot.lastChangedBy}`
+                      : `Audit: ${formatDateTime(pilot.lastChangedAt, locale)} by ${pilot.lastChangedBy}`}
+                  </span>
+                  <span>
+                    {isAr ? "المسؤول: " : "Owner: "}
+                    {pilot.ownerIdentity}
+                  </span>
                 </div>
                 {pilot.gateIssues.length > 0 ? (
                   <div className="mt-3 rounded border border-amber-300/70 bg-amber-50 p-2 text-xs text-amber-900">
-                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
+                    <AlertTriangle className="me-1 inline h-3.5 w-3.5" />
                     {pilot.gateIssues.join(" ")}
                   </div>
                 ) : null}
@@ -569,8 +692,9 @@ export function ClinicPilotConsole({
         </div>
       ) : (
         <p className="mt-4 text-sm text-muted-foreground">
-          No clinic has been enrolled in the controlled cohort. Qualification is
-          intentionally deliberate.
+          {isAr
+            ? "لم تُسجَّل أي عيادة في الدفعة المضبوطة بعد. التأهيل متأنٍّ عن قصد."
+            : "No clinic has been enrolled in the controlled cohort. Qualification is intentionally deliberate."}
         </p>
       )}
 
@@ -578,10 +702,13 @@ export function ClinicPilotConsole({
         <div className="mt-5 rounded-md border border-primary/30 bg-muted/20 p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="font-medium">Pilot review · {draft.practiceName}</p>
+              <p className="font-medium">
+                {isAr ? "مراجعة التجربة" : "Pilot review"} · {draft.practiceName}
+              </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Record only operational facts. Never enter client, patient,
-                clinical, payment-card, or credential data here.
+                {isAr
+                  ? "سجّل الحقائق التشغيلية فقط. لا تُدخل هنا أبدًا بيانات العملاء أو المرضى أو البيانات السريرية أو بطاقات الدفع أو بيانات الدخول."
+                  : "Record only operational facts. Never enter client, patient, clinical, payment-card, or credential data here."}
               </p>
             </div>
             <button
@@ -589,13 +716,13 @@ export function ClinicPilotConsole({
               onClick={() => setDraft(null)}
               className="text-xs text-muted-foreground hover:text-foreground"
             >
-              Cancel
+              {isAr ? "إلغاء" : "Cancel"}
             </button>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs font-medium">
-              Workflow
+              {isAr ? "سير العمل" : "Workflow"}
               <select
                 value={draft.workflow}
                 onChange={(event) =>
@@ -606,12 +733,16 @@ export function ClinicPilotConsole({
                 }
                 className="mt-1 block w-full rounded border border-input bg-background px-2 py-2 text-sm"
               >
-                <option value="general_practice">General practice</option>
-                <option value="house_call">House call</option>
+                <option value="general_practice">
+                  {isAr ? "طب عام" : "General practice"}
+                </option>
+                <option value="house_call">
+                  {isAr ? "زيارة منزلية" : "House call"}
+                </option>
               </select>
             </label>
             <label className="text-xs font-medium">
-              Stage
+              {isAr ? "المرحلة" : "Stage"}
               <select
                 value={draft.stage}
                 onChange={(event) => {
@@ -636,16 +767,18 @@ export function ClinicPilotConsole({
                     value={option}
                     disabled={stageRequirements(draft, option).length > 0}
                   >
-                    {humanize(option)}
+                    {humanize(option, isAr)}
                     {stageRequirements(draft, option).length > 0
-                      ? " · gated"
+                      ? isAr
+                        ? " · مقيّدة"
+                        : " · gated"
                       : ""}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs font-medium">
-              Readiness decision
+              {isAr ? "قرار الجاهزية" : "Readiness decision"}
               <select
                 value={draft.decision}
                 onChange={(event) => {
@@ -663,13 +796,13 @@ export function ClinicPilotConsole({
               >
                 {validDecisions(draft).map((option) => (
                   <option key={option} value={option}>
-                    {humanize(option)}
+                    {humanize(option, isAr)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs font-medium">
-              Support cadence
+              {isAr ? "وتيرة الدعم" : "Support cadence"}
               <select
                 value={draft.supportCadence}
                 onChange={(event) =>
@@ -681,9 +814,11 @@ export function ClinicPilotConsole({
                 }
                 className="mt-1 block w-full rounded border border-input bg-background px-2 py-2 text-sm capitalize"
               >
-                <option value="daily">Daily</option>
-                <option value="twice_weekly">Twice weekly</option>
-                <option value="weekly">Weekly</option>
+                <option value="daily">{isAr ? "يومي" : "Daily"}</option>
+                <option value="twice_weekly">
+                  {isAr ? "مرتان أسبوعيًا" : "Twice weekly"}
+                </option>
+                <option value="weekly">{isAr ? "أسبوعي" : "Weekly"}</option>
               </select>
             </label>
           </div>
@@ -691,10 +826,14 @@ export function ClinicPilotConsole({
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <fieldset className="rounded border border-border p-3">
               <legend className="px-1 text-xs font-semibold">
-                Clinic fit · all required to qualify
+                {isAr
+                  ? "ملاءمة العيادة · كلها مطلوبة للتأهيل"
+                  : "Clinic fit · all required to qualify"}
               </legend>
               <div className="grid gap-2 sm:grid-cols-2">
-                {Object.entries(qualificationLabels).map(([key, label]) => (
+                {Object.entries(
+                  isAr ? qualificationLabelsAr : qualificationLabels,
+                ).map(([key, label]) => (
                   <label key={key} className="flex gap-2 text-xs">
                     <input
                       type="checkbox"
@@ -721,10 +860,13 @@ export function ClinicPilotConsole({
             </fieldset>
             <fieldset className="rounded border border-border p-3">
               <legend className="px-1 text-xs font-semibold">
-                Launch readiness · all required to approve
+                {isAr
+                  ? "جاهزية الإطلاق · كلها مطلوبة للاعتماد"
+                  : "Launch readiness · all required to approve"}
               </legend>
               <div className="grid gap-2 sm:grid-cols-2">
-                {Object.entries(readinessLabels).map(([key, label]) => (
+                {Object.entries(isAr ? readinessLabelsAr : readinessLabels).map(
+                  ([key, label]) => (
                   <label key={key} className="flex gap-2 text-xs">
                     <input
                       type="checkbox"
@@ -741,18 +883,19 @@ export function ClinicPilotConsole({
                     />
                     {label}
                   </label>
-                ))}
+                  ),
+                )}
               </div>
             </fieldset>
           </div>
 
           <fieldset className="mt-4 rounded border border-border p-3">
             <legend className="px-1 text-xs font-semibold">
-              Evidence attestations
+              {isAr ? "إقرارات الأدلة" : "Evidence attestations"}
             </legend>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="text-xs font-medium">
-                Client communication path
+                {isAr ? "مسار التواصل مع العميل" : "Client communication path"}
                 <select
                   value={draft.communicationMode}
                   onChange={(event) =>
@@ -765,9 +908,15 @@ export function ClinicPilotConsole({
                   }
                   className="mt-1 block w-full rounded border border-input bg-background px-2 py-2 text-sm"
                 >
-                  <option value="email_only">Verified email fallback</option>
+                  <option value="email_only">
+                    {isAr
+                      ? "بريد إلكتروني مُتحقق منه كبديل"
+                      : "Verified email fallback"}
+                  </option>
                   <option value="email_and_sms">
-                    Email and operational SMS
+                    {isAr
+                      ? "البريد الإلكتروني والرسائل النصية التشغيلية"
+                      : "Email and operational SMS"}
                   </option>
                 </select>
               </label>
@@ -783,7 +932,9 @@ export function ClinicPilotConsole({
                       })
                     }
                   />
-                  Selected communication path was tested successfully
+                  {isAr
+                    ? "تم اختبار مسار التواصل المحدد بنجاح"
+                    : "Selected communication path was tested successfully"}
                 </label>
                 <label className="flex gap-2">
                   <input
@@ -800,7 +951,9 @@ export function ClinicPilotConsole({
                       })
                     }
                   />
-                  Operator confirmed the observed visit was real clinic work
+                  {isAr
+                    ? "أكّد المشغّل أن الزيارة المرصودة عمل فعلي للعيادة"
+                    : "Operator confirmed the observed visit was real clinic work"}
                 </label>
                 <label className="flex gap-2">
                   <input
@@ -817,7 +970,9 @@ export function ClinicPilotConsole({
                       })
                     }
                   />
-                  Operator reviewed five distinct days as real clinic use
+                  {isAr
+                    ? "راجع المشغّل خمسة أيام مختلفة كاستخدام فعلي للعيادة"
+                    : "Operator reviewed five distinct days as real clinic use"}
                 </label>
                 <label className="flex gap-2">
                   <input
@@ -841,12 +996,14 @@ export function ClinicPilotConsole({
                       });
                     }}
                   />
-                  Clinic explicitly accepted the golden day and go-live
+                  {isAr
+                    ? "وافقت العيادة صراحةً على اليوم الذهبي والانطلاق الفعلي"
+                    : "Clinic explicitly accepted the golden day and go-live"}
                 </label>
               </div>
               {draft.clinicAcceptanceConfirmed ? (
                 <label className="text-xs font-medium md:col-start-2">
-                  Accepting clinic administrator
+                  {isAr ? "مسؤول العيادة الموافِق" : "Accepting clinic administrator"}
                   <select
                     value={draft.clinicAcceptanceByUserId}
                     onChange={(event) =>
@@ -870,10 +1027,11 @@ export function ClinicPilotConsole({
 
           <fieldset className="mt-4 rounded border border-border p-3">
             <legend className="px-1 text-xs font-semibold">
-              Open blockers
+              {isAr ? "العوائق المفتوحة" : "Open blockers"}
             </legend>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {Object.entries(blockerLabels).map(([key, label]) => {
+              {Object.entries(isAr ? blockerLabelsAr : blockerLabels).map(
+                ([key, label]) => {
                 const blocker = key as Blocker;
                 return (
                   <label key={key} className="flex gap-2 text-xs">
@@ -910,13 +1068,14 @@ export function ClinicPilotConsole({
                     {label}
                   </label>
                 );
-              })}
+                },
+              )}
             </div>
           </fieldset>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs font-medium">
-              Next action
+              {isAr ? "الإجراء التالي" : "Next action"}
               <select
                 value={draft.nextAction}
                 onChange={(event) =>
@@ -929,13 +1088,13 @@ export function ClinicPilotConsole({
               >
                 {validNextActions(draft).map((option) => (
                   <option key={option} value={option}>
-                    {humanize(option)}
+                    {humanize(option, isAr)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs font-medium">
-              Target start
+              {isAr ? "تاريخ البدء المستهدف" : "Target start"}
               <input
                 type="date"
                 value={draft.targetStartOn}
@@ -946,7 +1105,7 @@ export function ClinicPilotConsole({
               />
             </label>
             <label className="text-xs font-medium">
-              Next review
+              {isAr ? "المراجعة التالية" : "Next review"}
               <input
                 type="datetime-local"
                 disabled={
@@ -962,7 +1121,7 @@ export function ClinicPilotConsole({
               />
             </label>
             <label className="text-xs font-medium">
-              Change reason
+              {isAr ? "سبب التغيير" : "Change reason"}
               <select
                 value={draft.reason}
                 onChange={(event) =>
@@ -975,13 +1134,13 @@ export function ClinicPilotConsole({
               >
                 {reasonOptions.map((option) => (
                   <option key={option} value={option}>
-                    {humanize(option)}
+                    {humanize(option, isAr)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs font-medium">
-              Last contact
+              {isAr ? "آخر تواصل" : "Last contact"}
               <input
                 type="datetime-local"
                 value={draft.lastContactAt}
@@ -992,7 +1151,7 @@ export function ClinicPilotConsole({
               />
             </label>
             <label className="text-xs font-medium">
-              Contact outcome
+              {isAr ? "نتيجة التواصل" : "Contact outcome"}
               <select
                 value={draft.lastContactOutcome}
                 onChange={(event) =>
@@ -1004,10 +1163,10 @@ export function ClinicPilotConsole({
                 }
                 className="mt-1 block w-full rounded border border-input bg-background px-2 py-2 text-sm capitalize"
               >
-                <option value="">Not recorded</option>
+                <option value="">{isAr ? "غير مسجّل" : "Not recorded"}</option>
                 {contactOutcomeOptions.map((option) => (
                   <option key={option} value={option}>
-                    {humanize(option)}
+                    {humanize(option, isAr)}
                   </option>
                 ))}
               </select>
@@ -1016,13 +1175,18 @@ export function ClinicPilotConsole({
 
           {save.error ? (
             <p className="mt-4 text-sm text-destructive">
-              Could not save pilot review: {save.error.message}
+              {isAr
+                ? "تعذّر حفظ مراجعة التجربة: "
+                : "Could not save pilot review: "}
+              {save.error.message}
             </p>
           ) : null}
           {draftStageIssues.length > 0 ? (
             <p className="mt-4 rounded border border-amber-300/70 bg-amber-50 p-2 text-xs text-amber-900">
-              <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
-              This stage is gated: {draftStageIssues.join(", ")}.
+              <AlertTriangle className="me-1 inline h-3.5 w-3.5" />
+              {isAr
+                ? `هذه المرحلة مقيّدة: ${draftStageIssues.join("، ")}.`
+                : `This stage is gated: ${draftStageIssues.join(", ")}.`}
             </p>
           ) : null}
           <div className="mt-4 flex justify-end">
@@ -1032,7 +1196,13 @@ export function ClinicPilotConsole({
               onClick={submit}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >
-              {save.isPending ? "Saving…" : "Save audited review"}
+              {save.isPending
+                ? isAr
+                  ? "جارٍ الحفظ…"
+                  : "Saving…"
+                : isAr
+                  ? "حفظ المراجعة المدقّقة"
+                  : "Save audited review"}
             </button>
           </div>
         </div>

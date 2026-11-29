@@ -78,7 +78,7 @@ export function TransferDialog({
       return locationsQuery.data.map((l: any) => ({
         id: l.id,
         name: l.name,
-        nameAr: l.code ? `${l.name} (${l.code})` : l.name,
+        nameAr: l.name,
         code: l.code,
         isDefault: Boolean(l.isDefault),
       }));
@@ -126,12 +126,12 @@ export function TransferDialog({
       setItems([
         {
           productId: initialBatch.productId || "prod-default",
-          productName: initialBatch.productName || "Product",
+          productName: initialBatch.productName || (isAr ? "صنف" : "Product"),
           batchId: initialBatch.id,
           batchNumber: initialBatch.batchNumber,
           availableStock: stock,
           transferQuantity: Math.min(1, stock),
-          unitOfMeasure: initialBatch.unitOfMeasure || "units",
+          unitOfMeasure: initialBatch.unitOfMeasure || (isAr ? "وحدة" : "units"),
           unitCost: cost,
         },
       ]);
@@ -212,7 +212,7 @@ export function TransferDialog({
       onTransferComplete?.();
     },
     onError: (err: any) => {
-      toast.error(err?.message || "Failed to process transfer");
+      toast.error(err?.message || (isAr ? "تعذّر تنفيذ التحويل" : "Failed to process transfer"));
     },
   });
 
@@ -235,12 +235,11 @@ export function TransferDialog({
         notes: transferNotes.trim() || undefined,
       });
     } else {
+      const valuation = formatCurrency(stockValidation.totalValueSar, "SAR", "SA");
       toast.success(
-        `Transfer of ${stockValidation.totalTransferUnits} units completed! (Valuation: ${formatCurrency(
-          stockValidation.totalValueSar,
-          "SAR",
-          "SA"
-        )})`
+        isAr
+          ? `تم تحويل ${stockValidation.totalTransferUnits} وحدة بنجاح (القيمة: ${valuation})`
+          : `Transfer of ${stockValidation.totalTransferUnits} units completed! (Valuation: ${valuation})`
       );
       onOpenChange(false);
       onTransferComplete?.();
@@ -258,8 +257,9 @@ export function TransferDialog({
             </DialogTitle>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            Move batches or general product stock between clinic branches. Stock availability is
-            validated instantly at the source location.
+            {isAr
+              ? "انقل الدفعات أو مخزون الأصناف العام بين فروع العيادة. يتم التحقق من توفر الكمية فوراً في موقع المصدر."
+              : "Move batches or general product stock between clinic branches. Stock availability is validated instantly at the source location."}
           </DialogDescription>
         </DialogHeader>
 
@@ -278,11 +278,14 @@ export function TransferDialog({
             >
               {locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>
-                  {loc.name} {loc.nameAr ? `(${loc.nameAr})` : ""}
+                  {(isAr && loc.nameAr) || loc.name}
+                  {loc.code ? ` (${loc.code})` : ""}
                 </option>
               ))}
             </select>
-            <div className="text-[11px] text-muted-foreground">Origin branch holding stock</div>
+            <div className="text-[11px] text-muted-foreground">
+              {isAr ? "الفرع المصدر الذي يحتفظ بالمخزون" : "Origin branch holding stock"}
+            </div>
           </div>
 
           {/* Destination Location */}
@@ -298,11 +301,14 @@ export function TransferDialog({
             >
               {locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>
-                  {loc.name} {loc.nameAr ? `(${loc.nameAr})` : ""}
+                  {(isAr && loc.nameAr) || loc.name}
+                  {loc.code ? ` (${loc.code})` : ""}
                 </option>
               ))}
             </select>
-            <div className="text-[11px] text-muted-foreground">Target branch receiving items</div>
+            <div className="text-[11px] text-muted-foreground">
+              {isAr ? "الفرع الوجهة الذي يستلم الأصناف" : "Target branch receiving items"}
+            </div>
           </div>
         </div>
 
@@ -323,25 +329,27 @@ export function TransferDialog({
           <div className="flex items-center justify-between text-xs font-semibold">
             <span>{isAr ? "الأصناف المحولة" : "Items to transfer"}</span>
             <span className="text-muted-foreground font-normal">
-              {items.length} {items.length === 1 ? "item" : "items"}
+              {isAr
+                ? `${items.length} ${items.length === 1 ? "صنف" : "أصناف"}`
+                : `${items.length} ${items.length === 1 ? "item" : "items"}`}
             </span>
           </div>
 
           <TableScroll className="rounded-lg border border-border bg-card">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th scope="col" className="px-3 py-2">
-                    Product / Batch
+                    {isAr ? "الصنف / الدفعة" : "Product / Batch"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    Source Stock
+                    {isAr ? "رصيد المصدر" : "Source Stock"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-center w-36">
-                    Transfer Qty
+                    {isAr ? "كمية التحويل" : "Transfer Qty"}
                   </th>
                   <th scope="col" className="px-3 py-2 text-end">
-                    Value (SAR)
+                    {isAr ? "القيمة (ر.س)" : "Value (SAR)"}
                   </th>
                   <th scope="col" className="px-2 py-2 text-center w-10"></th>
                 </tr>
@@ -350,7 +358,7 @@ export function TransferDialog({
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-4 text-center text-muted-foreground">
-                      No items selected for transfer.
+                      {isAr ? "لم يتم اختيار أصناف للتحويل." : "No items selected for transfer."}
                     </td>
                   </tr>
                 ) : (
@@ -371,7 +379,7 @@ export function TransferDialog({
                           <div className="font-semibold text-foreground">{item.productName}</div>
                           {item.batchNumber && (
                             <div className="font-mono text-[10px] text-muted-foreground">
-                              Batch: #{item.batchNumber}
+                              {isAr ? "الدفعة:" : "Batch:"} #{item.batchNumber}
                             </div>
                           )}
                         </td>
@@ -390,6 +398,7 @@ export function TransferDialog({
                               min={1}
                               max={item.availableStock}
                               value={item.transferQuantity}
+                              aria-label={isAr ? "كمية التحويل" : "Transfer quantity"}
                               onChange={(e) =>
                                 handleUpdateQty(idx, parseFloat(e.target.value) || 0)
                               }
@@ -402,7 +411,9 @@ export function TransferDialog({
                             />
                             {exceedsStock && (
                               <span className="mt-0.5 text-[10px] text-destructive font-medium">
-                                Exceeds {item.availableStock}!
+                                {isAr
+                                  ? `تتجاوز ${item.availableStock}!`
+                                  : `Exceeds ${item.availableStock}!`}
                               </span>
                             )}
                           </div>
@@ -420,6 +431,7 @@ export function TransferDialog({
                               size="icon"
                               className="h-6 w-6 text-muted-foreground hover:text-destructive"
                               onClick={() => handleRemoveItem(idx)}
+                              aria-label={isAr ? "إزالة الصنف" : "Remove item"}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -440,7 +452,11 @@ export function TransferDialog({
             {isAr ? "سبب النقل والملاحظات" : "Transfer reason & notes"}
           </label>
           <Input
-            placeholder="e.g. Weekly branch replenishment, emergency inventory rebalance..."
+            placeholder={
+              isAr
+                ? "مثال: تزويد الفرع الأسبوعي، إعادة توازن طارئة للمخزون..."
+                : "e.g. Weekly branch replenishment, emergency inventory rebalance..."
+            }
             value={transferNotes}
             onChange={(e) => setTransferNotes(e.target.value)}
             className="h-8 text-xs"
@@ -450,13 +466,17 @@ export function TransferDialog({
         {/* Validation summary banner */}
         <div className="flex items-center justify-between rounded-lg border border-border bg-muted/30 p-3 text-xs">
           <div>
-            <span className="text-muted-foreground">Total Units to Transfer: </span>
+            <span className="text-muted-foreground">
+              {isAr ? "إجمالي الوحدات المحوّلة: " : "Total Units to Transfer: "}
+            </span>
             <strong className="text-foreground tabular-nums">
               {stockValidation.totalTransferUnits}
             </strong>
           </div>
           <div>
-            <span className="text-muted-foreground">Transfer Valuation: </span>
+            <span className="text-muted-foreground">
+              {isAr ? "قيمة التحويل: " : "Transfer Valuation: "}
+            </span>
             <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">
               {formatCurrency(stockValidation.totalValueSar, "SAR", "SA")}
             </strong>
