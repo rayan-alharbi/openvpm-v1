@@ -22,7 +22,7 @@ export function localeForCountry(country?: string | null): string {
 
 /** Country locale pinned to the Gregorian calendar (ar-SA defaults to Hijri). */
 export function gregorianLocaleForCountry(country?: string | null): string {
-  return `${localeForCountry(country)}-u-ca-gregory`;
+  return `${localeForCountry(country)}-u-ca-gregory-nu-latn`;
 }
 
 export function formatCurrency(

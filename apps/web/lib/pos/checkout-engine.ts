@@ -318,6 +318,13 @@ export function createInMemoryCheckoutStore(): InMemoryCheckoutStore {
 
 export const defaultInMemoryStore = createInMemoryCheckoutStore();
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** YYYYMM in Riyadh (UTC+3, no DST); servers run in UTC. */
+function riyadhYearMonth(date: Date): string {
+  return new Date(date.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "");
+}
+
 // --- Checkout Execution Engine ---
 
 export interface CheckoutEngineOptions {
@@ -640,7 +647,7 @@ async function runAtomicCheckout(
     // ------------------------------------------------------------------------
     const inventoryDeductions: InventoryDeductionRecord[] = [];
 
-    for (const item of input.items) {
+    for (const [itemIndex, item] of input.items.entries()) {
       const isTracked = item.inventoryTracked !== false;
       if (!isTracked) continue;
 
@@ -687,6 +694,10 @@ async function runAtomicCheckout(
       for (const alloc of fefoResult.allocations) {
         const movementId = randomUUID();
         const saleLineId = randomUUID();
+        // The same product can be on two cart lines, drawn from the same batch.
+        const dispenseKey =
+          `pos-dispense-${input.idempotencyKey}-${alloc.batchId}` +
+          (itemIndex > 0 ? `-${itemIndex}` : "");
 
         if (db) {
           // Update inventory_batches in PostgreSQL
@@ -707,7 +718,7 @@ async function runAtomicCheckout(
             ) VALUES (
               ${movementId}, ${input.practiceId}, ${item.productId}, ${alloc.batchId}, 'dispense',
               ${-alloc.quantity}, ${alloc.unitCost}, ${-alloc.totalCost}, ${alloc.remainingBatchStock},
-              'sale_line', ${saleLineId}, ${`pos-dispense-${input.idempotencyKey}-${alloc.batchId}`}, ${input.cashierId}, now()
+              'sale_line', ${saleLineId}, ${dispenseKey}, ${input.cashierId}, now()
             )
           `);
 
@@ -767,7 +778,7 @@ async function runAtomicCheckout(
     // 5. Create Invoice and Invoice Items
     // ------------------------------------------------------------------------
     const invoiceId = randomUUID();
-    const invoiceNumber = `INV-POS-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const invoiceNumber = `INV-POS-${riyadhYearMonth(now)}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     if (db) {
       await db.execute(sql`
@@ -776,8 +787,33 @@ async function runAtomicCheckout(
           status, subtotal, tax, total, paid_amount, issue_date, tax_category, created_at, updated_at
         ) VALUES (
           ${invoiceId}, ${input.practiceId}, ${input.clientId || null}, ${input.patientId || null}, ${invoiceNumber},
-          'paid', ${invoiceTotals.taxExclusiveAmountSar}, ${invoiceTotals.taxAmountSar}, ${invoiceTotals.totalSar}, ${invoiceTotals.totalSar}, now(), 'standard_15', now(), now()
+          'draft', ${invoiceTotals.taxExclusiveAmountSar}, ${invoiceTotals.taxAmountSar}, ${invoiceTotals.totalSar}, ${invoiceTotals.totalSar}, now(), 'standard_15', now(), now()
         )
+      `);
+
+      // Lines go in while the invoice is a draft: the database refuses line
+      // changes once it is paid. Same transaction, so no draft is ever visible.
+      for (let i = 0; i < invoiceTotals.lines.length; i++) {
+        const line = invoiceTotals.lines[i]!;
+        const item = input.items[i]!;
+        // now() is fixed per transaction; offset it to keep the cart's order.
+        await db.execute(sql`
+          INSERT INTO invoice_items (
+            id, invoice_id, description, quantity, unit_price, total, taxable, item_type, item_id,
+            tax_category, discount, is_tax_inclusive, tax_rate, tax_amount, gross_amount, created_at, updated_at
+          ) VALUES (
+            ${randomUUID()}, ${invoiceId}, ${line.description.slice(0, 500)}, ${line.quantity}, ${line.unitPriceSar}, ${line.lineTotalSar},
+            ${line.rateBasisPoints > 0}, ${item.inventoryTracked === false ? "service" : "product"}, ${UUID_PATTERN.test(item.productId) ? item.productId : null},
+            ${line.taxCategory}, ${line.totalDiscountSar}, ${line.isTaxInclusive}, ${(line.rateBasisPoints / 10000).toFixed(4)},
+            ${line.taxSar}, ${line.grossLineAmountSar}, now() + ${i} * interval '1 millisecond', now()
+          )
+        `);
+      }
+
+      await db.execute(sql`
+        UPDATE invoices
+        SET status = 'paid', locked_at = now(), is_tax_inclusive = ${invoiceTotals.isTaxInclusive}, updated_at = now()
+        WHERE id = ${invoiceId} AND practice_id = ${input.practiceId}
       `);
     } else {
       store.invoices.set(invoiceId, {

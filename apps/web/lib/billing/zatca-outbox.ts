@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { db as defaultDb } from "@openpims/db/client";
 import {
+  invoices,
   practices,
   zatcaEgsUnits,
   zatcaEgsCounters,
@@ -61,6 +62,12 @@ import {
   type ZatcaReportingResponse,
 } from "./zatca-client";
 import { isValidSaudiVatNumber } from "./zatca-qr";
+import {
+  decryptZatcaSecret,
+  encryptZatcaSecret,
+  isEncryptedZatcaSecret,
+  zatcaEncryptionConfigured,
+} from "./zatca-secrets";
 
 // ============================================================================
 // Types & Interfaces
@@ -177,6 +184,76 @@ export function calculateNextRetryTime(
   return new Date(Date.now() + delayMs);
 }
 
+/** A document that can reach ZATCA carries only real data, never samples. */
+function assertCompleteZatcaInput(params: IssueZatcaInvoiceInput, egsUnit: ZatcaEgsUnit) {
+  const ubl = params.ublInput as any;
+  // Ready-made XML would carry whatever seller, counter and hash it likes.
+  if (params.rawXml) {
+    throw new Error("Raw XML can only be issued in the local environment.");
+  }
+  const missing: string[] = [];
+  const totals = ubl?.totals;
+  if ((ubl?.totalAmount ?? totals?.taxInclusiveAmount) == null) missing.push("total");
+  if ((ubl?.taxTotalAmount ?? totals?.taxAmount) == null) missing.push("VAT total");
+  if (!(ubl?.supplier?.name || egsUnit.branchName)) missing.push("seller name");
+  if (!(egsUnit.productionCsid || egsUnit.complianceCsid)) missing.push("device certificate");
+  if (!params.rawXml) {
+    const credit = params.documentType === "credit_note" || params.documentType === "debit_note";
+    const lines = ubl?.lines ?? ubl?.lineItems;
+    if (!Array.isArray(lines) || lines.length === 0) missing.push("line items");
+    if (!ubl?.supplier?.address) missing.push("seller address");
+    if (!ubl?.supplier?.crn) missing.push("seller registration number");
+    if (!(params.invoiceNumber || ubl?.invoiceNumber)) missing.push("invoice number");
+    if (params.documentType !== "simplified" && !ubl?.buyer) missing.push("buyer");
+    if (credit && !ubl?.billingReference) missing.push("original invoice reference");
+  }
+  if (missing.length > 0) {
+    throw new Error(`Cannot issue this ZATCA document. Missing: ${missing.join(", ")}.`);
+  }
+}
+
+/** The signed amounts must be the invoice's own, not whatever the caller sent. */
+function assertMatchesInvoice(
+  params: IssueZatcaInvoiceInput,
+  invoice: { status: string; total: string | null; tax: string | null }
+) {
+  if (invoice.status === "draft" || invoice.status === "void") {
+    throw new Error(`A ${invoice.status} invoice cannot be issued to ZATCA.`);
+  }
+  const ubl = params.ublInput as any;
+  const halalas = (value: unknown) => Math.round(Number(value) * 100);
+  const total = halalas(ubl?.totalAmount ?? ubl?.totals?.taxInclusiveAmount);
+  const tax = halalas(ubl?.taxTotalAmount ?? ubl?.totals?.taxAmount);
+  const invoiceTotal = halalas(invoice.total);
+  const invoiceTax = halalas(invoice.tax);
+  // A credit or debit note covers part of its invoice, so it only has a ceiling.
+  const partial = params.documentType === "credit_note" || params.documentType === "debit_note";
+  const matches = partial
+    ? total > 0 && total <= invoiceTotal && tax >= 0 && tax <= invoiceTax
+    : total === invoiceTotal && tax === invoiceTax;
+  if (!matches) {
+    throw new Error("The ZATCA document's total and VAT do not match the invoice.");
+  }
+}
+
+/** Encrypt secrets stored before encryption existed, as soon as they are used. */
+async function encryptLegacyZatcaSecrets(tx: any, unit: ZatcaEgsUnit) {
+  if (!zatcaEncryptionConfigured()) return;
+  const sealed: Record<string, string> = {};
+  for (const field of ["privateKeyEncrypted", "complianceSecret", "productionSecret"] as const) {
+    const value = unit[field];
+    if (value && !isEncryptedZatcaSecret(value)) {
+      sealed[field] = encryptZatcaSecret(value, unit.practiceId);
+    }
+  }
+  if (Object.keys(sealed).length > 0) {
+    await tx
+      .update(zatcaEgsUnits)
+      .set(sealed)
+      .where(and(eq(zatcaEgsUnits.id, unit.id), eq(zatcaEgsUnits.practiceId, unit.practiceId)));
+  }
+}
+
 // ============================================================================
 // 1. Strict Concurrency & Sequence Allocation Engine
 // ============================================================================
@@ -209,6 +286,40 @@ export async function issueAndEnqueueZatcaInvoice(
       throw new Error(
         "This clinic is in protected recovery mode. External delivery and automated changes remain paused until OpenVPM completes recovery reconciliation."
       );
+    }
+
+    // The device must belong to the issuing clinic. Checked before anything is
+    // locked or written, so one clinic can neither sign with nor stall another's.
+    const [egsUnit] = await tx
+      .select()
+      .from(zatcaEgsUnits)
+      .where(
+        and(
+          eq(zatcaEgsUnits.id, params.egsUnitId),
+          eq(zatcaEgsUnits.practiceId, params.practiceId),
+          isNull(zatcaEgsUnits.deletedAt)
+        )
+      );
+
+    if (!egsUnit || egsUnit.practiceId !== params.practiceId) {
+      throw new Error(`EGS Unit not found: ${params.egsUnitId}`);
+    }
+    const [ownInvoice] = await tx
+      .select({
+        id: invoices.id,
+        status: invoices.status,
+        total: invoices.total,
+        tax: invoices.tax,
+      })
+      .from(invoices)
+      .where(and(eq(invoices.id, params.invoiceId), eq(invoices.practiceId, params.practiceId)))
+      .limit(1);
+    if (!ownInvoice) {
+      throw new Error(`Invoice not found: ${params.invoiceId}`);
+    }
+    if (egsUnit.environment !== "local") {
+      assertCompleteZatcaInput(params, egsUnit);
+      assertMatchesInvoice(params, ownInvoice);
     }
 
     // 1. Acquire row lock on EGS counter record using SELECT ... FOR UPDATE
@@ -249,16 +360,6 @@ export async function issueAndEnqueueZatcaInvoice(
     const nextIcv = (counter.currentIcv ?? 0) + 1;
     const previousInvoiceHash = counter.lastInvoiceHash || ZATCA_INITIAL_PREVIOUS_HASH;
 
-    // 3. Fetch EGS Unit details for cryptographic signing & VAT details
-    const [egsUnit] = await tx
-      .select()
-      .from(zatcaEgsUnits)
-      .where(eq(zatcaEgsUnits.id, params.egsUnitId));
-
-    if (!egsUnit) {
-      throw new Error(`EGS Unit not found: ${params.egsUnitId}`);
-    }
-
     const uuid = params.uuid || randomUUID();
     const issueDate = params.issueDate ? new Date(params.issueDate) : new Date();
     const subtype =
@@ -277,14 +378,7 @@ export async function issueAndEnqueueZatcaInvoice(
         params.documentType === "credit_note" ||
         params.documentType === "debit_note";
 
-      // Sample buyer data is for the offline "local" environment only. A
-      // document that can reach ZATCA must name its real buyer.
-      if (isStandardDoc && !params.ublInput?.buyer && egsUnit.environment !== "local") {
-        throw new Error(
-          "Buyer details, including the buyer's VAT number, are required for a standard ZATCA document."
-        );
-      }
-
+      // Defaults below are sample data for the offline "local" environment.
       const defaultBuyer = isStandardDoc
         ? {
             name: "Saudi Agricultural & Livestock Trading Co",
@@ -312,32 +406,22 @@ export async function issueAndEnqueueZatcaInvoice(
         },
       ];
 
-      const ublInput: GenerateZatcaUblInput = {
-        invoiceType:
-          params.documentType === "credit_note"
-            ? "standard_credit_note"
-            : params.documentType === "debit_note"
-            ? "standard_debit_note"
-            : (params.documentType as any),
-        invoiceNumber: params.invoiceNumber || `INV-${nextIcv.toString().padStart(6, "0")}`,
-        uuid,
-        issueDateTime: issueDate,
-        icv: nextIcv,
-        pih: previousInvoiceHash,
-        supplier: {
-          name: egsUnit.branchName || "OpenVPM Veterinary Clinic",
-          crn: "1010000000",
-          vatNumber: egsUnit.vatNumber,
-          address: {
-            streetName: "King Fahd Road",
-            buildingNumber: "1234",
-            citySubdivisionName: "Al-Olaya",
-            cityName: egsUnit.branchCity || "Riyadh",
-            postalZone: "12211",
-            countryCode: "SA",
-          },
-          ...(params.ublInput?.supplier || {}),
+      const supplier: any = {
+        name: egsUnit.branchName || "OpenVPM Veterinary Clinic",
+        crn: "1010000000",
+        address: {
+          streetName: "King Fahd Road",
+          buildingNumber: "1234",
+          citySubdivisionName: "Al-Olaya",
+          cityName: egsUnit.branchCity || "Riyadh",
+          postalZone: "12211",
+          countryCode: "SA",
         },
+        ...(params.ublInput?.supplier || {}),
+        vatNumber: egsUnit.vatNumber,
+      };
+
+      const ublInput: GenerateZatcaUblInput = {
         buyer: params.ublInput?.buyer || defaultBuyer,
         lines: (params.ublInput as any)?.lines || (params.ublInput as any)?.lineItems || defaultLines,
         billingReference:
@@ -351,6 +435,20 @@ export async function issueAndEnqueueZatcaInvoice(
               }
             : undefined),
         ...(params.ublInput || {}),
+        // Never taken from the caller: these tie the document to this device's
+        // sequence, hash chain and tax identity.
+        invoiceType:
+          params.documentType === "credit_note"
+            ? "standard_credit_note"
+            : params.documentType === "debit_note"
+            ? "standard_debit_note"
+            : (params.documentType as any),
+        invoiceNumber: params.invoiceNumber || params.ublInput?.invoiceNumber || `INV-${nextIcv.toString().padStart(6, "0")}`,
+        supplier,
+        uuid,
+        icv: nextIcv,
+        pih: previousInvoiceHash,
+        issueDateTime: issueDate,
       };
 
       originalXml = generateZatcaUblXml(ublInput);
@@ -360,7 +458,8 @@ export async function issueAndEnqueueZatcaInvoice(
     const hashResult = computeInvoiceHash(originalXml);
     const invoiceHash = hashResult.hashBase64;
 
-    const privateKey = egsUnit.privateKeyEncrypted;
+    const privateKey = decryptZatcaSecret(egsUnit.privateKeyEncrypted, params.practiceId);
+    await encryptLegacyZatcaSecrets(tx, egsUnit);
     let certificate = egsUnit.productionCsid || egsUnit.complianceCsid;
     if (!certificate) {
       const pubInfo = extractPublicKeyFromPrivateKey(privateKey);
@@ -382,7 +481,7 @@ export async function issueAndEnqueueZatcaInvoice(
 
     // 6. Generate Phase 2 QR code and embed into XML
     const qrCode = generateZatcaPhase2QrCode({
-      sellerName: egsUnit.branchName || "OpenVPM Veterinary Clinic",
+      sellerName: params.ublInput?.supplier?.name || egsUnit.branchName || "OpenVPM Veterinary Clinic",
       vatNumber: egsUnit.vatNumber,
       timestamp: issueDate,
       total: (params.ublInput as any)?.totalAmount ?? params.ublInput?.totals?.taxInclusiveAmount ?? "115.00",
@@ -606,7 +705,12 @@ export async function processZatcaOutboxJobs(
       const [egsUnit] = await targetDb
         .select()
         .from(zatcaEgsUnits)
-        .where(eq(zatcaEgsUnits.id, job.egsUnitId));
+        .where(
+          and(
+            eq(zatcaEgsUnits.id, job.egsUnitId),
+            eq(zatcaEgsUnits.practiceId, job.practiceId)
+          )
+        );
 
       if (!egsUnit) {
         throw new Error(`EGS Unit ${job.egsUnitId} not found for outbox job ${job.id}`);
@@ -617,7 +721,12 @@ export async function processZatcaOutboxJobs(
         new ZatcaClient({
           environment: egsUnit.environment as ZatcaEnvironment,
           csid: egsUnit.productionCsid || egsUnit.complianceCsid || undefined,
-          secret: egsUnit.productionSecret || egsUnit.complianceSecret || undefined,
+          secret:
+            (egsUnit.productionSecret || egsUnit.complianceSecret) &&
+            decryptZatcaSecret(
+              (egsUnit.productionSecret || egsUnit.complianceSecret)!,
+              job.practiceId
+            ) || undefined,
           vatNumber: egsUnit.vatNumber,
         });
 
@@ -888,7 +997,12 @@ export async function reconcileZatcaInvoice(
   const [invoice] = await targetDb
     .select()
     .from(zatcaInvoices)
-    .where(eq(zatcaInvoices.invoiceId, params.invoiceId));
+    .where(
+      and(
+        eq(zatcaInvoices.invoiceId, params.invoiceId),
+        ...(params.practiceId ? [eq(zatcaInvoices.practiceId, params.practiceId)] : [])
+      )
+    );
 
   if (!invoice) {
     throw new Error(`ZATCA invoice not found for invoiceId: ${params.invoiceId}`);
@@ -1109,6 +1223,17 @@ export async function onboardEgsDevice(params: OnboardEgsParams) {
     throw new Error(`Invalid Saudi VAT Number: ${vatNumber}. Must be 15 digits starting and ending with 3.`);
   }
 
+  // Refuse before contacting ZATCA: never store a real device key unencrypted.
+  const environment = params.environment || "simulation";
+  const encrypt = zatcaEncryptionConfigured();
+  if (!encrypt && environment !== "local") {
+    throw new Error(
+      "ZATCA_ENCRYPTION_KEY must be set to a base64-encoded 32-byte key before a ZATCA device can be registered."
+    );
+  }
+  const seal = (value: string) =>
+    encrypt ? encryptZatcaSecret(value, params.practiceId) : value;
+
   // 1. Generate ECDSA secp256k1 key pair
   const keyPair = generateZatcaKeyPair();
 
@@ -1152,13 +1277,13 @@ export async function onboardEgsDevice(params: OnboardEgsParams) {
     vatNumber,
     branchName: params.branchName || "Main Branch",
     branchCity: params.branchCity || "Riyadh",
-    privateKeyEncrypted: keyPair.privateKeyPem,
+    privateKeyEncrypted: seal(keyPair.privateKeyPem),
     publicKey: keyPair.publicKeyBase64,
     csr,
     complianceCsid: csidRes.binarySecurityToken,
-    complianceSecret: csidRes.secret,
+    complianceSecret: csidRes.secret && seal(csidRes.secret),
     productionCsid: csidRes.binarySecurityToken, // Sandbox/mock reuse
-    productionSecret: csidRes.secret,
+    productionSecret: csidRes.secret && seal(csidRes.secret),
     status: "active" as const,
     waveNumber: 1,
     phase2Applicable: true,

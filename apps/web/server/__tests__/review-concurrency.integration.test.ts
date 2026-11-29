@@ -545,11 +545,14 @@ describe("review fixes (PostgreSQL)", () => {
             serialNumber: randomUUID(), vatNumber: "310987654300003", branchName: "Main", branchCity: "Riyadh",
             privateKeyEncrypted: keys.privateKeyPem, publicKey: keys.publicKeyBase64, status: "active", environment,
           }).returning();
+          const draft = await billing(tx).createDraftInvoice({
+            clientId, lines: [{ description: "Exam", quantity: 1, unitPrice: "100.00" }],
+          });
           for (const documentType of ["standard", "credit_note", "debit_note"] as const) {
             const { value, error } = await settle(issueAndEnqueueZatcaInvoice(
-              { practiceId, egsUnitId: unit.id, invoiceId: randomUUID(), documentType }, { db: tx }));
+              { practiceId, egsUnitId: unit.id, invoiceId: draft.id, documentType }, { db: tx }));
             expect(value).toBeUndefined();
-            expect(error.message).toContain("Buyer details");
+            expect(error.message).toMatch(/Missing: .*buyer/);
             expect(error.message).not.toContain(SANDBOX_VAT);
           }
         }));

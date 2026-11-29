@@ -20,7 +20,6 @@ import {
   saudiCreditNotes,
   saudiCreditNoteLines,
   saudiPaymentLedger,
-  payments,
 } from "@openpims/db";
 import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
@@ -115,6 +114,12 @@ import {
   generateSequentialCreditNoteNumber,
   loadFullSaudiInvoice,
 } from "@/lib/billing/saudi-invoice-helpers";
+import {
+  adjustedHalalasForInvoice,
+  applyCreditNoteToBalance,
+  recordSaudiPayment,
+  uniqueViolationConstraint,
+} from "@/lib/billing/saudi-payments";
 
 export {
   parseLineDiscountInput,
@@ -122,51 +127,6 @@ export {
   generateSequentialCreditNoteNumber,
   loadFullSaudiInvoice,
 };
-
-/** Name of the violated unique constraint; drizzle wraps driver errors. */
-function uniqueViolationConstraint(error: unknown): string | null {
-  let current: any = error;
-  for (let depth = 0; current && depth < 8; depth += 1) {
-    if (current.code === "23505") {
-      return current.constraint_name ?? current.constraint ?? "";
-    }
-    current = current.cause;
-  }
-  return null;
-}
-
-/**
- * Halalas already paid, across core payments and the Saudi ledger. A payment
- * present in both (same id, operation key, or provider reference and amount)
- * counts once. Never below the invoice's stored paid amount, which also holds
- * payments that have no row, such as those on imported invoices.
- */
-function paidHalalasAcrossLedgers(
-  storedPaidAmount: string | null,
-  corePayments: { id: string; amount: string; externalId: string | null }[],
-  ledger: (typeof saudiPaymentLedger.$inferSelect)[],
-  coreKey: (idempotencyKey: string) => string,
-): number {
-  const coreHalalas = (amount: string) =>
-    amount.startsWith("-") ? -sarToHalalas(amount.slice(1)) : sarToHalalas(amount);
-  let total = corePayments.reduce((sum, p) => sum + coreHalalas(p.amount), 0);
-  for (const entry of ledger) {
-    const inCore =
-      !entry.isRefund &&
-      corePayments.some(
-        (p) =>
-          p.id === entry.id ||
-          (p.externalId !== null &&
-            (p.externalId === entry.idempotencyKey ||
-              p.externalId === coreKey(entry.idempotencyKey) ||
-              (p.externalId === entry.transactionRef &&
-                coreHalalas(p.amount) === entry.amountHalalas))),
-      );
-    if (inCore) continue;
-    total += entry.isRefund ? -entry.amountHalalas : entry.amountHalalas;
-  }
-  return Math.max(total, sarToHalalas(storedPaidAmount ?? "0"));
-}
 
 const CREDIT_NOTE_NUMBER_ATTEMPTS = 3;
 
@@ -705,216 +665,11 @@ export const saudiBillingRouter = createRouter({
       if (!user) {
         throw new TRPCError({ code: "UNAUTHORIZED" });
       }
-      const practiceId = user.practiceId;
-
-      // Serialize payments on this invoice before anything is read, so two
-      // simultaneous payments cannot both see the same balance. The invoice
-      // row is the lock because every path that changes paid_amount updates
-      // it. protectedProcedure's tenant transaction holds it until commit.
-      await ctx.db.execute(
-        sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${practiceId} for update`,
-      );
-
-      // 1. Idempotency Check
-      const [existing] = await ctx.db
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.idempotencyKey, input.idempotencyKey),
-          ),
-        )
-        .limit(1);
-
-      if (existing) {
-        const requestedHalalas = sarToHalalas(input.amount);
-        if (
-          existing.invoiceId === input.invoiceId &&
-          existing.amountHalalas === requestedHalalas &&
-          existing.method === input.paymentMethod
-        ) {
-          return {
-            payment: existing,
-            idempotent: true,
-            invoiceId: existing.invoiceId,
-            amount: existing.amount,
-            status: existing.status,
-          };
-        }
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Idempotency key has already been used with different payment parameters.",
-        });
-      }
-
-      // 2. Fetch invoice and validate status
-      const [invoice] = await ctx.db
-        .select()
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.id, input.invoiceId),
-            eq(invoices.practiceId, practiceId),
-            isNull(invoices.deletedAt),
-          ),
-        )
-        .limit(1);
-
-      if (!invoice) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Invoice not found.",
-        });
-      }
-
-      if (invoice.status === "draft") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Payments cannot be recorded against draft invoices. Issue the invoice first.",
-        });
-      }
-
-      if (invoice.status === "void") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Cannot record payment on a void invoice.",
-        });
-      }
-
-      // 3. Compute halalas and remaining balance
-      const paymentHalalas = sarToHalalas(input.amount);
-      if (paymentHalalas <= 0) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Payment amount must be greater than zero.",
-        });
-      }
-
-      const existingPayments = await ctx.db
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.invoiceId, invoice.id),
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.status, "succeeded"),
-            isNull(saudiPaymentLedger.deletedAt),
-          ),
-        );
-
-      // Payments taken by the core billing routes (dashboard, Stripe, offline)
-      // live in their own table; refunds there are negative rows.
-      const corePayments = await ctx.db
-        .select({
-          id: payments.id,
-          amount: payments.amount,
-          externalId: payments.externalId,
-        })
-        .from(payments)
-        .where(
-          and(eq(payments.invoiceId, invoice.id), isNull(payments.deletedAt)),
-        );
-
-      const coreKey = (key: string) => `dashboard-payment:${practiceId}:${key}`;
-      if (
-        corePayments.some(
-          (p) =>
-            p.externalId === input.idempotencyKey ||
-            p.externalId === coreKey(input.idempotencyKey),
-        )
-      ) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "This payment was already recorded on the invoice.",
-        });
-      }
-
-      const currentPaidHalalas = paidHalalasAcrossLedgers(
-        invoice.paidAmount,
-        corePayments,
-        existingPayments,
-        coreKey,
-      );
-
-      const totalInvoiceHalalas = sarToHalalas(invoice.total);
-      const remainingHalalas = Math.max(0, totalInvoiceHalalas - currentPaidHalalas);
-
-      if (paymentHalalas > remainingHalalas) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Payment amount (${halalasToSar(paymentHalalas)} SAR) exceeds remaining invoice balance (${halalasToSar(remainingHalalas)} SAR).`,
-        });
-      }
-
-      // 4. Insert into immutable payment ledger
-      const paymentId = randomUUID();
-      const now = new Date();
-      const [newPayment] = await ctx.db
-        .insert(saudiPaymentLedger)
-        .values({
-          id: paymentId,
-          practiceId,
-          invoiceId: invoice.id,
-          idempotencyKey: input.idempotencyKey,
-          amountHalalas: paymentHalalas,
-          amount: halalasToSar(paymentHalalas),
-          currency: invoice.currency ?? "SAR",
-          method: input.paymentMethod,
-          status: "succeeded",
-          transactionRef: input.transactionRef ?? null,
-          receivedBy: user.id,
-          receivedAt: now,
-          notes: input.notes ?? null,
-          isRefund: false,
-        })
-        .returning()
-        .catch((error: unknown) => {
-          // The invoice lock does not cover the same key on another invoice.
-          if (uniqueViolationConstraint(error) !== null) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "Idempotency key has already been used with different payment parameters.",
-              cause: error,
-            });
-          }
-          throw error;
-        });
-
-      // 5. Update invoice paid amount and status
-      const updatedPaidHalalas = currentPaidHalalas + paymentHalalas;
-      const updatedPaidAmountSar = halalasToSar(updatedPaidHalalas);
-      const updatedStatus =
-        updatedPaidHalalas >= totalInvoiceHalalas ? "paid" : "partially_paid";
-
-      await ctx.db
-        .update(invoices)
-        .set({
-          paidAmount: updatedPaidAmountSar,
-          status: updatedStatus,
-          version: invoice.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(invoices.id, invoice.id),
-            eq(invoices.practiceId, practiceId),
-          ),
-        );
-
-      return {
-        payment: newPayment,
-        idempotent: false,
-        invoiceId: invoice.id,
-        newStatus: updatedStatus,
-        paidAmountSar: updatedPaidAmountSar,
-        remainingBalanceSar: halalasToSar(
-          Math.max(0, totalInvoiceHalalas - updatedPaidHalalas),
-        ),
-      };
+      return recordSaudiPayment(ctx.db, {
+        ...input,
+        practiceId: user.practiceId,
+        receivedBy: user.id,
+      });
     }),
 
   /**
@@ -980,6 +735,11 @@ export const saudiBillingRouter = createRouter({
       // is held until commit.
       await ctx.db.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`saudi-credit-note:${practiceId}:${input.invoiceId}`}, 0))`,
+      );
+
+      // Also serialize with payments, which lock the same row.
+      await ctx.db.execute(
+        sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${practiceId} for update`,
       );
 
       // 1. Fetch original invoice
@@ -1116,7 +876,14 @@ export const saudiBillingRouter = createRouter({
             return {
               creditNote: existingByKey,
               creditTotals,
-              remainingInvoiceBalanceSar: creditTotals.remainingInvoiceBalanceSar,
+              remainingInvoiceBalanceSar: halalasToSar(
+                Math.max(
+                  0,
+                  sarToHalalas(invoice.total) -
+                    sarToHalalas(invoice.paidAmount ?? "0") -
+                    (await adjustedHalalasForInvoice(ctx.db, invoice.id)),
+                ),
+              ),
               idempotent: true,
             };
           }
@@ -1275,6 +1042,14 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
+      const { balanceHalalas } = await applyCreditNoteToBalance(ctx.db, {
+        creditNoteId,
+        creditNoteNumber: creditNote.creditNoteNumber,
+        creditHalalas: creditTotals.creditedTotalHalalas,
+        createdBy: user.id,
+        invoice,
+      });
+
       // 8. Update invoice status if fully credited
       const existingCreditNotes = await ctx.db
         .select()
@@ -1293,11 +1068,13 @@ export const saudiBillingRouter = createRouter({
         totalCreditedHalalas += cn.totalHalalas;
       }
 
-      if (totalCreditedHalalas >= sarToHalalas(invoice.total)) {
+      const fullyCredited = totalCreditedHalalas >= sarToHalalas(invoice.total);
+      if (fullyCredited || (balanceHalalas === 0 && invoice.status !== "credited")) {
         await ctx.db
           .update(invoices)
           .set({
-            status: "credited",
+            // Nothing left to collect: credited in full, or the rest was paid.
+            status: fullyCredited ? "credited" : "paid",
             version: invoice.version + 1,
             updatedAt: now,
           })
@@ -1312,7 +1089,7 @@ export const saudiBillingRouter = createRouter({
       return {
         creditNote,
         creditTotals,
-        remainingInvoiceBalanceSar: creditTotals.remainingInvoiceBalanceSar,
+        remainingInvoiceBalanceSar: halalasToSar(balanceHalalas),
         idempotent: false,
       };
     }),

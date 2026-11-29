@@ -159,6 +159,8 @@ function createConcurrentZatcaDb() {
       },
     ] as any[],
     zatcaInvoices: [] as any[],
+    // Any invoice of this practice.
+    invoices: [{ practiceId: PRACTICE_ID }] as any[],
     zatcaOutbox: [] as any[],
   };
 
@@ -187,6 +189,7 @@ function createConcurrentZatcaDb() {
     if (name === "zatca_egs_counters") return "zatcaEgsCounters";
     if (name === "zatca_invoices") return "zatcaInvoices";
     if (name === "zatca_outbox") return "zatcaOutbox";
+    if (name === "invoices") return "invoices";
     return "zatcaInvoices";
   }
 

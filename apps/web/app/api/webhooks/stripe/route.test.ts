@@ -218,6 +218,17 @@ describe("Stripe client invoice webhook", () => {
     expect(mocks.updateSet).not.toHaveBeenCalled();
   });
 
+  it("keeps payments recorded in another ledger when it updates the paid amount", async () => {
+    // 75.00 is in the Saudi ledger, so this table only sums to the new 50.00.
+    const invoice = { ...activeInvoice, paidAmount: "75.00" };
+    mocks.constructWebhookEvent.mockResolvedValue(checkoutEvent({ amount_total: 5000 }));
+    mocks.selectResults.push([invoice], [invoice], [], [], [{ total: "50.00" }]);
+
+    await POST(stripeRequest());
+
+    expect(mocks.updateSet).toHaveBeenCalledWith({ paidAmount: "125.00", status: "paid" });
+  });
+
   it("records checkout payments with a durable checkout-session idempotency key", async () => {
     mocks.constructWebhookEvent.mockResolvedValue(checkoutEvent());
     mocks.selectResults.push(

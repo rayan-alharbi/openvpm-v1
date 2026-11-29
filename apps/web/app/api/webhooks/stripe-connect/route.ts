@@ -18,6 +18,7 @@ import {
 import { withSystem } from "@/lib/tenant-db";
 import { claimStripeEvent } from "@/lib/billing/stripe-events";
 import {
+  centsToMoney,
   invoiceBalanceCents,
   moneyToCents,
 } from "@/lib/billing/invoice-balance";
@@ -441,7 +442,14 @@ export async function POST(req: NextRequest) {
           and(eq(payments.invoiceId, invoiceId), isNull(payments.deletedAt)),
         );
 
-      const paidAmount = result?.total ?? "0";
+      // The invoice row is locked, so its running total is current. It also
+      // holds payments this table does not (Saudi ledger, imports).
+      const paidAmount = centsToMoney(
+        Math.max(
+          moneyToCents(result?.total),
+          moneyToCents(invoice.paidAmount) + (recordedPaymentAmountCents ?? 0),
+        ),
+      );
       const paidCents = moneyToCents(paidAmount);
       const totalCents = moneyToCents(invoice.total);
       const updates: Record<string, any> = { paidAmount };

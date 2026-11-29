@@ -253,6 +253,31 @@ export function SaudiInvoiceView({
     { staleTime: 30_000 }
   );
 
+  // Payments live in two ledgers: the Saudi one (POS and these dialogs) and the
+  // core one (card checkout, offline, older payments).
+  const recordedPayments = useMemo(() => {
+    const ledger = saudiLedgerQuery.data ?? [];
+    const ledgerIds = new Set(ledger.map((p) => p.id));
+    return [
+      ...ledger.map((p) => ({
+        id: p.id,
+        receivedAt: p.receivedAt,
+        method: p.method as string,
+        amount: p.isRefund ? `-${p.amount}` : p.amount,
+        notes: p.transactionRef || p.notes,
+      })),
+      ...(paymentsQuery.data ?? [])
+        .filter((p) => !ledgerIds.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          receivedAt: p.receivedAt,
+          method: p.method as string,
+          amount: p.amount,
+          notes: p.notes,
+        })),
+    ];
+  }, [saudiLedgerQuery.data, paymentsQuery.data]);
+
   // Derived financial figures
   const totalNumber = useMemo(() => {
     const t = Number(invoice.total ?? 0);
@@ -422,7 +447,7 @@ export function SaudiInvoiceView({
         paidAmountSar: paidAmountNumber,
         balanceDueSar: balanceDueNumber,
       },
-      payments: (paymentsQuery.data ?? []).map((p) => ({
+      payments: recordedPayments.map((p) => ({
         id: p.id,
         receivedAt: p.receivedAt,
         method: p.method,
@@ -458,7 +483,7 @@ export function SaudiInvoiceView({
     totalNumber,
     paidAmountNumber,
     balanceDueNumber,
-    paymentsQuery.data,
+    recordedPayments,
     figuresById,
     zatcaQrPayload,
   ]);
@@ -1093,7 +1118,7 @@ export function SaudiInvoiceView({
           )}
         </div>
 
-        {paymentsQuery.isError ? (
+        {paymentsQuery.isError || saudiLedgerQuery.isError ? (
           <div className="no-print flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
             <span>
               {isAr
@@ -1105,17 +1130,20 @@ export function SaudiInvoiceView({
               variant="outline"
               size="sm"
               className="h-7 text-xs"
-              onClick={() => void paymentsQuery.refetch()}
+              onClick={() => {
+                void paymentsQuery.refetch();
+                void saudiLedgerQuery.refetch();
+              }}
             >
               {isAr ? "إعادة المحاولة" : "Retry"}
             </Button>
           </div>
-        ) : paymentsQuery.isLoading ? (
+        ) : paymentsQuery.isLoading || saudiLedgerQuery.isLoading ? (
           <p className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {isAr ? "جاري تحميل المدفوعات..." : "Loading payments..."}
           </p>
-        ) : paymentsQuery.data && paymentsQuery.data.length > 0 ? (
+        ) : recordedPayments.length > 0 ? (
           <div className="rounded-lg border border-border overflow-hidden">
             <table className="w-full text-xs">
               <thead className="bg-muted/40 border-b border-border text-muted-foreground">
@@ -1128,7 +1156,7 @@ export function SaudiInvoiceView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {paymentsQuery.data.map((pmt) => {
+                {recordedPayments.map((pmt) => {
                   // Refunds are stored as negative payments: they must not be
                   // shown as a completed collection.
                   const isRefund = moneyToHalalas(pmt.amount) < 0;
@@ -1145,7 +1173,7 @@ export function SaudiInvoiceView({
                           ? "بطاقة مدى (Mada)"
                           : (pmt.method as string) === "credit_card"
                           ? "بطاقة ائتمانية (Card)"
-                          : (pmt.method as string) === "online"
+                          : pmt.method === "online" || pmt.method === "electronic_provider"
                           ? "دفع إلكتروني (E-Pay)"
                           : (pmt.method as string) === "bank_transfer"
                           ? "تحويل بنكي (Transfer)"
@@ -1304,6 +1332,7 @@ export function SaudiInvoiceView({
         }}
         onPaymentSuccess={() => {
           paymentsQuery.refetch();
+          saudiLedgerQuery.refetch();
           onRefresh?.();
         }}
       />

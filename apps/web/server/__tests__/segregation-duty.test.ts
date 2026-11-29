@@ -209,7 +209,7 @@ function createMockDb() {
     if (name.includes("drawer") || name.includes("logs")) return "posCashDrawerLogs";
     if (name.includes("items")) return "invoiceItems";
     // No core payments in this fixture; unmapped tables would return invoices.
-    if (name === "payments") return "payments" as keyof typeof tables;
+    if (name === "payments" || name === "invoice_adjustments") return name as keyof typeof tables;
     if (name.includes("invoices")) return "invoices";
     if (name.includes("ledger")) return "saudiPaymentLedger";
     if (name.includes("credit_note_lines")) return "saudiCreditNoteLines";

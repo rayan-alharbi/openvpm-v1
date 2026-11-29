@@ -314,7 +314,12 @@ export async function buildPosReceiptData(params: {
 
     const lineTotalHalalas = raw.totalHalalas ?? (lineNetHalalas + lineTaxHalalas);
 
-    taxableSubtotalHalalas += lineNetHalalas;
+    // With the charged total and VAT known, the base is the difference: the list
+    // price may already include VAT.
+    taxableSubtotalHalalas +=
+      raw.totalHalalas !== undefined && raw.taxHalalas !== undefined
+        ? raw.totalHalalas - raw.taxHalalas
+        : lineNetHalalas;
     vat15Halalas += lineTaxHalalas;
     totalDiscountHalalas += discountHalalas;
     grandTotalHalalas += lineTotalHalalas;

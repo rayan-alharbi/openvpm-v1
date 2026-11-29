@@ -103,7 +103,9 @@ describe("Riyadh timezone and Hijri date helpers", () => {
     expect(dateStr).toBe("06/08/2026");
 
     const dateAr = formatRiyadhDate(instant, "SA");
-    expect(dateAr).toContain("٢٠٢٦");
+    // Gregorian with Latin digits, like amounts and the rest of the app.
+    expect(dateAr).toContain("2026");
+    expect(dateAr).not.toMatch(/[٠-٩]/);
   });
 
   it("formats datetime in Asia/Riyadh timezone", () => {

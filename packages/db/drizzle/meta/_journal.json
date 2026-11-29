@@ -883,6 +883,13 @@
       "when": 1795294023514,
       "tag": "0125_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1795380423514,
+      "tag": "0126_credit_note_balances",
+      "breakpoints": true
     }
   ]
 }

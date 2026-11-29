@@ -129,61 +129,61 @@ export async function POST(req: Request) {
         .where(eq(practices.id, practiceId))
         .limit(1);
 
-      try {
-        const resolvedClientId =
-          input.clientId && isUuid(input.clientId)
-            ? input.clientId
-            : await resolveOrCreateWalkInClient(practiceId, tx);
+      const resolvedClientId =
+        input.clientId && isUuid(input.clientId)
+          ? input.clientId
+          : await resolveOrCreateWalkInClient(practiceId, tx);
 
-        const result = await executePosCheckout(
-          {
-            ...input,
-            clientId: resolvedClientId,
-            idempotencyKey,
-            practiceId,
-            cashierId: userId || "00000000-0000-0000-0000-000000000000",
-          },
-          {
-            db: tx,
-            practiceName: practice?.name,
-            practiceVatNumber: practice?.vatNumber || undefined,
-          }
-        );
+      const result = await executePosCheckout(
+        {
+          ...input,
+          clientId: resolvedClientId,
+          idempotencyKey,
+          practiceId,
+          cashierId: userId || "00000000-0000-0000-0000-000000000000",
+        },
+        {
+          db: tx,
+          practiceName: practice?.name,
+          practiceVatNumber: practice?.vatNumber || undefined,
+        }
+      );
 
-        return NextResponse.json(
-          {
-            ...result,
-            idempotent: result.isReplay,
-          },
-          { status: result.isReplay ? 200 : 201 }
-        );
-      } catch (err: any) {
-        if (err instanceof IdempotencyConflictError) {
-          return apiError(err.message, 409);
-        }
-        if (err instanceof ShiftNotOpenError) {
-          return apiError(err.message, 400);
-        }
-        if (
-          err instanceof InsufficientStockError ||
-          err instanceof NegativeStockError ||
-          err instanceof ExpiredBatchError ||
-          err instanceof QuarantinedBatchError ||
-          err instanceof InvalidPaymentError
-        ) {
-          return apiError(err.message, 400);
-        }
-        if (err instanceof MadaUnverifiedPaymentError) {
-          return apiError(err.message, 422);
-        }
-        if (err instanceof MadaAuthorizationFailedError) {
-          return apiError(err.message, 400);
-        }
-        if (err instanceof OfflinePaymentMethodNotAllowedError) {
-          return apiError(err.message, 422);
-        }
-        throw err;
+      return NextResponse.json(
+        {
+          ...result,
+          idempotent: result.isReplay,
+        },
+        { status: result.isReplay ? 200 : 201 }
+      );
+    }).catch((err: any) => {
+      // Mapped outside the transaction: an error caught inside it would commit
+      // the writes made before the failure.
+      if (err instanceof IdempotencyConflictError) {
+        return apiError(err.message, 409);
       }
+      if (err instanceof ShiftNotOpenError) {
+        return apiError(err.message, 400);
+      }
+      if (
+        err instanceof InsufficientStockError ||
+        err instanceof NegativeStockError ||
+        err instanceof ExpiredBatchError ||
+        err instanceof QuarantinedBatchError ||
+        err instanceof InvalidPaymentError
+      ) {
+        return apiError(err.message, 400);
+      }
+      if (err instanceof MadaUnverifiedPaymentError) {
+        return apiError(err.message, 422);
+      }
+      if (err instanceof MadaAuthorizationFailedError) {
+        return apiError(err.message, 400);
+      }
+      if (err instanceof OfflinePaymentMethodNotAllowedError) {
+        return apiError(err.message, 422);
+      }
+      throw err;
     });
   });
 }

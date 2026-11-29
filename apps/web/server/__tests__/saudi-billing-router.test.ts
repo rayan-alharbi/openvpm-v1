@@ -100,6 +100,7 @@ function createMockBillingDb() {
     saudiCreditNoteLines: [] as any[],
     saudiPaymentLedger: [] as any[],
     payments: [] as any[],
+    invoiceAdjustments: [] as any[],
     patients: [] as any[],
     practices: [
       {
@@ -147,6 +148,7 @@ function createMockBillingDb() {
     if (name === "saudi_payment_ledger" || name === "saudiPaymentLedger") return "saudiPaymentLedger";
     if (name === "clients") return "clients";
     if (name === "payments") return "payments";
+    if (name === "invoice_adjustments") return "invoiceAdjustments";
     if (name === "patients") return "patients";
     if (name === "practices") return "practices";
     return "invoices";
@@ -958,6 +960,29 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
       const body = await res.json();
       expect(body.data).toBeDefined();
       expect(body.pagination).toBeDefined();
+    });
+
+    it("counts core payments and credits in POST /api/v1/billing/payments, and maps refusals", async () => {
+      const draft = await caller.createDraftInvoice({
+        clientId: CLIENT_ID,
+        lines: [{ description: "Exam", quantity: 1, unitPrice: "100.00" }],
+      });
+      const issued = await caller.issueInvoice({ invoiceId: draft.id });
+      mockDb._tables.payments.push({ id: "core-1", invoiceId: issued.id, amount: "40.00", externalId: "x" });
+      mockDb._tables.invoiceAdjustments.push({ id: "adj-1", invoiceId: issued.id, amount: "15.00" });
+      const post = (amount: string, idempotencyKey: string) =>
+        postPaymentsRest(
+          new Request("http://localhost:3000/api/v1/billing/payments", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Bearer test-api-key" },
+            body: JSON.stringify({ invoiceId: issued.id, amount, paymentMethod: "cash", idempotencyKey }),
+          }),
+        );
+      expect((await post("60.01", "rest-mixed-1")).status).toBe(400);
+      const ok = await post("60.00", "rest-mixed-2");
+      expect(ok.status).toBe(201);
+      expect(await ok.json()).toMatchObject({ newStatus: "paid", paidAmountSar: "100.00" });
+      expect((await post("1.00", "rest-mixed-2")).status).toBe(409);
     });
 
     it("records payment via POST /api/v1/billing/payments with idempotency", async () => {

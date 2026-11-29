@@ -3343,6 +3343,11 @@ export const billingRouter = createRouter({
         );
         const totalCents = moneyToCents(invoice.total);
         const paidBeforeCents = moneyToCents(invoice.paidAmount);
+        // A credit note may be reducing this balance right now. Wait for it, so
+        // the adjustments read below include it.
+        await tx.execute(
+          sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${ctx.practiceId} for update`
+        );
         const adjustedCents = await getInvoiceAdjustmentTotalCents(
           txCtx,
           input.invoiceId
@@ -3800,7 +3805,7 @@ export const billingRouter = createRouter({
         where i.practice_id = ${ctx.practiceId}
           and i.deleted_at is null
           and i.is_estimate = false
-          and i.status in ('sent', 'overdue')
+          and i.status in ('sent', 'overdue', 'issued', 'partially_paid')
       )
       select
         coalesce((select sum(balance) from balances), 0)::text as "outstanding",
@@ -3813,7 +3818,20 @@ export const billingRouter = createRouter({
             and pi.deleted_at is null
             and p.deleted_at is null
             and p.received_at >= date_trunc('month', now())
-        ), 0)::text as "collectedThisMonth"
+        ), 0)::numeric + coalesce((
+          select sum(case when l.is_refund then -l.amount::numeric else l.amount::numeric end)
+          from saudi_payment_ledger l
+          where l.practice_id = ${ctx.practiceId}
+            and l.deleted_at is null
+            and l.status in ('succeeded', 'refunded')
+            and l.received_at >= date_trunc('month', now())
+            and not exists (
+              select 1 from payments cp
+              where cp.invoice_id = l.invoice_id
+                and cp.deleted_at is null
+                and (cp.id = l.id or cp.external_id = l.idempotency_key)
+            )
+        ), 0)::numeric as "collectedThisMonth"
     `);
     const rows = Array.isArray(result)
       ? result
@@ -4108,6 +4126,11 @@ export const billingRouter = createRouter({
         await assertVisitInvoiceReadyForFinancialAction(
           txCtx,
           invoice.appointmentId
+        );
+        // A credit note may be reducing this balance right now. Wait for it, so
+        // the adjustments read below include it.
+        await tx.execute(
+          sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${ctx.practiceId} for update`
         );
         const adjustedBeforeCents = await getInvoiceAdjustmentTotalCents(
           txCtx,
