@@ -96,7 +96,11 @@ export default function RegisterForm(props: RegisterFormProps) {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-background">
+        <div
+          role="status"
+          aria-label="Loading"
+          className="flex min-h-screen items-center justify-center bg-background"
+        >
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         </div>
       }
@@ -110,6 +114,7 @@ export default function RegisterForm(props: RegisterFormProps) {
 function RegistrationEntry(props: RegisterFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { locale } = useTranslation();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const funnelId =
@@ -132,7 +137,7 @@ function RegistrationEntry(props: RegisterFormProps) {
     return (
       <div
         role="status"
-        aria-label="Opening clinic setup"
+        aria-label={locale === "ar" ? "جارٍ فتح إعداد العيادة" : "Opening clinic setup"}
         className="flex min-h-screen items-center justify-center bg-background"
       >
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -151,6 +156,8 @@ function RegisterPageInner({
 }: RegisterFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const cloudIntent = searchParams.get("intent") === "cloud";
   const nextPath = safeAuthNextPath(searchParams.get("next"), "/");
   const acquisition = acquisitionFromSearchParams(searchParams);
@@ -274,7 +281,11 @@ function RegisterPageInner({
       }
       if (data.checkoutUrl) {
         if (!isSafeCheckoutRedirectUrl(data.checkoutUrl)) {
-          toast.error("Hosted checkout is unavailable. Please try again.");
+          toast.error(
+            isAr
+              ? "صفحة الدفع الآمنة غير متاحة حاليًا. حاول مرة أخرى."
+              : "Hosted checkout is unavailable. Please try again.",
+          );
           setLoading(false);
           return;
         }
@@ -289,7 +300,7 @@ function RegisterPageInner({
         email: email.trim().toLowerCase(),
         password,
         redirect: false,
-      });
+      }).catch(() => undefined);
       if (result?.ok) {
         // Full document navigation, NOT router.push: the logo link prefetched
         // "/" while logged out, so the router cache holds a redirect to
@@ -297,32 +308,53 @@ function RegisterPageInner({
         // accounts to the login page right after signup.
         window.location.assign(nextPath);
       } else {
-        toast.success("Account created. Please sign in.");
+        toast.success(
+          isAr
+            ? "تم إنشاء الحساب. سجّل الدخول للمتابعة."
+            : "Account created. Please sign in.",
+        );
         router.push(`/login?next=${encodeURIComponent(nextPath)}`);
       }
     },
     onError: (err) => {
-      toast.error(err.message);
-      setError(err.message);
+      const message = isAr
+        ? "تعذّر إنشاء مساحة العمل. تحقّق من البيانات وحاول مرة أخرى."
+        : err.message;
+      toast.error(message);
+      setError(message);
       setLoading(false);
     },
   });
 
   function validate(): string | null {
     if (practiceName.trim().length < 2)
-      return "Add your practice name to continue.";
+      return isAr
+        ? "أدخل اسم العيادة للمتابعة."
+        : "Add your practice name to continue.";
     if (practiceName.trim().length > AUTH_PRACTICE_NAME_MAX_LENGTH)
-      return `Practice name must be at most ${AUTH_PRACTICE_NAME_MAX_LENGTH} characters.`;
+      return isAr
+        ? `يجب ألا يتجاوز اسم العيادة ${AUTH_PRACTICE_NAME_MAX_LENGTH} حرفًا.`
+        : `Practice name must be at most ${AUTH_PRACTICE_NAME_MAX_LENGTH} characters.`;
     if (!isAuthEmailLengthValid(email))
-      return `Email must be at most ${AUTH_EMAIL_MAX_LENGTH} characters.`;
-    if (!isValidEmail(email)) return "Add a valid work email.";
-    if (!country) return "Choose your clinic country.";
+      return isAr
+        ? `يجب ألا يتجاوز البريد الإلكتروني ${AUTH_EMAIL_MAX_LENGTH} حرفًا.`
+        : `Email must be at most ${AUTH_EMAIL_MAX_LENGTH} characters.`;
+    if (!isValidEmail(email))
+      return isAr ? "أدخل بريد عمل صحيحًا." : "Add a valid work email.";
+    if (!country)
+      return isAr ? "اختر دولة العيادة." : "Choose your clinic country.";
     if (country === "OTHER")
-      return "Hosted workspaces are not available in your country yet.";
+      return isAr
+        ? "مساحات العمل المستضافة غير متاحة في دولتك بعد."
+        : "Hosted workspaces are not available in your country yet.";
     if (password.length < AUTH_PASSWORD_MIN_LENGTH)
-      return `Use at least ${AUTH_PASSWORD_MIN_LENGTH} characters for the password.`;
+      return isAr
+        ? `استخدم ${AUTH_PASSWORD_MIN_LENGTH} أحرف على الأقل لكلمة المرور.`
+        : `Use at least ${AUTH_PASSWORD_MIN_LENGTH} characters for the password.`;
     if (password.length > AUTH_PASSWORD_MAX_LENGTH)
-      return `Use at most ${AUTH_PASSWORD_MAX_LENGTH} characters for the password.`;
+      return isAr
+        ? `استخدم ${AUTH_PASSWORD_MAX_LENGTH} حرفًا كحد أقصى لكلمة المرور.`
+        : `Use at most ${AUTH_PASSWORD_MAX_LENGTH} characters for the password.`;
     return null;
   }
 
@@ -342,6 +374,7 @@ function RegisterPageInner({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || registerMutation.isPending) return;
     const message = validate();
     if (message) {
       setError(message);
@@ -404,8 +437,16 @@ function RegisterPageInner({
     if (!canContinueFromWorkflow) {
       setError(
         practiceName.trim().length < 2
-          ? "Add your practice name to continue."
-          : "Add a valid work email.",
+          ? isAr
+            ? "أدخل اسم العيادة للمتابعة."
+            : "Add your practice name to continue."
+          : !isAuthEmailLengthValid(email)
+            ? isAr
+              ? `يجب ألا يتجاوز البريد الإلكتروني ${AUTH_EMAIL_MAX_LENGTH} حرفًا.`
+              : `Email must be at most ${AUTH_EMAIL_MAX_LENGTH} characters.`
+            : isAr
+              ? "أدخل بريد عمل صحيحًا."
+              : "Add a valid work email.",
       );
       return;
     }
@@ -444,7 +485,9 @@ function RegisterPageInner({
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:gap-3 sm:text-sm">
               <LanguageSwitcher variant="minimal" />
-              <span className="whitespace-nowrap">Step 1 of 4</span>
+              <span className="whitespace-nowrap">
+                {isAr ? "الخطوة ١ من ٤" : "Step 1 of 4"}
+              </span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
                 <span className="h-1.5 w-6 rounded-full bg-muted sm:w-10" />
@@ -457,11 +500,14 @@ function RegisterPageInner({
           <section className="flex-1 px-5 py-7 sm:px-9 sm:py-10 lg:px-12">
             <div className="mb-8 max-w-3xl">
               <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                A platform truly built for your clinic.
+                {isAr
+                  ? "منصة مصمّمة فعلًا لعيادتك."
+                  : "A platform truly built for your clinic."}
               </h1>
               <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
-                Tell us what your team needs first. We’ll shape a useful first
-                day before asking you to create the workspace.
+                {isAr
+                  ? "أخبرنا أولًا بما يحتاجه فريقك، وسنجهّز لك يومًا أول مفيدًا قبل أن نطلب منك إنشاء مساحة العمل."
+                  : "Tell us what your team needs first. We’ll shape a useful first day before asking you to create the workspace."}
               </p>
             </div>
 
@@ -481,7 +527,7 @@ function RegisterPageInner({
               onClick={continueToWorkflow}
               className="h-11 rounded-xl px-6 text-sm font-semibold shadow-[0_12px_28px_-16px_rgba(5,150,105,0.8)]"
             >
-              Show my workflows
+              {isAr ? "اعرض سير العمل المناسب لي" : "Show my workflows"}
               <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
             </Button>
           </footer>
@@ -506,7 +552,9 @@ function RegisterPageInner({
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:gap-3 sm:text-sm">
               <LanguageSwitcher variant="minimal" />
-              <span className="whitespace-nowrap">Step 2 of 4</span>
+              <span className="whitespace-nowrap">
+                {isAr ? "الخطوة ٢ من ٤" : "Step 2 of 4"}
+              </span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
@@ -524,22 +572,27 @@ function RegisterPageInner({
               onFirstGoalChange={selectFirstGoal}
               intro={null}
               showClinicModel={false}
-              goalLegend="Choose your first useful workflow"
+              goalLegend={
+                isAr
+                  ? "اختر أول سير عمل مفيد لك"
+                  : "Choose your first useful workflow"
+              }
               beforeChoices={
                 <div className="max-w-3xl">
                   <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                    What would you like to see?
+                    {isAr ? "ماذا تودّ أن ترى؟" : "What would you like to see?"}
                   </h1>
                   <p className="mt-2 text-sm leading-6 text-muted-foreground sm:text-base">
-                    Pick one useful workflow and we’ll shape your first day
-                    around it.
+                    {isAr
+                      ? "اختر سير عمل واحدًا مفيدًا وسنبني يومك الأول حوله."
+                      : "Pick one useful workflow and we’ll shape your first day around it."}
                   </p>
                 </div>
               }
               afterChoices={
                 <div className="mt-5 border-t border-border pt-5">
                   <p className="text-sm font-semibold text-foreground sm:text-base">
-                    Start your workspace
+                    {isAr ? "ابدأ مساحة عملك" : "Start your workspace"}
                   </p>
 
                   {error ? (
@@ -549,7 +602,10 @@ function RegisterPageInner({
                   ) : null}
 
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <FormField label="Practice name" htmlFor="practiceName">
+                    <FormField
+                      label={isAr ? "اسم العيادة" : "Practice name"}
+                      htmlFor="practiceName"
+                    >
                       <Input
                         id="practiceName"
                         name="practiceName"
@@ -558,14 +614,19 @@ function RegisterPageInner({
                           setPracticeName(event.target.value);
                           setError("");
                         }}
-                        placeholder="Neighborhood Veterinary"
+                        placeholder={
+                          isAr ? "عيادة الحي البيطرية" : "Neighborhood Veterinary"
+                        }
                         autoComplete="organization"
                         autoFocus
                         maxLength={AUTH_PRACTICE_NAME_MAX_LENGTH}
                         required
                       />
                     </FormField>
-                    <FormField label="Work email" htmlFor="email">
+                    <FormField
+                      label={isAr ? "بريد العمل" : "Work email"}
+                      htmlFor="email"
+                    >
                       <Input
                         id="email"
                         name="email"
@@ -576,6 +637,7 @@ function RegisterPageInner({
                           setError("");
                         }}
                         placeholder="you@clinic.com"
+                        dir="ltr"
                         autoComplete="email"
                         maxLength={AUTH_EMAIL_MAX_LENGTH}
                         required
@@ -597,14 +659,14 @@ function RegisterPageInner({
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-primary"
             >
               <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
-              Back
+              {isAr ? "رجوع" : "Back"}
             </button>
             <Button
               type="button"
               onClick={continueToPreview}
               className="h-11 rounded-xl px-6 text-sm font-semibold shadow-sm"
             >
-              See my first day
+              {isAr ? "اعرض يومي الأول" : "See my first day"}
               <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
             </Button>
           </footer>
@@ -629,7 +691,9 @@ function RegisterPageInner({
             </Link>
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground sm:gap-3 sm:text-sm">
               <LanguageSwitcher variant="minimal" />
-              <span className="whitespace-nowrap">Step 3 of 4</span>
+              <span className="whitespace-nowrap">
+                {isAr ? "الخطوة ٣ من ٤" : "Step 3 of 4"}
+              </span>
               <span className="flex gap-1" aria-hidden="true">
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
                 <span className="h-1.5 w-6 rounded-full bg-primary sm:w-10" />
@@ -642,11 +706,12 @@ function RegisterPageInner({
           <section className="flex-1 px-5 py-6 sm:px-9 sm:py-7 lg:px-10">
             <div className="mb-6 max-w-3xl">
               <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                Your first day is ready.
+                {isAr ? "يومك الأول جاهز." : "Your first day is ready."}
               </h1>
               <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
-                Here’s a useful starting point for {practiceName.trim()}. You
-                can change any of it once you’re inside.
+                {isAr
+                  ? `إليك نقطة بداية مفيدة لـ ${practiceName.trim()}. يمكنك تعديل أي شيء منها بعد الدخول.`
+                  : `Here’s a useful starting point for ${practiceName.trim()}. You can change any of it once you’re inside.`}
               </p>
             </div>
 
@@ -660,18 +725,26 @@ function RegisterPageInner({
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium text-muted-foreground transition hover:bg-muted hover:text-primary"
             >
               <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
-              Back
+              {isAr ? "رجوع" : "Back"}
             </button>
             <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:gap-4">
               <p className="text-center text-xs text-muted-foreground">
-                {previewFirst ? "No card needed to look around." : cardFirst ? "Card required. No charge today." : hostedBilling ? "No card required." : "Free to self-host."}
+                {isAr
+                  ? previewFirst
+                    ? "لا حاجة لبطاقة للاستكشاف."
+                    : cardFirst
+                      ? "البطاقة مطلوبة. لا رسوم اليوم."
+                      : hostedBilling
+                        ? "لا حاجة لبطاقة."
+                        : "مجاني للاستضافة الذاتية."
+                  : previewFirst ? "No card needed to look around." : cardFirst ? "Card required. No charge today." : hostedBilling ? "No card required." : "Free to self-host."}
               </p>
               <Button
                 type="button"
                 onClick={continueToAccount}
                 className="h-11 rounded-xl px-6 text-sm font-semibold shadow-sm"
               >
-                Secure my workspace
+                {isAr ? "أمّن مساحة عملي" : "Secure my workspace"}
                 <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
               </Button>
             </div>
@@ -694,22 +767,32 @@ function RegisterPageInner({
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                 <PawMark className="h-4 w-4" />
               </span>
-              OpenVPM {cloudIntent ? "Cloud" : ""}
+              {cloudIntent ? "OpenVPM Cloud" : "OpenVPM"}
             </Link>
             <div className="flex items-center gap-3">
               <LanguageSwitcher variant="minimal" />
               <span className="text-xs font-medium text-muted-foreground">
-                Step 4 of 4
+                {isAr ? "الخطوة ٤ من ٤" : "Step 4 of 4"}
               </span>
             </div>
           </div>
 
           <h1 className="mt-8 font-heading text-3xl font-bold tracking-tight text-foreground">
-            Secure your workspace.
+            {isAr ? "أمّن مساحة عملك." : "Secure your workspace."}
           </h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Choose your clinic country and create a password.
-            {previewFirst
+            {isAr
+              ? `اختر دولة العيادة وأنشئ كلمة مرور.${
+                  previewFirst
+                    ? " بعدها استكشف مساحة عملك ببيانات تجريبية، وأضف بطاقتك عندما تكون جاهزًا لبدء التجربة المجانية."
+                    : cardFirst
+                      ? " بعدها أضف بطاقتك بأمان عبر Stripe لبدء التجربة المجانية."
+                      : hostedBilling
+                        ? " تبدأ تجربتك المجانية فورًا."
+                        : " مساحة العمل المستضافة ذاتيًا مجانية."
+                }`
+              : "Choose your clinic country and create a password."}
+            {isAr ? null : previewFirst
               ? " Next, explore your workspace with sample data. Add a card when you're ready to start your free trial."
               : cardFirst
               ? " Next, add your card securely through Stripe to start your free trial."
@@ -727,12 +810,12 @@ function RegisterPageInner({
 
             <div className="rounded-xl border border-success/20 bg-success-subtle p-4">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-success">
-                Your workspace
+                {isAr ? "مساحة عملك" : "Your workspace"}
               </p>
               <p className="mt-1 truncate text-sm font-semibold text-foreground">
                 {practiceName.trim()}
               </p>
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              <p className="mt-0.5 truncate text-xs text-muted-foreground" dir="ltr">
                 {email.trim().toLowerCase()}
               </p>
             </div>
@@ -749,10 +832,14 @@ function RegisterPageInner({
             />
 
             <FormField
-              label="Clinic country"
+              label={isAr ? "دولة العيادة" : "Clinic country"}
               htmlFor="country"
               className="min-w-0"
-              description="This sets your currency, tax defaults, time zone, and rollout eligibility."
+              description={
+                isAr
+                  ? "تحدّد هذه الدولة العملة والضريبة الافتراضية والمنطقة الزمنية وأهلية الإطلاق."
+                  : "This sets your currency, tax defaults, time zone, and rollout eligibility."
+              }
             >
               <select
                 id="country"
@@ -766,54 +853,60 @@ function RegisterPageInner({
                 }}
                 required
               >
-                <option value="">Choose your clinic country</option>
+                <option value="">
+                  {isAr ? "اختر دولة العيادة" : "Choose your clinic country"}
+                </option>
                 {CLINIC_REGION_OPTIONS.map((option) => (
                   <option key={option.code} value={option.code}>
                     {option.label}
                   </option>
                 ))}
-                <option value="OTHER">Another country</option>
+                <option value="OTHER">{isAr ? "دولة أخرى" : "Another country"}</option>
               </select>
             </FormField>
 
             {country && country !== "US" && country !== "OTHER" ? (
               <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <p>
-                  OpenVPM can format this workspace for your region, but the
-                  supported design-partner rollout is currently limited to US
-                  clinics. Explore with sample data only; do not move live
-                  clinic work yet.
+                  {isAr
+                    ? "يستطيع OpenVPM تهيئة مساحة العمل لمنطقتك، لكن الإطلاق المدعوم مع الشركاء يقتصر حاليًا على العيادات الأمريكية. استكشف بالبيانات التجريبية فقط ولا تنقل عمل العيادة الفعلي بعد."
+                    : "OpenVPM can format this workspace for your region, but the supported design-partner rollout is currently limited to US clinics. Explore with sample data only; do not move live clinic work yet."}
                 </p>
               </div>
             ) : null}
 
             {country === "OTHER" ? (
               <div className="rounded-md border border-border bg-muted p-3 text-xs leading-5 text-foreground">
-                Hosted workspaces are not available in your country yet. You can
-                still{" "}
+                {isAr
+                  ? "مساحات العمل المستضافة غير متاحة في دولتك بعد. لا يزال بإمكانك "
+                  : "Hosted workspaces are not available in your country yet. You can still "}
                 <a
                   href="https://demo.openvpm.com"
                   className="font-medium text-primary underline underline-offset-2"
                 >
-                  explore the immediate demo
-                </a>{" "}
-                or review the{" "}
+                  {isAr ? "استكشاف العرض التجريبي فورًا" : "explore the immediate demo"}
+                </a>
+                {isAr ? " أو الاطلاع على " : " or review the "}
                 <a
                   href="https://github.com/evangauer/openvpm"
                   className="font-medium text-primary underline underline-offset-2"
                 >
-                  self-hosted project
+                  {isAr ? "مشروع الاستضافة الذاتية" : "self-hosted project"}
                 </a>
                 .
               </div>
             ) : null}
 
             <FormField
-              label="Password"
+              label={isAr ? "كلمة المرور" : "Password"}
               htmlFor="password"
               className="min-w-0"
-              description={`At least ${AUTH_PASSWORD_MIN_LENGTH} characters.`}
+              description={
+                isAr
+                  ? `${AUTH_PASSWORD_MIN_LENGTH} أحرف على الأقل.`
+                  : `At least ${AUTH_PASSWORD_MIN_LENGTH} characters.`
+              }
             >
               <Input
                 id="password"
@@ -821,7 +914,7 @@ function RegisterPageInner({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Create a password"
+                placeholder={isAr ? "أنشئ كلمة مرور" : "Create a password"}
                 autoComplete="new-password"
                 minLength={AUTH_PASSWORD_MIN_LENGTH}
                 maxLength={AUTH_PASSWORD_MAX_LENGTH}
@@ -837,28 +930,46 @@ function RegisterPageInner({
               {loading ? (
                 <>
                   <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
-                  Creating your workspace
+                  {isAr ? "جارٍ إنشاء مساحة عملك" : "Creating your workspace"}
                 </>
               ) : (
                 <>
-                  {previewFirst ? "Build my workspace" : cardFirst ? "Continue to secure checkout" : hostedBilling ? "Start my free trial" : "Create my workspace"}
+                  {isAr
+                    ? previewFirst
+                      ? "جهّز مساحة عملي"
+                      : cardFirst
+                        ? "تابع إلى الدفع الآمن"
+                        : hostedBilling
+                          ? "ابدأ تجربتي المجانية"
+                          : "أنشئ مساحة عملي"
+                    : previewFirst ? "Build my workspace" : cardFirst ? "Continue to secure checkout" : hostedBilling ? "Start my free trial" : "Create my workspace"}
                   <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                 </>
               )}
             </Button>
 
             <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5 text-success" />
-              {hostedBilling ? `Free for ${trialDays} days.` : "Free, open-source software."}
-              {previewFirst ? " No card needed to look around." : cardFirst ? " Card required. No charge today." : hostedBilling ? " No credit card required." : ""}
+              <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+              {isAr
+                ? `${hostedBilling ? `مجاني لمدة ${trialDays} يومًا.` : "برنامج مجاني ومفتوح المصدر."}${
+                    previewFirst
+                      ? " لا حاجة لبطاقة للاستكشاف."
+                      : cardFirst
+                        ? " البطاقة مطلوبة. لا رسوم اليوم."
+                        : hostedBilling
+                          ? " لا حاجة لبطاقة ائتمان."
+                          : ""
+                  }`
+                : null}
+              {isAr ? null : hostedBilling ? `Free for ${trialDays} days.` : "Free, open-source software."}
+              {isAr ? null : previewFirst ? " No card needed to look around." : cardFirst ? " Card required. No charge today." : hostedBilling ? " No credit card required." : ""}
             </p>
 
             {cardFirst && (
               <p className="text-center text-xs leading-5 text-muted-foreground">
-                After your {trialDays}-day trial, ${monthlyPriceUsd} USD/month per
-                active location, plus applicable taxes and usage overages.
-                Billing starts automatically. Cancel in Settings → Plan &amp;
-                Billing before the trial ends to avoid a subscription charge.
+                {isAr
+                  ? `بعد انتهاء التجربة (${trialDays} يومًا)، ${monthlyPriceUsd} دولار أمريكي شهريًا لكل فرع نشط، بالإضافة إلى الضرائب المطبّقة ورسوم الاستخدام الإضافي. تبدأ الفوترة تلقائيًا. ألغِ الاشتراك من الإعدادات ← الخطة والفوترة قبل انتهاء التجربة لتجنّب رسوم الاشتراك.`
+                  : `After your ${trialDays}-day trial, $${monthlyPriceUsd} USD/month per active location, plus applicable taxes and usage overages. Billing starts automatically. Cancel in Settings → Plan & Billing before the trial ends to avoid a subscription charge.`}
               </p>
             )}
 
@@ -868,35 +979,37 @@ function RegisterPageInner({
               className="mx-auto inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition hover:text-primary"
             >
               <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
-              Back to my first day
+              {isAr ? "العودة إلى يومي الأول" : "Back to my first day"}
             </button>
 
             <p className="text-center text-xs text-muted-foreground">
-              By creating a workspace you agree to the{" "}
+              {isAr
+                ? "بإنشاء مساحة العمل فإنك توافق على "
+                : "By creating a workspace you agree to the "}
               <Link
                 href="/legal/terms"
                 className="underline underline-offset-2 hover:text-foreground"
               >
-                Terms of Service
-              </Link>{" "}
-              and{" "}
+                {isAr ? "شروط الخدمة" : "Terms of Service"}
+              </Link>
+              {isAr ? " و" : " and "}
               <Link
                 href="/legal/privacy"
                 className="underline underline-offset-2 hover:text-foreground"
               >
-                Privacy Policy
+                {isAr ? "سياسة الخصوصية" : "Privacy Policy"}
               </Link>
               .
             </p>
           </form>
 
           <p className="mt-8 text-center text-sm text-muted-foreground">
-            Already have an account?{" "}
+            {isAr ? "لديك حساب بالفعل؟" : "Already have an account?"}{" "}
             <Link
               href={`/login?next=${encodeURIComponent(nextPath)}`}
               className="font-medium text-primary hover:underline"
             >
-              Sign in
+              {isAr ? "تسجيل الدخول" : "Sign in"}
             </Link>
           </p>
         </div>
@@ -906,17 +1019,18 @@ function RegisterPageInner({
       <div className="relative hidden overflow-hidden bg-surface border-s border-border lg:block">
         <div className="relative z-10 px-12 pt-16">
           <h2 className="max-w-md font-heading text-3xl font-bold tracking-tight text-foreground">
-            Your first day, already taking shape.
+            {isAr
+              ? "يومك الأول بدأ يتشكّل بالفعل."
+              : "Your first day, already taking shape."}
           </h2>
           <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
-            Built around{" "}
-            {clinicModelOption(clinicModel).shortLabel.toLowerCase()} care and
-            the first outcome you chose. You can change any of it once you’re
-            inside.
+            {isAr
+              ? "مبني حول نوع رعاية عيادتك وأول نتيجة اخترتها. يمكنك تعديل أي شيء منه بعد الدخول."
+              : `Built around ${clinicModelOption(clinicModel).shortLabel.toLowerCase()} care and the first outcome you chose. You can change any of it once you’re inside.`}
           </p>
         </div>
 
-        <div className="absolute bottom-0 right-0 left-16 top-52">
+        <div className="absolute bottom-0 end-0 start-16 top-52" aria-hidden="true">
           <PlatformPreview practiceName={practiceName} />
         </div>
       </div>
@@ -925,26 +1039,26 @@ function RegisterPageInner({
 }
 
 const NAV = [
-  { label: "Dashboard", icon: LayoutDashboard },
-  { label: "Patients", icon: PawPrint },
-  { label: "Schedule", icon: Calendar },
-  { label: "Records", icon: FileText },
-  { label: "Billing", icon: Receipt },
-  { label: "Inventory", icon: Package },
+  { label: "Dashboard", labelAr: "لوحة التحكم", icon: LayoutDashboard },
+  { label: "Patients", labelAr: "المرضى", icon: PawPrint },
+  { label: "Schedule", labelAr: "المواعيد", icon: Calendar },
+  { label: "Records", labelAr: "السجلات", icon: FileText },
+  { label: "Billing", labelAr: "الفوترة", icon: Receipt },
+  { label: "Inventory", labelAr: "المخزون", icon: Package },
 ];
 
 const KPIS = [
-  { label: "Today's visits", value: "8", icon: Calendar },
-  { label: "New patients", value: "3", icon: PawPrint },
-  { label: "Revenue", value: "$1,240", icon: Receipt },
+  { label: "Today's visits", labelAr: "زيارات اليوم", value: "8", valueAr: "8", icon: Calendar },
+  { label: "New patients", labelAr: "مرضى جدد", value: "3", valueAr: "3", icon: PawPrint },
+  { label: "Revenue", labelAr: "الإيرادات", value: "$1,240", valueAr: "4,650 ر.س", icon: Receipt },
 ];
 
 // Appointment colors mirror the real schedule.
 const APPTS = [
-  { time: "9:00", title: "Wellness exam", pet: "Biscuit", color: "#0d9488" },
-  { time: "10:30", title: "Vaccination", pet: "Luna", color: "#2563eb" },
-  { time: "1:15", title: "Dental cleaning", pet: "Mango", color: "#0891b2" },
-  { time: "3:00", title: "Sick visit", pet: "Olive", color: "#dc2626" },
+  { time: "9:00", title: "Wellness exam", titleAr: "فحص دوري", pet: "Biscuit", color: "#0d9488" },
+  { time: "10:30", title: "Vaccination", titleAr: "تطعيم", pet: "Luna", color: "#2563eb" },
+  { time: "13:15", title: "Dental cleaning", titleAr: "تنظيف أسنان", pet: "Mango", color: "#0891b2" },
+  { time: "15:00", title: "Sick visit", titleAr: "زيارة مرضية", pet: "Olive", color: "#dc2626" },
 ];
 
 /**
@@ -953,12 +1067,16 @@ const APPTS = [
  * Ask AI card. Rendered flush to the bottom-right edge of the pane.
  */
 function PlatformPreview({ practiceName }: { practiceName: string }) {
-  const clinic = practiceName.trim() || "Neighborhood Veterinary";
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const clinic =
+    practiceName.trim() ||
+    (isAr ? "عيادة الحي البيطرية" : "Neighborhood Veterinary");
   return (
-    <div className="h-full w-full overflow-hidden rounded-tl-2xl border-l border-t border-border bg-card shadow-card">
+    <div className="h-full w-full overflow-hidden rounded-ss-2xl border-s border-t border-border bg-card shadow-card">
       <div className="flex h-full">
         {/* Side nav */}
-        <aside className="flex w-[150px] shrink-0 flex-col border-r border-border bg-muted/50 p-3">
+        <aside className="flex w-[150px] shrink-0 flex-col border-e border-border bg-muted/50 p-3">
           <div className="flex items-center gap-2 px-1 pb-4">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-[10px] font-semibold text-primary-foreground">
               {initials(clinic)}
@@ -968,7 +1086,7 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
             </span>
           </div>
           <nav className="space-y-1">
-            {NAV.map(({ label, icon: Icon }, i) => (
+            {NAV.map(({ label, labelAr, icon: Icon }, i) => (
               <div
                 key={label}
                 className={cn(
@@ -977,7 +1095,7 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                {label}
+                {isAr ? labelAr : label}
               </div>
             ))}
           </nav>
@@ -985,7 +1103,9 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
               DV
             </span>
-            <span className="truncate text-[11px] text-muted-foreground">Dr. Vet</span>
+            <span className="truncate text-[11px] text-muted-foreground">
+              {isAr ? "د. الطبيب" : "Dr. Vet"}
+            </span>
           </div>
         </aside>
 
@@ -993,17 +1113,17 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <p className="font-heading text-sm font-semibold text-foreground">
-              Dashboard
+              {isAr ? "لوحة التحكم" : "Dashboard"}
             </p>
             <span className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground">
-              New
+              {isAr ? "جديد" : "New"}
             </span>
           </div>
 
           <div className="flex-1 space-y-3 p-4">
             {/* Value cards */}
             <div className="grid grid-cols-3 gap-3">
-              {KPIS.map(({ label, value, icon: Icon }) => (
+              {KPIS.map(({ label, labelAr, value, valueAr, icon: Icon }) => (
                 <div
                   key={label}
                   className="rounded-lg border border-border bg-card p-3"
@@ -1012,10 +1132,10 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
                     <Icon className="h-3.5 w-3.5" />
                   </span>
                   <p className="mt-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {label}
+                    {isAr ? labelAr : label}
                   </p>
                   <p className="text-base font-semibold text-foreground tabular-data">
-                    {value}
+                    {isAr ? valueAr : value}
                   </p>
                 </div>
               ))}
@@ -1024,7 +1144,7 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
             {/* Today's schedule with appointment colors */}
             <div className="rounded-lg border border-border p-3">
               <p className="text-xs font-semibold text-foreground">
-                Today&apos;s schedule
+                {isAr ? "مواعيد اليوم" : "Today\u2019s schedule"}
               </p>
               <div className="mt-2 space-y-1.5">
                 {APPTS.map((a) => (
@@ -1041,9 +1161,9 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
                       style={{ backgroundColor: a.color }}
                     />
                     <span className="text-xs font-medium text-foreground">
-                      {a.title}
+                      {isAr ? a.titleAr : a.title}
                     </span>
-                    <span className="ml-auto text-[11px] text-muted-foreground">
+                    <span className="ms-auto text-[11px] text-muted-foreground">
                       {a.pet}
                     </span>
                   </div>
@@ -1057,14 +1177,18 @@ function PlatformPreview({ practiceName }: { practiceName: string }) {
                 <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-primary">
                   <Bot className="h-3.5 w-3.5" />
                 </span>
-                <p className="text-xs font-semibold text-foreground">Ask AI</p>
+                <p className="text-xs font-semibold text-foreground">
+                  {isAr ? "اسأل الذكاء الاصطناعي" : "Ask AI"}
+                </p>
               </div>
               <div className="mt-2 flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2">
                 <span className="truncate text-[11px] text-muted-foreground">
-                  Which pets are due for vaccines?
+                  {isAr
+                    ? "أي الحيوانات مستحقة للتطعيم؟"
+                    : "Which pets are due for vaccines?"}
                 </span>
-                <span className="ml-auto rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground">
-                  Ask
+                <span className="ms-auto rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground">
+                  {isAr ? "اسأل" : "Ask"}
                 </span>
               </div>
             </div>

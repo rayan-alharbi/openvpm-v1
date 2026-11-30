@@ -11,8 +11,35 @@ import {
   PORTAL_BOOKING_REASON_MAX_LENGTH,
   portalBookingTimeBounds,
 } from "@/lib/portal/booking";
-import { formatPortalDateInput } from "@/lib/portal/date";
+import { formatPortalDate, formatPortalDateInput } from "@/lib/portal/date";
 import { useTranslation } from "@/lib/i18n";
+
+/** Current wall-clock "HH:MM" in the practice timezone (24h). */
+function currentTimeInZone(timeZone?: string | null): string {
+  const options: Intl.DateTimeFormatOptions = {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  };
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      ...options,
+      timeZone: timeZone ?? undefined,
+    }).format(new Date());
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", options).format(new Date());
+  }
+}
+
+/** Arabic wording for the request errors the portal router can return. */
+function localizedRequestError(message: string, isAr: boolean): string {
+  if (!isAr) return message;
+  if (/future/i.test(message)) return "اختر تاريخًا ووقتًا في المستقبل.";
+  if (/choose a time between/i.test(message)) {
+    return "اختر وقتًا ضمن ساعات الحجز الإلكتروني.";
+  }
+  return "تعذّر إرسال الطلب. تحقّق من البيانات وحاول مرة أخرى.";
+}
 
 export default function BookAppointmentPage() {
   const { locale } = useTranslation();
@@ -60,6 +87,8 @@ export default function BookAppointmentPage() {
     preferredTime !== "" && hasValidBookingWindow && !hasValidPreferredTime;
 
   // Suggested request times for the chosen date.
+  const slotsEnabled =
+    !!preferredDate && hasValidAppointmentType && !!locationId;
   const slots = trpc.portal.availableSlots.useQuery(
     {
       date: preferredDate,
@@ -75,8 +104,11 @@ export default function BookAppointmentPage() {
       setLocationId(client.data.locations[0]!.id);
     }
   }, [client.data, locationId]);
+  // A disabled query (no visit type or location yet) has no data; that is not
+  // a load failure and must not show the "could not be loaded" error.
   const slotsUnavailable = Boolean(
-    preferredDate &&
+    slotsEnabled &&
+      preferredDate &&
       !slots.isLoading &&
       (Boolean(slots.error) || !slots.data)
   );
@@ -170,6 +202,18 @@ export default function BookAppointmentPage() {
   const today = formatPortalDateInput(new Date(), clientData.timezone);
   const pets = clientData.patients;
   const selectedPet = pets.find((pet) => pet.id === patientId);
+  // The router rejects past start times; catch them before submit (a typed
+  // date can bypass the input's min, and earlier hours today are in the past).
+  const isPreferredStartInPast = Boolean(
+    preferredDate &&
+      (preferredDate < today ||
+        (preferredDate === today &&
+          preferredTime !== "" &&
+          preferredTime <= currentTimeInZone(clientData.timezone)))
+  );
+  const preferredDateLabel = preferredDate
+    ? formatPortalDate(preferredDate, undefined, undefined, locale)
+    : "";
   const canSubmit = Boolean(
     patientId &&
     selectedLocation &&
@@ -177,6 +221,7 @@ export default function BookAppointmentPage() {
     hasValidAppointmentType &&
     hasValidPreferredTime &&
     hasValidReason &&
+    !isPreferredStartInPast &&
     !request.isPending
   );
 
@@ -224,8 +269,8 @@ export default function BookAppointmentPage() {
             </div>
             <div className="flex justify-between gap-4">
               <dt>{isAr ? "الوقت المفضّل" : "Preferred time"}</dt>
-              <dd className="font-medium text-foreground tabular-data" dir="ltr">
-                {preferredDate} {isAr ? "–" : "at"} {preferredTime}
+              <dd className="font-medium text-foreground tabular-data">
+                {preferredDateLabel} {isAr ? "–" : "at"} {preferredTime}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
@@ -430,6 +475,13 @@ export default function BookAppointmentPage() {
                     ? "مدة هذه الزيارة أطول من نافذة الحجز الإلكتروني."
                     : "This visit type is longer than the online booking window."}
               </p>
+              {isPreferredStartInPast && (
+                <p className="mt-1 text-xs text-destructive" role="alert">
+                  {isAr
+                    ? "هذا الوقت مضى. اختر تاريخًا ووقتًا في المستقبل."
+                    : "That time has already passed. Choose a future date and time."}
+                </p>
+              )}
             </div>
           </div>
 
@@ -474,8 +526,8 @@ export default function BookAppointmentPage() {
               <div>
                 <p className="text-xs font-medium text-muted-foreground mb-2">
                   {isAr
-                    ? `الأوقات المقترحة في ${preferredDate} (اضغط للاختيار)`
-                    : `Suggested request times on ${preferredDate} (tap to pick)`}
+                    ? `الأوقات المقترحة في ${preferredDateLabel} (اضغط للاختيار)`
+                    : `Suggested request times on ${preferredDateLabel} (tap to pick)`}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {slots.data.map((s) => (
@@ -530,13 +582,18 @@ export default function BookAppointmentPage() {
                   : "text-muted-foreground"
               }`}
             >
+              {reason.length > 0 && !hasValidReason
+                ? isAr
+                  ? "اكتب سببًا للزيارة (لا يكفي ترك مسافات فقط). "
+                  : "Enter a reason for the visit (spaces alone don't count). "
+                : null}
               {reason.length}/{PORTAL_BOOKING_REASON_MAX_LENGTH}
             </p>
           </div>
 
           {request.error && (
             <p id={requestErrorId} className="text-sm text-destructive" role="alert">
-              {request.error.message}
+              {localizedRequestError(request.error.message, isAr)}
             </p>
           )}
 

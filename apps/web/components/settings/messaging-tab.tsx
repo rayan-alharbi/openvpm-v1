@@ -31,15 +31,16 @@ const REGISTRATION_BADGE: Record<
   NonNullable<MessagingSetupLocation["messaging"]>["registrationStatus"],
   {
     label: string;
+    labelAr: string;
     variant: "success" | "warning" | "destructive" | "secondary";
   }
 > = {
-  not_started: { label: "Not started", variant: "secondary" },
-  pending: { label: "Registration pending", variant: "warning" },
-  active: { label: "Active", variant: "success" },
-  action_required: { label: "Action required", variant: "warning" },
-  failed: { label: "Failed", variant: "destructive" },
-  suspended: { label: "Suspended", variant: "destructive" },
+  not_started: { label: "Not started", labelAr: "لم يبدأ", variant: "secondary" },
+  pending: { label: "Registration pending", labelAr: "التسجيل قيد المراجعة", variant: "warning" },
+  active: { label: "Active", labelAr: "مفعّل", variant: "success" },
+  action_required: { label: "Action required", labelAr: "يتطلب إجراء", variant: "warning" },
+  failed: { label: "Failed", labelAr: "فشل", variant: "destructive" },
+  suspended: { label: "Suspended", labelAr: "موقوف", variant: "destructive" },
 };
 
 const EMPTY_MESSAGING_LOCATIONS: MessagingSetupLocation[] = [];
@@ -89,8 +90,12 @@ export function MessagingTab() {
         await utils.messaging.getStatus.invalidate();
         toast.success(
           variables.enabled
-            ? "Appointment reminders enabled"
-            : "Appointment reminders turned off",
+            ? isAr
+              ? "تم تفعيل تذكيرات المواعيد"
+              : "Appointment reminders enabled"
+            : isAr
+              ? "تم إيقاف تذكيرات المواعيد"
+              : "Appointment reminders turned off",
         );
       },
       onError: (mutationError) => toast.error(mutationError.message),
@@ -117,7 +122,10 @@ export function MessagingTab() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2
+          className="h-6 w-6 animate-spin text-muted-foreground"
+          aria-label={isAr ? "جارٍ التحميل" : "Loading"}
+        />
       </div>
     );
   }
@@ -134,7 +142,11 @@ export function MessagingTab() {
   if (!data) {
     return (
       <MessagingLoadError
-        message="Messaging status is unavailable. Retry before changing texting setup."
+        message={
+          isAr
+            ? "حالة الرسائل غير متاحة. أعد المحاولة قبل تغيير إعدادات الرسائل النصية."
+            : "Messaging status is unavailable. Retry before changing texting setup."
+        }
         onRetry={() => void refetch()}
       />
     );
@@ -149,32 +161,47 @@ export function MessagingTab() {
     <div className="max-w-3xl space-y-6">
       <div className="space-y-1">
         <h2 className="flex items-center gap-2 text-lg font-semibold">
-          <MessageSquare className="h-5 w-5" /> Messaging
+          <MessageSquare className="h-5 w-5" aria-hidden="true" />{" "}
+          {isAr ? "الرسائل النصية" : "Messaging"}
         </h2>
         <p className="text-sm text-muted-foreground">
-          Text appointment reminders from each location&apos;s own number.
-          Clients who reply land in your inbox; STOP opt-outs are handled
-          automatically.
+          {isAr
+            ? "أرسل تذكيرات المواعيد نصياً من رقم كل فرع. تصل ردود العملاء إلى صندوق الوارد، ويُعالج إلغاء الاشتراك (STOP) تلقائياً."
+            : "Text appointment reminders from each location’s own number. Clients who reply land in your inbox; STOP opt-outs are handled automatically."}
         </p>
       </div>
 
       {data.launch.hosted && !data.launch.setupAvailable ? (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-          <p className="font-medium">Texting is a controlled clinic pilot</p>
+          <p className="font-medium">
+            {isAr
+              ? "الرسائل النصية تجربة محدودة للعيادات"
+              : "Texting is a controlled clinic pilot"}
+          </p>
           <p className="mt-1">
+            {isAr ? (
+              "لم يُفعَّل إعداد الأرقام لهذه العيادة بعد، لذلك لن يبحث OpenVPM عن رقم أو يشتريه. تبقى تذكيرات المواعيد عبر البريد الإلكتروني متاحة. تواصل مع دعم OpenVPM عندما تكون عيادتك جاهزة للانضمام إلى التجربة."
+            ) : (
+              <>
             Number setup is not enabled for this clinic yet, so OpenVPM will not
             search for or purchase a number. Email appointment reminders remain
             available. Contact OpenVPM support when your clinic is ready to join
             the texting pilot.
+              </>
+            )}
           </p>
         </div>
       ) : data.launch.hosted && !data.launch.pilotEnabled ? (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-          <p className="font-medium">Outbound texting is safely off</p>
+          <p className="font-medium">
+            {isAr
+              ? "إرسال الرسائل النصية متوقف بأمان"
+              : "Outbound texting is safely off"}
+          </p>
           <p className="mt-1">
-            Your clinic can continue setup, but no SMS can send until carrier
-            activation is complete and OpenVPM approves the exact clinic
-            location for the controlled pilot.
+            {isAr
+              ? "يمكن لعيادتك متابعة الإعداد، لكن لن تُرسل أي رسالة حتى يكتمل تفعيل المشغّل ويعتمد OpenVPM فرع العيادة المحدد للتجربة."
+              : "Your clinic can continue setup, but no SMS can send until carrier activation is complete and OpenVPM approves the exact clinic location for the controlled pilot."}
           </p>
         </div>
       ) : null}
@@ -182,16 +209,21 @@ export function MessagingTab() {
       <div className="rounded-lg border border-border bg-card p-4 sm:p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="font-medium">Automatic appointment reminders</p>
+            <p className="font-medium">
+              {isAr ? "تذكيرات المواعيد التلقائية" : "Automatic appointment reminders"}
+            </p>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              Send one reminder for each confirmed appointment. Delivery follows
-              the client&apos;s saved reminder preference. Texts require
-              recorded consent and an active clinic number; suppressed email
-              addresses stay blocked.
+              {isAr
+                ? "يُرسل تذكير واحد لكل موعد مؤكد بحسب وسيلة التذكير المفضلة لدى العميل. تتطلب الرسائل النصية موافقة مسجلة ورقماً مفعّلاً للعيادة، وتبقى عناوين البريد المحظورة موقوفة."
+                : "Send one reminder for each confirmed appointment. Delivery follows the client’s saved reminder preference. Texts require recorded consent and an active clinic number; suppressed email addresses stay blocked."}
             </p>
           </div>
           <Checkbox
-            aria-label="Enable automatic appointment reminders"
+            aria-label={
+              isAr
+                ? "تفعيل تذكيرات المواعيد التلقائية"
+                : "Enable automatic appointment reminders"
+            }
             checked={reminderSettings.enabled}
             disabled={updateReminderSettings.isPending}
             onChange={async (event) => {
@@ -214,7 +246,9 @@ export function MessagingTab() {
         </div>
 
         <label className="mt-4 block max-w-xs space-y-1.5 text-sm">
-          <span className="font-medium">Send approximately</span>
+          <span className="font-medium">
+            {isAr ? "وقت الإرسال التقريبي" : "Send approximately"}
+          </span>
           <select
             className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
             value={reminderSettings.leadHours}
@@ -236,25 +270,39 @@ export function MessagingTab() {
           >
             {APPOINTMENT_REMINDER_LEAD_OPTIONS.map((hours) => (
               <option key={hours} value={hours}>
-                {hours} hours before the appointment
+                {isAr
+                  ? `قبل الموعد بـ ${hours} ساعة`
+                  : `${hours} hours before the appointment`}
               </option>
             ))}
           </select>
         </label>
 
         <p className="mt-3 text-xs text-muted-foreground">
-          {reminderSettings.enabled
-            ? "Automatic reminders are on. "
-            : "Off by default. No automatic appointment reminders are sent until a clinic administrator enables them here. "}
-          Enabling reminders or increasing this window may send reminders for
-          existing eligible confirmed appointments on the next hourly run.
+          {isAr ? (
+            <>
+              {reminderSettings.enabled
+                ? "التذكيرات التلقائية مفعّلة. "
+                : "متوقفة افتراضياً. لا تُرسل أي تذكيرات تلقائية حتى يفعّلها مسؤول العيادة من هنا. "}
+              قد يؤدي تفعيل التذكيرات أو توسيع هذه النافذة إلى إرسال تذكيرات
+              للمواعيد المؤكدة المؤهلة الحالية في التشغيل القادم كل ساعة.
+            </>
+          ) : (
+            <>
+              {reminderSettings.enabled
+                ? "Automatic reminders are on. "
+                : "Off by default. No automatic appointment reminders are sent until a clinic administrator enables them here. "}
+              Enabling reminders or increasing this window may send reminders for
+              existing eligible confirmed appointments on the next hourly run.
+            </>
+          )}
         </p>
       </div>
 
       {/* Usage + consent summary */}
       <div className="grid gap-4 sm:grid-cols-3">
         <SummaryStat
-          label="SMS this month"
+          label={isAr ? "الرسائل هذا الشهر" : "SMS this month"}
           value={
             usage
               ? usage.includedSms != null
@@ -262,15 +310,17 @@ export function MessagingTab() {
                 : formatNumber(usage.smsUsed, locale)
               : "—"
           }
-          hint={usage?.includedSms != null ? "included" : undefined}
+          hint={
+            usage?.includedSms != null ? (isAr ? "ضمن الباقة" : "included") : undefined
+          }
         />
         <SummaryStat
-          label="Clients opted in"
-          value={String(consent?.optedIn ?? 0)}
+          label={isAr ? "عملاء وافقوا على الرسائل" : "Clients opted in"}
+          value={formatNumber(consent?.optedIn ?? 0, locale)}
         />
         <SummaryStat
-          label="Do-not-text numbers"
-          value={String(consent?.suppressed ?? 0)}
+          label={isAr ? "أرقام محظور مراسلتها" : "Do-not-text numbers"}
+          value={formatNumber(consent?.suppressed ?? 0, locale)}
         />
       </div>
 
@@ -288,7 +338,9 @@ export function MessagingTab() {
         ))}
         {locations.length === 0 && (
           <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
-            Add a location in Practice Info to set up texting.
+            {isAr
+              ? "أضف فرعاً من معلومات العيادة لإعداد الرسائل النصية."
+              : "Add a location in Practice Info to set up texting."}
           </p>
         )}
       </div>
@@ -320,20 +372,30 @@ function MessagingLoadError({
   message: string;
   onRetry: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
-    <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+    <div
+      role="alert"
+      className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+    >
       <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div>
-          <p className="font-medium">Unable to load messaging settings</p>
+          <p className="font-medium">
+            {isAr
+              ? "تعذّر تحميل إعدادات الرسائل"
+              : "Unable to load messaging settings"}
+          </p>
           <p className="mt-1">{message}</p>
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={onRetry}
             className="mt-3"
           >
-            Retry
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       </div>
@@ -379,6 +441,8 @@ function LocationCard({
   onStartSetup: () => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const refresh = () => utils.messaging.getStatus.invalidate();
 
   return (
@@ -386,7 +450,9 @@ function LocationCard({
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <span className="font-medium">{loc.name}</span>
-          {loc.isPrimary && <Badge variant="secondary">Primary</Badge>}
+          {loc.isPrimary && (
+            <Badge variant="secondary">{isAr ? "رئيسي" : "Primary"}</Badge>
+          )}
         </div>
         {loc.messaging && (
           <Badge
@@ -394,7 +460,9 @@ function LocationCard({
               REGISTRATION_BADGE[loc.messaging.registrationStatus].variant
             }
           >
-            {REGISTRATION_BADGE[loc.messaging.registrationStatus].label}
+            {isAr
+              ? REGISTRATION_BADGE[loc.messaging.registrationStatus].labelAr
+              : REGISTRATION_BADGE[loc.messaging.registrationStatus].label}
           </Badge>
         )}
       </div>
@@ -433,6 +501,8 @@ function ConfiguredLocation({
   onChanged: () => void;
 }) {
   const m = loc.messaging!;
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [testTo, setTestTo] = useState("");
   const senderLabel =
     m.senderE164?.trim() || m.messagingProfileId?.trim() || "—";
@@ -453,17 +523,31 @@ function ConfiguredLocation({
     isMessagingPhoneInputValid(testTo);
 
   const setEnabled = trpc.messaging.setEnabled.useMutation({
-    onSuccess: () => onChanged(),
+    onSuccess: (_result, variables) => {
+      toast.success(
+        variables.enabled
+          ? isAr
+            ? "تم تفعيل الإرسال لهذا الفرع"
+            : "Sending enabled for this location"
+          : isAr
+            ? "تم إيقاف الإرسال لهذا الفرع"
+            : "Sending turned off for this location",
+      );
+      onChanged();
+    },
     onError: (e) => toast.error(e.message),
   });
   const testSend = trpc.messaging.testSend.useMutation({
-    onSuccess: () => toast.success("Test message sent"),
+    onSuccess: () =>
+      toast.success(isAr ? "تم إرسال الرسالة التجريبية" : "Test message sent"),
     onError: (e) => toast.error(e.message),
   });
   const reconcileSetup = trpc.messaging.provisionNumber.useMutation({
     onSuccess: () => {
       toast.success(
-        "Provider setup reconciled. No additional number was purchased.",
+        isAr
+          ? "تمت مطابقة إعداد المزوّد دون شراء رقم إضافي."
+          : "Provider setup reconciled. No additional number was purchased.",
       );
       onChanged();
     },
@@ -473,17 +557,23 @@ function ConfiguredLocation({
   return (
     <div className="mt-4 space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Phone className="h-4 w-4 text-muted-foreground" />
+        <Phone className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         <span className="font-medium" dir="ltr">
           {senderLabel}
         </span>
         {m.numberSource && (
           <Badge variant="outline">
             {m.numberSource === "hosted"
-              ? "Your existing number"
+              ? isAr
+                ? "رقمك الحالي"
+                : "Your existing number"
               : m.numberSource === "purchased"
-                ? "New local number"
-                : "Toll-free"}
+                ? isAr
+                  ? "رقم محلي جديد"
+                  : "New local number"
+                : isAr
+                  ? "رقم مجاني"
+                  : "Toll-free"}
           </Badge>
         )}
       </div>
@@ -496,18 +586,29 @@ function ConfiguredLocation({
 
       {waitingForProviderVerification ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-          <p className="font-medium">Provider safety check required</p>
+          <p className="font-medium">
+            {isAr
+              ? "مطلوب فحص أمان من المزوّد"
+              : "Provider safety check required"}
+          </p>
           <p className="mt-1">
+            {isAr ? (
+              "يجب أن يتحقق OpenVPM من ملف الرسائل المحدد مباشرة قبل تفعيل الإرسال. لا تحتاج عيادتك إلى إعادة تسجيل المشغّل؛ هذا الفحص التشغيلي يحافظ على الويب هوك والوجهات الأمريكية فقط وحد الإنفاق في الحالة المعتمدة."
+            ) : (
+              <>
             OpenVPM must verify the exact texting profile immediately before
             sending can be enabled. Your clinic does not need to repeat carrier
             registration; this operational check keeps the webhook, US-only
             destinations, and spend cap in the approved state.
+              </>
+            )}
           </p>
         </div>
       ) : null}
 
       {m.registrationStatus === "failed" && !m.enabled && setupAvailable ? (
         <Button
+          type="button"
           variant="outline"
           disabled={reconcileSetup.isPending}
           onClick={() =>
@@ -519,15 +620,19 @@ function ConfiguredLocation({
           }
         >
           {reconcileSetup.isPending ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="me-2 h-4 w-4 animate-spin" />
           ) : null}
-          Reconcile provider setup
+          {isAr ? "مطابقة إعداد المزوّد" : "Reconcile provider setup"}
         </Button>
       ) : m.registrationStatus === "failed" && !m.enabled ? (
         <p className="text-xs text-muted-foreground">
           {hosted
-            ? "OpenVPM support must review this failed pilot setup before another provider reconciliation attempt."
-            : "Your OpenVPM administrator must enable provisioning before another provider reconciliation attempt."}
+            ? isAr
+              ? "يجب أن يراجع دعم OpenVPM إعداد التجربة الفاشل قبل محاولة مطابقة أخرى مع المزوّد."
+              : "OpenVPM support must review this failed pilot setup before another provider reconciliation attempt."
+            : isAr
+              ? "يجب أن يفعّل مسؤول OpenVPM خاصية التجهيز قبل محاولة مطابقة أخرى مع المزوّد."
+              : "Your OpenVPM administrator must enable provisioning before another provider reconciliation attempt."}
         </p>
       ) : null}
 
@@ -542,14 +647,14 @@ function ConfiguredLocation({
             })
           }
         />
-        Sending enabled
+        {isAr ? "الإرسال مفعّل" : "Sending enabled"}
       </label>
 
       {testSendAllowed ? (
         <div className="flex flex-wrap items-end gap-2 border-t border-border pt-4">
           <label className="space-y-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              Send a test message to
+              {isAr ? "إرسال رسالة تجريبية إلى" : "Send a test message to"}
             </span>
             <Input
               value={testTo}
@@ -562,6 +667,7 @@ function ConfiguredLocation({
             />
           </label>
           <Button
+            type="button"
             variant="outline"
             disabled={!canSendTest || testSend.isPending}
             onClick={() =>
@@ -573,17 +679,18 @@ function ConfiguredLocation({
             }
           >
             {testSend.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : (
-              <Send className="mr-2 h-4 w-4" />
+              <Send className="me-2 h-4 w-4" />
             )}
-            Send test
+            {isAr ? "إرسال تجريبي" : "Send test"}
           </Button>
         </div>
       ) : (
         <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-          Arbitrary test destinations are disabled for hosted clinics during the
-          controlled pilot. Use a consented client workflow after activation.
+          {isAr
+            ? "الإرسال التجريبي لأرقام عشوائية معطّل للعيادات المستضافة خلال التجربة المحدودة. استخدم سير عمل لعميل موافق بعد التفعيل."
+            : "Arbitrary test destinations are disabled for hosted clinics during the controlled pilot. Use a consented client workflow after activation."}
         </p>
       )}
     </div>
@@ -601,27 +708,38 @@ function UnconfiguredLocation({
   setupAvailable: boolean;
   onStartSetup: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
     <div className="mt-4 rounded-xl border border-dashed border-border bg-muted/20 p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
-          <p className="text-sm font-medium">Texting is not set up yet</p>
+          <p className="text-sm font-medium">
+            {isAr ? "لم يتم إعداد الرسائل النصية بعد" : "Texting is not set up yet"}
+          </p>
           <p className="text-sm text-muted-foreground">
             {setupAvailable
-              ? "Start a guided setup and choose a new local texting number. Your existing clinic phone line will not be ported or changed."
+              ? isAr
+                ? "ابدأ الإعداد الموجّه واختر رقماً محلياً جديداً للرسائل. لن يُنقل رقم هاتف عيادتك الحالي ولن يتغير."
+                : "Start a guided setup and choose a new local texting number. Your existing clinic phone line will not be ported or changed."
               : hosted
-                ? "OpenVPM will enable number setup after your clinic joins the controlled texting pilot. Email reminders can be used now."
-                : "Number setup is disabled by your OpenVPM administrator. Email reminders can be used now."}
+                ? isAr
+                  ? "سيفعّل OpenVPM إعداد الأرقام بعد انضمام عيادتك إلى تجربة الرسائل المحدودة. يمكنك استخدام تذكيرات البريد الإلكتروني الآن."
+                  : "OpenVPM will enable number setup after your clinic joins the controlled texting pilot. Email reminders can be used now."
+                : isAr
+                  ? "إعداد الأرقام معطّل من قبل مسؤول OpenVPM. يمكنك استخدام تذكيرات البريد الإلكتروني الآن."
+                  : "Number setup is disabled by your OpenVPM administrator. Email reminders can be used now."}
           </p>
           {loc.existingPhone ? (
             <p className="text-xs text-muted-foreground">
-              Existing phone on file: {loc.existingPhone}
+              {isAr ? "الهاتف المسجل حالياً: " : "Existing phone on file: "}
+              <span dir="ltr">{loc.existingPhone}</span>
             </p>
           ) : null}
         </div>
         {setupAvailable ? (
           <Button onClick={onStartSetup} className="shrink-0">
-            Set up texting
+            {isAr ? "إعداد الرسائل النصية" : "Set up texting"}
           </Button>
         ) : null}
       </div>

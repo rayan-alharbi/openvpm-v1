@@ -1,14 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  FileText,
-  AlertTriangle,
   CheckCircle2,
   Loader2,
-  Receipt,
   RotateCcw,
-  ShieldAlert,
   Percent,
   ListFilter,
   Info,
@@ -28,6 +24,24 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  halalasToSarString,
+  moneyToHalalas,
+  parseSarInputToHalalas,
+} from "./billing-money";
+import {
+  creditAmountRequest,
+  creditLinesRequest,
+  creditRequestTotals,
+  type CreditRequest,
+  type FigureItem,
+} from "./invoice-figures";
+import {
+  createPendingAttempts,
+  InvoiceSubmitError,
+  submitLegs,
+  unknownOutcomeMessage,
+} from "./billing-submit";
 
 export type CreditNoteReasonCode =
   | "return"
@@ -35,14 +49,21 @@ export type CreditNoteReasonCode =
   | "error_correction"
   | "cancellation";
 
-export interface InvoiceLineItem {
-  id: string;
+export interface InvoiceLineItem extends FigureItem {
   description: string;
-  quantity: number;
-  unitPrice: number | string;
-  taxable?: boolean;
-  total: number | string;
 }
+
+interface CreditAttempt {
+  payload: {
+    invoiceId: string;
+    reasonCode: CreditNoteReasonCode;
+    reasonText: string;
+    idempotencyKey: string;
+  } & CreditRequest;
+  totalHalalas: number;
+}
+
+const pendingCredits = createPendingAttempts<CreditAttempt>();
 
 export interface CreditNoteDialogProps {
   open: boolean;
@@ -56,40 +77,50 @@ export interface CreditNoteDialogProps {
     paidAmount?: string | number | null;
     balanceDue?: string | number | null;
     clientName?: string | null;
+    isTaxInclusive?: boolean | null;
+    taxCategory?: string | null;
     items?: InvoiceLineItem[];
   };
   onCreditNoteSuccess?: () => void;
 }
 
+const REASON_MIN_LENGTH = 5;
+const REASON_MAX_LENGTH = 500;
+
 const REASON_CODES: Array<{
   code: CreditNoteReasonCode;
   labelAr: string;
   labelEn: string;
-  description: string;
+  descriptionAr: string;
+  descriptionEn: string;
 }> = [
   {
     code: "return",
     labelAr: "إرجاع أصناف أو أدوية",
     labelEn: "Goods / Medication Return",
-    description: "إعادة الأدوية أو المستلزمات الطبية غير المستخدمة",
+    descriptionAr: "إعادة الأدوية أو المستلزمات الطبية غير المستخدمة",
+    descriptionEn: "Unused medication or supplies returned by the client",
   },
   {
     code: "discount",
     labelAr: "خصم بعد البيع / تسوية سعر",
     labelEn: "Post-Sale Discount / Allowance",
-    description: "منح خصم تجاري أو تعديل تسعير بعد إصدار الفاتورة",
+    descriptionAr: "منح خصم تجاري أو تعديل تسعير بعد إصدار الفاتورة",
+    descriptionEn: "A discount or price adjustment granted after issuing",
   },
   {
     code: "error_correction",
     labelAr: "تصحيح خطأ بيانات أو تسعير بالفاتورة",
     labelEn: "Invoice Error Correction",
-    description: "تعديل كمية زائدة، بند مكرر، أو سعر مسجل بالخطأ",
+    descriptionAr: "تعديل كمية زائدة، بند مكرر، أو سعر مسجل بالخطأ",
+    descriptionEn: "Over-charged quantity, duplicate line or wrong price",
   },
   {
     code: "cancellation",
     labelAr: "إلغاء المعاملة بالكامل",
     labelEn: "Full Transaction Cancellation",
-    description: "إلغاء الخدمة أو الزيارة البيطرية بالكامل",
+    descriptionAr: "إلغاء الخدمة أو الزيارة البيطرية بالكامل",
+    descriptionEn: "The service or visit is cancelled in full",
   },
 ];
 
@@ -104,12 +135,6 @@ function generateUuid(): string {
   });
 }
 
-function formatSar(amount: number | string | null | undefined): string {
-  const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
-  if (!Number.isFinite(n)) return "0.00 ر.س.";
-  return `${n.toFixed(2)} ر.س.`;
-}
-
 export function CreditNoteDialog({
   open,
   onOpenChange,
@@ -119,6 +144,10 @@ export function CreditNoteDialog({
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const utils = trpc.useUtils();
+  const formatHalalas = (halalas: number) =>
+    `${halalasToSarString(halalas)} ${isAr ? "ر.س." : "SAR"}`;
+  const formatMoney = (amount: number | string | null | undefined) =>
+    formatHalalas(moneyToHalalas(amount));
 
   // Mode: "lines" (select specific lines & quantities) vs "amount" (custom partial credit amount)
   const [creditMode, setCreditMode] = useState<"lines" | "amount">("lines");
@@ -134,15 +163,21 @@ export function CreditNoteDialog({
   >({});
 
   const invoiceItems = useMemo(() => invoice.items ?? [], [invoice.items]);
-  const invoiceTotalNumber = useMemo(() => {
-    const t = Number(invoice.total ?? 0);
-    return Number.isFinite(t) ? t : 0;
-  }, [invoice.total]);
+  const invoiceTotalHalalas = Math.max(0, moneyToHalalas(invoice.total));
 
-  // Reset / init state when dialog opens
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // An attempt with no known outcome: it can only be resent unchanged.
+  const [pending, setPending] = useState<CreditAttempt | undefined>(undefined);
+  const wasOpenRef = useRef(false);
+
+  // Initialize only on the closed -> open transition. The parent passes new
+  // props on every render; re-running would mint a new key between retries.
   useEffect(() => {
-    if (open) {
-      setIdempotencyKey(generateUuid());
+    if (open && !wasOpenRef.current) {
+      const unresolved = pendingCredits.get(invoice.id);
+      setPending(unresolved);
+      setErrorMessage(unresolved ? unknownOutcomeMessage(isAr) : null);
+      setIdempotencyKey(unresolved?.payload.idempotencyKey ?? generateUuid());
       setReasonCode("return");
       setReasonExplanation("");
       setCreditMode(invoiceItems.length > 0 ? "lines" : "amount");
@@ -157,7 +192,8 @@ export function CreditNoteDialog({
       });
       setSelectedLines(initialLines);
     }
-  }, [open, invoiceItems]);
+    wasOpenRef.current = open;
+  }, [open, invoiceItems, invoice.id, isAr]);
 
   // Handle line checkbox toggle
   const toggleLineSelect = (itemId: string) => {
@@ -191,122 +227,74 @@ export function CreditNoteDialog({
     });
   };
 
-  // Financial calculations
-  const { creditSubtotal, creditVat, creditTotal } = useMemo(() => {
-    if (creditMode === "lines") {
-      let subtotal = 0;
-      let vat = 0;
+  const customAmountHalalas = parseSarInputToHalalas(customAmount);
 
-      invoiceItems.forEach((item) => {
-        const sel = selectedLines[item.id];
-        if (sel?.selected && sel.quantity > 0) {
-          const unitP = Number(item.unitPrice) || 0;
-          const lineBase = unitP * sel.quantity;
-          subtotal += lineBase;
-          // Standard Saudi VAT is 15% if taxable
-          if (item.taxable !== false) {
-            vat += lineBase * 0.15;
-          }
-        }
-      });
-
-      return {
-        creditSubtotal: subtotal,
-        creditVat: vat,
-        creditTotal: subtotal + vat,
-      };
-    } else {
-      // Amount mode: assuming input is inclusive of 15% VAT
-      const parsedTotal = parseFloat(customAmount);
-      const total = Number.isFinite(parsedTotal) && parsedTotal > 0 ? parsedTotal : 0;
-      // Reverse 15% VAT: base = round(total / 1.15)
-      const base = total / 1.15;
-      const vat = total - base;
-      return {
-        creditSubtotal: base,
-        creditVat: vat,
-        creditTotal: total,
-      };
-    }
-  }, [creditMode, invoiceItems, selectedLines, customAmount]);
+  // The preview runs the server's calculation on the request that will be sent.
+  const creditRequest: CreditRequest =
+    creditMode === "lines"
+      ? creditLinesRequest(
+          invoice,
+          Object.entries(selectedLines)
+            .filter(([, line]) => line.selected)
+            .map(([lineId, line]) => ({ lineId, quantity: line.quantity }))
+        )
+      : creditAmountRequest(invoice, customAmountHalalas ?? 0);
+  const previewTotals = creditRequestTotals(invoice, creditRequest);
+  const lineCreditHalalas = (lineId: string, quantity: number) =>
+    creditRequestTotals(invoice, creditLinesRequest(invoice, [{ lineId, quantity }])).totalHalalas;
+  const creditSubtotalHalalas = previewTotals.netHalalas;
+  const creditVatHalalas = previewTotals.vatHalalas;
+  const creditTotalHalalas = previewTotals.totalHalalas;
 
   // Validation
-  const isReasonValid = reasonExplanation.trim().length >= 5;
-  const isAmountValid = creditTotal > 0 && creditTotal <= invoiceTotalNumber + 0.01;
-  const canSubmit = isReasonValid && isAmountValid && !isSubmitting;
+  const trimmedReasonLength = reasonExplanation.trim().length;
+  const isReasonValid = trimmedReasonLength >= REASON_MIN_LENGTH;
+  const isAmountValid =
+    creditTotalHalalas > 0 &&
+    creditTotalHalalas <= invoiceTotalHalalas &&
+    (creditMode === "lines" || customAmountHalalas !== null);
+  const isOverInvoiceTotal = creditTotalHalalas > invoiceTotalHalalas;
+  const canSubmit = !isSubmitting && (pending !== undefined || (isReasonValid && isAmountValid));
 
   const createSaudiCreditNote = trpc.saudiBilling.createCreditNote.useMutation();
-  const applyAdjustmentMutation = trpc.billing.applyInvoiceAdjustment.useMutation();
+
+  const handleOpenChange = (next: boolean) => {
+    // Keep the dialog up until the server answers, so the outcome is visible.
+    if (!next && isSubmitting) return;
+    onOpenChange(next);
+  };
 
   const handleIssueCreditNote = async () => {
     if (!canSubmit) return;
 
     setIsSubmitting(true);
+    setErrorMessage(null);
+    // A retry resends the stored attempt: same key, same content.
+    const attempt: CreditAttempt = pending ?? {
+      payload: {
+        invoiceId: invoice.id,
+        reasonCode,
+        reasonText: reasonExplanation.trim(),
+        idempotencyKey,
+        ...creditRequest,
+      },
+      totalHalalas: creditTotalHalalas,
+    };
+    pendingCredits.set(invoice.id, attempt);
     try {
-      // Build detailed audit reason combining code and text
-      const selectedReasonMeta = REASON_CODES.find((r) => r.code === reasonCode);
-      const combinedReason = `[Credit Note - ${selectedReasonMeta?.labelAr} / ${selectedReasonMeta?.labelEn}]: ${reasonExplanation.trim()}`;
-
-      // 1. Try saudiBilling.createCreditNote
-      let handledViaSaudi = false;
-      try {
-        await createSaudiCreditNote.mutateAsync({
-          invoiceId: invoice.id,
-          reasonCode,
-          reasonText: reasonExplanation.trim(),
-          amount: creditTotal.toFixed(2),
-          creditLines:
-            creditMode === "lines"
-              ? Object.entries(selectedLines)
-                  .filter(([_, v]) => v.selected && v.quantity > 0)
-                  .map(([lineId, v]) => ({
-                    lineId,
-                    quantity: v.quantity,
-                  }))
-              : undefined,
-          idempotencyKey,
-        });
-        handledViaSaudi = true;
-      } catch (e: any) {
-        const code = e?.data?.code;
-        if (code === "CONFLICT") {
-          // Same idempotency key: this credit note was already issued.
-          toast.info(
-            isAr
-              ? "تم إصدار هذا الإشعار الدائن مسبقاً (حماية من التكرار)"
-              : "This credit note was already issued (duplicate protection)"
-          );
-          onOpenChange(false);
-          return;
-        }
-        // A rejection (void/draft invoice, invalid lines, no permission) must be
-        // shown, not bypassed by posting a plain credit adjustment instead.
-        if (
-          code === "BAD_REQUEST" ||
-          code === "FORBIDDEN" ||
-          code === "UNAUTHORIZED" ||
-          code === "TOO_MANY_REQUESTS"
-        ) {
-          throw e;
-        }
-        console.warn("saudiBilling.createCreditNote error, trying fallback:", e);
-      }
-
-      // 2. Fallback to core applyInvoiceAdjustment if saudiBilling had an issue
-      if (!handledViaSaudi) {
-        await applyAdjustmentMutation.mutateAsync({
-          invoiceId: invoice.id,
-          operationId: idempotencyKey,
-          type: "credit",
-          amount: creditTotal.toFixed(2),
-          reason: combinedReason,
-        });
-      }
+      await submitLegs({
+        legs: [{ id: attempt.payload.idempotencyKey, payload: attempt.payload }],
+        recordedIds: [],
+        priorUnknown: pending !== undefined,
+        send: (payload) => createSaudiCreditNote.mutateAsync(payload),
+      });
+      pendingCredits.clear(invoice.id);
+      setPending(undefined);
 
       toast.success(
         isAr
-          ? `تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatSar(creditTotal)}`
-          : `Credit note issued for ${creditTotal.toFixed(2)} SAR`
+          ? `تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatHalalas(attempt.totalHalalas)}`
+          : `Credit note issued for ${formatHalalas(attempt.totalHalalas)}`
       );
 
       utils.billing.listInvoices.invalidate();
@@ -321,19 +309,31 @@ export function CreditNoteDialog({
       onOpenChange(false);
     } catch (err: any) {
       console.error("Failed to issue credit note:", err);
-      toast.error(
-        err?.message ||
+      const kind = err instanceof InvoiceSubmitError ? err.kind : "unknown";
+      let message: string;
+      if (kind === "unknown") {
+        setPending(attempt);
+        message = unknownOutcomeMessage(isAr);
+      } else {
+        pendingCredits.clear(invoice.id);
+        setPending(undefined);
+        message =
+          err.message ||
           (isAr
             ? "فشل إصدار الإشعار الدائن. يرجى مراجعة المدخلات."
-            : "Couldn't issue the credit note. Please check the details.")
-      );
+            : "Couldn't issue the credit note. Please check the details.");
+      }
+      utils.billing.getInvoice.invalidate({ id: invoice.id });
+      utils.saudiBilling.listCreditNotes.invalidate({ invoiceId: invoice.id });
+      setErrorMessage(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-3xl border-border bg-card p-6 shadow-2xl text-start">
         <DialogHeader className="border-b border-border pb-4 space-y-1">
           <div className="flex items-center justify-between">
@@ -343,15 +343,17 @@ export function CreditNoteDialog({
               </div>
               <div>
                 <DialogTitle className="text-xl font-bold font-heading">
-                  إصدار إشعار دائن ضريبي / Issue Credit Note
+                  {isAr ? "إصدار إشعار دائن ضريبي" : "Issue credit note"}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  إنشاء إشعار دائن مرتبط بالفاتورة الضريبية وفقاً لمتطلبات هيئة الزكاة والضريبة والجمارك (ZATCA)
+                  {isAr
+                    ? "إنشاء إشعار دائن مرتبط بالفاتورة الضريبية وفقاً لمتطلبات هيئة الزكاة والضريبة والجمارك (ZATCA)"
+                    : "Create a credit note linked to the tax invoice, as ZATCA requires"}
                 </DialogDescription>
               </div>
             </div>
             <Badge variant="outline" className="font-mono text-xs">
-              {invoice.invoiceNumber || "فاتورة"}
+              {invoice.invoiceNumber || (isAr ? "فاتورة" : "Invoice")}
             </Badge>
           </div>
 
@@ -359,7 +361,7 @@ export function CreditNoteDialog({
           <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-3 text-start">
             <div className="border-e border-border/60 pe-2">
               <span className="text-[11px] text-muted-foreground block">
-                الفاتورة الأصلية
+                {isAr ? "الفاتورة الأصلية" : "Original invoice"}
               </span>
               <span className="font-mono text-xs font-semibold">
                 {invoice.invoiceNumber || invoice.id.slice(0, 8)}
@@ -367,15 +369,15 @@ export function CreditNoteDialog({
             </div>
             <div className="border-e border-border/60 pe-2">
               <span className="text-[11px] text-muted-foreground block">
-                إجمالي الفاتورة
+                {isAr ? "إجمالي الفاتورة" : "Invoice total"}
               </span>
               <span className="font-mono text-xs font-semibold tabular-nums">
-                {formatSar(invoice.total)}
+                {formatMoney(invoice.total)}
               </span>
             </div>
             <div>
               <span className="text-[11px] text-muted-foreground block">
-                العميل
+                {isAr ? "العميل" : "Client"}
               </span>
               <span className="text-xs font-medium truncate block">
                 {invoice.clientName || "—"}
@@ -384,39 +386,58 @@ export function CreditNoteDialog({
           </div>
         </DialogHeader>
 
-        <div className="space-y-4 py-2">
+        {errorMessage && (
+          <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive">
+            {errorMessage}
+            {pending && ` (${formatHalalas(pending.totalHalalas)})`}
+          </p>
+        )}
+
+        <fieldset disabled={pending !== undefined || isSubmitting} className="min-w-0 space-y-4 py-2">
           {/* Legal Notice Alert */}
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-300">
             <Info className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
-              <strong>تنبيه نظامي:</strong> لا يجوز تعديل أو حذف بنود الفاتورة الضريبية بعد إصدارها. إصدار الإشعار الدائن ينشئ وثيقة ضريبية جديدة ومستقلة تعكس استرداد أو تعديل الضريبة (15% VAT).
+              {isAr ? (
+                <>
+                  <strong>تنبيه نظامي:</strong> لا يجوز تعديل أو حذف بنود الفاتورة الضريبية بعد إصدارها. إصدار الإشعار الدائن ينشئ وثيقة ضريبية جديدة ومستقلة تعكس استرداد أو تعديل الضريبة (15% VAT).
+                </>
+              ) : (
+                <>
+                  <strong>Compliance notice:</strong> lines on an issued tax invoice cannot be edited or deleted. A credit note is a separate tax document that reverses the amount and its 15% VAT.
+                </>
+              )}
             </div>
           </div>
 
           {/* Mode Switch: Line items vs Amount */}
           {invoiceItems.length > 0 && (
             <div className="flex items-center justify-between rounded-lg border border-border bg-background p-2">
-              <span className="text-xs font-medium">طريقة تحديد المرتجع / الخصم:</span>
+              <span className="text-xs font-medium">
+                {isAr ? "طريقة تحديد المرتجع / الخصم:" : "Credit by:"}
+              </span>
               <div className="flex items-center gap-1">
                 <Button
                   type="button"
                   variant={creditMode === "lines" ? "default" : "outline"}
+                  aria-pressed={creditMode === "lines"}
                   size="sm"
                   className="h-7 text-xs gap-1"
                   onClick={() => setCreditMode("lines")}
                 >
                   <ListFilter className="h-3 w-3" />
-                  تحديد بنود الفاتورة
+                  {isAr ? "تحديد بنود الفاتورة" : "Invoice lines"}
                 </Button>
                 <Button
                   type="button"
                   variant={creditMode === "amount" ? "default" : "outline"}
+                  aria-pressed={creditMode === "amount"}
                   size="sm"
                   className="h-7 text-xs gap-1"
                   onClick={() => setCreditMode("amount")}
                 >
                   <Percent className="h-3 w-3" />
-                  مبلغ مالي جزئي
+                  {isAr ? "مبلغ مالي جزئي" : "Partial amount"}
                 </Button>
               </div>
             </div>
@@ -426,11 +447,12 @@ export function CreditNoteDialog({
           {creditMode === "lines" && invoiceItems.length > 0 && (
             <div className="rounded-lg border border-border overflow-hidden bg-background">
               <div className="bg-muted/40 px-3 py-2 text-xs font-semibold border-b border-border">
-                اختر البنود والكميات المراد عكسها / Return Lines
+                {isAr ? "اختر البنود والكميات المراد عكسها" : "Choose the lines and quantities to credit"}
               </div>
               <div className="max-h-56 overflow-y-auto divide-y divide-border">
                 {invoiceItems.map((item) => {
                   const sel = selectedLines[item.id] || { selected: false, quantity: 1 };
+                  const line = sel.selected ? lineCreditHalalas(item.id, sel.quantity) : null;
                   return (
                     <div
                       key={item.id}
@@ -451,7 +473,7 @@ export function CreditNoteDialog({
                             {item.description}
                           </p>
                           <p className="text-[11px] text-muted-foreground font-mono">
-                            سعر الوحدة: {formatSar(item.unitPrice)} · الكمية الأصلية: {item.quantity}
+                            {isAr ? "سعر الوحدة:" : "Unit price:"} {formatMoney(item.unitPrice)} · {isAr ? "الكمية الأصلية:" : "Original qty:"} {item.quantity}
                           </p>
                         </div>
                       </div>
@@ -459,11 +481,11 @@ export function CreditNoteDialog({
                       <div className="flex items-center gap-3">
                         {sel.selected && (
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] text-muted-foreground">الكمية:</span>
+                            <span className="text-[11px] text-muted-foreground">{isAr ? "الكمية:" : "Qty:"}</span>
                             <Input
                               type="number"
                               min="0.001"
-                              step="1"
+                              step="any"
                               max={item.quantity}
                               value={sel.quantity}
                               onChange={(e) =>
@@ -475,9 +497,7 @@ export function CreditNoteDialog({
                           </div>
                         )}
                         <span className="font-mono font-semibold tabular-nums min-w-[70px] text-end">
-                          {sel.selected
-                            ? formatSar(Number(item.unitPrice) * sel.quantity * (item.taxable !== false ? 1.15 : 1))
-                            : "—"}
+                          {line !== null ? formatHalalas(line) : "—"}
                         </span>
                       </div>
                     </div>
@@ -491,7 +511,9 @@ export function CreditNoteDialog({
           {creditMode === "amount" && (
             <div className="rounded-lg border border-border p-4 bg-background space-y-2">
               <label htmlFor="credit-note-amount" className="text-xs font-semibold block">
-                مبلغ الإشعار الدائن شامل ضريبة القيمة المضافة 15% (SAR) *
+                {isAr
+                  ? "مبلغ الإشعار الدائن شامل ضريبة القيمة المضافة 15% (ر.س) *"
+                  : "Credit amount including 15% VAT (SAR) *"}
               </label>
               <div className="relative">
                 <Input
@@ -499,34 +521,63 @@ export function CreditNoteDialog({
                   type="number"
                   step="0.01"
                   min="0.01"
-                  max={invoiceTotalNumber}
+                  max={invoiceTotalHalalas / 100}
                   value={customAmount}
                   onChange={(e) => setCustomAmount(e.target.value)}
                   placeholder="0.00"
+                  aria-invalid={customAmount.trim() !== "" && customAmountHalalas === null}
                   className="font-mono text-base font-semibold pe-12 tabular-nums"
                 />
                 <span className="absolute end-3 top-2.5 text-xs font-bold text-muted-foreground pointer-events-none">
-                  ر.س.
+                  {isAr ? "ر.س." : "SAR"}
                 </span>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                سيتم احتساب القيمة الأساسية وضريبة 15% تلقائياً وفقاً لقواعد هيئة الزكاة.
-              </p>
+              {customAmount.trim() !== "" && customAmountHalalas === null ? (
+                <p className="text-[11px] text-destructive">
+                  {isAr
+                    ? "أدخل مبلغاً صحيحاً بخانتين عشريتين كحد أقصى."
+                    : "Enter a valid amount with at most two decimals."}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  {isAr
+                    ? "سيتم احتساب القيمة الأساسية وضريبة 15% تلقائياً وفقاً لقواعد هيئة الزكاة."
+                    : "The net amount and 15% VAT are worked out automatically under ZATCA rules."}
+                </p>
+              )}
             </div>
+          )}
+
+          {isOverInvoiceTotal && (
+            <p className="rounded-md bg-destructive/10 p-2.5 text-xs text-destructive">
+              {isAr
+                ? `مبلغ الإشعار الدائن (${formatHalalas(creditTotalHalalas)}) يتجاوز إجمالي الفاتورة (${formatHalalas(invoiceTotalHalalas)}).`
+                : `The credit (${formatHalalas(creditTotalHalalas)}) is more than the invoice total (${formatHalalas(invoiceTotalHalalas)}).`}
+            </p>
           )}
 
           {/* Reason Code Dropdown (Mandatory) */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold block text-foreground">
-              سبب إصدار الإشعار الدائن (إلزامي وفقاً لـ ZATCA) *
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <span
+              id="credit-note-reason-code-label"
+              className="text-xs font-semibold block text-foreground"
+            >
+              {isAr
+                ? "سبب إصدار الإشعار الدائن (إلزامي وفقاً لـ ZATCA) *"
+                : "Reason for the credit note (required by ZATCA) *"}
+            </span>
+            <div
+              role="group"
+              aria-labelledby="credit-note-reason-code-label"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+            >
               {REASON_CODES.map((reason) => {
                 const isSelected = reasonCode === reason.code;
                 return (
                   <button
                     key={reason.code}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => setReasonCode(reason.code)}
                     className={`flex flex-col items-start p-2.5 rounded-lg border text-start transition-all ${
                       isSelected
@@ -536,12 +587,12 @@ export function CreditNoteDialog({
                   >
                     <div className="flex items-center justify-between w-full">
                       <span className="font-semibold text-xs text-foreground">
-                        {reason.labelAr}
+                        {isAr ? reason.labelAr : reason.labelEn}
                       </span>
                       {isSelected && <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
                     </div>
                     <span className="text-[10px] text-muted-foreground mt-0.5">
-                      {reason.labelEn}
+                      {isAr ? reason.descriptionAr : reason.descriptionEn}
                     </span>
                   </button>
                 );
@@ -553,10 +604,12 @@ export function CreditNoteDialog({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label htmlFor="credit-note-reason" className="text-xs font-semibold text-foreground">
-                شرح وتفاصيل السبب (إلزامي، 5 أحرف كحد أدنى) *
+                {isAr
+                  ? "شرح وتفاصيل السبب (إلزامي، 5 أحرف كحد أدنى) *"
+                  : "Explain the reason (required, at least 5 characters) *"}
               </label>
-              <span className={`text-[11px] font-mono ${reasonExplanation.trim().length >= 5 ? "text-muted-foreground" : "text-destructive"}`}>
-                {reasonExplanation.trim().length} / 500
+              <span className={`text-[11px] font-mono ${isReasonValid ? "text-muted-foreground" : "text-destructive"}`}>
+                {trimmedReasonLength} / {REASON_MAX_LENGTH}
               </span>
             </div>
             <Textarea
@@ -564,13 +617,19 @@ export function CreditNoteDialog({
               rows={3}
               value={reasonExplanation}
               onChange={(e) => setReasonExplanation(e.target.value)}
-              placeholder="اكتب شرحاً وافياً لسبب إصدار الإشعار الدائن لمراجعته ضريبياً ومحاسبياً..."
+              placeholder={
+                isAr
+                  ? "اكتب شرحاً وافياً لسبب إصدار الإشعار الدائن لمراجعته ضريبياً ومحاسبياً..."
+                  : "Explain why this credit note is issued, for the tax and accounting review..."
+              }
               className="text-xs resize-none"
-              maxLength={500}
+              maxLength={REASON_MAX_LENGTH}
             />
             {!isReasonValid && reasonExplanation.length > 0 && (
               <p className="text-[11px] text-destructive">
-                يجب ألا يقل شرح السبب عن 5 أحرف للامتثال للمعايير الرقابية.
+                {isAr
+                  ? "يجب ألا يقل شرح السبب عن 5 أحرف للامتثال للمعايير الرقابية."
+                  : "The explanation needs at least 5 characters for the audit trail."}
               </p>
             )}
           </div>
@@ -578,30 +637,30 @@ export function CreditNoteDialog({
           {/* Credit Note Financial Breakdown Summary */}
           <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1.5 font-mono text-xs">
             <div className="flex items-center justify-between text-muted-foreground">
-              <span>المبلغ الخاضع للضريبة المسترد (Subtotal):</span>
-              <span className="tabular-nums">{formatSar(creditSubtotal)}</span>
+              <span>{isAr ? "المبلغ الخاضع للضريبة المسترد:" : "Net amount credited:"}</span>
+              <span className="tabular-nums">{formatHalalas(creditSubtotalHalalas)}</span>
             </div>
             <div className="flex items-center justify-between text-muted-foreground">
-              <span>ضريبة القيمة المضافة المستردة 15% (VAT 15%):</span>
-              <span className="tabular-nums">{formatSar(creditVat)}</span>
+              <span>{isAr ? "ضريبة القيمة المضافة المستردة 15%:" : "VAT credited (15%):"}</span>
+              <span className="tabular-nums">{formatHalalas(creditVatHalalas)}</span>
             </div>
             <div className="flex items-center justify-between border-t border-border pt-1 font-bold text-sm text-foreground">
-              <span>إجمالي مبلغ الإشعار الدائن (Total Credit Note):</span>
+              <span>{isAr ? "إجمالي مبلغ الإشعار الدائن:" : "Credit note total:"}</span>
               <span className="tabular-nums text-amber-600 dark:text-amber-400">
-                {formatSar(creditTotal)}
+                {formatHalalas(creditTotalHalalas)}
               </span>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <DialogFooter className="gap-2 border-t border-border pt-4">
           <Button
             type="button"
             variant="outline"
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             disabled={isSubmitting}
           >
-            إلغاء
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
           <Button
             type="button"
@@ -612,12 +671,15 @@ export function CreditNoteDialog({
             {isSubmitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                جاري إصدار الإشعار الدائن...
+                {isAr ? "جاري إصدار الإشعار الدائن..." : "Issuing credit note..."}
               </>
             ) : (
               <>
                 <RotateCcw className="h-4 w-4" />
-                تأكيد وإصدار الإشعار الدائن ({formatSar(creditTotal)})
+                {pending
+                  ? isAr ? "إعادة المحاولة" : "Retry"
+                  : isAr ? "تأكيد وإصدار الإشعار الدائن" : "Issue credit note"}{" "}
+                ({formatHalalas(pending?.totalHalalas ?? creditTotalHalalas)})
               </>
             )}
           </Button>

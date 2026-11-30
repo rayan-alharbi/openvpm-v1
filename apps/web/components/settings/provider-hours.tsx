@@ -117,24 +117,37 @@ export function ProviderHours() {
   if (setup.isLoading) {
     return (
       <div className="rounded-lg border border-border p-6">
-        <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+        <Loader2
+          className="mx-auto h-5 w-5 animate-spin text-muted-foreground"
+          aria-label={isAr ? "جارٍ تحميل ساعات العمل" : "Loading provider hours"}
+        />
       </div>
     );
   }
   if (setup.error || !setup.data) {
     return (
-      <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
-        <p className="font-medium">Provider hours could not be loaded.</p>
+      <div
+        role="alert"
+        className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+      >
+        <p className="font-medium">
+          {isAr
+            ? "تعذّر تحميل ساعات عمل الأطباء."
+            : "Provider hours could not be loaded."}
+        </p>
         <p className="mt-1 text-muted-foreground">
-          {setup.error?.message ?? "Refresh and try again."}
+          {setup.error?.message ??
+            (isAr ? "حدّث الصفحة وحاول مرة أخرى." : "Refresh and try again.")}
         </p>
         <Button
+          type="button"
           className="mt-3"
           size="sm"
           variant="outline"
+          disabled={setup.isFetching}
           onClick={() => void setup.refetch()}
         >
-          Try again
+          {isAr ? "إعادة المحاولة" : "Try again"}
         </Button>
       </div>
     );
@@ -151,20 +164,36 @@ export function ProviderHours() {
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
         <div>
           <div className="flex items-center gap-2">
-            <Clock3 className="h-4 w-4 text-primary" />
-            <h3 className="text-sm font-semibold">Provider working hours</h3>
+            <Clock3 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <h3 className="text-sm font-semibold">
+              {isAr ? "ساعات عمل الأطباء" : "Provider working hours"}
+            </h3>
           </div>
           <p className="mt-1 max-w-2xl text-xs text-muted-foreground">
-            Set each veterinarian&apos;s weekly coverage at every clinic. Times
-            use {timezone}. Doctor-required client requests only show configured
-            provider coverage once your clinic saves its first hours.
+            {isAr ? (
+              <>
+                حدّد التغطية الأسبوعية لكل طبيب بيطري في كل فرع. الأوقات بتوقيت{" "}
+                <span dir="ltr">{timezone}</span>. لا تظهر طلبات العملاء التي
+                تتطلب طبيباً إلا ضمن التغطية المحددة بعد أن تحفظ العيادة أول
+                ساعات عمل.
+              </>
+            ) : (
+              <>
+                Set each veterinarian&apos;s weekly coverage at every clinic. Times
+                use {timezone}. Doctor-required client requests only show configured
+                provider coverage once your clinic saves its first hours.
+              </>
+            )}
           </p>
         </div>
         {locations.length > 0 ? (
           <label className="text-xs font-medium text-muted-foreground">
-            Clinic location
+            {isAr ? "فرع العيادة" : "Clinic location"}
             <select
-              aria-label="Provider hours clinic location"
+              aria-label={
+                isAr ? "فرع العيادة لساعات عمل الأطباء" : "Provider hours clinic location"
+              }
+              disabled={save.isPending}
               className="mt-1 block h-9 min-w-48 rounded-md border border-input bg-background px-3 text-sm text-foreground"
               value={selectedLocation?.id ?? ""}
               onChange={(event) => {
@@ -177,7 +206,7 @@ export function ProviderHours() {
               {locations.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name}
-                  {location.isPrimary ? " (primary)" : ""}
+                  {location.isPrimary ? (isAr ? " (رئيسي)" : " (primary)") : ""}
                 </option>
               ))}
             </select>
@@ -187,12 +216,15 @@ export function ProviderHours() {
 
       {!selectedLocation ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-          Add an active clinic location before setting provider hours.
+          {isAr
+            ? "أضف فرعاً نشطاً للعيادة قبل تحديد ساعات عمل الأطباء."
+            : "Add an active clinic location before setting provider hours."}
         </div>
       ) : providers.length === 0 ? (
         <div className="rounded-md bg-muted/50 p-4 text-sm text-muted-foreground">
-          Mark at least one active staff member as a veterinarian provider to
-          configure appointment coverage.
+          {isAr
+            ? "حدّد موظفاً نشطاً واحداً على الأقل كطبيب بيطري لإعداد تغطية المواعيد."
+            : "Mark at least one active staff member as a veterinarian provider to configure appointment coverage."}
         </div>
       ) : (
         <div className="space-y-3">
@@ -217,21 +249,24 @@ export function ProviderHours() {
                     <p className="text-sm font-medium">{provider.name}</p>
                     <p className="text-xs text-muted-foreground">
                       {windows.length === 0
-                        ? `No hours set at ${selectedLocation.name}`
-                        : `${dayCount} day${dayCount === 1 ? "" : "s"} · ${windows.length} working window${windows.length === 1 ? "" : "s"}`}
+                        ? isAr
+                          ? `لا توجد ساعات محددة في ${selectedLocation.name}`
+                          : `No hours set at ${selectedLocation.name}`
+                        : isAr
+                          ? `عدد الأيام: ${dayCount} · عدد الفترات: ${windows.length}`
+                          : `${dayCount} day${dayCount === 1 ? "" : "s"} · ${windows.length} working window${windows.length === 1 ? "" : "s"}`}
                     </p>
                     {homeLocation ? (
                       <p className="text-xs text-muted-foreground">
-                        Home base: {homeLocation.name}
+                        {isAr ? "الفرع الأساسي: " : "Home base: "}
+                        {homeLocation.name}
                       </p>
                     ) : null}
                     {provider.unspecifiedWindowCount > 0 ? (
                       <p className="text-xs text-amber-700">
-                        {provider.unspecifiedWindowCount} legacy practice-wide
-                        working{" "}
-                        {provider.unspecifiedWindowCount === 1
-                          ? "window"
-                          : "windows"}
+                        {isAr
+                          ? `فترات عمل قديمة على مستوى العيادة كلها: ${provider.unspecifiedWindowCount}`
+                          : `${provider.unspecifiedWindowCount} legacy practice-wide working ${provider.unspecifiedWindowCount === 1 ? "window" : "windows"}`}
                       </p>
                     ) : null}
                   </div>
@@ -250,7 +285,13 @@ export function ProviderHours() {
                       setDraft(windows.map((window) => ({ ...window })));
                     }}
                   >
-                    {editing ? "Close editor" : "Set hours"}
+                    {editing
+                      ? isAr
+                        ? "إغلاق المحرر"
+                        : "Close editor"
+                      : isAr
+                        ? "تحديد الساعات"
+                        : "Set hours"}
                   </Button>
                 </div>
 
@@ -322,6 +363,7 @@ export function ProviderHours() {
                                     }
                                     className="h-8 w-32"
                                     type="time"
+                                    disabled={save.isPending}
                                     value={window.startTime}
                                     onChange={(event) =>
                                       setDraft((current) =>
@@ -348,6 +390,7 @@ export function ProviderHours() {
                                     }
                                     className="h-8 w-32"
                                     type="time"
+                                    disabled={save.isPending}
                                     value={window.endTime}
                                     onChange={(event) =>
                                       setDraft((current) =>
@@ -369,8 +412,10 @@ export function ProviderHours() {
                                         ? `حذف فترة عمل يوم ${DAYS_AR[dayOfWeek]}`
                                         : `Remove ${dayName} working window`
                                     }
+                                    type="button"
                                     size="sm"
                                     variant="ghost"
+                                    disabled={save.isPending}
                                     onClick={() =>
                                       setDraft((current) =>
                                         current.filter(
@@ -380,14 +425,18 @@ export function ProviderHours() {
                                       )
                                     }
                                   >
-                                    <Trash2 className="h-4 w-4" />
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                                   </Button>
                                 </div>
                               ))}
-                              {windows.length < 3 ? (
+                              {windows.length < 3 &&
+                              (windows.at(-1)?.window.endTime ?? "00:00") <
+                                "23:59" ? (
                                 <Button
+                                  type="button"
                                   size="sm"
                                   variant="ghost"
+                                  disabled={save.isPending}
                                   onClick={() =>
                                     setDraft((current) => [
                                       ...current,
@@ -416,7 +465,7 @@ export function ProviderHours() {
                     </div>
 
                     {validationError ? (
-                      <p className="text-xs text-destructive">
+                      <p role="alert" className="text-xs text-destructive">
                         {validationError}
                       </p>
                     ) : null}

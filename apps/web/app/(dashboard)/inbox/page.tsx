@@ -340,6 +340,14 @@ export default function InboxPage() {
     }
   }, [inboxSettingsError, inboxSettingsMissing]);
 
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!selectedClientId || !timeline?.length) return;
+    // The thread renders oldest-first; keep the newest message in view when a
+    // conversation opens or a new message arrives.
+    threadEndRef.current?.scrollIntoView({ block: "end" });
+  }, [selectedClientId, timeline]);
+
   const externalComposeRequest = useRef<{
     fingerprint: string;
     requestId: string;
@@ -471,11 +479,10 @@ export default function InboxPage() {
         id: `client:${item.clientId}`,
         clientId: item.clientId,
         clientName:
-          item.clientFirstName && item.clientLastName
-            ? `${item.clientFirstName} ${item.clientLastName}`
-            : isAr
-              ? "عميل غير معروف"
-              : "Unknown Client",
+          [item.clientFirstName, item.clientLastName]
+            .map((part) => part?.trim())
+            .filter(Boolean)
+            .join(" ") || (isAr ? "عميل غير معروف" : "Unknown Client"),
         latest: item,
         unreadCount,
       };
@@ -578,6 +585,19 @@ export default function InboxPage() {
       content: trimmedContent,
       ...(requestId ? { requestId } : {}),
     });
+  }
+
+  function handleSelectSearchedClient(client: ClientSearchResult) {
+    // The client may already have an unread conversation in the rail; opening
+    // it from search should clear the unread badge the same way a rail click does.
+    const existing = conversationGroups.find(
+      (group) => group.kind === "client" && group.clientId === client.id,
+    );
+    handleSelectClient(
+      client.id,
+      `${client.firstName} ${client.lastName}`,
+      existing?.unreadCount ?? 0,
+    );
   }
 
   function handleNewMessage() {
@@ -801,7 +821,19 @@ export default function InboxPage() {
               <EmptyState
                 className="border-0 bg-transparent p-8"
                 icon={InboxIcon}
-                title={isAr ? "لا توجد رسائل بعد" : "No messages yet"}
+                title={
+                  filter === "unread"
+                    ? isAr
+                      ? "لا توجد رسائل غير مقروءة"
+                      : "No unread messages"
+                    : filter === "sent"
+                      ? isAr
+                        ? "لا توجد رسائل مُرسلة"
+                        : "No sent messages"
+                      : isAr
+                        ? "لا توجد رسائل بعد"
+                        : "No messages yet"
+                }
               />
             ) : (
               conversationGroups.map((group) => {
@@ -917,7 +949,9 @@ export default function InboxPage() {
               type="button"
               onClick={() => {
                 setSelectedClientId(null);
+                setSelectedClientName("");
                 setSelectedUnmatched(null);
+                setLinkClientSearch("");
                 setNewMessageMode(false);
               }}
               className="flex items-center gap-1.5 border-b border-border px-4 py-2 text-sm text-muted-foreground hover:text-foreground md:hidden"
@@ -963,12 +997,7 @@ export default function InboxPage() {
                     <button
                       key={client.id}
                       type="button"
-                      onClick={() =>
-                        handleSelectClient(
-                          client.id,
-                          `${client.firstName} ${client.lastName}`,
-                        )
-                      }
+                      onClick={() => handleSelectSearchedClient(client)}
                       className="w-full text-start px-3 py-2 rounded-md hover:bg-accent transition-colors"
                     >
                       <div className="text-sm font-medium">
@@ -1000,14 +1029,6 @@ export default function InboxPage() {
             <div className="flex-1 flex flex-col min-h-0">
               <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedUnmatched(null)}
-                    aria-label={isAr ? "العودة إلى المحادثات" : "Back to conversations"}
-                    className="lg:hidden p-1 hover:bg-accent rounded"
-                  >
-                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-                  </button>
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
                     <AlertCircle className="h-4 w-4" />
                   </div>
@@ -1026,7 +1047,7 @@ export default function InboxPage() {
                 <div className="flex justify-start">
                   <div className="max-w-[70%] rounded-lg bg-muted px-3 py-2">
                     <div className="flex items-center gap-1.5 mb-1 text-muted-foreground">
-                      <ArrowLeft className="h-3 w-3" />
+                      <ArrowLeft className="h-3 w-3 rtl:rotate-180" />
                       <SelectedUnmatchedIcon className="h-3 w-3" />
                       <span className="text-[10px] uppercase font-medium">
                         {selectedUnmatchedChannel}
@@ -1160,14 +1181,6 @@ export default function InboxPage() {
               {/* Conversation header */}
               <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedClientId(null)}
-                    aria-label={isAr ? "العودة إلى المحادثات" : "Back to conversations"}
-                    className="lg:hidden p-1 hover:bg-accent rounded"
-                  >
-                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-                  </button>
                   <div className="min-w-0">
                     <h3 className="truncate font-medium text-sm">
                       {selectedClientName}
@@ -1287,8 +1300,9 @@ export default function InboxPage() {
                             </p>
                           )}
 
-                          <p className="text-sm whitespace-pre-wrap">
-                            {msg.content}
+                          <p className="text-sm whitespace-pre-wrap break-words">
+                            {msg.content ||
+                              (isAr ? "بدون محتوى" : "No content")}
                           </p>
 
                           <div
@@ -1326,6 +1340,7 @@ export default function InboxPage() {
                     }
                   />
                 )}
+                <div ref={threadEndRef} aria-hidden="true" />
               </div>
 
               {/* Compose area */}
@@ -1381,6 +1396,13 @@ export default function InboxPage() {
                     {isAr ? "إرسال" : "Send"}
                   </Button>
                 </div>
+                {composeContent.length > composeContentMaxLength ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {isAr
+                      ? `الرسالة أطول من الحد المسموح لهذه القناة (${composeContent.length} / ${composeContentMaxLength} حرفاً).`
+                      : `Message is longer than this channel allows (${composeContent.length} / ${composeContentMaxLength} characters).`}
+                  </p>
+                ) : null}
                 {smsStatusUnavailable ? (
                   <p className="text-xs text-muted-foreground">
                     {isAr
@@ -1424,6 +1446,15 @@ export default function InboxPage() {
                     ? "اختر محادثة من القائمة لقراءتها والرد عليها."
                     : "Pick a conversation from the list to read and reply."
                 }
+              />
+            </div>
+          ) : filter !== "all" || inboxListLoading || inboxListError ? (
+            /* Filtered tab is empty, or the list is still loading/failed */
+            <div className="flex-1 flex items-center justify-center">
+              <EmptyState
+                className="border-0 bg-transparent"
+                icon={MessageSquare}
+                title={isAr ? "اختر محادثة" : "Select a conversation"}
               />
             </div>
           ) : (

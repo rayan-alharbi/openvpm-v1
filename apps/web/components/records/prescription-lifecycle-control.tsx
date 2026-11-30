@@ -36,6 +36,12 @@ export interface PrescriptionLifecycleControlProps {
   onChanged: () => void | Promise<void>;
 }
 
+const DISPENSE_CHARGE_STATUS_AR: Record<string, string> = {
+  pending: "بانتظار الفوترة",
+  invoiced: "مُفوترة",
+  waived: "معفاة من الرسوم",
+};
+
 function formatEventTime(
   value: Date | string,
   timeZone?: string | null,
@@ -266,9 +272,9 @@ export function PrescriptionLifecycleControl({
           />
           {mode === "refill" && !isExternalPrescription ? (
             <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
-              Controlled-substance log entries are not automated. If applicable,
-              complete the required controlled drug record separately before
-              dispensing.
+              {isAr
+                ? "قيود سجل الأدوية المراقبة غير مؤتمتة. عند الحاجة، أكمل سجل الدواء المراقب المطلوب بشكل منفصل قبل الصرف."
+                : "Controlled-substance log entries are not automated. If applicable, complete the required controlled drug record separately before dispensing."}
             </p>
           ) : null}
           <div className="mt-2 flex justify-end gap-2">
@@ -349,19 +355,48 @@ export function PrescriptionLifecycleControl({
                   </p>
                   {event.eventType === "refill_dispensed" ? (
                     <p className="text-muted-foreground">
-                      Dispensed {event.quantity}; {event.refillsAfter} refill
-                      {event.refillsAfter === 1 ? "" : "s"} remaining
+                      {isAr ? (
+                        <>
+                          صُرف {event.quantity}؛ المتبقي من إعادات الصرف:{" "}
+                          {event.refillsAfter}
+                        </>
+                      ) : (
+                        <>
+                          Dispensed {event.quantity}; {event.refillsAfter} refill
+                          {event.refillsAfter === 1 ? "" : "s"} remaining
+                        </>
+                      )}
                     </p>
                   ) : event.eventType === "refill_authorized" ? (
                     <p className="text-muted-foreground">
-                      External refill authorized; {event.refillsAfter} refill
-                      {event.refillsAfter === 1 ? "" : "s"} remaining
+                      {isAr ? (
+                        <>
+                          اعتُمدت إعادة صرف خارجية؛ المتبقي من إعادات الصرف:{" "}
+                          {event.refillsAfter}
+                        </>
+                      ) : (
+                        <>
+                          External refill authorized; {event.refillsAfter} refill
+                          {event.refillsAfter === 1 ? "" : "s"} remaining
+                        </>
+                      )}
                     </p>
                   ) : null}
                   {event.dispenseChargeStatus ? (
                     <p className="mt-1 font-medium">
-                      Billing: {event.dispenseChargeStatus}
-                      {event.dispenseChargeInvoiceId ? " on invoice" : ""}
+                      {isAr ? (
+                        <>
+                          الفوترة:{" "}
+                          {DISPENSE_CHARGE_STATUS_AR[event.dispenseChargeStatus] ??
+                            event.dispenseChargeStatus}
+                          {event.dispenseChargeInvoiceId ? " على فاتورة" : ""}
+                        </>
+                      ) : (
+                        <>
+                          Billing: {event.dispenseChargeStatus}
+                          {event.dispenseChargeInvoiceId ? " on invoice" : ""}
+                        </>
+                      )}
                     </p>
                   ) : null}
                   {event.reason ? <p className="mt-1">{event.reason}</p> : null}

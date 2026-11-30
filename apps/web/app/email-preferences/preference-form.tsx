@@ -10,21 +10,31 @@ type State = "ready" | "saving" | "saved" | "error";
 export function EmailPreferenceForm({ token }: { token: string }) {
   const isAr = useOptionalLocale() === "ar";
   const [state, setState] = useState<State>(token ? "ready" : "error");
-  const [error, setError] = useState(
-    token
-      ? ""
-      : isAr
-        ? "رابط تفضيلات البريد هذا غير صالح أو غير مكتمل."
-        : "This email preference link is invalid or incomplete.",
+  // Store which error happened, not its text, so switching language on this
+  // page re-renders the message in the new language.
+  const [error, setError] = useState<"" | "invalid" | "save">(
+    token ? "" : "invalid",
   );
+  const [serverError, setServerError] = useState<string | null>(null);
   const saveFailed = isAr
     ? "تعذّر حفظ هذا التفضيل. حاول مرة أخرى."
     : "We could not save that preference. Try again.";
+  const errorText =
+    error === "invalid"
+      ? isAr
+        ? "رابط تفضيلات البريد هذا غير صالح أو غير مكتمل."
+        : "This email preference link is invalid or incomplete."
+      : error === "save"
+        ? !isAr && serverError
+          ? serverError
+          : saveFailed
+        : "";
 
   async function unsubscribe() {
     if (state === "saving") return;
     setState("saving");
     setError("");
+    setServerError(null);
     try {
       const response = await fetch(
         `/api/email-preferences/unsubscribe?token=${encodeURIComponent(token)}`,
@@ -39,15 +49,12 @@ export function EmailPreferenceForm({ token }: { token: string }) {
         error?: string;
       };
       if (!response.ok) {
-        throw new Error(isAr ? saveFailed : result.error ?? saveFailed);
+        setServerError(result.error ?? null);
+        throw new Error(result.error ?? "save failed");
       }
       setState("saved");
-    } catch (cause) {
-      setError(
-        !isAr && cause instanceof Error && cause.message
-          ? cause.message
-          : saveFailed,
-      );
+    } catch {
+      setError("save");
       setState("error");
     }
   }
@@ -86,9 +93,9 @@ export function EmailPreferenceForm({ token }: { token: string }) {
         ) : null}
         {isAr ? "إيقاف الرسائل الاختيارية" : "Turn off optional emails"}
       </Button>
-      {error ? (
+      {errorText ? (
         <p className="text-sm text-destructive" role="alert">
-          {error}
+          {errorText}
         </p>
       ) : (
         <p className="text-center text-xs text-muted-foreground">

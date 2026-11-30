@@ -211,7 +211,7 @@ describe("onboarding UI states", () => {
       "trimmedName.length > 0 && trimmedName.length > PRACTICE_NAME_MAX_LENGTH",
     );
     expect(practiceBasics).toContain("if (practiceNameInvalid) return false");
-    expect(practiceBasics).toContain("if (!country) return false");
+    expect(practiceBasics).toContain("if (!country || !ownerRole) return false");
     expect(practiceBasics).toContain(
       "practice.jurisdictionConfirmed && isClinicRegionCode(savedCountry)",
     );
@@ -228,7 +228,7 @@ describe("onboarding UI states", () => {
     );
     expect(practiceBasics).toContain('id="ob-practice-name-error"');
     expect(practiceBasics).toContain(
-      "Practice name must be at most {PRACTICE_NAME_MAX_LENGTH} characters.",
+      "`Practice name must be at most ${PRACTICE_NAME_MAX_LENGTH} characters.`",
     );
   });
 

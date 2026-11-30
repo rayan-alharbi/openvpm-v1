@@ -78,17 +78,17 @@ export function PrevisitIntakeFields({
   return (
     <details
       className={cn(
-        "rounded-xl border border-gray-200 bg-gray-50 p-4",
+        "rounded-xl border border-border bg-surface p-4",
         className,
       )}
     >
-      <summary className="cursor-pointer text-sm font-semibold text-gray-900">
+      <summary className="cursor-pointer text-sm font-semibold text-foreground">
         {isAr ? "موقع الزيارة والتفاصيل الصحية" : "Visit location and health details"}
-        <span className="ms-1 font-normal text-gray-500">
+        <span className="ms-1 font-normal text-muted-foreground">
           {isAr ? "(اختياري)" : "(optional)"}
         </span>
       </summary>
-      <p id={descriptionId} className="mt-2 text-xs leading-5 text-gray-500">
+      <p id={descriptionId} className="mt-2 text-xs leading-5 text-muted-foreground">
         {isAr
           ? "شارك مكان الزيارة وأي معلومات تساعد العيادة على الاستعداد. هذه بيانات يقدّمها المالك وتبقى غير مؤكدة حتى يراجعها الفريق الطبي ويؤكدها."
           : "Share where the visit should happen and anything that would help the clinic prepare. These are owner-reported details and remain unverified until the care team reviews and confirms them."}
@@ -101,7 +101,7 @@ export function PrevisitIntakeFields({
             <div key={field.key}>
               <label
                 htmlFor={fieldId}
-                className="mb-1.5 block text-sm font-medium text-gray-700"
+                className="mb-1.5 block text-sm font-medium text-foreground"
               >
                 {isAr ? FIELD_COPY_AR[field.key].label : field.label}
               </label>
@@ -122,7 +122,7 @@ export function PrevisitIntakeFields({
                 placeholder={
                   isAr ? FIELD_COPY_AR[field.key].placeholder : field.placeholder
                 }
-                className="w-full resize-y rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
               />
             </div>
           );

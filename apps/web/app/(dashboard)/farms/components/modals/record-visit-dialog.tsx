@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useId } from "react";
 import { toast } from "sonner";
 import { Herd } from "@/lib/farms/types";
-import { useTranslation } from "@/lib/i18n";
+import { useTranslation, formatNumber } from "@/lib/i18n";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,9 +39,16 @@ export function RecordVisitDialog({
 }: RecordVisitDialogProps) {
   const { t, locale } = useTranslation();
   const isAr = locale === "ar";
-  const [servedCount, setServedCount] = useState<number>(40);
+  const fieldId = useId();
+  // Default to the whole herd rather than an arbitrary 40 heads, which could
+  // exceed a small herd's size.
+  const [servedCount, setServedCount] = useState<number>(herd.currentCount);
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
+
+  useEffect(() => {
+    if (open) setServedCount(herd.currentCount);
+  }, [open, herd.id, herd.currentCount]);
   const utils = trpc.useUtils();
   const recordVisitMutation = trpc.herds.recordVisit.useMutation({
     onError: (err) => toast.error(err.message),
@@ -51,11 +58,23 @@ export function RecordVisitDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!servedCount || servedCount <= 0) {
-      toast.error("يرجى إدخال عدد الرؤوس المشمولة بالزيارة");
+      toast.error(
+        isAr
+          ? "يرجى إدخال عدد الرؤوس المشمولة بالزيارة"
+          : "Enter the number of heads covered by the visit"
+      );
+      return;
+    }
+    if (servedCount > herd.currentCount) {
+      toast.error(
+        isAr
+          ? `لا يمكن أن يتجاوز عدد الرؤوس المشمولة رصيد القطيع (${herd.currentCount} رأس).`
+          : `Heads covered can't exceed the herd's count (${herd.currentCount} heads).`
+      );
       return;
     }
     if (!reason.trim()) {
-      toast.error(t.farms.fields.notes + " / " + t.errors.required);
+      toast.error(t.farms.modals.reason + " / " + t.errors.required);
       return;
     }
 
@@ -78,7 +97,9 @@ export function RecordVisitDialog({
         idempotencyKey,
       });
       toast.success(
-        `تم توثيق الزيارة الميدانية (${servedCount} رأس مشمول). إجمالي رصيد القطيع ثابت عند ${herd.currentCount} رأس.`
+        isAr
+          ? `تم توثيق الزيارة الميدانية (${servedCount} رأس مشمول). إجمالي رصيد القطيع ثابت عند ${herd.currentCount} رأس.`
+          : `Field visit recorded (${servedCount} heads covered). Herd count stays at ${herd.currentCount} heads.`
       );
       onOpenChange(false);
       setReason("");
@@ -106,36 +127,50 @@ export function RecordVisitDialog({
           <div className="rounded-lg border border-teal-200 bg-teal-50/70 dark:border-teal-900/50 dark:bg-teal-950/20 p-3.5 space-y-1.5 text-xs text-teal-950 dark:text-teal-200">
             <div className="flex items-center gap-1.5 font-semibold">
               <CheckCircle2 className="h-4 w-4 text-teal-600 shrink-0" />
-              <span>ضمان ثبات تعداد القطيع العام (Delta = 0)</span>
+              <span>
+                {isAr
+                  ? "ضمان ثبات تعداد القطيع العام (Delta = 0)"
+                  : "Herd count stays unchanged (Delta = 0)"}
+              </span>
             </div>
             <p className="leading-relaxed opacity-90">
-              توثيق فحص أو تحصين الرؤوس (servedCount) يسجل الخدمة الطبية في دفتر
-              الحركات التدقيقي مع إبقاء إجمالي عدد رؤوس القطيع ({herd.currentCount} رأس)
-              دون أي نقصان أو زيادة.
+              {isAr
+                ? `توثيق فحص أو تحصين الرؤوس يسجل الخدمة الطبية في دفتر الحركات التدقيقي مع إبقاء إجمالي عدد رؤوس القطيع (${formatNumber(herd.currentCount, locale)} رأس) دون أي نقصان أو زيادة.`
+                : `Recording an exam or vaccination logs the service in the audit ledger while keeping the herd total (${formatNumber(herd.currentCount, locale)} heads) unchanged.`}
             </p>
           </div>
 
           {/* Served Count */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
-              {t.farms.modals.servedCount} (رأس) *
+            <label
+              htmlFor={`${fieldId}-served`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
+              {t.farms.modals.servedCount} ({isAr ? "رأس" : "heads"}) *
             </label>
             <Input
+              id={`${fieldId}-served`}
               type="number"
               min={1}
+              max={herd.currentCount || undefined}
+              inputMode="numeric"
               value={servedCount || ""}
               onChange={(e) => setServedCount(parseInt(e.target.value, 10) || 0)}
-              placeholder="مثال: 40"
+              placeholder={isAr ? "مثال: 40" : "e.g. 40"}
               required
             />
           </div>
 
           {/* Reason / Procedure */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-reason`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.modals.reason} *
             </label>
             <Input
+              id={`${fieldId}-reason`}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder={
@@ -149,13 +184,21 @@ export function RecordVisitDialog({
 
           {/* Clinical Findings / Notes */}
           <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1.5">
+            <label
+              htmlFor={`${fieldId}-notes`}
+              className="block text-xs font-semibold text-muted-foreground mb-1.5"
+            >
               {t.farms.modals.notes}
             </label>
             <Textarea
+              id={`${fieldId}-notes`}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="الملاحظات السريرية، اللقاح المستخدم، رقم التشغيلة، التوصيات..."
+              placeholder={
+                isAr
+                  ? "الملاحظات السريرية، اللقاح المستخدم، رقم التشغيلة، التوصيات..."
+                  : "Clinical notes, vaccine used, batch number, recommendations..."
+              }
               rows={2}
             />
           </div>
@@ -170,7 +213,12 @@ export function RecordVisitDialog({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || servedCount <= 0 || !reason.trim()}
+              disabled={
+                isSubmitting ||
+                servedCount <= 0 ||
+                servedCount > herd.currentCount ||
+                !reason.trim()
+              }
             >
               {isSubmitting ? (
                 <RefreshCw className="h-4 w-4 animate-spin me-2" />

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PawMark } from "@/components/brand/paw-mark";
+import { LocalizedText } from "@/components/portal/localized-text";
 
 export const metadata: Metadata = {
   title: "Sign Consent - OpenVPM",
@@ -31,7 +32,7 @@ export default function SignLayout({
                 OpenVPM
               </span>
               <span className="text-teal-600 text-sm ms-1.5 font-medium">
-                Consent Form
+                <LocalizedText en="Consent Form" ar="نموذج الموافقة" />
               </span>
             </div>
           </div>
@@ -40,7 +41,7 @@ export default function SignLayout({
       <main id="main-content" className="mx-auto max-w-lg px-4 py-6">{children}</main>
       <footer className="border-t border-gray-100 mt-12">
         <div className="mx-auto max-w-lg px-4 py-6 text-center text-sm text-gray-400">
-          Powered by OpenVPM
+          <LocalizedText en="Powered by OpenVPM" ar="مدعوم من OpenVPM" />
         </div>
       </footer>
     </div>

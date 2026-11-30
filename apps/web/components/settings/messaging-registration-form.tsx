@@ -34,6 +34,15 @@ type FormState = {
   termsUrl: string;
 };
 
+const REGISTRATION_STATUS_LABELS: Record<string, { en: string; ar: string }> = {
+  not_started: { en: "Not started", ar: "لم يبدأ" },
+  pending: { en: "Pending review", ar: "قيد المراجعة" },
+  active: { en: "Active", ar: "مفعّل" },
+  action_required: { en: "Action required", ar: "يتطلب إجراء" },
+  failed: { en: "Failed", ar: "مرفوض" },
+  suspended: { en: "Suspended", ar: "موقوف" },
+};
+
 const EMPTY_FORM: FormState = {
   entityType: "PRIVATE_PROFIT",
   displayName: "",
@@ -109,7 +118,9 @@ export function MessagingRegistrationForm() {
   const save = trpc.messaging.saveRegistration.useMutation({
     onSuccess: () => {
       toast.success(
-        "Carrier registration details saved for administrator review.",
+        isAr
+          ? "تم حفظ بيانات تسجيل المشغّل لمراجعتها من المسؤول."
+          : "Carrier registration details saved for administrator review.",
       );
       setForm((current) => ({ ...current, taxId: "" }));
       setAttested(false);
@@ -125,8 +136,8 @@ export function MessagingRegistrationForm() {
   if (registrationQuery.isLoading || defaultsQuery.isLoading) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border p-5 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading carrier
-        registration…
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{" "}
+        {isAr ? "جارٍ تحميل تسجيل المشغّل…" : "Loading carrier registration…"}
       </div>
     );
   }
@@ -162,13 +173,21 @@ export function MessagingRegistrationForm() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 font-medium">
-            <ShieldCheck className="h-4 w-4" /> US carrier registration
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />{" "}
+            {isAr ? "تسجيل المشغّلين الأمريكيين" : "US carrier registration"}
           </h3>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            US carriers verify the clinic and its texting use case before
-            messages can send. Saving this form does not submit or charge
-            anything; your messaging administrator reviews it first.
+            {isAr
+              ? "تتحقق شركات الاتصالات الأمريكية من العيادة وطريقة استخدامها للرسائل قبل السماح بالإرسال. حفظ هذا النموذج لا يرسل أي طلب ولا يفرض أي رسوم، إذ يراجعه مسؤول الرسائل أولاً."
+              : "US carriers verify the clinic and its texting use case before messages can send. Saving this form does not submit or charge anything; your messaging administrator reviews it first."}
           </p>
+          {submitted ? (
+            <p className="mt-2 max-w-2xl text-xs text-muted-foreground">
+              {isAr
+                ? "أُرسل هذا التسجيل إلى المشغّلين، لذا أصبحت الحقول للقراءة فقط. تواصل مع مسؤول الرسائل لأي تعديل."
+                : "This registration has been submitted to carriers, so the fields are read-only. Contact your messaging administrator to change anything."}
+            </p>
+          ) : null}
         </div>
         {data ? (
           <Badge
@@ -182,7 +201,11 @@ export function MessagingRegistrationForm() {
                     : "secondary"
             }
           >
-            {data.status.replace("_", " ")}
+            {REGISTRATION_STATUS_LABELS[data.status]
+              ? isAr
+                ? REGISTRATION_STATUS_LABELS[data.status]!.ar
+                : REGISTRATION_STATUS_LABELS[data.status]!.en
+              : data.status.replace(/_/g, " ")}
           </Badge>
         ) : null}
       </div>
@@ -190,7 +213,7 @@ export function MessagingRegistrationForm() {
       {data?.statusDetail ? (
         <div className="rounded-md bg-muted/50 p-3 text-sm text-muted-foreground">
           {data.status === "active" ? (
-            <CheckCircle2 className="mr-2 inline h-4 w-4 text-emerald-600" />
+            <CheckCircle2 className="me-2 inline h-4 w-4 text-emerald-600" aria-hidden="true" />
           ) : null}
           {data.statusDetail}
           {data.lastSyncedAt
@@ -204,12 +227,14 @@ export function MessagingRegistrationForm() {
       {defaults ? (
         <div className="rounded-lg border border-primary/20 bg-primary/5 p-4">
           <p className="text-sm font-medium text-foreground">
-            Your clinic&apos;s SMS policies are ready
+            {isAr
+              ? "سياسات الرسائل النصية لعيادتك جاهزة"
+              : "Your clinic’s SMS policies are ready"}
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            OpenVPM hosts the privacy policy, messaging terms, and exact consent
-            disclosure carriers need to review. You can use these links now or
-            replace them with your own public HTTPS pages.
+            {isAr
+              ? "يستضيف OpenVPM سياسة الخصوصية وشروط الرسائل ونص الموافقة الذي يراجعه المشغّلون. يمكنك استخدام هذه الروابط الآن أو استبدالها بصفحات HTTPS عامة خاصة بك."
+              : "OpenVPM hosts the privacy policy, messaging terms, and exact consent disclosure carriers need to review. You can use these links now or replace them with your own public HTTPS pages."}
           </p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs">
             <a
@@ -218,7 +243,8 @@ export function MessagingRegistrationForm() {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
-              Privacy policy <ExternalLink className="h-3 w-3" />
+              {isAr ? "سياسة الخصوصية" : "Privacy policy"}{" "}
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
             <a
               href={defaults.termsUrl}
@@ -226,7 +252,8 @@ export function MessagingRegistrationForm() {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
-              Messaging terms <ExternalLink className="h-3 w-3" />
+              {isAr ? "شروط الرسائل" : "Messaging terms"}{" "}
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
             <a
               href={defaults.optInUrl}
@@ -234,14 +261,15 @@ export function MessagingRegistrationForm() {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
-              Consent disclosure <ExternalLink className="h-3 w-3" />
+              {isAr ? "نص الموافقة" : "Consent disclosure"}{" "}
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </a>
           </div>
         </div>
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Organization type">
+        <Field label={isAr ? "نوع المنشأة" : "Organization type"}>
           <select
             value={form.entityType}
             onChange={(event) =>
@@ -254,114 +282,143 @@ export function MessagingRegistrationForm() {
             className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm disabled:opacity-50"
           >
             <option value="PRIVATE_PROFIT">
-              Private practice / for-profit
+              {isAr ? "عيادة خاصة / ربحية" : "Private practice / for-profit"}
             </option>
-            <option value="NON_PROFIT">Non-profit</option>
+            <option value="NON_PROFIT">{isAr ? "غير ربحية" : "Non-profit"}</option>
           </select>
         </Field>
         <TextField
-          label="Clinic name clients know"
+          label={isAr ? "اسم العيادة المعروف لدى العملاء" : "Clinic name clients know"}
           value={form.displayName}
           onChange={(v) => update("displayName", v)}
           disabled={submitted}
         />
         <TextField
-          label="Legal business name"
+          label={isAr ? "الاسم القانوني للمنشأة" : "Legal business name"}
           value={form.legalName}
           onChange={(v) => update("legalName", v)}
           disabled={submitted}
         />
         <Field
-          label={`Federal tax ID${data?.hasTaxId ? ` (saved ••••${data.taxIdLast4})` : ""}`}
+          label={
+            isAr
+              ? `الرقم الضريبي الفيدرالي${data?.hasTaxId ? ` (محفوظ ••••${data.taxIdLast4})` : ""}`
+              : `Federal tax ID${data?.hasTaxId ? ` (saved ••••${data.taxIdLast4})` : ""}`
+          }
         >
           <Input
             type="password"
             autoComplete="off"
+            dir="ltr"
             value={form.taxId}
             onChange={(event) => update("taxId", event.target.value)}
             placeholder={
-              data?.hasTaxId ? "Leave blank to keep saved value" : "12-3456789"
+              data?.hasTaxId
+                ? isAr
+                  ? "اتركه فارغاً للإبقاء على القيمة المحفوظة"
+                  : "Leave blank to keep saved value"
+                : "12-3456789"
             }
             disabled={submitted}
           />
         </Field>
         <TextField
-          label="Contact first name"
+          label={isAr ? "الاسم الأول لجهة الاتصال" : "Contact first name"}
           value={form.contactFirstName}
           onChange={(v) => update("contactFirstName", v)}
           disabled={submitted}
         />
         <TextField
-          label="Contact last name"
+          label={isAr ? "اسم العائلة لجهة الاتصال" : "Contact last name"}
           value={form.contactLastName}
           onChange={(v) => update("contactLastName", v)}
           disabled={submitted}
         />
         <TextField
-          label="Contact email"
+          label={isAr ? "البريد الإلكتروني لجهة الاتصال" : "Contact email"}
           type="email"
           value={form.contactEmail}
           onChange={(v) => update("contactEmail", v)}
           disabled={submitted}
         />
         <TextField
-          label="Business phone"
+          label={isAr ? "هاتف المنشأة" : "Business phone"}
           type="tel"
           value={form.businessPhone}
           onChange={(v) => update("businessPhone", v)}
           disabled={submitted}
         />
         <TextField
-          label="Street address"
+          label={isAr ? "عنوان الشارع" : "Street address"}
           value={form.street}
           onChange={(v) => update("street", v)}
           disabled={submitted}
         />
         <TextField
-          label="City"
+          label={isAr ? "المدينة" : "City"}
           value={form.city}
           onChange={(v) => update("city", v)}
           disabled={submitted}
         />
         <TextField
-          label="State"
+          label={isAr ? "الولاية (حرفان)" : "State"}
           value={form.state}
           onChange={(v) => update("state", v.toUpperCase().slice(0, 2))}
           disabled={submitted}
         />
         <TextField
-          label="ZIP code"
+          label={isAr ? "الرمز البريدي" : "ZIP code"}
           value={form.postalCode}
           onChange={(v) => update("postalCode", v)}
           disabled={submitted}
         />
         <TextField
-          label="Clinic website or professional profile (HTTPS)"
+          label={
+            isAr
+              ? "موقع العيادة أو الملف المهني (HTTPS)"
+              : "Clinic website or professional profile (HTTPS)"
+          }
           type="url"
           value={form.website}
           onChange={(v) => update("website", v)}
           disabled={submitted}
-          description="A public clinic website, Google Business short link, or professional profile (100 characters max)."
+          description={
+            isAr
+              ? "موقع عام للعيادة، أو رابط مختصر من Google Business، أو ملف مهني (100 حرف كحد أقصى)."
+              : "A public clinic website, Google Business short link, or professional profile (100 characters max)."
+          }
         />
         <TextField
-          label="SMS privacy policy URL (optional)"
+          label={
+            isAr
+              ? "رابط سياسة خصوصية الرسائل (اختياري)"
+              : "SMS privacy policy URL (optional)"
+          }
           type="url"
           value={form.privacyPolicyUrl}
           onChange={(v) => update("privacyPolicyUrl", v)}
           disabled={submitted}
-          description="Leave blank to use the OpenVPM-hosted clinic policy."
+          description={
+            isAr
+              ? "اتركه فارغاً لاستخدام سياسة العيادة المستضافة على OpenVPM."
+              : "Leave blank to use the OpenVPM-hosted clinic policy."
+          }
         />
         <TextField
-          label="SMS terms URL (optional)"
+          label={isAr ? "رابط شروط الرسائل (اختياري)" : "SMS terms URL (optional)"}
           type="url"
           value={form.termsUrl}
           onChange={(v) => update("termsUrl", v)}
           disabled={submitted}
-          description="Leave blank to use the OpenVPM-hosted clinic terms."
+          description={
+            isAr
+              ? "اتركه فارغاً لاستخدام شروط العيادة المستضافة على OpenVPM."
+              : "Leave blank to use the OpenVPM-hosted clinic terms."
+          }
         />
       </div>
 
-      <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
         <div className="space-y-2">
           <label className="flex max-w-2xl items-start gap-2 text-xs text-muted-foreground">
             <Checkbox
@@ -371,14 +428,15 @@ export function MessagingRegistrationForm() {
               className="mt-0.5"
             />
             <span>
-              I certify these details are accurate, clients consent before any
-              SMS is sent, SMS opt-in data is not sold or shared for third-party
-              marketing, and the linked policies explain message frequency,
-              message/data rates, HELP, and STOP opt-out.
+              {isAr
+                ? "أقرّ بأن هذه البيانات صحيحة، وأن العملاء يوافقون قبل إرسال أي رسالة نصية، وأن بيانات الموافقة لا تُباع ولا تُشارك لأغراض تسويق طرف ثالث، وأن السياسات المرتبطة توضح عدد الرسائل ورسوم الرسائل والبيانات وأوامر HELP و STOP لإلغاء الاشتراك."
+                : "I certify these details are accurate, clients consent before any SMS is sent, SMS opt-in data is not sold or shared for third-party marketing, and the linked policies explain message frequency, message/data rates, HELP, and STOP opt-out."}
             </span>
           </label>
           <p className="text-xs text-muted-foreground">
-            Tax IDs are encrypted before storage and are never shown again.
+            {isAr
+              ? "تُشفَّر الأرقام الضريبية قبل التخزين ولا تُعرض مرة أخرى."
+              : "Tax IDs are encrypted before storage and are never shown again."}
           </p>
         </div>
         <Button
@@ -393,9 +451,15 @@ export function MessagingRegistrationForm() {
           }
         >
           {save.isPending ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="me-2 h-4 w-4 animate-spin" />
           ) : null}
-          {data ? "Save changes" : "Save for review"}
+          {data
+            ? isAr
+              ? "حفظ التغييرات"
+              : "Save changes"
+            : isAr
+              ? "حفظ للمراجعة"
+              : "Save for review"}
         </Button>
       </div>
     </section>

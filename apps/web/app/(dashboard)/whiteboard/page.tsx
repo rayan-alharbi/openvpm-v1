@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { providerDisplayName } from "@/lib/provider-display-name";
 import { intlLocale, useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 // --- Types ---
 
@@ -161,18 +162,20 @@ function getTimeAgo(startTime: Date | string, isAr = false): string {
 
   if (diffMin < 0) {
     const absMin = Math.abs(diffMin);
-    if (absMin < 60) return isAr ? `بعد ${absMin} د` : `in ${absMin} min`;
+    if (absMin < 60) return isAr ? `بعد ${absMin} دقيقة` : `in ${absMin} min`;
     const hours = Math.floor(absMin / 60);
+    const mins = absMin % 60;
+    if (mins === 0) return isAr ? `بعد ${hours} ساعة` : `in ${hours}h`;
     return isAr
-      ? `بعد ${hours} س ${absMin % 60} د`
-      : `in ${hours}h ${absMin % 60}m`;
+      ? `بعد ${hours} ساعة و${mins} دقيقة`
+      : `in ${hours}h ${mins}m`;
   }
   if (diffMin < 1) return isAr ? "الآن" : "just now";
-  if (diffMin < 60) return isAr ? `منذ ${diffMin} د` : `${diffMin} min ago`;
+  if (diffMin < 60) return isAr ? `منذ ${diffMin} دقيقة` : `${diffMin} min ago`;
   const hours = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
-  if (mins === 0) return isAr ? `منذ ${hours} س` : `${hours}h ago`;
-  return isAr ? `منذ ${hours} س ${mins} د` : `${hours}h ${mins}m ago`;
+  if (mins === 0) return isAr ? `منذ ${hours} ساعة` : `${hours}h ago`;
+  return isAr ? `منذ ${hours} ساعة و${mins} دقيقة` : `${hours}h ${mins}m ago`;
 }
 
 function formatCurrentTime(date: Date, timeZone?: string | null, locale?: string): string {
@@ -346,13 +349,21 @@ function AppointmentDetailModal({
   canUpdateStatus: boolean;
   isUpdating: boolean;
 }) {
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
   const isAr = locale === "ar";
   const modalRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const restoreFocusRef = useRef(true);
   const dialogTitleId = useId();
   const start = new Date(appointment.startTime);
+  const [pendingStatus, setPendingStatus] = useState<AppointmentStatus | null>(
+    null
+  );
+  const speciesLabel = appointment.patientSpecies
+    ? (t.patients.speciesLabels as Record<string, string> | undefined)?.[
+        appointment.patientSpecies.toLowerCase()
+      ] ?? appointment.patientSpecies
+    : null;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -367,12 +378,23 @@ function AppointmentDetailModal({
       modalRef.current?.focus();
     });
 
+    // The cancel / no-show confirmation renders outside this modal; its
+    // clicks, Escape and Tab must not close or steal focus from it.
+    function isInOtherDialog(target: EventTarget | null): boolean {
+      return (
+        target instanceof Element &&
+        !modalRef.current?.contains(target) &&
+        Boolean(target.closest('[role="dialog"], [role="alertdialog"]'))
+      );
+    }
     function handleClickOutside(e: MouseEvent) {
+      if (isInOtherDialog(e.target)) return;
       if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
         onCloseRef.current();
       }
     }
     function handleKeyDown(e: KeyboardEvent) {
+      if (isInOtherDialog(document.activeElement)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onCloseRef.current();
@@ -487,9 +509,9 @@ function AppointmentDetailModal({
               <h3 id={dialogTitleId} className="font-semibold text-base">
                 {appointment.patientName || (isAr ? "مريض غير معروف" : "Unknown Patient")}
               </h3>
-              {appointment.patientSpecies && (
+              {speciesLabel && (
                 <p className="text-xs text-muted-foreground capitalize">
-                  {appointment.patientSpecies}
+                  {speciesLabel}
                 </p>
               )}
             </div>
@@ -582,9 +604,12 @@ function AppointmentDetailModal({
                       : "Open the visit and attach an active patient before starting the exam."
                     : undefined
                 }
-                onClick={() => onStatusChange(appointment.id, action.status)}
+                onClick={() => {
+                  setPendingStatus(action.status);
+                  onStatusChange(appointment.id, action.status);
+                }}
               >
-                {isUpdating ? (
+                {isUpdating && pendingStatus === action.status ? (
                   <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 ) : null}
                 {action.label}
@@ -605,6 +630,7 @@ export default function WhiteboardPage() {
   const canUpdateStatus = canUpdateWhiteboardStatusRole(session?.user?.role);
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const confirm = useConfirm();
   const [selectedAppointment, setSelectedAppointment] =
     useState<WhiteboardAppointment | null>(null);
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
@@ -662,9 +688,36 @@ export default function WhiteboardPage() {
     },
   });
 
-  const handleStatusChange = (id: string, status: AppointmentStatus) => {
+  const handleStatusChange = async (id: string, status: AppointmentStatus) => {
     // Ignore a second click while the first transition is still in flight.
     if (updateStatus.isPending) return;
+    // Cancel and no-show take the patient off the board; one stray tap on a
+    // shared wall screen should not do that silently.
+    if (status === "cancelled" || status === "no_show") {
+      const cancelling = status === "cancelled";
+      const ok = await confirm({
+        title: cancelling
+          ? isAr
+            ? "إلغاء هذا الموعد؟"
+            : "Cancel this appointment?"
+          : isAr
+            ? "تسجيل عدم الحضور؟"
+            : "Mark as no-show?",
+        description: isAr
+          ? "سيُزال المريض من اللوحة. يمكن إعادة فتح الموعد من الجدول عند الحاجة."
+          : "The patient leaves the whiteboard. The appointment can be reopened from the schedule if needed.",
+        confirmLabel: cancelling
+          ? isAr
+            ? "إلغاء الموعد"
+            : "Cancel appointment"
+          : isAr
+            ? "تسجيل عدم الحضور"
+            : "Mark no-show",
+        cancelLabel: isAr ? "تراجع" : "Go back",
+        destructive: true,
+      });
+      if (!ok || updateStatus.isPending) return;
+    }
     updateStatus.mutate({ id, status });
   };
 
@@ -704,7 +757,7 @@ export default function WhiteboardPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-3">
             <h2 className="font-heading text-xl font-semibold">

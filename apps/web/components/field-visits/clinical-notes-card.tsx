@@ -16,6 +16,30 @@ import { FieldVisitAttachment, FieldVisitClinicalStatus } from "./types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+
+// Attachment type from the file name; every attachment used to be stored as
+// image/jpeg, including PDFs and lab reports.
+function guessFileType(fileName: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    png: "image/png",
+    gif: "image/gif",
+    webp: "image/webp",
+    heic: "image/heic",
+    pdf: "application/pdf",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xls: "application/vnd.ms-excel",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    csv: "text/csv",
+    txt: "text/plain",
+    mp4: "video/mp4",
+  };
+  return map[ext] ?? "application/octet-stream";
+}
 
 interface ClinicalNotesCardProps {
   notes?: string | null;
@@ -42,6 +66,7 @@ export function ClinicalNotesCard({
 }: ClinicalNotesCardProps) {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const confirm = useConfirm();
   const fieldId = useId();
   const [newFileName, setNewFileName] = useState("");
   const [newFileNotes, setNewFileNotes] = useState("");
@@ -59,8 +84,8 @@ export function ClinicalNotesCard({
     onAddAttachment({
       fileName: newFileName.trim(),
       fileUrl: "#",
-      fileType: "image/jpeg",
-      fileSize: "1.8 MB",
+      fileType: guessFileType(newFileName.trim()),
+      // No real file is read here, so don't invent a size (was "1.8 MB").
       notes: newFileNotes.trim() || null,
       uploadedBy: isAr ? "الطبيب المعالج" : "Attending vet",
       createdAt: new Date().toISOString(),
@@ -69,6 +94,22 @@ export function ClinicalNotesCard({
     setNewFileName("");
     setNewFileNotes("");
     setIsUploading(false);
+  };
+
+  const handleRemoveAttachment = async (att: FieldVisitAttachment) => {
+    if (!onRemoveAttachment) return;
+    if (
+      !(await confirm({
+        title: isAr ? "إزالة المرفق" : "Remove attachment",
+        description: isAr
+          ? `هل تريد إزالة المرفق "${att.fileName}" من هذه الزيارة؟`
+          : `Remove "${att.fileName}" from this visit?`,
+        confirmLabel: isAr ? "إزالة" : "Remove",
+        destructive: true,
+      }))
+    )
+      return;
+    onRemoveAttachment(att.id);
   };
 
   return (
@@ -272,23 +313,49 @@ export function ClinicalNotesCard({
                   </div>
                   <div className="min-w-0">
                     <div className="font-semibold text-foreground truncate">
-                      {att.fileName}
+                      {att.fileUrl && att.fileUrl !== "#" ? (
+                        <a
+                          href={att.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-primary hover:underline"
+                        >
+                          <span className="truncate">{att.fileName}</span>
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="sr-only">
+                            {isAr ? "(يفتح في نافذة جديدة)" : "(opens in a new tab)"}
+                          </span>
+                        </a>
+                      ) : (
+                        att.fileName
+                      )}
                     </div>
                     {att.notes && (
                       <div className="text-[11px] text-muted-foreground truncate">
                         {att.notes}
                       </div>
                     )}
-                    <div className="text-[10px] text-muted-foreground/80 mt-1 font-mono">
-                      {att.fileSize} • {isAr ? "تم الرفع بواسطة" : "Uploaded by"} {att.uploadedBy}
-                    </div>
+                    {(att.fileSize || att.uploadedBy) && (
+                      <div className="text-[10px] text-muted-foreground/80 mt-1 font-mono">
+                        {/* Server attachments carry no size; the line used to
+                            render "undefined • Uploaded by undefined". */}
+                        {[
+                          att.fileSize,
+                          att.uploadedBy
+                            ? `${isAr ? "تم الرفع بواسطة" : "Uploaded by"} ${att.uploadedBy}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")}
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {!isLocked && onRemoveAttachment && (
                   <button
                     type="button"
-                    onClick={() => onRemoveAttachment(att.id)}
+                    onClick={() => handleRemoveAttachment(att)}
                     aria-label={
                       isAr ? `إزالة المرفق ${att.fileName}` : `Remove attachment ${att.fileName}`
                     }

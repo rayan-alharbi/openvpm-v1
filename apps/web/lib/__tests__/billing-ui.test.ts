@@ -60,7 +60,7 @@ describe("billing invoice form UX", () => {
 
   it("uses currency inputs for invoice unit prices", () => {
     expect(source).toMatch(
-      /type="number"[\s\S]*?step="0\.01"[\s\S]*?min=\{0\}[\s\S]*?max=\{BILLING_UNIT_PRICE_MAX\}[\s\S]*?placeholder="Unit Price"/
+      /type="number"[\s\S]*?step="0\.01"[\s\S]*?min=\{0\}[\s\S]*?max=\{BILLING_UNIT_PRICE_MAX\}[\s\S]*?placeholder=\{isAr \? "سعر الوحدة" : "Unit Price"\}/
     );
   });
 
@@ -239,10 +239,10 @@ describe("billing invoice payment actions", () => {
 
   it("uses accessible in-app dialogs for irreversible billing actions", () => {
     expect(source).toContain("<ActionConfirmationDialog");
-    expect(source).toContain('title="Void invoice?"');
-    expect(source).toContain('label: "Reason for voiding"');
-    expect(source).toContain('title="Refund payment?"');
-    expect(source).toContain('confirmLabel="Refund payment"');
+    expect(source).toContain('"Void invoice?"');
+    expect(source).toContain('"Reason for voiding"');
+    expect(source).toContain('"Refund payment?"');
+    expect(source).toContain('confirmLabel={isAr ? "استرداد الدفعة" : "Refund payment"}');
     expect(source).not.toContain("window.prompt");
     expect(source).not.toContain("window.confirm");
   });
@@ -389,8 +389,14 @@ describe("billing invoice payment actions", () => {
     expect(source).toContain(
       "practiceName={verifiedBillingConfig.practiceName}"
     );
-    expect(estimatePdfBlock).toContain("practiceName,");
-    expect(invoicePdfBlock).toContain("practiceName,");
+    // Both buttons go through one PDF helper that passes the clinic name.
+    const pdfHelper = source.slice(
+      source.indexOf("const downloadInvoicePdf = async"),
+      source.indexOf("const displayStatus = getDisplayStatus(invoice)")
+    );
+    expect(estimatePdfBlock).toContain('downloadInvoicePdf("estimate")');
+    expect(invoicePdfBlock).toContain('downloadInvoicePdf("invoice")');
+    expect(pdfHelper).toContain("practiceName,");
     expect(source).not.toContain('practiceName: "Your Practice"');
   });
 });
@@ -409,13 +415,13 @@ describe("medication dispense billing queue", () => {
     expect(source).toContain("Create draft");
     expect(source).toContain("Review & create");
     expect(source).toContain("Verify it was not already billed");
-    expect(source).toContain('title="Review legacy dispense"');
-    expect(source).toContain('confirmLabel="Verified — create draft"');
+    expect(source).toContain('"Review legacy dispense"');
+    expect(source).toContain('"Verified — create draft"');
     expect(source).toContain("Open visit");
     expect(source).toContain("Standalone refill");
     expect(source).toContain("Waive");
-    expect(source).toContain('title="Waive medication charge?"');
-    expect(source).toContain('label: "Reason for no charge"');
+    expect(source).toContain('"Waive medication charge?"');
+    expect(source).toContain('"Reason for no charge"');
     expect(source).toContain("the audit trail");
     expect(source).toContain("Inventory has");
     expect(source).toContain("already been deducted and will not move again");

@@ -250,3 +250,42 @@ describe("Refund Audit Trail Report (تقرير تدقيق المرتجع)", () 
     });
   });
 });
+
+describe("Refund audit date filters", () => {
+  it("rejects malformed dates and ids as BAD_REQUEST instead of reaching the database", async () => {
+    const { db } = createReportDb([[]]);
+    const caller = callerWithDb(db, "admin");
+    await expect(caller.getRefundAuditTrail({ startDate: "yesterday" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(caller.getRefundAuditTrail({ endDate: "2026-02-30" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    await expect(caller.getRefundAuditTrail({ invoiceId: "INV-1" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("treats date-only bounds as whole Riyadh calendar days", async () => {
+    const { db, select } = createReportDb([[]]);
+    await callerWithDb(db, "admin").getRefundAuditTrail({
+      startDate: "2026-11-01",
+      endDate: "2026-11-30",
+    });
+    const builder = (select.mock.results[0]!.value as any);
+    const where = builder.where.mock.calls[0][0];
+    const params: unknown[] = [];
+    const walk = (node: any, seen = new Set()) => {
+      if (!node || typeof node !== "object" || seen.has(node)) return;
+      seen.add(node);
+      if (node.value instanceof Date) params.push(node.value);
+      if (node instanceof Date) params.push(node);
+      for (const child of node.queryChunks ?? []) walk(child, seen);
+    };
+    walk(where);
+    const iso = params.map((d) => (d as Date).toISOString());
+    // 2026-11-01 00:00 Riyadh = 2026-10-31T21:00Z; end is exclusive 2026-12-01 00:00 Riyadh.
+    expect(iso).toContain("2026-10-31T21:00:00.000Z");
+    expect(iso).toContain("2026-11-30T21:00:00.000Z");
+  });
+});

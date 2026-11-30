@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { openvpmBrand } from "@openpims/email";
 import {
@@ -25,6 +27,24 @@ const FOLLOW_UP: Record<StopReason, string> = {
   other: "We'll read your note and reach out personally.",
 };
 
+const FOLLOW_UP_AR: Record<StopReason, string> = {
+  card: "مساحة عملك ما زالت محفوظة. سنتواصل معك شخصيًا لمساعدتك على البدء.",
+  price: "سنتواصل معك شخصيًا لمناقشة الأسعار المناسبة لحجم عيادتك.",
+  timing: "لا داعي للعجلة. مساحة عملك تبقى محفوظة، ولن نرسل مزيدًا من تذكيرات الإعداد.",
+  missing_feature: "سنتواصل معك شخصيًا لنعرف ما تحتاجه وهل هو ضمن خططنا القادمة.",
+  self_host: "OpenVPM مفتوح المصدر، ويمكنك تشغيله بنفسك. دليل الإعداد موجود في ملف README في المستودع.",
+  other: "سنقرأ ملاحظتك ونتواصل معك شخصيًا.",
+};
+
+const STOP_REASON_LABELS_AR: Record<StopReason, string> = {
+  card: "لم أرغب في إدخال بطاقة بعد",
+  price: "السعر لا يناسبنا",
+  timing: "الوقت غير مناسب",
+  missing_feature: "ينقصه شيء نحتاجه",
+  self_host: "نفضّل الاستضافة الذاتية",
+  other: "سبب آخر",
+};
+
 function param(value: string | string[] | undefined): string {
   return typeof value === "string" ? value : "";
 }
@@ -45,6 +65,8 @@ export default async function StopReasonPage({
   const saved = param(params.saved);
   const valid = verifyStopReasonToken(token) != null;
   const supportEmail = openvpmBrand().supportEmail;
+  // Server-rendered page: follow the UI language cookie the root layout uses.
+  const isAr = (await cookies()).get(LOCALE_COOKIE_NAME)?.value === "ar";
 
   return (
     <main
@@ -65,10 +87,12 @@ export default async function StopReasonPage({
         {!valid ? (
           <div className="mt-8 space-y-3">
             <h1 className="font-heading text-2xl font-semibold">
-              This link has expired
+              {isAr ? "انتهت صلاحية هذا الرابط" : "This link has expired"}
             </h1>
             <p className="text-sm leading-6 text-muted-foreground">
-              You can still tell us what got in the way by writing to{" "}
+              {isAr
+                ? "لا يزال بإمكانك إخبارنا بما أعاقك بالكتابة إلى "
+                : "You can still tell us what got in the way by writing to "}
               <a className="underline" href={`mailto:${supportEmail}`}>
                 {supportEmail}
               </a>
@@ -78,17 +102,17 @@ export default async function StopReasonPage({
         ) : isStopReason(saved) ? (
           <div className="mt-8 space-y-3">
             <h1 className="font-heading text-2xl font-semibold">
-              Thank you, that helps
+              {isAr ? "شكرًا لك، هذا يساعدنا" : "Thank you, that helps"}
             </h1>
             <p className="text-sm leading-6 text-muted-foreground">
-              {FOLLOW_UP[saved]}
+              {(isAr ? FOLLOW_UP_AR : FOLLOW_UP)[saved]}
             </p>
             {saved === "self_host" ? (
               <a
                 className="inline-block text-sm font-medium underline"
                 href="https://github.com/evangauer/openvpm"
               >
-                OpenVPM on GitHub
+                {isAr ? "OpenVPM على GitHub" : "OpenVPM on GitHub"}
               </a>
             ) : null}
           </div>
@@ -100,16 +124,17 @@ export default async function StopReasonPage({
           >
             <div className="space-y-2">
               <h1 className="font-heading text-2xl font-semibold">
-                What got in the way?
+                {isAr ? "ما الذي أعاقك؟" : "What got in the way?"}
               </h1>
               <p className="text-sm leading-6 text-muted-foreground">
-                Your answer goes straight to the OpenVPM team, and a person
-                will follow up.
+                {isAr
+                  ? "تصل إجابتك مباشرة إلى فريق OpenVPM، وسيتابع معك أحد أفراده."
+                  : "Your answer goes straight to the OpenVPM team, and a person will follow up."}
               </p>
             </div>
             <input type="hidden" name="token" value={token} />
             <fieldset className="space-y-2">
-              <legend className="sr-only">Reason</legend>
+              <legend className="sr-only">{isAr ? "السبب" : "Reason"}</legend>
               {STOP_REASONS.map((reason) => (
                 <label
                   key={reason}
@@ -122,13 +147,15 @@ export default async function StopReasonPage({
                     required
                     defaultChecked={reason === preselected}
                   />
-                  {STOP_REASON_LABELS[reason]}
+                  {isAr ? STOP_REASON_LABELS_AR[reason] : STOP_REASON_LABELS[reason]}
                 </label>
               ))}
             </fieldset>
             <label className="block space-y-1.5 text-sm">
               <span className="text-muted-foreground">
-                Anything else we should know? (optional)
+                {isAr
+                  ? "هل هناك ما تودّ إخبارنا به أيضًا؟ (اختياري)"
+                  : "Anything else we should know? (optional)"}
               </span>
               <textarea
                 name="note"
@@ -141,7 +168,7 @@ export default async function StopReasonPage({
               type="submit"
               className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              Send
+              {isAr ? "إرسال" : "Send"}
             </button>
           </form>
         )}

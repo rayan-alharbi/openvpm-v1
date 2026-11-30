@@ -343,6 +343,64 @@ describe("fieldVisitsRouter", () => {
         }),
       ).rejects.toThrow(/Concurrent modification/);
     });
+
+    function signedOffVisitDb() {
+      const update = vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: vi.fn(() => ({
+            returning: vi.fn(async () => [{ id: VISIT_ID, version: 4 }]),
+          })),
+        })),
+      }));
+      const select = vi.fn().mockReturnValue({
+        from: vi.fn().mockReturnValue({
+          where: vi.fn().mockReturnValue({
+            limit: vi.fn().mockResolvedValue([
+              {
+                id: VISIT_ID,
+                practiceId: PRACTICE_ID,
+                version: 3,
+                stageStatus: "in_progress",
+                clinicalStatus: "finalized",
+                notes: "Signed note",
+                findings: { summary: "healthy" },
+                headCountCovered: 12,
+                individualAnimalIds: null,
+                deletedAt: null,
+              },
+            ]),
+          }),
+        }),
+      });
+      return { db: { select, update } as any, update };
+    }
+
+    it("refuses clinical notes/findings edits after clinical sign-off (amend required)", async () => {
+      const { db, update } = signedOffVisitDb();
+      const caller = callerWithDb(db, "veterinarian");
+      await expect(
+        caller.update({ id: VISIT_ID, expectedVersion: 3, notes: "Rewritten after sign-off" }),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(
+        caller.update({ id: VISIT_ID, expectedVersion: 3, findings: { summary: "changed" } }),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(
+        caller.update({ id: VISIT_ID, expectedVersion: 3, headCountCovered: 20 }),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it("still allows non-clinical updates on a signed-off visit when clinical values are unchanged", async () => {
+      const { db, update } = signedOffVisitDb();
+      const caller = callerWithDb(db, "veterinarian");
+      await caller.update({
+        id: VISIT_ID,
+        expectedVersion: 3,
+        notes: "Signed note",
+        locationName: "Al-Kharj farm gate",
+      });
+      expect(update).toHaveBeenCalled();
+    });
   });
 
   describe("Items Management", () => {

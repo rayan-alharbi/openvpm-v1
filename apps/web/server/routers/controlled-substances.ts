@@ -498,6 +498,14 @@ export const controlledSubstancesRouter = createRouter({
           message: "Controlled substance waste requires a witness.",
         });
       }
+      // A witness is an independent second person; the recorder cannot
+      // witness their own entry.
+      if (input.witnessedBy && input.witnessedBy === ctx.user.id) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The witness must be a different staff member from the person recording the entry.",
+        });
+      }
 
       // Administered requires a patient
       if (input.action === "administered" && !input.patientId) {

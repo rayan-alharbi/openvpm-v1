@@ -28,8 +28,12 @@ const statusStyles: Record<string, string> = {
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
-function formatDateTime(d: string | Date, timeZone?: string | null): string {
-  return formatPortalDateTime(d, undefined, timeZone);
+function formatDateTime(
+  d: string | Date,
+  timeZone: string | null | undefined,
+  locale: string,
+): string {
+  return formatPortalDateTime(d, undefined, timeZone, locale);
 }
 
 function formatStatusLabel(status: string, isClientRequest: boolean): string {
@@ -183,7 +187,7 @@ export default function AppointmentsPage() {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="font-medium text-foreground tabular-data">
-                      {formatDateTime(appt.startTime, appt.timezone)}
+                      {formatDateTime(appt.startTime, appt.timezone, locale)}
                     </p>
                     <p className="text-sm text-muted-foreground mt-1">
                       {appt.patientSpecies && (
@@ -247,7 +251,7 @@ export default function AppointmentsPage() {
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="font-medium text-foreground tabular-data">
-                      {formatDateTime(appt.startTime, appt.timezone)}
+                      {formatDateTime(appt.startTime, appt.timezone, locale)}
                     </p>
                     <p className="text-sm text-muted-foreground mt-1">
                       {appt.patientSpecies && (

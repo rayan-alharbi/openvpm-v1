@@ -43,10 +43,12 @@ export function HeadCountCoveredCard({
 
   const [selectionType, setSelectionType] =
     useState<HeadCountSelectionType>(getInitialSelection);
+  // No arbitrary default: picking "specific count" used to save 10 heads
+  // straight away. Start from the herd size when known, else empty.
   const [customValue, setCustomValue] = useState<string>(
     headCountCovered !== null && headCountCovered !== undefined
       ? String(headCountCovered)
-      : "10"
+      : ""
   );
 
   useEffect(() => {
@@ -65,8 +67,13 @@ export function HeadCountCoveredCard({
       onChangeHeadCount(0);
     } else {
       const parsed = parseInt(customValue, 10);
-      const val = isNaN(parsed) || parsed < 0 ? 0 : parsed;
-      onChangeHeadCount(val);
+      if (!isNaN(parsed) && parsed >= 0) {
+        onChangeHeadCount(parsed);
+      } else if (herdSnapshotCount !== null && herdSnapshotCount !== undefined && herdSnapshotCount > 0) {
+        setCustomValue(String(herdSnapshotCount));
+        onChangeHeadCount(herdSnapshotCount);
+      }
+      // Otherwise wait for the vet to type the count.
     }
   };
 
@@ -248,6 +255,7 @@ export function HeadCountCoveredCard({
                     disabled={readOnly}
                     value={customValue}
                     onChange={handleCustomInputChange}
+                    inputMode="numeric"
                     className="w-32 h-10 px-3 text-center text-base font-bold font-mono rounded-lg border border-input bg-background focus:ring-2 focus:ring-primary focus:outline-none"
                   />
                   <span className="absolute end-2 top-2.5 text-xs text-muted-foreground pointer-events-none">
@@ -345,7 +353,7 @@ export function HeadCountCoveredCard({
                 )}
               </span>
             </div>
-            <Badge variant="outline" className="bg-white text-slate-700">
+            <Badge variant="outline" className="bg-background text-slate-700">
               {isAr ? "غير محدد (null)" : "Not set (null)"}
             </Badge>
           </div>

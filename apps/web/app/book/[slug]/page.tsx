@@ -16,16 +16,26 @@ import {
   PATIENT_SPECIES_OPTIONS,
   type PatientSpecies,
 } from "@/lib/patients/species";
-import { formatDateInputLocal } from "@/lib/date-input";
-import { useTranslation } from "@/lib/i18n";
+import { formatDateInputForTimeZone } from "@/lib/date-input";
+import { Bdi, formatDate, formatTime, useTranslation } from "@/lib/i18n";
 
 /**
- * The visitor's local calendar day. `toISOString()` is UTC, so in Saudi
- * Arabia (UTC+3) it reported yesterday between midnight and 3am and let the
- * date picker offer a day that has already passed.
+ * The clinic's calendar day. `toISOString()` is UTC, so in Saudi Arabia
+ * (UTC+3) it reported yesterday between midnight and 3am; the visitor's own
+ * day is also wrong when they book from abroad. Slots are offered in the
+ * clinic's timezone, so the date bounds must be too (falls back to the
+ * visitor's local day when the clinic timezone is unknown).
  */
-function dateInputValue(d: Date): string {
-  return formatDateInputLocal(d);
+function dateInputValue(d: Date, timeZone?: string | null): string {
+  return formatDateInputForTimeZone(d, timeZone);
+}
+
+function browserTimeZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
+  } catch {
+    return null;
+  }
 }
 
 const SPECIES_LABELS_AR: Partial<Record<PatientSpecies, string>> = {
@@ -64,7 +74,13 @@ export default function PublicBookingPage() {
   const bookErrorId = `${formId}-book-error`;
 
   const page = trpc.booking.getPage.useQuery({ slug }, { enabled: !!slug });
-  const book = trpc.booking.book.useMutation();
+  const book = trpc.booking.book.useMutation({
+    // A rejected request is usually a slot someone else just took; refresh
+    // the times so the visitor is not left picking from a stale list.
+    onError: () => {
+      void slots.refetch();
+    },
+  });
 
   const [typeId, setTypeId] = useState("");
   const [locationId, setLocationId] = useState("");
@@ -92,14 +108,39 @@ export default function PublicBookingPage() {
     }
   }, [locationId, page.data]);
 
+  // Drop a chosen time once a refreshed slot list no longer offers it, so
+  // the form cannot submit a time that was just taken.
+  useEffect(() => {
+    if (!time || !slots.data) return;
+    if (!slots.data.some((slot) => slot.time === time)) setTime("");
+  }, [slots.data, time]);
+
+  const clinicTimeZone = page.data?.practice.timezone ?? null;
   const dateBounds = useMemo(() => {
     if (!page.data) return null;
     const now = new Date();
     const max = new Date(
       now.getTime() + page.data.bookingWindowDays * 24 * 60 * 60 * 1000,
     );
-    return { min: dateInputValue(now), max: dateInputValue(max) };
-  }, [page.data]);
+    return {
+      min: dateInputValue(now, clinicTimeZone),
+      max: dateInputValue(max, clinicTimeZone),
+    };
+  }, [clinicTimeZone, page.data]);
+  const visitorInOtherTimeZone = useMemo(() => {
+    const visitorZone = browserTimeZone();
+    if (!clinicTimeZone || !visitorZone || visitorZone === clinicTimeZone) {
+      return false;
+    }
+    const probe = new Date();
+    const clock = (timeZone: string) =>
+      probe.toLocaleString("en-US", { timeZone, hour12: false });
+    try {
+      return clock(visitorZone) !== clock(clinicTimeZone);
+    } catch {
+      return false;
+    }
+  }, [clinicTimeZone]);
 
   if (page.isLoading) {
     return (
@@ -137,6 +178,16 @@ export default function PublicBookingPage() {
 
   const data = page.data;
   const accent = data.accentColor;
+  const practicePhone = data.practice.phone ? (
+    <Bdi>{data.practice.phone}</Bdi>
+  ) : null;
+  const slotLabel = (slot: { time: string; iso: string }) =>
+    formatTime(slot.iso, locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: data.practice.timezone || undefined,
+    });
+  const requestedSlot = slots.data?.find((slot) => slot.time === time);
   const selectedType = data.types.find((t) => t.id === typeId);
   const selectedLocation = data.locations.find(
     (item) => item.id === locationId,
@@ -230,8 +281,16 @@ export default function PublicBookingPage() {
             </div>
             <div className="flex justify-between gap-4">
               <dt>{isAr ? "الوقت المفضّل" : "Preferred time"}</dt>
-              <dd className="font-medium text-foreground tabular-data" dir="ltr">
-                {date} {isAr ? "–" : "at"} {time}
+              <dd className="text-end font-medium text-foreground tabular-data">
+                {formatDate(`${date}T12:00:00Z`, locale, {
+                  weekday: "short",
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  timeZone: "UTC",
+                })}{" "}
+                {isAr ? "–" : "at"}{" "}
+                {requestedSlot ? slotLabel(requestedSlot) : <Bdi>{time}</Bdi>}
               </dd>
             </div>
             <div className="flex justify-between gap-4">
@@ -243,17 +302,17 @@ export default function PublicBookingPage() {
           </dl>
         </div>
         <p className="text-muted-foreground text-sm mt-4">
-          {isAr
-            ? `أرسلنا التفاصيل إلى العيادة. لديك أسئلة؟ ${
-                data.practice.phone
-                  ? `اتصل على ${data.practice.phone}.`
-                  : "تواصل مع العيادة."
-              }`
-            : `We sent the details to the clinic. Questions? ${
-                data.practice.phone
-                  ? `Call ${data.practice.phone}.`
-                  : "Contact the clinic."
-              }`}
+          {isAr ? "أرسلنا التفاصيل إلى العيادة. لديك أسئلة؟ " : "We sent the details to the clinic. Questions? "}
+          {practicePhone ? (
+            <>
+              {isAr ? "اتصل على " : "Call "}
+              {practicePhone}.
+            </>
+          ) : isAr ? (
+            "تواصل مع العيادة."
+          ) : (
+            "Contact the clinic."
+          )}
         </p>
       </div>
     );
@@ -284,12 +343,12 @@ export default function PublicBookingPage() {
               {data.practice.name}
             </h1>
             <p className="text-sm text-muted-foreground">
-              {[
-                selectedLocation?.address ?? data.practice.address,
-                data.practice.phone,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {selectedLocation?.address ?? data.practice.address}
+              {(selectedLocation?.address ?? data.practice.address) &&
+              practicePhone
+                ? " · "
+                : null}
+              {practicePhone}
             </p>
           </div>
         </div>
@@ -410,6 +469,13 @@ export default function PublicBookingPage() {
             <legend className="text-sm font-medium text-foreground mb-2">
               {isAr ? "اختر الوقت" : "Pick a time"}
             </legend>
+            {visitorInOtherTimeZone ? (
+              <p className="mb-2 text-xs text-muted-foreground">
+                {isAr
+                  ? "الأوقات معروضة بتوقيت العيادة المحلي."
+                  : "Times are shown in the clinic's local time."}
+              </p>
+            ) : null}
             {slots.isLoading && (
               <p className="text-xs text-muted-foreground" role="status">
                 {isAr ? "جارٍ التحقق من الأوقات المقترحة…" : "Checking suggested times…"}
@@ -470,7 +536,7 @@ export default function PublicBookingPage() {
                               : undefined
                           }
                         >
-                          {s.time}
+                          {slotLabel(s)}
                         </span>
                       </label>
                     );
@@ -484,7 +550,7 @@ export default function PublicBookingPage() {
           <p className="text-sm font-semibold text-foreground">
             {isAr ? "بياناتك" : "About you"}
           </p>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor={firstNameFieldId}
@@ -520,7 +586,7 @@ export default function PublicBookingPage() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor={emailFieldId}
@@ -531,6 +597,7 @@ export default function PublicBookingPage() {
               <input
                 id={emailFieldId}
                 type="email"
+                dir="ltr"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -552,6 +619,7 @@ export default function PublicBookingPage() {
               <input
                 id={phoneFieldId}
                 type="tel"
+                dir="ltr"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 maxLength={32}
@@ -577,7 +645,7 @@ export default function PublicBookingPage() {
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 htmlFor={petNameFieldId}
@@ -678,17 +746,17 @@ export default function PublicBookingPage() {
                 : "Request appointment"}
         </button>
         <p className="text-center text-xs text-muted-foreground">
-          {isAr
-            ? `تفضّل التحدث مع أحد؟ ${
-                data.practice.phone
-                  ? `اتصل على ${data.practice.phone}.`
-                  : "تواصل مع العيادة."
-              }`
-            : `Prefer to talk to a person? ${
-                data.practice.phone
-                  ? `Call ${data.practice.phone}.`
-                  : "Contact the clinic."
-              }`}
+          {isAr ? "تفضّل التحدث مع أحد؟ " : "Prefer to talk to a person? "}
+          {practicePhone ? (
+            <>
+              {isAr ? "اتصل على " : "Call "}
+              {practicePhone}.
+            </>
+          ) : isAr ? (
+            "تواصل مع العيادة."
+          ) : (
+            "Contact the clinic."
+          )}
         </p>
       </form>
     </div>

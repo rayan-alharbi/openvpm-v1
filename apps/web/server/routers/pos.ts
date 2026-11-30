@@ -37,6 +37,7 @@ import {
   ExpiredBatchError,
   QuarantinedBatchError,
   InvalidPaymentError,
+  PosCheckoutError,
 } from "@/lib/pos/checkout-engine";
 import {
   openShift,
@@ -63,7 +64,8 @@ import {
   renderA4InvoiceHtml,
   renderPos80mmReceiptText,
 } from "@/lib/pos/receipt-templates";
-import { sarToHalalas } from "@/lib/billing/saudi-tax";
+import { sarToHalalas, SaudiTaxCalculationError } from "@/lib/billing/saudi-tax";
+import { isValidSaudiVatNumber } from "@/lib/billing/saudi-invoice-snapshot";
 import { generateSimplifiedInvoiceTlvQr } from "@/lib/pos/zatca-compliance";
 import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
 import {
@@ -115,6 +117,17 @@ function requirePosActorId(ctx: {
 const posApproverProcedure = protectedProcedure.use(
   requireRole("admin", "manager")
 );
+
+/** A SAR amount from the cart: a finite, non-negative number or numeric string. */
+const nonNegativeSarInput = z
+  .union([z.string().trim().max(32), z.number()])
+  .refine(
+    (v) => {
+      const n = typeof v === "number" ? v : Number(v);
+      return (typeof v === "number" || v !== "") && Number.isFinite(n) && n >= 0;
+    },
+    { message: "Amount must be a non-negative number." }
+  );
 
 export const posRouter = createRouter({
   /**
@@ -544,21 +557,21 @@ export const posRouter = createRouter({
         items: z
           .array(
             z.object({
-              productId: z.string(),
-              productName: z.string(),
-              quantity: z.number().positive(),
-              unitPriceSar: z.union([z.string(), z.number()]).optional(),
-              unitPriceHalalas: z.number().int().optional(),
+              productId: z.string().max(128),
+              productName: z.string().trim().min(1).max(500),
+              quantity: z.number().positive().max(100_000),
+              unitPriceSar: nonNegativeSarInput.optional(),
+              unitPriceHalalas: z.number().int().min(0).optional(),
               taxCategory: z
                 .enum(["standard_15", "zero_rated", "exempt", "out_of_scope"])
                 .optional(),
               isTaxInclusive: z.boolean().optional(),
               lineDiscountHalalas: z.number().int().min(0).optional(),
-              lineDiscountSar: z.union([z.string(), z.number()]).optional(),
+              lineDiscountSar: nonNegativeSarInput.optional(),
               inventoryTracked: z.boolean().optional(),
-              batchId: z.string().optional().nullable(),
-              sku: z.string().optional(),
-              barcode: z.string().optional(),
+              batchId: z.string().max(128).optional().nullable(),
+              sku: z.string().max(128).optional(),
+              barcode: z.string().max(128).optional(),
             })
           )
           .min(1),
@@ -573,11 +586,11 @@ export const posRouter = createRouter({
                 "mada_provider",
               ]),
               amountHalalas: z.number().int().positive(),
-              amountSar: z.union([z.string(), z.number()]).optional(),
-              tenderedHalalas: z.number().int().optional(),
-              transactionRef: z.string().optional(),
+              amountSar: nonNegativeSarInput.optional(),
+              tenderedHalalas: z.number().int().min(0).optional(),
+              transactionRef: z.string().max(160).optional(),
               madaProof: z.any().optional(),
-              notes: z.string().optional(),
+              notes: z.string().max(1000).optional(),
             })
           )
           .min(1),
@@ -593,7 +606,7 @@ export const posRouter = createRouter({
           .optional()
           .nullable(),
         isOnline: z.boolean().optional().default(true),
-        notes: z.string().optional(),
+        notes: z.string().max(2000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -807,6 +820,15 @@ export const posRouter = createRouter({
         if (err instanceof OfflinePaymentMethodNotAllowedError) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
+        // Remaining cart validation failures (empty cart, invalid quantity,
+        // a price or discount the tax engine rejects) are the caller's input,
+        // not a server fault.
+        if (
+          err instanceof SaudiTaxCalculationError ||
+          (err instanceof PosCheckoutError && err.statusCode === 400)
+        ) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
         throw err;
       }
     }),
@@ -943,11 +965,14 @@ export const posRouter = createRouter({
   getTransactionStatus: protectedProcedure
     .input(
       z.object({
-        idempotencyKey: z.string().min(1),
+        idempotencyKey: z.string().trim().min(1).max(160),
       })
     )
     .query(async ({ ctx, input }) => {
       const key = input.idempotencyKey.trim();
+      // Split-payment rows are stored as `<key>…`; escape LIKE wildcards so a
+      // key containing % or _ cannot match another checkout's ledger rows.
+      const keyLikePrefix = key.replace(/[\\%_]/g, (ch) => `\\${ch}`) + "%";
 
       // 1. Check in-memory idempotency store
       const cached = await defaultIdempotencyStore.get(key, ctx.practiceId);
@@ -992,7 +1017,7 @@ export const posRouter = createRouter({
             eq(saudiPaymentLedger.practiceId, ctx.practiceId),
             or(
               eq(saudiPaymentLedger.idempotencyKey, key),
-              sql`${saudiPaymentLedger.idempotencyKey} LIKE ${key + "%"}`
+              sql`${saudiPaymentLedger.idempotencyKey} LIKE ${keyLikePrefix}`
             )
           )
         )
@@ -1034,7 +1059,12 @@ export const posRouter = createRouter({
             const [c] = await ctx.db
               .select()
               .from(clients)
-              .where(eq(clients.id, invoice.clientId))
+              .where(
+                and(
+                  eq(clients.id, invoice.clientId),
+                  eq(clients.practiceId, ctx.practiceId)
+                )
+              )
               .limit(1);
             if (c) {
               buyer = {
@@ -1046,23 +1076,27 @@ export const posRouter = createRouter({
           }
 
           const sellerName = practice?.name || "Veterinary Clinic";
-          const vatNum = practice?.vatNumber || "300000000000003";
+          const vatNum = (practice?.vatNumber || "").trim();
           const totalSar = invoice.total || "0.00";
           const taxSar = invoice.tax || "0.00";
           const issueDate = (invoice.issueDate || invoice.createdAt || new Date()).toISOString();
 
+          // No QR without the clinic's own valid VAT number, and never a
+          // placeholder payload: a scannable QR must be a real ZATCA TLV.
           let zatcaQrBase64 = "";
-          try {
-            zatcaQrBase64 = generateSimplifiedInvoiceTlvQr({
-              sellerName,
-              vatNumber: vatNum,
-              issueDate: new Date(issueDate),
-              totalHalalas: sarToHalalas(totalSar),
-              vatHalalas: sarToHalalas(taxSar),
-              isTaxRegistered: true,
-            });
-          } catch {
-            zatcaQrBase64 = "ZATCA-SAMPLE-TLV-QR";
+          if (isValidSaudiVatNumber(vatNum)) {
+            try {
+              zatcaQrBase64 = generateSimplifiedInvoiceTlvQr({
+                sellerName,
+                vatNumber: vatNum,
+                issueDate: new Date(issueDate),
+                totalHalalas: sarToHalalas(totalSar),
+                vatHalalas: sarToHalalas(taxSar),
+                isTaxRegistered: true,
+              });
+            } catch {
+              zatcaQrBase64 = "";
+            }
           }
 
           return {
@@ -1142,7 +1176,12 @@ export const posRouter = createRouter({
         const [c] = await ctx.db
           .select()
           .from(clients)
-          .where(eq(clients.id, invoice.clientId))
+          .where(
+            and(
+              eq(clients.id, invoice.clientId),
+              eq(clients.practiceId, ctx.practiceId)
+            )
+          )
           .limit(1);
         if (c) {
           buyer = {
@@ -1180,7 +1219,9 @@ export const posRouter = createRouter({
       const seller = {
         nameEn: practice?.name || "Veterinary Clinic",
         nameAr: settings.nameAr || practice?.name || "عيادة بيطرية",
-        vatNumber: practice?.vatNumber || "300000000000003",
+        // Empty when not configured: buildPosReceiptData then omits the QR
+        // instead of encoding a placeholder VAT number.
+        vatNumber: (practice?.vatNumber || "").trim(),
         crNumber: settings.crNumber || null,
         addressEn: practice?.address || null,
         addressAr: settings.addressAr || practice?.address || null,

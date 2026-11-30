@@ -1,3 +1,4 @@
+import { adjustedHalalasForInvoice } from "@/lib/billing/saudi-payments";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   McpAuthContext,
@@ -1182,19 +1183,25 @@ export async function handleGetInvoiceStatus(
       )
       .limit(1);
 
-    return buildInvoiceStatusOutput(inv, zatcaRecord);
+    return buildInvoiceStatusOutput(
+      inv,
+      zatcaRecord,
+      (await adjustedHalalasForInvoice(tx, inv.id)) / 100,
+    );
   });
 }
 
 function buildInvoiceStatusOutput(
   inv: any,
   zatcaRecord?: any,
+  adjustedAmount = 0,
 ): GetInvoiceStatusOutput {
   const subtotal = Number(inv.subtotal ?? 0);
   const tax = Number(inv.tax ?? 0);
   const total = Number(inv.total ?? 0);
   const paidAmount = Number(inv.paidAmount ?? inv.paid_amount ?? 0);
-  const balanceDue = Math.max(0, total - paidAmount);
+  const balanceDue =
+    Math.round(Math.max(0, total - paidAmount - adjustedAmount) * 100) / 100;
 
   const rawStatus = String(inv.status || "draft");
   const validStatuses = [

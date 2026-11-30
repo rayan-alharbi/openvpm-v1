@@ -59,6 +59,8 @@ export default function PortalMessagesPage() {
     return ids.length > 0 ? ids.join(",") : "";
   }, [data?.items]);
   const markedReadSignature = useRef<string | null>(null);
+  const historyRef = useRef<HTMLDivElement | null>(null);
+  const newestMessageId = messages.at(-1)?.id ?? null;
   const trimmedContent = content.trim();
   const canSend =
     trimmedContent.length > 0 &&
@@ -77,6 +79,13 @@ export default function PortalMessagesPage() {
     markedReadSignature.current = unreadClinicMessageIds;
     markMessagesRead.mutate({});
   }, [markMessagesRead, unreadClinicMessageIds]);
+
+  // The history box scrolls; keep the newest message (rendered last) in view
+  // on first load, after sending and when the poll brings in a reply.
+  useEffect(() => {
+    const el = historyRef.current;
+    if (el && newestMessageId) el.scrollTop = el.scrollHeight;
+  }, [newestMessageId]);
 
   function handleSend() {
     if (!canSend) return;
@@ -138,6 +147,7 @@ export default function PortalMessagesPage() {
 
       <div className="rounded-xl border border-border bg-card">
         <div
+          ref={historyRef}
           className="max-h-[520px] min-h-[280px] space-y-4 overflow-y-auto p-4"
           role="log"
           aria-live="polite"
@@ -188,7 +198,8 @@ export default function PortalMessagesPage() {
                       {formatPortalDateTime(
                         message.createdAt,
                         undefined,
-                        data.timezone
+                        data.timezone,
+                        locale
                       )}
                     </p>
                   </div>
@@ -226,7 +237,7 @@ export default function PortalMessagesPage() {
               disabled={!canSend}
               className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Send className="h-4 w-4" aria-hidden="true" />
+              <Send className="h-4 w-4 rtl:-scale-x-100" aria-hidden="true" />
               {sendMessage.isPending
                 ? isAr
                   ? "جارٍ الإرسال..."

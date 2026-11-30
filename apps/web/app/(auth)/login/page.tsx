@@ -24,7 +24,11 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-surface">
+        <div
+          role="status"
+          aria-label="Loading"
+          className="flex min-h-screen items-center justify-center bg-surface"
+        >
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         </div>
       }
@@ -138,6 +142,7 @@ function PracticeLogin() {
               maxLength={AUTH_EMAIL_MAX_LENGTH}
               className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               placeholder={t.auth.emailPlaceholder}
+              dir="ltr"
               autoComplete="email"
             />
           </div>

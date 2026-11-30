@@ -88,7 +88,15 @@ export function OfflineSyncIndicator({
         type="button"
         variant="outline"
         size="sm"
-        disabled={isSyncing || pendingDraftCount === 0}
+        // Syncing needs the network: in offline mode the request can only fail.
+        disabled={isSyncing || pendingDraftCount === 0 || isOffline}
+        title={
+          isOffline
+            ? isAr
+              ? "عُد للاتصال أولاً لمزامنة المسودات"
+              : "Go back online to sync drafts"
+            : undefined
+        }
         onClick={handleSyncClick}
         className={cn(
           "h-8 px-3 text-xs gap-1.5 font-medium",
@@ -129,14 +137,19 @@ export function OfflineSyncIndicator({
         >
           <AlertTriangle className="h-3.5 w-3.5 text-destructive" />
           <span>
-            {isAr ? "يوجد تعارض في التزامن (انقر للحل)" : "Sync Conflict (Click to resolve)"}
+            {isAr
+              ? "تعارض في المزامنة: انقر لإعادة تحميل نسخة الخادم"
+              : "Sync conflict: click to reload the server copy"}
           </span>
         </button>
       )}
 
       {/* Success Notification */}
       {syncSuccessToast && (
-        <div className="inline-flex items-center gap-1 text-xs text-success bg-success-subtle px-2.5 py-1 rounded-md border border-success/30 animate-in fade-in-50">
+        <div
+          role="status"
+          className="inline-flex items-center gap-1 text-xs text-success bg-success-subtle px-2.5 py-1 rounded-md border border-success/30 animate-in fade-in-50"
+        >
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>{isAr ? "تمت المزامنة بنجاح!" : "Synced successfully!"}</span>
         </div>

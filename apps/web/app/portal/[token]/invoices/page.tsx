@@ -6,8 +6,7 @@ import Link from "next/link";
 import { AlertCircle, CreditCard, Receipt } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { EmptyState } from "@/components/common/empty-state";
-import { formatCurrency as formatCurrencyBase } from "@/lib/locale/format";
-import { formatPortalDate } from "@/lib/portal/date";
+import { formatPortalDate, portalIntlLocale } from "@/lib/portal/date";
 import {
   isSafePortalCheckoutRedirectUrl,
   portalPaymentBanner,
@@ -41,18 +40,30 @@ function statusLabel(status: string, isAr: boolean): string {
 
 function formatDate(
   d: string | Date | null,
-  country?: string | null,
-  timeZone?: string | null,
+  country: string | null | undefined,
+  timeZone: string | null | undefined,
+  locale: string,
 ): string {
-  return formatPortalDate(d, country, timeZone);
+  return formatPortalDate(d, country, timeZone, locale);
 }
 
+/**
+ * Money in the UI language with Latin digits. The country locale alone
+ * ("ar-SA") printed Arabic-Indic digits even on the English portal.
+ */
 function formatCurrency(
   amount: string | number | null,
   currency: string = "usd",
-  country?: string | null,
+  country: string | null | undefined,
+  locale: string,
 ): string {
-  return formatCurrencyBase(amount, currency, country);
+  const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
+  return new Intl.NumberFormat(portalIntlLocale(country, locale), {
+    style: "currency",
+    currency: currency.toUpperCase(),
+    useGrouping: true,
+    ...(currency.toLowerCase() === "jpy" ? { maximumFractionDigits: 2 } : {}),
+  }).format(Number.isFinite(n) ? (n as number) : 0);
 }
 
 function PayButton({ invoiceId, isAr }: { invoiceId: string; isAr: boolean }) {
@@ -253,10 +264,10 @@ export default function InvoicesPage() {
                   <div className="flex items-start justify-between mb-2">
                     <div>
                       <p className="font-medium text-foreground tabular-data">
-                        {formatCurrency(inv.total, inv.currency, inv.country)}
+                        {formatCurrency(inv.total, inv.currency, inv.country, locale)}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        {formatDate(inv.createdAt, inv.country, inv.timezone)}
+                        {formatDate(inv.createdAt, inv.country, inv.timezone, locale)}
                       </p>
                     </div>
                     <span
@@ -279,6 +290,7 @@ export default function InvoicesPage() {
                         inv.paidAmount,
                         inv.currency,
                         inv.country,
+                        locale,
                       )}
                     </span>
                     {adjusted > 0 && (
@@ -288,20 +300,21 @@ export default function InvoicesPage() {
                           inv.adjustedAmount,
                           inv.currency,
                           inv.country,
+                          locale,
                         )}
                       </span>
                     )}
                     {balance > 0 && (
                       <span className="font-medium text-destructive">
                         {isAr ? "الرصيد:" : "Balance:"}{" "}
-                        {formatCurrency(balance, inv.currency, inv.country)}
+                        {formatCurrency(balance, inv.currency, inv.country, locale)}
                       </span>
                     )}
                   </div>
                   {inv.dueDate && (
                     <p className="text-xs text-muted-foreground mt-1">
                       {isAr ? "الاستحقاق:" : "Due:"}{" "}
-                      {formatDate(inv.dueDate, inv.country, inv.timezone)}
+                      {formatDate(inv.dueDate, inv.country, inv.timezone, locale)}
                     </p>
                   )}
                   {canPay && (
@@ -369,19 +382,20 @@ export default function InvoicesPage() {
                       }
                     >
                       <td className="py-3 pe-4 text-muted-foreground tabular-data">
-                        {formatDate(inv.createdAt, inv.country, inv.timezone)}
+                        {formatDate(inv.createdAt, inv.country, inv.timezone, locale)}
                       </td>
                       <td className="py-3 pe-4 text-foreground">
-                        {inv.patientName || "-"}
+                        {inv.patientName || "—"}
                       </td>
                       <td className="py-3 pe-4 text-end font-medium text-foreground tabular-data">
-                        {formatCurrency(inv.total, inv.currency, inv.country)}
+                        {formatCurrency(inv.total, inv.currency, inv.country, locale)}
                       </td>
                       <td className="py-3 pe-4 text-end text-muted-foreground tabular-data">
                         {formatCurrency(
                           inv.paidAmount,
                           inv.currency,
                           inv.country,
+                          locale,
                         )}
                         {adjusted > 0 && (
                           <span className="block text-xs text-muted-foreground/80">
@@ -390,6 +404,7 @@ export default function InvoicesPage() {
                               inv.adjustedAmount,
                               inv.currency,
                               inv.country,
+                              locale,
                             )}
                           </span>
                         )}
@@ -397,7 +412,7 @@ export default function InvoicesPage() {
                       <td
                         className={`py-3 text-end font-medium tabular-data ${balance > 0 ? "text-destructive" : "text-success"}`}
                       >
-                        {formatCurrency(balance, inv.currency, inv.country)}
+                        {formatCurrency(balance, inv.currency, inv.country, locale)}
                       </td>
                       <td className="py-3 ps-6 pe-4">
                         <span
@@ -409,7 +424,7 @@ export default function InvoicesPage() {
                         </span>
                       </td>
                       <td className="py-3 pe-4 text-muted-foreground tabular-data">
-                        {formatDate(inv.dueDate, inv.country, inv.timezone)}
+                        {formatDate(inv.dueDate, inv.country, inv.timezone, locale)}
                       </td>
                       <td className="py-3">
                         {canPay && (

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -15,16 +15,37 @@ import {
   invoiceItems,
   clients,
   patients,
+  appointments,
   practices,
   saudiCreditNotes,
   saudiCreditNoteLines,
   saudiPaymentLedger,
 } from "@openpims/db";
+import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
 
 /** Cashier credit notes above 500 SAR need a supervisor. */
 const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
+
+/** A keyless credit note identical to one issued this recently is a double-submit. */
+const DUPLICATE_CREDIT_NOTE_WINDOW_MS = 2 * 60 * 1000;
+
+/**
+ * Deterministic credit note id for an idempotency key, scoped to the practice.
+ * The primary key then makes a replayed submission collide instead of issuing
+ * a second credit note.
+ */
+export function creditNoteIdForIdempotencyKey(
+  practiceId: string,
+  idempotencyKey: string,
+): string {
+  const hex = createHash("sha256")
+    .update(`saudi-credit-note:${practiceId}:${idempotencyKey}`)
+    .digest("hex");
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 import {
   calculateSaudiInvoiceTotals,
   calculateSaudiCreditNoteTotals,
@@ -69,6 +90,17 @@ const PAYMENT_METHOD_ENUM = z.enum([
   "electronic_provider",
 ]);
 
+/** A SAR amount: a finite, non-negative number or numeric string. */
+const NON_NEGATIVE_SAR = z
+  .union([z.string().trim().max(32), z.number()])
+  .refine(
+    (v) => {
+      const n = typeof v === "number" ? v : Number(v);
+      return (typeof v === "number" || v !== "") && Number.isFinite(n) && n >= 0;
+    },
+    { message: "Amount must be a non-negative number." },
+  );
+
 const CREDIT_NOTE_REASON_ENUM = z.enum([
   "return",
   "discount",
@@ -82,6 +114,12 @@ import {
   generateSequentialCreditNoteNumber,
   loadFullSaudiInvoice,
 } from "@/lib/billing/saudi-invoice-helpers";
+import {
+  adjustedHalalasForInvoice,
+  applyCreditNoteToBalance,
+  recordSaudiPayment,
+  uniqueViolationConstraint,
+} from "@/lib/billing/saudi-payments";
 
 export {
   parseLineDiscountInput,
@@ -89,6 +127,51 @@ export {
   generateSequentialCreditNoteNumber,
   loadFullSaudiInvoice,
 };
+
+const CREDIT_NOTE_NUMBER_ATTEMPTS = 3;
+
+/**
+ * Insert a credit note under the next sequential number. Only a collision on
+ * the credit note's own id means "already issued"; a number collision is
+ * retried with a fresh number. Each attempt is a savepoint, because a failed
+ * statement would otherwise abort the surrounding tenant transaction.
+ */
+async function insertCreditNoteWithNumber(
+  db: Pick<Database, "transaction">,
+  practiceId: string,
+  values: Omit<typeof saudiCreditNotes.$inferInsert, "creditNoteNumber">,
+): Promise<typeof saudiCreditNotes.$inferSelect> {
+  for (let attempt = 1; attempt <= CREDIT_NOTE_NUMBER_ATTEMPTS; attempt += 1) {
+    const creditNoteNumber = await generateSequentialCreditNoteNumber(db, practiceId);
+    try {
+      return await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(saudiCreditNotes)
+          .values({ ...values, creditNoteNumber })
+          .returning();
+        return created!;
+      });
+    } catch (error) {
+      const constraint = uniqueViolationConstraint(error);
+      if (
+        constraint === "saudi_credit_notes_pkey" ||
+        constraint === "saudi_credit_notes_practice_id_uq"
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This credit note was already issued.",
+          cause: error,
+        });
+      }
+      if (constraint !== "saudi_credit_notes_credit_note_number_uq") throw error;
+    }
+  }
+  // Not CONFLICT: the dialog reads that as "already issued", and nothing was.
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: "Could not allocate a credit note number. No credit note was issued; try again.",
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Router
@@ -106,12 +189,21 @@ export const saudiBillingRouter = createRouter({
         clientId: z.string().guid(),
         patientId: z.string().guid().optional().nullable(),
         appointmentId: z.string().guid().optional().nullable(),
-        dueDate: z.string().optional().nullable(),
-        currency: z.string().default("SAR"),
+        dueDate: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, "Due date must be YYYY-MM-DD.")
+          .optional()
+          .nullable(),
+        currency: z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO code.")
+          .default("SAR"),
         isTaxInclusive: z.boolean().default(false),
         taxCategory: TAX_CATEGORY_ENUM.default("standard_15"),
-        discountAmount: z.union([z.string(), z.number()]).optional(),
-        discountPercent: z.number().optional(),
+        discountAmount: NON_NEGATIVE_SAR.optional(),
+        discountPercent: z.number().min(0).max(100).optional(),
         // A supervisor enters their own PIN; verified server-side.
         supervisorOverride: z
           .object({
@@ -125,17 +217,17 @@ export const saudiBillingRouter = createRouter({
         lines: z
           .array(
             z.object({
-              description: z.string().min(1).max(500),
+              description: z.string().trim().min(1).max(500),
               itemId: z.string().guid().optional().nullable(),
               itemType: z.enum(["service", "product"]).default("service"),
-              quantity: z.number().positive().default(1),
-              unitPrice: z.union([z.string(), z.number()]),
+              quantity: z.number().positive().max(100_000).default(1),
+              unitPrice: NON_NEGATIVE_SAR,
               taxCategory: TAX_CATEGORY_ENUM.default("standard_15"),
-              discount: z.union([z.string(), z.number()]).optional().default("0.00"),
+              discount: NON_NEGATIVE_SAR.optional().default("0.00"),
               discountType: z.enum(["fixed", "percentage"]).optional(),
               isTaxInclusive: z.boolean().optional(),
-              exemptionReasonCode: z.string().optional().nullable(),
-              exemptionReasonText: z.string().optional().nullable(),
+              exemptionReasonCode: z.string().trim().max(64).optional().nullable(),
+              exemptionReasonText: z.string().trim().max(500).optional().nullable(),
             }),
           )
           .min(1, "Invoice must contain at least one line item."),
@@ -166,6 +258,47 @@ export const saudiBillingRouter = createRouter({
           code: "NOT_FOUND",
           message: "Client not found in this practice.",
         });
+      }
+
+      // The patient must be this client's, in this practice; otherwise the
+      // invoice could reference another clinic's (or owner's) animal.
+      if (input.patientId) {
+        const [patient] = await ctx.db
+          .select({ id: patients.id })
+          .from(patients)
+          .where(
+            and(
+              eq(patients.id, input.patientId),
+              eq(patients.practiceId, practiceId),
+              eq(patients.clientId, input.clientId),
+              isNull(patients.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!patient) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Patient not found for this client.",
+          });
+        }
+      }
+      if (input.appointmentId) {
+        const [appointment] = await ctx.db
+          .select({ id: appointments.id })
+          .from(appointments)
+          .where(
+            and(
+              eq(appointments.id, input.appointmentId),
+              eq(appointments.practiceId, practiceId),
+            ),
+          )
+          .limit(1);
+        if (!appointment) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Appointment not found in this practice.",
+          });
+        }
       }
 
       // Segregation of Duties: Cashier discount limits require manager/admin authorization
@@ -326,6 +459,12 @@ export const saudiBillingRouter = createRouter({
       }
       const practiceId = user.practiceId;
 
+      // Two people issuing (or editing) the same draft wait here. The tenant
+      // transaction holds the row lock until commit.
+      await ctx.db.execute(
+        sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${practiceId} for update`,
+      );
+
       // 1. Fetch invoice
       const [invoice] = await ctx.db
         .select()
@@ -416,7 +555,33 @@ export const saudiBillingRouter = createRouter({
 
       const now = new Date();
 
-      // 7. Optimistic Lock & Idempotent Update
+      // 7. Write line snapshots while the invoice is still a draft: once it is
+      // issued the database refuses any line change.
+      for (let i = 0; i < totals.lines.length; i++) {
+        const calcLine = totals.lines[i];
+        const dbLine = lines[i];
+        if (dbLine) {
+          await ctx.db
+            .update(invoiceItems)
+            .set({
+              total: calcLine.lineTotalSar,
+              taxRate: (calcLine.rateBasisPoints / 10000).toFixed(4),
+              taxAmount: calcLine.taxSar,
+              grossAmount: calcLine.grossLineAmountSar,
+              discount: calcLine.totalDiscountSar,
+              isTaxInclusive: calcLine.isTaxInclusive,
+              taxCategory: calcLine.taxCategory,
+            })
+            .where(
+              and(
+                eq(invoiceItems.id, dbLine.id),
+                eq(invoiceItems.invoiceId, invoice.id),
+              ),
+            );
+        }
+      }
+
+      // 8. Optimistic Lock & Idempotent Update
       const updatedRows = await ctx.db
         .update(invoices)
         .set({
@@ -444,7 +609,7 @@ export const saudiBillingRouter = createRouter({
         )
         .returning();
 
-      // 8. Handle concurrency collision
+      // 9. Handle concurrency collision
       if (!updatedRows || updatedRows.length === 0) {
         const [refreshed] = await ctx.db
           .select()
@@ -473,31 +638,6 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
-      // 9. Lock line items as immutable snapshots
-      for (let i = 0; i < totals.lines.length; i++) {
-        const calcLine = totals.lines[i];
-        const dbLine = lines[i];
-        if (dbLine) {
-          await ctx.db
-            .update(invoiceItems)
-            .set({
-              total: calcLine.lineTotalSar,
-              taxRate: (calcLine.rateBasisPoints / 10000).toFixed(4),
-              taxAmount: calcLine.taxSar,
-              grossAmount: calcLine.grossLineAmountSar,
-              discount: calcLine.totalDiscountSar,
-              isTaxInclusive: calcLine.isTaxInclusive,
-              taxCategory: calcLine.taxCategory,
-            })
-            .where(
-              and(
-                eq(invoiceItems.id, dbLine.id),
-                eq(invoiceItems.invoiceId, invoice.id),
-              ),
-            );
-        }
-      }
-
       return await loadFullSaudiInvoice(invoice.id, practiceId, ctx.db);
     }),
 
@@ -515,9 +655,9 @@ export const saudiBillingRouter = createRouter({
           typeof val === "number" ? val.toFixed(2) : String(val).trim(),
         ),
         paymentMethod: PAYMENT_METHOD_ENUM,
-        idempotencyKey: z.string().min(1).max(160),
-        transactionRef: z.string().max(160).optional().nullable(),
-        notes: z.string().optional().nullable(),
+        idempotencyKey: z.string().trim().min(1).max(160),
+        transactionRef: z.string().trim().max(160).optional().nullable(),
+        notes: z.string().trim().max(1000).optional().nullable(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -525,171 +665,11 @@ export const saudiBillingRouter = createRouter({
       if (!user) {
         throw new TRPCError({ code: "UNAUTHORIZED" });
       }
-      const practiceId = user.practiceId;
-
-      // 1. Idempotency Check
-      const [existing] = await ctx.db
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.idempotencyKey, input.idempotencyKey),
-          ),
-        )
-        .limit(1);
-
-      if (existing) {
-        const requestedHalalas = sarToHalalas(input.amount);
-        if (
-          existing.invoiceId === input.invoiceId &&
-          existing.amountHalalas === requestedHalalas &&
-          existing.method === input.paymentMethod
-        ) {
-          return {
-            payment: existing,
-            idempotent: true,
-            invoiceId: existing.invoiceId,
-            amount: existing.amount,
-            status: existing.status,
-          };
-        }
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Idempotency key has already been used with different payment parameters.",
-        });
-      }
-
-      // 2. Fetch invoice and validate status
-      const [invoice] = await ctx.db
-        .select()
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.id, input.invoiceId),
-            eq(invoices.practiceId, practiceId),
-            isNull(invoices.deletedAt),
-          ),
-        )
-        .limit(1);
-
-      if (!invoice) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Invoice not found.",
-        });
-      }
-
-      if (invoice.status === "draft") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Payments cannot be recorded against draft invoices. Issue the invoice first.",
-        });
-      }
-
-      if (invoice.status === "void") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Cannot record payment on a void invoice.",
-        });
-      }
-
-      // 3. Compute halalas and remaining balance
-      const paymentHalalas = sarToHalalas(input.amount);
-      if (paymentHalalas <= 0) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Payment amount must be greater than zero.",
-        });
-      }
-
-      const existingPayments = await ctx.db
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.invoiceId, invoice.id),
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.status, "succeeded"),
-            isNull(saudiPaymentLedger.deletedAt),
-          ),
-        );
-
-      let currentPaidHalalas = 0;
-      for (const p of existingPayments) {
-        if (p.isRefund) {
-          currentPaidHalalas -= p.amountHalalas;
-        } else {
-          currentPaidHalalas += p.amountHalalas;
-        }
-      }
-
-      const totalInvoiceHalalas = sarToHalalas(invoice.total);
-      const remainingHalalas = Math.max(0, totalInvoiceHalalas - currentPaidHalalas);
-
-      if (paymentHalalas > remainingHalalas) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Payment amount (${halalasToSar(paymentHalalas)} SAR) exceeds remaining invoice balance (${halalasToSar(remainingHalalas)} SAR).`,
-        });
-      }
-
-      // 4. Insert into immutable payment ledger
-      const paymentId = randomUUID();
-      const now = new Date();
-      const [newPayment] = await ctx.db
-        .insert(saudiPaymentLedger)
-        .values({
-          id: paymentId,
-          practiceId,
-          invoiceId: invoice.id,
-          idempotencyKey: input.idempotencyKey,
-          amountHalalas: paymentHalalas,
-          amount: halalasToSar(paymentHalalas),
-          currency: invoice.currency ?? "SAR",
-          method: input.paymentMethod,
-          status: "succeeded",
-          transactionRef: input.transactionRef ?? null,
-          receivedBy: user.id,
-          receivedAt: now,
-          notes: input.notes ?? null,
-          isRefund: false,
-        })
-        .returning();
-
-      // 5. Update invoice paid amount and status
-      const updatedPaidHalalas = currentPaidHalalas + paymentHalalas;
-      const updatedPaidAmountSar = halalasToSar(updatedPaidHalalas);
-      const updatedStatus =
-        updatedPaidHalalas >= totalInvoiceHalalas ? "paid" : "partially_paid";
-
-      await ctx.db
-        .update(invoices)
-        .set({
-          paidAmount: updatedPaidAmountSar,
-          status: updatedStatus,
-          version: invoice.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(invoices.id, invoice.id),
-            eq(invoices.practiceId, practiceId),
-          ),
-        );
-
-      return {
-        payment: newPayment,
-        idempotent: false,
-        invoiceId: invoice.id,
-        newStatus: updatedStatus,
-        paidAmountSar: updatedPaidAmountSar,
-        remainingBalanceSar: halalasToSar(
-          Math.max(0, totalInvoiceHalalas - updatedPaidHalalas),
-        ),
-      };
+      return recordSaudiPayment(ctx.db, {
+        ...input,
+        practiceId: user.practiceId,
+        receivedBy: user.id,
+      });
     }),
 
   /**
@@ -712,8 +692,8 @@ export const saudiBillingRouter = createRouter({
       z.object({
         invoiceId: z.string().guid(),
         reasonCode: CREDIT_NOTE_REASON_ENUM,
-        reasonText: z.string().min(1, "Reason explanation is required."),
-        amount: z.union([z.string(), z.number()]).optional(),
+        reasonText: z.string().trim().min(1, "Reason explanation is required.").max(1000),
+        amount: NON_NEGATIVE_SAR.optional(),
         isTaxInclusive: z.boolean().optional(),
         creditLines: z
           .array(
@@ -722,12 +702,13 @@ export const saudiBillingRouter = createRouter({
               originalInvoiceItemId: z.string().guid().optional(),
               lineIndex: z.number().int().optional(),
               quantity: z.number().positive().optional(),
-              unitPrice: z.union([z.string(), z.number()]).optional(),
-              creditAmount: z.union([z.string(), z.number()]).optional(),
+              unitPrice: NON_NEGATIVE_SAR.optional(),
+              creditAmount: NON_NEGATIVE_SAR.optional(),
               taxCategory: TAX_CATEGORY_ENUM.optional(),
-              description: z.string().optional(),
+              description: z.string().trim().max(500).optional(),
             }),
           )
+          .max(500)
           .optional(),
         idempotencyKey: z.string().max(160).optional(),
         // A supervisor enters their own PIN; verified server-side.
@@ -746,7 +727,20 @@ export const saudiBillingRouter = createRouter({
       }
       const practiceId = user.practiceId;
       const role = (user as any).role;
+      const idempotencyKey = input.idempotencyKey?.trim() || undefined;
 
+      // Serialize credit notes per invoice so a double-submit (or two
+      // cashiers) cannot both pass the cumulative-credit check below.
+      // protectedProcedure runs inside the tenant transaction, so this lock
+      // is held until commit.
+      await ctx.db.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`saudi-credit-note:${practiceId}:${input.invoiceId}`}, 0))`,
+      );
+
+      // Also serialize with payments, which lock the same row.
+      await ctx.db.execute(
+        sql`select id from invoices where id = ${input.invoiceId} and practice_id = ${practiceId} for update`,
+      );
 
       // 1. Fetch original invoice
       const [invoice] = await ctx.db
@@ -855,6 +849,78 @@ export const saudiBillingRouter = createRouter({
         sarToHalalas(invoice.paidAmount),
       );
 
+      // Duplicate protection. With an idempotency key the credit note id is
+      // derived from (practice, key), so a replay finds the same row and the
+      // primary key rejects a concurrent duplicate. Without a key, an
+      // identical credit note by the same user moments ago is a double-submit.
+      const creditNoteId = idempotencyKey
+        ? creditNoteIdForIdempotencyKey(practiceId, idempotencyKey)
+        : randomUUID();
+      if (idempotencyKey) {
+        const [existingByKey] = await ctx.db
+          .select()
+          .from(saudiCreditNotes)
+          .where(
+            and(
+              eq(saudiCreditNotes.id, creditNoteId),
+              eq(saudiCreditNotes.practiceId, practiceId),
+            ),
+          )
+          .limit(1);
+        if (existingByKey) {
+          if (
+            existingByKey.originalInvoiceId === invoice.id &&
+            existingByKey.totalHalalas === creditTotals.creditedTotalHalalas &&
+            existingByKey.reasonCode === input.reasonCode
+          ) {
+            return {
+              creditNote: existingByKey,
+              creditTotals,
+              remainingInvoiceBalanceSar: halalasToSar(
+                Math.max(
+                  0,
+                  sarToHalalas(invoice.total) -
+                    sarToHalalas(invoice.paidAmount ?? "0") -
+                    (await adjustedHalalasForInvoice(ctx.db, invoice.id)),
+                ),
+              ),
+              idempotent: true,
+            };
+          }
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Idempotency key has already been used with different credit note parameters.",
+          });
+        }
+      } else {
+        const recentDuplicates = await ctx.db
+          .select()
+          .from(saudiCreditNotes)
+          .where(
+            and(
+              eq(saudiCreditNotes.practiceId, practiceId),
+              eq(saudiCreditNotes.originalInvoiceId, invoice.id),
+              eq(saudiCreditNotes.totalHalalas, creditTotals.creditedTotalHalalas),
+              eq(saudiCreditNotes.reasonCode, input.reasonCode),
+              isNull(saudiCreditNotes.deletedAt),
+            ),
+          );
+        const windowStart = Date.now() - DUPLICATE_CREDIT_NOTE_WINDOW_MS;
+        const duplicate = recentDuplicates.find(
+          (cn: any) =>
+            cn.createdBy === user.id &&
+            (cn.reasonText ?? "") === input.reasonText &&
+            new Date(cn.createdAt).getTime() >= windowStart,
+        );
+        if (duplicate) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `An identical credit note (${duplicate.creditNoteNumber}) was just issued for this invoice.`,
+          });
+        }
+      }
+
       // Cashier limit is checked on the computed total, so it applies no
       // matter whether the amount came from `amount` or from credit lines.
       if (
@@ -904,42 +970,31 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
-      // 5. Generate sequential credit note number
-      const creditNoteNumber = await generateSequentialCreditNoteNumber(
-        ctx.db,
-        practiceId,
-      );
-
-      const creditNoteId = randomUUID();
       const now = new Date();
 
-      // 6. Insert into saudiCreditNotes
-      const [creditNote] = await ctx.db
-        .insert(saudiCreditNotes)
-        .values({
-          id: creditNoteId,
-          practiceId,
-          clientId: invoice.clientId,
-          originalInvoiceId: invoice.id,
-          creditNoteNumber,
-          reasonCode: input.reasonCode,
-          reasonText: input.reasonText,
-          status: "issued",
-          issueDate: now,
-          currency: invoice.currency ?? "SAR",
-          subtotal: creditTotals.creditedSubtotalSar,
-          tax: creditTotals.creditedTaxSar,
-          total: creditTotals.creditedTotalSar,
-          subtotalHalalas: creditTotals.creditedSubtotalHalalas,
-          taxHalalas: creditTotals.creditedTaxHalalas,
-          totalHalalas: creditTotals.creditedTotalHalalas,
-          isTaxInclusive: invoice.isTaxInclusive,
-          taxCategory: invoice.taxCategory ?? "standard_15",
-          createdBy: user.id,
-          lockedAt: now,
-          version: 1,
-        })
-        .returning();
+      // 5-6. Allocate the sequential number and insert the credit note
+      const creditNote = await insertCreditNoteWithNumber(ctx.db, practiceId, {
+        id: creditNoteId,
+        practiceId,
+        clientId: invoice.clientId,
+        originalInvoiceId: invoice.id,
+        reasonCode: input.reasonCode,
+        reasonText: input.reasonText,
+        status: "issued" as const,
+        issueDate: now,
+        currency: invoice.currency ?? "SAR",
+        subtotal: creditTotals.creditedSubtotalSar,
+        tax: creditTotals.creditedTaxSar,
+        total: creditTotals.creditedTotalSar,
+        subtotalHalalas: creditTotals.creditedSubtotalHalalas,
+        taxHalalas: creditTotals.creditedTaxHalalas,
+        totalHalalas: creditTotals.creditedTotalHalalas,
+        isTaxInclusive: invoice.isTaxInclusive,
+        taxCategory: invoice.taxCategory ?? "standard_15",
+        createdBy: user.id,
+        lockedAt: now,
+        version: 1,
+      });
 
       // 7. Insert into saudiCreditNoteLines
       for (const cl of creditLineInputs) {
@@ -987,6 +1042,14 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
+      const { balanceHalalas } = await applyCreditNoteToBalance(ctx.db, {
+        creditNoteId,
+        creditNoteNumber: creditNote.creditNoteNumber,
+        creditHalalas: creditTotals.creditedTotalHalalas,
+        createdBy: user.id,
+        invoice,
+      });
+
       // 8. Update invoice status if fully credited
       const existingCreditNotes = await ctx.db
         .select()
@@ -1005,11 +1068,13 @@ export const saudiBillingRouter = createRouter({
         totalCreditedHalalas += cn.totalHalalas;
       }
 
-      if (totalCreditedHalalas >= sarToHalalas(invoice.total)) {
+      const fullyCredited = totalCreditedHalalas >= sarToHalalas(invoice.total);
+      if (fullyCredited || (balanceHalalas === 0 && invoice.status !== "credited")) {
         await ctx.db
           .update(invoices)
           .set({
-            status: "credited",
+            // Nothing left to collect: credited in full, or the rest was paid.
+            status: fullyCredited ? "credited" : "paid",
             version: invoice.version + 1,
             updatedAt: now,
           })
@@ -1024,7 +1089,8 @@ export const saudiBillingRouter = createRouter({
       return {
         creditNote,
         creditTotals,
-        remainingInvoiceBalanceSar: creditTotals.remainingInvoiceBalanceSar,
+        remainingInvoiceBalanceSar: halalasToSar(balanceHalalas),
+        idempotent: false,
       };
     }),
 
@@ -1053,10 +1119,21 @@ export const saudiBillingRouter = createRouter({
   listInvoices: protectedProcedure
     .input(
       z.object({
-        status: z.string().optional(),
+        status: z
+          .enum([
+            "draft",
+            "issued",
+            "partially_paid",
+            "paid",
+            "overdue",
+            "void",
+            "credited",
+            "sent",
+          ])
+          .optional(),
         clientId: z.string().guid().optional(),
         limit: z.number().int().min(1).max(100).default(50),
-        cursor: z.string().optional(),
+        cursor: z.string().guid().optional(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -1071,17 +1148,36 @@ export const saudiBillingRouter = createRouter({
       ];
 
       if (input.status) {
-        conditions.push(eq(invoices.status, input.status as any));
+        conditions.push(eq(invoices.status, input.status));
       }
       if (input.clientId) {
         conditions.push(eq(invoices.clientId, input.clientId));
+      }
+      // nextCursor is the first row of the next page; resume from it
+      // (previously the cursor was accepted but ignored, so every "next
+      // page" returned the first page again).
+      if (input.cursor) {
+        const [cursorRow] = await ctx.db
+          .select({ id: invoices.id, createdAt: invoices.createdAt })
+          .from(invoices)
+          .where(
+            and(eq(invoices.id, input.cursor), eq(invoices.practiceId, practiceId)),
+          )
+          .limit(1);
+        if (!cursorRow) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid cursor." });
+        }
+        conditions.push(
+          // Compare in SQL: a JS Date would truncate created_at to ms.
+          sql`(${invoices.createdAt}, ${invoices.id}) <= (select c.created_at, c.id from invoices c where c.id = ${cursorRow.id} and c.practice_id = ${practiceId})`,
+        );
       }
 
       const rows = await ctx.db
         .select()
         .from(invoices)
         .where(and(...conditions))
-        .orderBy(desc(invoices.createdAt))
+        .orderBy(desc(invoices.createdAt), desc(invoices.id))
         .limit(input.limit + 1);
 
       let nextCursor: string | undefined = undefined;

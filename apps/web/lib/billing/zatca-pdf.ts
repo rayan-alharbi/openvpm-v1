@@ -807,7 +807,8 @@ export async function generateZatcaPdfInvoice(
 
   // 2. Prepare QR Code Payload
   let qrCodeBase64 = params.qrCode ?? "";
-  if (!qrCodeBase64) {
+  // Only build a QR from the clinic's own VAT number; never a placeholder.
+  if (!qrCodeBase64 && params.seller.vatNumber) {
     // Generate Phase 2 QR Code from inputs
     const totalSar = formatHalalasToSar(params.summary.totalAmountHalalas);
     const vatSar = formatHalalasToSar(params.summary.vatAmountHalalas);
@@ -818,7 +819,7 @@ export async function generateZatcaPdfInvoice(
 
     const tlvInput: ZatcaTlvInput = {
       sellerName: params.seller.name,
-      vatNumber: params.seller.vatNumber ?? "300000000000003",
+      vatNumber: params.seller.vatNumber,
       timestamp: issueDateStr,
       total: totalSar,
       vatTotal: vatSar,

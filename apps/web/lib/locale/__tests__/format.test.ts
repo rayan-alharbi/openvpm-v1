@@ -40,6 +40,11 @@ describe("formatCurrency", () => {
     const s = formatCurrency(150, "sar", "SA");
     expect(s).toContain("ر.س");
   });
+  it("formats Saudi money with Latin digits like the rest of the app", () => {
+    const s = formatCurrency(1234.5, "sar", "SA");
+    expect(s).not.toMatch(/[٠-٩]/);
+    expect(s).toContain("1,234.50");
+  });
   it("formats SAR with en-US fallback", () => {
     const s = formatCurrency(150, "sar", "US");
     expect(s).toContain("SAR");
@@ -98,7 +103,9 @@ describe("Riyadh timezone and Hijri date helpers", () => {
     expect(dateStr).toBe("06/08/2026");
 
     const dateAr = formatRiyadhDate(instant, "SA");
-    expect(dateAr).toContain("٢٠٢٦");
+    // Gregorian with Latin digits, like amounts and the rest of the app.
+    expect(dateAr).toContain("2026");
+    expect(dateAr).not.toMatch(/[٠-٩]/);
   });
 
   it("formats datetime in Asia/Riyadh timezone", () => {

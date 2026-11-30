@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { openvpmBrand } from "@openpims/email";
 import {
@@ -22,6 +24,15 @@ const THANKS: Record<NpsCategory, string> = {
     "Thank you. If there's one thing that would make it a 10, reply to the email and tell us.",
   detractor:
     "Thank you for being straight with us. A person from OpenVPM will reach out to hear what's not working.",
+};
+
+const THANKS_AR: Record<NpsCategory, string> = {
+  promoter:
+    "هذا يعني لنا الكثير. إن كانت هناك عيادة تعرفها تبحث عن نظام جديد، يسعدنا أن تعرّفنا بها.",
+  passive:
+    "شكرًا لك. إن كان هناك أمر واحد يجعل تقييمك 10، فردّ على الرسالة وأخبرنا به.",
+  detractor:
+    "شكرًا على صراحتك. سيتواصل معك أحد أفراد فريق OpenVPM ليسمع ما الذي لا يعمل جيدًا.",
 };
 
 function param(value: string | string[] | undefined): string {
@@ -50,6 +61,9 @@ export default async function NpsPage({
   const saved = scoreParam(param(params.saved));
   const valid = verifyNpsToken(token) != null;
   const supportEmail = openvpmBrand().supportEmail;
+  // Server-rendered page: read the UI language from the same cookie the root
+  // layout uses so Arabic-speaking clinic staff are not served English.
+  const isAr = (await cookies()).get(LOCALE_COOKIE_NAME)?.value === "ar";
 
   return (
     <main
@@ -70,10 +84,12 @@ export default async function NpsPage({
         {!valid ? (
           <div className="mt-8 space-y-3">
             <h1 className="font-heading text-2xl font-semibold">
-              This link has expired
+              {isAr ? "انتهت صلاحية هذا الرابط" : "This link has expired"}
             </h1>
             <p className="text-sm leading-6 text-muted-foreground">
-              We&apos;d still love to hear from you at{" "}
+              {isAr
+                ? "يسعدنا أن نسمع رأيك على "
+                : "We’d still love to hear from you at "}
               <a className="underline" href={`mailto:${supportEmail}`}>
                 {supportEmail}
               </a>
@@ -83,29 +99,33 @@ export default async function NpsPage({
         ) : saved !== null ? (
           <div className="mt-8 space-y-3">
             <h1 className="font-heading text-2xl font-semibold">
-              Thank you
+              {isAr ? "شكرًا لك" : "Thank you"}
             </h1>
             <p className="text-sm leading-6 text-muted-foreground">
-              {THANKS[npsCategory(saved)]}
+              {(isAr ? THANKS_AR : THANKS)[npsCategory(saved)]}
             </p>
           </div>
         ) : (
           <form method="post" action="/api/growth/nps" className="mt-8 space-y-5">
             <div className="space-y-2">
               <h1 className="font-heading text-2xl font-semibold">
-                How likely are you to recommend OpenVPM to another clinic?
+                {isAr
+                  ? "ما مدى احتمال أن توصي بـ OpenVPM لعيادة أخرى؟"
+                  : "How likely are you to recommend OpenVPM to another clinic?"}
               </h1>
               <p className="text-sm leading-6 text-muted-foreground">
-                0 is not at all likely, 10 is extremely likely.
+                {isAr
+                  ? "0 تعني غير محتمل إطلاقًا، و10 تعني محتمل جدًا."
+                  : "0 is not at all likely, 10 is extremely likely."}
               </p>
             </div>
             <input type="hidden" name="token" value={token} />
             <fieldset className="grid grid-cols-11 gap-1">
-              <legend className="sr-only">Score</legend>
+              <legend className="sr-only">{isAr ? "التقييم" : "Score"}</legend>
               {Array.from({ length: 11 }, (_, score) => (
                 <label
                   key={score}
-                  className="flex h-10 cursor-pointer items-center justify-center rounded-lg border border-border text-sm font-semibold hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-primary has-[:checked]:text-primary-foreground"
+                  className="flex h-10 cursor-pointer items-center justify-center rounded-lg border border-border text-sm font-semibold hover:bg-muted/40 has-[:checked]:border-primary has-[:checked]:bg-primary has-[:checked]:text-primary-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2"
                 >
                   <input
                     type="radio"
@@ -121,7 +141,9 @@ export default async function NpsPage({
             </fieldset>
             <label className="block space-y-1.5 text-sm">
               <span className="text-muted-foreground">
-                What&apos;s the main reason for your score? (optional)
+                {isAr
+                  ? "ما السبب الرئيسي لتقييمك؟ (اختياري)"
+                  : "What’s the main reason for your score? (optional)"}
               </span>
               <textarea
                 name="comment"
@@ -134,7 +156,7 @@ export default async function NpsPage({
               type="submit"
               className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
             >
-              Send
+              {isAr ? "إرسال" : "Send"}
             </button>
           </form>
         )}

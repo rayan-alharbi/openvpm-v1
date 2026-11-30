@@ -183,8 +183,14 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
     if (submitDisabled) return;
     const text = instruction.trim();
     // Send a trailing window of the conversation for multi-turn context.
+    // Drop failed replies AND the question that produced them; otherwise the
+    // model receives two user turns in a row with no answer in between.
     const history = messages
-      .filter((m) => !m.isError)
+      .filter((m, index) => {
+        if (m.isError) return false;
+        const next = messages[index + 1];
+        return !(m.role === "user" && next?.isError);
+      })
       .slice(-12)
       .map((m) => ({ role: m.role, content: m.content }));
     const writes = allowWrites;
@@ -213,6 +219,7 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
           ]);
         },
         onError: (err) => {
+          setInstruction((current) => (current.trim() ? current : text));
           setMessages((prev) => [
             ...prev,
             {
@@ -330,12 +337,14 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
         </p>
       ) : (
         <p>
-          Configure Google Vertex AI with{" "}
+          {isAr ? "اضبط Google Vertex AI باستخدام " : "Configure Google Vertex AI with "}
           <code className="break-all font-mono">GOOGLE_VERTEX_PROJECT</code>,{" "}
           <code className="break-all font-mono">GOOGLE_VERTEX_LOCATION</code>,{" "}
-          and service-account credentials for Gemini, or set{" "}
-          <code className="break-all font-mono">ANTHROPIC_API_KEY</code> for an
-          explicit Claude model.
+          {isAr
+            ? "وبيانات اعتماد حساب الخدمة لـ Gemini، أو عيّن "
+            : "and service-account credentials for Gemini, or set "}
+          <code className="break-all font-mono">ANTHROPIC_API_KEY</code>
+          {isAr ? " لاستخدام نموذج Claude صراحةً." : " for an explicit Claude model."}
         </p>
       )}
     </div>
@@ -429,7 +438,11 @@ function AgentRunner({ isAdmin }: { isAdmin: boolean }) {
               el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 submit();
               }
@@ -522,7 +535,9 @@ function MessageBubble({
               : "bg-muted text-foreground",
         )}
       >
-        <div className="whitespace-pre-wrap">{message.content}</div>
+        <div dir="auto" className="whitespace-pre-wrap break-words">
+          {message.content}
+        </div>
 
         {message.toolCalls && message.toolCalls.length > 0 ? (
           <div className="mt-3 border-t border-border/60 pt-2">

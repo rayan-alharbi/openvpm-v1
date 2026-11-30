@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Printer,
@@ -26,6 +26,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { generateZatcaTlv } from "@/lib/pdf";
+import { isValidSaudiVatNumber } from "@/lib/billing/zatca-qr";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { intlLocale, useTranslation } from "@/lib/i18n";
@@ -53,7 +54,7 @@ export interface ReceiptData {
   seller: {
     name: string;
     arabicName: string;
-    vatNumber: string;
+    vatNumber?: string;
     crNumber?: string;
     address?: string;
     phone?: string;
@@ -90,6 +91,10 @@ export interface ReceiptPreviewDialogProps {
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
   cash: "نقداً / Cash",
+  // The POS records card payments as card_manual; without these the receipt
+  // printed the raw method code.
+  card_manual: "بطاقة / Card",
+  mada_provider: "مدى / Mada",
   mada: "مدى / Mada",
   credit_card: "بطاقة ائتمانية / Credit Card",
   debit_card: "بطاقة خصم / Debit Card",
@@ -103,7 +108,7 @@ export function ReceiptPreviewDialog({
   receipt,
   onPrintCompleted,
 }: ReceiptPreviewDialogProps) {
-  const { locale } = useTranslation();
+  const { locale, dir } = useTranslation();
   const isAr = locale === "ar";
   const [format, setFormat] = useState<"80mm" | "a4">("80mm");
   const [copied, setCopied] = useState(false);
@@ -129,21 +134,34 @@ export function ReceiptPreviewDialog({
 
   const directPrintMutation = trpc.pos.printReceiptDirect.useMutation();
 
+  // A new receipt starts with a clean print state; the last sale's "printed"
+  // badge used to carry over to the next invoice.
+  const receiptKey = receipt ? `${receipt.invoiceId}:${receipt.reprintCount ?? 0}` : null;
+  useEffect(() => {
+    setPrintStatus("idle");
+    setPrintStatusMessage(null);
+    setDriverConfirmation(null);
+  }, [receiptKey]);
+
+  // Don't name a printer the station was never assigned.
   const assignedPrinterName =
-    stationPrinterData?.assignedPrinter?.printerName || "Microsoft Print to PDF";
+    stationPrinterData?.assignedPrinter?.printerName ||
+    (isAr ? "لم تُعيّن طابعة لهذه المحطة" : "No printer assigned to this station");
 
   // ZATCA TLV Base64 QR code generation
   const zatcaQrBase64 = useMemo(() => {
     if (!receipt) return "";
     try {
       const seller = receipt.seller.arabicName || receipt.seller.name;
-      const vatNum = receipt.seller.vatNumber || "300000000000003";
+      // A ZATCA QR must carry the clinic's own VAT number; never a placeholder.
+      const vatNum = (receipt.seller.vatNumber || "").trim();
+      if (!isValidSaudiVatNumber(vatNum)) return "";
       const timestamp = new Date(receipt.issuedAt).toISOString();
       const totalStr = receipt.grandTotal.toFixed(2);
       const vatStr = receipt.vatTotal.toFixed(2);
       return generateZatcaTlv(seller, vatNum, timestamp, totalStr, vatStr);
     } catch {
-      return "ZATCA-SAMPLE-TLV-QR";
+      return "";
     }
   }, [receipt]);
 
@@ -249,6 +267,16 @@ export function ReceiptPreviewDialog({
 
   if (!receipt) return null;
 
+  // Zero-rated / exempt lines: without this row, taxable + VAT did not add up
+  // to the total printed below it.
+  const nonTaxableHalalas = Math.max(
+    0,
+    Math.round(receipt.grandTotal * 100) -
+      Math.round(receipt.taxableSubtotal * 100) -
+      Math.round(receipt.vatTotal * 100)
+  );
+  const nonTaxableSar = (nonTaxableHalalas / 100).toFixed(2);
+
   // Arabic, Gregorian calendar: plain "ar-SA" prints a Hijri date on the tax invoice.
   const issueDateFormatted = new Date(receipt.issuedAt).toLocaleString(intlLocale("ar"), {
     timeZone: "Asia/Riyadh",
@@ -270,7 +298,8 @@ export function ReceiptPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir="rtl">
+      {/* The dialog follows the UI language; the printed receipt itself stays Arabic RTL. */}
+      <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir={dir}>
         {/* Global Print Isolation Styles */}
         <style jsx global>{`
           @media print {
@@ -325,6 +354,7 @@ export function ReceiptPreviewDialog({
               <Button
                 type="button"
                 variant={format === "80mm" ? "default" : "outline"}
+                aria-pressed={format === "80mm"}
                 size="sm"
                 onClick={() => setFormat("80mm")}
                 className="h-7 text-xs px-2.5 font-bold"
@@ -334,6 +364,7 @@ export function ReceiptPreviewDialog({
               <Button
                 type="button"
                 variant={format === "a4" ? "default" : "outline"}
+                aria-pressed={format === "a4"}
                 size="sm"
                 onClick={() => setFormat("a4")}
                 className="h-7 text-xs px-2.5 font-bold"
@@ -358,22 +389,26 @@ export function ReceiptPreviewDialog({
             {printStatus === "printed" && (
               <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white text-[10px] flex items-center gap-1">
                 <Check className="h-3 w-3" />
-                <span>طُبع (تأكيد السبولر #{driverConfirmation?.spoolerJobId || "OK"})</span>
+                <span>
+                  {isAr
+                    ? `طُبع (تأكيد السبولر #${driverConfirmation?.spoolerJobId || "OK"})`
+                    : `Printed (spooler job #${driverConfirmation?.spoolerJobId || "OK"})`}
+                </span>
               </Badge>
             )}
             {printStatus === "sent_to_spooler" && (
               <Badge className="bg-blue-600 hover:bg-blue-600 text-white text-[10px]">
-                أُرسل للطابعة
+                {isAr ? "أُرسل للطابعة" : "Sent to printer"}
               </Badge>
             )}
             {printStatus === "unconfirmed" && (
               <Badge className="bg-amber-600 hover:bg-amber-600 text-white text-[10px]">
-                نتيجة غير مؤكدة
+                {isAr ? "نتيجة غير مؤكدة" : "Unconfirmed"}
               </Badge>
             )}
             {printStatus === "failed" && (
               <Badge variant="destructive" className="text-[10px]">
-                فشل الإرسال
+                {isAr ? "فشل الإرسال" : "Send failed"}
               </Badge>
             )}
           </div>
@@ -393,8 +428,17 @@ export function ReceiptPreviewDialog({
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-amber-600 flex-shrink-0" />
               <span>
-                <strong>تنبيه انقطاع الرد:</strong> أُرسل الأمر لكن برنامج التشغيل لم يُؤكد الخروج.
-                تحقق من الورق أولاً لتفادي تكرار الطباعة.
+                {isAr ? (
+                  <>
+                    <strong>تنبيه انقطاع الرد:</strong> أُرسل الأمر لكن برنامج التشغيل لم يُؤكد الخروج.
+                    تحقق من الورق أولاً لتفادي تكرار الطباعة.
+                  </>
+                ) : (
+                  <>
+                    <strong>No response from the printer:</strong> the job was sent but the driver did not
+                    confirm it printed. Check the paper first so the receipt isn't printed twice.
+                  </>
+                )}
               </span>
             </div>
             <Button
@@ -406,7 +450,7 @@ export function ReceiptPreviewDialog({
               className="h-7 text-xs border-amber-600 text-amber-900 font-bold hover:bg-amber-100 flex-shrink-0"
             >
               <RefreshCw className="h-3 w-3 me-1" />
-              <span>إعادة الطباعة الصريحة</span>
+              <span>{isAr ? "إعادة الطباعة الصريحة" : "Print again"}</span>
             </Button>
           </div>
         )}
@@ -417,6 +461,7 @@ export function ReceiptPreviewDialog({
             /* ================= 80MM HIGH-CONTRAST MONOCHROME THERMAL RECEIPT ================= */
             <div
               id="pos-thermal-receipt"
+              dir="rtl"
               className="w-[300px] bg-white text-black p-4 text-xs shadow-md border-2 border-black select-text leading-tight"
               style={{
                 fontFamily:
@@ -435,9 +480,11 @@ export function ReceiptPreviewDialog({
                 <div className="text-[10px] font-bold text-black uppercase tracking-wider">
                   SIMPLIFIED TAX INVOICE
                 </div>
+                {receipt.seller.vatNumber ? (
                 <div className="text-[10px] font-mono font-bold mt-1 text-black">
                   الرقم الضريبي / VAT: {receipt.seller.vatNumber}
                 </div>
+                ) : null}
                 {receipt.seller.crNumber && (
                   <div className="text-[10px] font-mono text-black">
                     س.ت / CR: {receipt.seller.crNumber}
@@ -567,6 +614,12 @@ export function ReceiptPreviewDialog({
                     {receipt.taxableSubtotal.toFixed(2)} ر.س
                   </span>
                 </div>
+                {nonTaxableHalalas > 0 && (
+                  <div className="flex justify-between">
+                    <span className="font-semibold text-black">مبالغ معفاة أو صفرية الضريبة:</span>
+                    <span className="font-mono font-bold text-black">{nonTaxableSar} ر.س</span>
+                  </div>
+                )}
                 {receipt.discountTotal > 0 && (
                   <div className="flex justify-between font-bold text-black">
                     <span>إجمالي الخصم:</span>
@@ -615,6 +668,7 @@ export function ReceiptPreviewDialog({
               </div>
 
               {/* ZATCA Phase 1 QR Code (High Contrast, 120px with quiet zone margin) */}
+              {zatcaQrBase64 ? (
               <div className="py-2.5 flex flex-col items-center justify-center space-y-1">
                 <div className="bg-white p-2 border-2 border-black rounded inline-block">
                   <QRCodeSVG
@@ -630,17 +684,20 @@ export function ReceiptPreviewDialog({
                   رمز الاستجابة السريعة لهيئة الزكاة والضريبة والجمارك (ZATCA)
                 </div>
               </div>
+              ) : null}
 
               {/* Footer */}
               <div className="text-center pt-1.5 text-[9px] font-bold text-black border-t-2 border-black space-y-0.5">
                 <div>شكراً لتعاملكم معنا! • نتمنى لحيواناتكم دوام الصحة</div>
-                <div>الأسعار شاملة ضريبة القيمة المضافة 15%</div>
+                {/* Prices can be tax-exclusive or zero-rated; only the total always includes VAT. */}
+                <div>الإجمالي شامل ضريبة القيمة المضافة</div>
               </div>
             </div>
           ) : (
             /* ================= A4 STANDARD TAX INVOICE ================= */
             <div
               id="pos-a4-invoice"
+              dir="rtl"
               className="w-full max-w-[480px] bg-white text-black p-6 font-sans text-xs shadow-md border border-gray-200 select-text leading-normal space-y-4"
             >
               {/* Top Banner */}
@@ -650,9 +707,11 @@ export function ReceiptPreviewDialog({
                     {receipt.seller.arabicName}
                   </div>
                   <div className="text-xs text-gray-600">{receipt.seller.name}</div>
+                  {receipt.seller.vatNumber ? (
                   <div className="text-[11px] font-mono mt-1">
                     الرقم الضريبي: {receipt.seller.vatNumber}
                   </div>
+                  ) : null}
                 </div>
                 <div className="text-end">
                   <Badge className="bg-emerald-700 text-white font-bold">
@@ -723,6 +782,7 @@ export function ReceiptPreviewDialog({
 
               {/* Bottom Totals & QR */}
               <div className="flex justify-between items-center pt-2">
+                {zatcaQrBase64 ? (
                 <div className="p-1 bg-white border border-gray-300 rounded">
                   <QRCodeSVG
                     data-testid="zatca-qr-svg-a4"
@@ -732,11 +792,20 @@ export function ReceiptPreviewDialog({
                     level="M"
                   />
                 </div>
+                ) : (
+                  <div />
+                )}
                 <div className="w-48 space-y-1 text-xs">
                   <div className="flex justify-between text-gray-600">
                     <span>الخاضع للضريبة:</span>
                     <span className="font-mono">{receipt.taxableSubtotal.toFixed(2)} ر.س</span>
                   </div>
+                  {nonTaxableHalalas > 0 && (
+                    <div className="flex justify-between text-gray-600">
+                      <span>معفى / صفري الضريبة:</span>
+                      <span className="font-mono">{nonTaxableSar} ر.س</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-gray-600">
                     <span>الضريبة (15%):</span>
                     <span className="font-mono">{receipt.vatTotal.toFixed(2)} ر.س</span>

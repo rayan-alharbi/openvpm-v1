@@ -62,6 +62,11 @@ import { trackFunnelEvent } from "@/lib/track-funnel-event";
 import { getFunnelVisitorId } from "@/lib/funnel-visitor";
 import { isSafeCheckoutRedirectUrl } from "@/lib/checkout-redirect";
 import {
+  AUTH_PASSWORD_MAX_LENGTH,
+  AUTH_PASSWORD_MIN_LENGTH,
+} from "@/lib/auth-password-policy";
+import { AUTH_EMAIL_MAX_LENGTH } from "@/lib/auth-input-policy";
+import {
   CLINIC_REGION_OPTIONS,
   type ClinicRegionCode,
 } from "@/lib/locale/clinic-regions";
@@ -247,7 +252,17 @@ function restore(): {
       !BUILD_SYSTEMS.includes(state.currentSystem) ||
       typeof state.clinicName !== "string" ||
       !/^#[0-9a-fA-F]{6}$/.test(state.brandColor) ||
-      !Array.isArray(state.services)
+      !Array.isArray(state.services) ||
+      // A draft saved by an older build (or edited by hand) must not reach
+      // the price math and render NaN or crash the flow.
+      !state.services.every(
+        (service) =>
+          service &&
+          typeof service.name === "string" &&
+          typeof service.price === "number" &&
+          Number.isFinite(service.price) &&
+          typeof service.on === "boolean",
+      )
     ) {
       return null;
     }
@@ -733,6 +748,9 @@ function SaveProgress({
           inputMode="email"
           autoComplete="email"
           placeholder="you@yourclinic.com"
+          maxLength={AUTH_EMAIL_MAX_LENGTH}
+          aria-invalid={state === "error" || undefined}
+          aria-describedby="build-save-email-hint"
           value={email}
           onChange={(event) => {
             setEmail(event.target.value);
@@ -746,10 +764,21 @@ function SaveProgress({
           className="inline-flex h-10 min-w-[72px] items-center justify-center rounded-lg px-4 text-sm font-semibold text-white transition-[background,opacity] duration-500 disabled:opacity-60"
           style={{ background: "var(--b)" }}
         >
-          {state === "saving" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save"}
+          {state === "saving" ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span className="sr-only">Saving</span>
+            </>
+          ) : (
+            "Save"
+          )}
         </button>
       </div>
-      <p className="mt-2 text-xs leading-5 text-slate-500">
+      <p
+        id="build-save-email-hint"
+        className="mt-2 text-xs leading-5 text-slate-500"
+        aria-live="polite"
+      >
         {state === "error"
           ? "That didn't save. Check the address and try again."
           : BUILD_SAVE_DISCLOSURE_TEXT}
@@ -849,6 +878,9 @@ function GateForm({
   const [password, setPassword] = useState("");
   const [country, setCountry] = useState<ClinicRegionCode | "">("");
   const [error, setError] = useState("");
+  // Stays true while the browser leaves for Stripe, so a second click cannot
+  // submit the registration again once the mutation has settled.
+  const [redirecting, setRedirecting] = useState(false);
   const annual = annualPriceUsd !== null && cadence === "year";
   const trialEnds = useMemo(
     () =>
@@ -880,6 +912,7 @@ function GateForm({
         } catch {
           // The account exists either way.
         }
+        setRedirecting(true);
         window.location.href = data.checkoutUrl;
         return;
       }
@@ -890,12 +923,24 @@ function GateForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!EMAIL_PATTERN.test(email.trim())) {
+    if (register.isPending || redirecting) return;
+    if (
+      !EMAIL_PATTERN.test(email.trim()) ||
+      email.trim().length > AUTH_EMAIL_MAX_LENGTH
+    ) {
       setError("Enter your work email.");
       return;
     }
-    if (password.length < 8) {
-      setError("Use at least 8 characters for your password.");
+    if (password.length < AUTH_PASSWORD_MIN_LENGTH) {
+      setError(
+        `Use at least ${AUTH_PASSWORD_MIN_LENGTH} characters for your password.`,
+      );
+      return;
+    }
+    if (password.length > AUTH_PASSWORD_MAX_LENGTH) {
+      setError(
+        `Use at most ${AUTH_PASSWORD_MAX_LENGTH} characters for your password.`,
+      );
       return;
     }
     if (!country) {
@@ -953,7 +998,11 @@ function GateForm({
             price={annualPriceUsd}
             interval="/yr"
             detail={`About $${Math.round(annualPriceUsd / 12)}/mo, billed yearly`}
-            badge={`Save $${(monthlyPriceUsd * 12 - annualPriceUsd).toLocaleString("en-US")}`}
+            badge={
+              monthlyPriceUsd * 12 > annualPriceUsd
+                ? `Save $${(monthlyPriceUsd * 12 - annualPriceUsd).toLocaleString("en-US")}`
+                : undefined
+            }
           />
         </div>
       ) : (
@@ -988,6 +1037,7 @@ function GateForm({
           required
           autoComplete="email"
           placeholder="Work email"
+          maxLength={AUTH_EMAIL_MAX_LENGTH}
           value={email}
           onChange={(event) => setEmail(event.target.value)}
           className={field}
@@ -997,7 +1047,9 @@ function GateForm({
           type="password"
           required
           autoComplete="new-password"
-          placeholder="Create a password (8+ characters)"
+          placeholder={`Create a password (${AUTH_PASSWORD_MIN_LENGTH}+ characters)`}
+          minLength={AUTH_PASSWORD_MIN_LENGTH}
+          maxLength={AUTH_PASSWORD_MAX_LENGTH}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className={field}
@@ -1035,13 +1087,13 @@ function GateForm({
 
       <button
         type="submit"
-        disabled={register.isPending}
+        disabled={register.isPending || redirecting}
         className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm font-semibold text-white transition-[background,opacity] duration-500 disabled:opacity-60"
         style={{ background: "var(--b)" }}
       >
-        {register.isPending ? (
+        {register.isPending || redirecting ? (
           <>
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             Opening secure checkout
           </>
         ) : (

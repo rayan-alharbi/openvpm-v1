@@ -84,7 +84,7 @@ describe("lab result clinical safety contract", () => {
     expect(router).toContain('eq(labResults.followUpAssignedTo, ctx.user.id)');
     expect(router).toContain('resultFlag: "unknown" as const');
     expect(inbox).toContain("Clinical values are restricted; follow the instructions below.");
-    expect(inbox).toMatch(/!isFrontDesk \? <div>\s*<dt[^>]*>Clinical review<\/dt>/);
+    expect(inbox).toMatch(/!isFrontDesk \? <div>\s*<dt[^>]*>\{isAr \? "[^"]*" : "Clinical review"\}<\/dt>/);
     expect(inbox).toContain("Your 100 highest-priority assigned items are shown.");
     expect(rls).toContain("'lab_result_events'");
     expect(rlsTest).toContain("application role cannot rewrite lab result evidence");

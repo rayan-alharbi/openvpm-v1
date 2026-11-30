@@ -894,6 +894,7 @@ describe("Real-World POS & Shift Scenarios", () => {
             invoiceNumber: "INV-2026-MULTI-001",
             isTaxInclusive: false,
             status: "paid",
+            total: "310.50",
             totalSar: "310.50",
             totalHalalas: 31050,
             createdAt: new Date(),

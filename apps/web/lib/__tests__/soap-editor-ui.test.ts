@@ -186,7 +186,7 @@ describe("SOAP note editor UX", () => {
     expect(source).toContain(
       "{ enabled: !!params.patientId && canCreateSoapNote && !!appointmentId }"
     );
-    expect(source).toContain('title="Open an active visit first"');
+    expect(source).toContain('"Open an active visit first"');
     expect(source).toContain("if (!appointmentId)");
     expect(source).toContain('if (status === "loading")');
     expect(source).toContain("Checking SOAP note access");
@@ -210,8 +210,8 @@ describe("SOAP note editor UX", () => {
     expect(source).toContain("error: patientError");
     expect(source).toContain("Loading patient...");
     expect(source).toContain("if (patientError || !patient)");
-    expect(source).toContain('title="Unable to load patient"');
-    expect(source).toContain('label: "Back to Records"');
+    expect(source).toContain('"Unable to load patient"');
+    expect(source).toContain('"Back to Records"');
     expect(source).toContain("!params.patientId || !patient");
     expect(source).toContain("Load the patient before finalizing a SOAP note");
     expect(source.indexOf("if (patientError || !patient)")).toBeLessThan(
@@ -335,7 +335,7 @@ describe("records prescription form UX", () => {
     expect(source).toContain("Quantity (inventory units)");
     expect(inventoryPicker).toContain("{product.stockQuantity} units on hand");
     expect(inventoryPicker).toMatch(
-      /\{product\.unitPrice\}\s*(?:\{" "\})?\s*each/
+      /formatPrice\(product\.unitPrice\)\}\s*each/
     );
     expect(source).toContain("The prescription quantity will be");
     expect(source).toContain("charged in that same unit.");
@@ -602,12 +602,11 @@ describe("records page state handling", () => {
     expect(source).toContain("Unable to search patients. Please retry.");
     expect(source).toContain("const recordsSettingsMissing =");
     expect(source).toContain("{recordsSettingsError || recordsSettingsMissing ? (");
-    expect(source).toContain(
-      "Unable to load records settings. ${recordsSettingsError.message}"
-    );
+    expect(source).toContain('"Unable to load records settings."');
+    expect(source).toContain("${recordsSettingsError.message}");
     expect(source).toContain("Unable to load records settings. Please retry.");
     expect(source).toContain(") : recordsSettingsLoading ? (");
-    expect(source).toContain('<RecordsLoadingPanel label="Loading records settings..." />');
+    expect(source).toContain('"Loading records settings..."');
     expect(source).toContain("const soapNotesMissing =");
     expect(source).toContain("{soapNotesError || soapNotesMissing ? (");
     expect(source).toContain(") : isLoadingSoapNotes ? (");
@@ -627,8 +626,8 @@ describe("records page state handling", () => {
     expect(source.indexOf("labResultsError || labResultsMissing")).toBeLessThan(
       source.indexOf("No lab results yet")
     );
-    expect(source).toContain('title="No SOAP notes yet"');
-    expect(source).toContain('title="No lab results yet"');
+    expect(source).toContain('"No SOAP notes yet"');
+    expect(source).toContain('"No lab results yet"');
   });
 
   it("does not show restricted Records tabs as active content for front desk users", () => {

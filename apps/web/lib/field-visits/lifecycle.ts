@@ -584,6 +584,21 @@ export async function startFieldVisit(
 }
 
 /**
+ * Comparable form of a stored clinical value. jsonb does not keep key order,
+ * so keys are sorted; a missing value and an empty object both mean "none".
+ */
+function canonicalClinicalValue(value: unknown): string {
+  const json = JSON.stringify(value ?? null, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : v,
+  );
+  return json === "{}" ? "null" : json;
+}
+
+/**
  * Update an in-progress field visit with optimistic concurrency check.
  */
 export async function updateFieldVisit(
@@ -607,6 +622,46 @@ export async function updateFieldVisit(
 
   if (input.stageStatus && input.stageStatus !== existing.stageStatus) {
     assertValidStageTransition(existing.stageStatus, input.stageStatus);
+  }
+
+  // After clinical sign-off the clinical record is locked: changes go through
+  // amendFieldVisit (reason + correction trail), never a silent update.
+  // Re-sending the unchanged values (e.g. alongside a stage change) is fine.
+  if (
+    existing.clinicalStatus === "finalized" ||
+    existing.clinicalStatus === "amended"
+  ) {
+    const same = (a: unknown, b: unknown) =>
+      canonicalClinicalValue(a) === canonicalClinicalValue(b);
+    const lockedChanges: string[] = [];
+    if (input.notes !== undefined && !same(input.notes, existing.notes)) {
+      lockedChanges.push("notes");
+    }
+    if (input.findings !== undefined && !same(input.findings, existing.findings)) {
+      lockedChanges.push("findings");
+    }
+    if (
+      input.headCountCovered !== undefined &&
+      !same(normalizeHeadCount(input.headCountCovered), existing.headCountCovered)
+    ) {
+      lockedChanges.push("headCountCovered");
+    }
+    if (
+      input.individualAnimalIds !== undefined &&
+      !same(
+        normalizeIndividualAnimalIds(input.individualAnimalIds),
+        normalizeIndividualAnimalIds(existing.individualAnimalIds),
+      )
+    ) {
+      lockedChanges.push("individualAnimalIds");
+    }
+    if (lockedChanges.length > 0) {
+      throw new FieldVisitLifecycleError(
+        "PRECONDITION_FAILED",
+        "This field visit's clinical record is signed off. Use amend with a reason to correct it.",
+        { clinicalStatus: existing.clinicalStatus, fields: lockedChanges },
+      );
+    }
   }
 
   if (input.findings !== undefined) {

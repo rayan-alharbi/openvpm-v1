@@ -22,7 +22,7 @@ export function localeForCountry(country?: string | null): string {
 
 /** Country locale pinned to the Gregorian calendar (ar-SA defaults to Hijri). */
 export function gregorianLocaleForCountry(country?: string | null): string {
-  return `${localeForCountry(country)}-u-ca-gregory`;
+  return `${localeForCountry(country)}-u-ca-gregory-nu-latn`;
 }
 
 export function formatCurrency(
@@ -31,7 +31,9 @@ export function formatCurrency(
   country?: string | null
 ): string {
   const n = typeof amount === "string" ? parseFloat(amount) : amount ?? 0;
-  return new Intl.NumberFormat(localeForCountry(country), {
+  // Latin digits, so amounts match dates, counts, receipts and exports
+  // (plain ar-SA would print Arabic-Indic digits for money only).
+  return new Intl.NumberFormat(`${localeForCountry(country)}-u-nu-latn`, {
     style: "currency",
     currency: currency.toUpperCase(),
     // Group 4-digit amounts too: CLDR's it-IT default would print "1234,50 €".

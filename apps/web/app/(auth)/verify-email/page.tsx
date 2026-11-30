@@ -6,6 +6,7 @@ import Link from "next/link";
 import { MailCheck, Loader2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
 function VerifyEmailInner() {
   const params = useSearchParams();
@@ -121,6 +122,9 @@ function Shell({ children }: { children: React.ReactNode }) {
       className="flex min-h-screen items-center justify-center bg-surface p-4"
     >
       <div className="w-full max-w-sm rounded-lg border border-border bg-card p-8 text-center">
+        <div className="mb-2 flex justify-end">
+          <LanguageSwitcher variant="minimal" />
+        </div>
         <h1 className="font-heading text-2xl font-bold text-foreground">OpenVPM</h1>
         {children}
       </div>

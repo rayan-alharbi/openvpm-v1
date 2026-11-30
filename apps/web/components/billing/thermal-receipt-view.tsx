@@ -5,6 +5,29 @@ import { QRCodeSVG } from "qrcode.react";
 import { Printer, ShieldAlert, PawPrint, Building2, User, Phone, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatRiyadhDateTime } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
+import { isValidSaudiVatNumber } from "@/lib/billing/zatca-qr";
+
+function paymentMethodLabel(method: string): string {
+  switch (method) {
+    case "mada":
+    case "debit_card":
+      return "مدى (Mada)";
+    case "cash":
+      return "نقدي (Cash)";
+    case "credit_card":
+      return "بطاقة ائتمانية (Credit Card)";
+    case "online":
+    case "electronic_provider":
+      return "دفع إلكتروني (Online)";
+    case "bank_transfer":
+      return "تحويل بنكي (Transfer)";
+    case "check":
+      return "شيك (Check)";
+    default:
+      return "أخرى";
+  }
+}
 
 export interface ThermalReceiptLineItem {
   id?: string;
@@ -88,12 +111,15 @@ export function ThermalReceiptView({
   showPrintButton = true,
   onPrint,
 }: ThermalReceiptViewProps) {
-  // Check VAT registration status: must be registered, have non-empty 15-digit VAT number
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  // VAT registration: the seller must be registered and hold a valid Saudi
+  // VAT number (15 digits, starting and ending in 3). A length check alone
+  // printed any 15+ character string as the tax number next to a ZATCA QR.
   const isVatRegistered = useMemo(() => {
     if (receipt.seller.taxRegistrationStatus === "unregistered") return false;
     if (receipt.seller.isTaxRegistered === false) return false;
-    const vat = receipt.seller.vatNumber?.trim();
-    return Boolean(vat && vat.length >= 15);
+    return isValidSaudiVatNumber(receipt.seller.vatNumber);
   }, [receipt.seller]);
 
   const documentTitle = useMemo(() => {
@@ -133,7 +159,7 @@ export function ThermalReceiptView({
             size="sm"
           >
             <Printer className="h-4 w-4" />
-            طباعة الإيصال الحراري (80mm Thermal Print)
+            {isAr ? "طباعة الإيصال الحراري (80mm)" : "Print 80mm thermal receipt"}
           </Button>
         </div>
       )}
@@ -329,15 +355,8 @@ export function ThermalReceiptView({
             {receipt.payments.map((p, i) => (
               <div key={p.id || i} className="flex justify-between">
                 <span>
-                  {p.method === "mada"
-                    ? "مدى (Mada)"
-                    : p.method === "cash"
-                    ? "نقدي (Cash)"
-                    : p.method === "credit_card"
-                    ? "بطاقة ائتمانية (Credit Card)"
-                    : p.method === "online"
-                    ? "دفع إلكتروني (Online)"
-                    : "أخرى"}
+                  {Number(p.amount) < 0 ? "استرداد - " : ""}
+                  {paymentMethodLabel(p.method)}
                   {p.reference ? ` (${p.reference})` : ""}
                 </span>
                 <span className="font-semibold">{formatSarAmount(p.amount)}</span>

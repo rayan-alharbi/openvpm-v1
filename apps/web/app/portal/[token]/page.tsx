@@ -12,6 +12,7 @@ import { PATIENT_SPECIES_EMOJI } from "@/lib/patients/species";
 import { EmptyState } from "@/components/common/empty-state";
 import { calculatePortalAge } from "@/lib/portal/date";
 import { useTranslation } from "@/lib/i18n";
+import { portalSpeciesLabel } from "@/components/portal/pet-labels";
 
 const speciesEmoji: Record<string, string> = PATIENT_SPECIES_EMOJI;
 
@@ -97,10 +98,10 @@ export default function PortalHomePage() {
                       {pet.name}
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                      {pet.breed || pet.species}
+                      {pet.breed || portalSpeciesLabel(pet.species, isAr)}
                     </p>
                     <p className="text-xs text-muted-foreground/80 mt-1">
-                      {calculatePortalAge(pet.dob)}
+                      {calculatePortalAge(pet.dob, undefined, locale)}
                     </p>
                   </div>
                 </div>

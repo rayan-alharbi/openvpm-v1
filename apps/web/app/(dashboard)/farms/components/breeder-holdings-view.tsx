@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { BreederSummary, Holding } from "@/lib/farms/types";
-import { useTranslation, Bdi } from "@/lib/i18n";
+import { useTranslation, Bdi, formatNumber } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/common/empty-state";
@@ -39,8 +39,11 @@ export function BreederHoldingsView({
   onSelectHolding,
   onAddHoldingSuccess,
 }: BreederHoldingsViewProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [addHoldingOpen, setAddHoldingOpen] = useState(false);
+  const breederLocation =
+    [breeder.region, breeder.city].filter(Boolean).join(" - ") || "—";
 
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
   const ChevronIcon = dir === "rtl" ? ChevronLeft : ChevronRight;
@@ -115,7 +118,7 @@ export function BreederHoldingsView({
                 {t.farms.herds}
               </span>
               <span className="text-base font-bold text-foreground">
-                {holdings.reduce((sum, h) => sum + h.herdsCount, 0)}
+                {formatNumber(holdings.reduce((sum, h) => sum + h.herdsCount, 0), locale)}
               </span>
             </div>
             <div className="h-7 w-px bg-border" />
@@ -124,7 +127,8 @@ export function BreederHoldingsView({
                 {t.farms.fields.currentCount}
               </span>
               <span className="text-base font-bold text-primary">
-                {holdings.reduce((sum, h) => sum + h.totalHeads, 0)} {t.farms.badges.headCount}
+                {formatNumber(holdings.reduce((sum, h) => sum + h.totalHeads, 0), locale)}{" "}
+                {t.farms.badges.headCount}
               </span>
             </div>
           </div>
@@ -138,17 +142,17 @@ export function BreederHoldingsView({
             </span>
             <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <Phone className="h-3.5 w-3.5 text-muted-foreground" />
-              <Bdi>{breeder.phone}</Bdi>
+              <Bdi>{breeder.phone || "—"}</Bdi>
             </span>
           </div>
 
           <div>
             <span className="text-muted-foreground block font-medium">
-              {t.farms.fields.region} والمدينة
+              {isAr ? `${t.farms.fields.region} والمدينة` : `${t.farms.fields.region} & city`}
             </span>
             <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
-              {breeder.region} - {breeder.city}
+              {breederLocation}
             </span>
           </div>
 
@@ -162,10 +166,12 @@ export function BreederHoldingsView({
             </span>
             <span className="font-mono font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-              {breeder.agriculturalRegistryNumber ||
-                breeder.commercialRegistration ||
-                breeder.nationalId ||
-                "—"}
+              <Bdi>
+                {breeder.agriculturalRegistryNumber ||
+                  breeder.commercialRegistration ||
+                  breeder.nationalId ||
+                  "—"}
+              </Bdi>
             </span>
           </div>
 
@@ -196,7 +202,9 @@ export function BreederHoldingsView({
             {t.farms.holdings} ({holdings.length})
           </h3>
           <p className="text-xs text-muted-foreground">
-            المواقع الجغرافية والحيازات الزراعية المعتمدة من MEWA
+            {isAr
+              ? "المواقع الجغرافية والحيازات الزراعية المعتمدة من MEWA"
+              : "Sites and agricultural holdings registered with MEWA"}
           </p>
         </div>
       </div>
@@ -218,8 +226,19 @@ export function BreederHoldingsView({
           {holdings.map((holding) => (
             <div
               key={holding.id}
+              role="button"
+              tabIndex={0}
+              aria-label={
+                isAr ? `عرض قطعان ${holding.name}` : `View herds of ${holding.name}`
+              }
               onClick={() => onSelectHolding(holding)}
-              className="group cursor-pointer rounded-xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-sm"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectHolding(holding);
+                }
+              }}
+              className="group cursor-pointer rounded-xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -252,14 +271,22 @@ export function BreederHoldingsView({
                 <div className="flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
-                    {holding.address || `${holding.city}، ${holding.region}`}
+                    {holding.address ||
+                      [holding.city, holding.region].filter(Boolean).join("، ") ||
+                      "—"}
                   </span>
                 </div>
                 {holding.contactPhone && (
                   <div className="flex items-center gap-1.5">
                     <Phone className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {holding.contactName} (<Bdi>{holding.contactPhone}</Bdi>)
+                      {holding.contactName ? (
+                        <>
+                          {holding.contactName} (<Bdi>{holding.contactPhone}</Bdi>)
+                        </>
+                      ) : (
+                        <Bdi>{holding.contactPhone}</Bdi>
+                      )}
                     </span>
                   </div>
                 )}
@@ -269,14 +296,23 @@ export function BreederHoldingsView({
               <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs">
                 <div className="flex items-center gap-3">
                   <span className="text-muted-foreground">
-                    القطعان: <strong className="text-foreground">{holding.herdsCount}</strong>
+                    {isAr ? "القطعان:" : "Herds:"}{" "}
+                    <strong className="text-foreground">
+                      {formatNumber(holding.herdsCount, locale)}
+                    </strong>
                   </span>
                   <span className="text-muted-foreground">
-                    الرؤوس: <strong className="text-primary">{holding.totalHeads} {t.farms.badges.headCount}</strong>
+                    {isAr ? "الرؤوس:" : "Heads:"}{" "}
+                    <strong className="text-primary">
+                      {formatNumber(holding.totalHeads, locale)} {t.farms.badges.headCount}
+                    </strong>
                   </span>
                 </div>
-                <span className="text-[11px] text-primary font-medium group-hover:underline flex items-center gap-1">
-                  عرض القطعان
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] text-primary font-medium group-hover:underline flex items-center gap-1"
+                >
+                  {isAr ? "عرض القطعان" : "View herds"}
                   <ChevronIcon className="h-3 w-3" />
                 </span>
               </div>

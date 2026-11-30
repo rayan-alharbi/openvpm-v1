@@ -14,7 +14,7 @@ export const WELCOME_COPY = {
   subline:
     "Here is what OpenVPM can do for your clinic today. Pick a card and we will show you in about a minute.",
   skip: "Skip for now",
-  reopenHint: "You can come back any time from Guides in the sidebar.",
+  reopenHint: "You can come back any time from Guides in Settings.",
   setupInstead: "Set up my clinic instead",
   doneBadge: "Done",
   allDone: {
@@ -59,3 +59,84 @@ export const AI_VIGNETTE = {
   question: "Which pets are overdue for vaccines?",
   answer: "Biscuit is 5 days past due for the DHPP shot.",
 } as const;
+
+/*
+ * Arabic copy deck. Same voice: short, warm, benefits first. Kept beside the
+ * English deck so both stay in step when a card changes.
+ */
+export const WELCOME_COPY_AR = {
+  headlineAdmin: (practiceName: string) =>
+    `أهلًا بك في OpenVPM، ${practiceName}!`,
+  headlineStaff: (firstName: string) => `أهلًا ${firstName}!`,
+  headlineFallback: "أهلًا بك في OpenVPM!",
+  subline:
+    "هذا ما يمكن أن يقدّمه OpenVPM لعيادتك اليوم. اختر بطاقة وسنريك خلال دقيقة تقريبًا.",
+  skip: "تخطَّ الآن",
+  reopenHint: "يمكنك العودة في أي وقت من الأدلة في الإعدادات.",
+  setupInstead: "أفضّل إعداد عيادتي أولًا",
+  doneBadge: "تم",
+  allDone: {
+    title: "جرّبتها كلها!",
+    body: "هذه كانت جميع الأدلة. هل أنت جاهز لتخصيص OpenVPM؟ أضف شعارك وفريقك وعملاءك الحقيقيين.",
+    accept: "خصّصه لعيادتي",
+    later: "لاحقًا",
+  },
+} as const;
+
+export const WELCOME_CARD_COPY_AR: Record<WelcomeCardId, WelcomeCardCopy> = {
+  "ask-ai": {
+    caption: "اسأل الذكاء الاصطناعي عن حيوان",
+    sub: "لا داعي للبحث في الملفات. اسأل فقط.",
+    chip: "دقيقة تقريبًا",
+  },
+  "your-day": {
+    caption: "شاهد يومك بنظرة واحدة",
+    sub: "كل زيارة وكل حيوان في شاشة واحدة.",
+    chip: "دقيقتان تقريبًا",
+  },
+  "client-portal": {
+    caption: "امنح عملاءك بوابتهم الخاصة",
+    sub: "يرى أصحاب الحيوانات الزيارات والفواتير دون الاتصال بك.",
+    chip: "دقيقة تقريبًا",
+  },
+  "calendar-feed": {
+    caption: "شاهد مواعيدك في تقويمك الخاص",
+    sub: "يوم عيادتك داخل تقويم Google أو Apple أو Outlook.",
+    chip: "دقيقة تقريبًا",
+  },
+};
+
+export const AI_VIGNETTE_AR = {
+  question: "أي الحيوانات تأخّرت عن موعد التطعيم؟",
+  answer: "بسكوت متأخر 5 أيام عن جرعة DHPP.",
+} as const;
+
+type WelcomeCopyDeck = {
+  headlineAdmin: (practiceName: string) => string;
+  headlineStaff: (firstName: string) => string;
+  headlineFallback: string;
+  subline: string;
+  skip: string;
+  reopenHint: string;
+  setupInstead: string;
+  doneBadge: string;
+  allDone: { title: string; body: string; accept: string; later: string };
+};
+
+/** The welcome deck for the active UI locale. */
+export function welcomeCopyFor(locale: string): WelcomeCopyDeck {
+  return locale === "ar" ? WELCOME_COPY_AR : WELCOME_COPY;
+}
+
+export function welcomeCardCopyFor(
+  locale: string,
+): Record<WelcomeCardId, WelcomeCardCopy> {
+  return locale === "ar" ? WELCOME_CARD_COPY_AR : WELCOME_CARD_COPY;
+}
+
+export function aiVignetteFor(locale: string): {
+  question: string;
+  answer: string;
+} {
+  return locale === "ar" ? AI_VIGNETTE_AR : AI_VIGNETTE;
+}

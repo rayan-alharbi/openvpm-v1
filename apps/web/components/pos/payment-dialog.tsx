@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   CreditCard,
   Banknote,
@@ -79,6 +79,27 @@ const SAUDI_BANKS: ReadonlyArray<{ en: string; ar: string }> = [
   { en: "Saudi Awwal Bank (SAB)", ar: "البنك السعودي الأول" },
 ];
 
+/** Parse a typed SAR amount into whole halalas (0 for anything that is not a positive number). */
+export function sarInputToHalalas(value: string | number): number {
+  const num = typeof value === "number" ? value : parseFloat(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num * 100);
+}
+
+/** Split a total into two halves that add up to the total exactly, in halalas. */
+export function splitHalalasInTwo(totalHalalas: number): [number, number] {
+  const first = Math.floor(totalHalalas / 2);
+  return [first, totalHalalas - first];
+}
+
+/**
+ * Free-text references are stored as typed (the server binds them as query
+ * parameters). The server rejects references longer than 160 characters.
+ */
+function cleanReference(value: string): string {
+  return value.trim().slice(0, 160);
+}
+
 export function PaymentDialog({
   open,
   onOpenChange,
@@ -106,7 +127,7 @@ export function PaymentDialog({
   const [transferRef, setTransferRef] = useState<string>("");
 
   // External POS Terminal state («مدفوع عبر جهاز خارجي»)
-  const [extTerminalId, setExtTerminalId] = useState<string>("POS-TID-01");
+  const [extTerminalId, setExtTerminalId] = useState<string>("");
   const [extRrn, setExtRrn] = useState<string>("");
   const [extAuthCode, setExtAuthCode] = useState<string>("");
   const [extCardScheme, setExtCardScheme] = useState<string>("mada");
@@ -114,34 +135,44 @@ export function PaymentDialog({
   // Split payments state
   const [splitLines, setSplitLines] = useState<
     { id: string; method: "cash" | "card" | "transfer"; amount: number; ref?: string }[]
-  >([
-    { id: "1", method: "cash", amount: Math.floor(totalAmount / 2) },
-    { id: "2", method: "card", amount: Math.ceil(totalAmount / 2) },
-  ]);
+  >(() => {
+    const [a, b] = splitHalalasInTwo(Math.round(totalAmount * 100));
+    return [
+      { id: "1", method: "cash", amount: a / 100 },
+      { id: "2", method: "card", amount: b / 100 },
+    ];
+  });
 
   // Reset tender when totalAmount changes or dialog opens
   React.useEffect(() => {
     if (open) {
-      setCashTendered(String(totalAmount));
+      setCashTendered(totalAmount.toFixed(2));
+      // Halves in whole halalas: rounding each half in SAR could make the
+      // default split one halala off the total, so it opened unbalanced.
+      const [a, b] = splitHalalasInTwo(Math.round(totalAmount * 100));
       setSplitLines([
-        { id: "1", method: "cash", amount: Math.round((totalAmount / 2) * 100) / 100 },
-        {
-          id: "2",
-          method: "card",
-          amount: Math.round((totalAmount - (totalAmount / 2)) * 100) / 100,
-        },
+        { id: "1", method: "cash", amount: a / 100 },
+        { id: "2", method: "card", amount: b / 100 },
       ]);
     }
   }, [open, totalAmount]);
 
-  // Cash Change calculations
+  const totalHalalas = Math.round(totalAmount * 100);
+
+  // Cash change, in halalas so "10.10" tendered against 10.10 due is never short.
   const parsedCash = parseFloat(cashTendered) || 0;
-  const cashChange = Math.max(0, parsedCash - totalAmount);
-  const cashRemaining = Math.max(0, totalAmount - parsedCash);
+  const cashTenderedHalalas = sarInputToHalalas(cashTendered);
+  const cashChangeHalalas = Math.max(0, cashTenderedHalalas - totalHalalas);
+  const cashRemainingHalalas = Math.max(0, totalHalalas - cashTenderedHalalas);
+  const cashChange = cashChangeHalalas / 100;
+  const cashRemaining = cashRemainingHalalas / 100;
+  const cashShort = cashRemainingHalalas > 0;
+  // Checkout needs a positive payment; a fully discounted cart cannot be paid here.
+  const nothingToCollect = totalHalalas <= 0;
+  const submittingRef = useRef(false);
 
   // Split calculations
   // Compare in halalas: a float tolerance of 0.01 SAR let a split fall one halala short.
-  const totalHalalas = Math.round(totalAmount * 100);
   const splitTotalHalalas = splitLines.reduce(
     (acc, curr) => acc + Math.round((curr.amount || 0) * 100),
     0
@@ -160,6 +191,7 @@ export function PaymentDialog({
   };
 
   const handleConfirm = async () => {
+    if (submittingRef.current || isSubmitting || nothingToCollect) return;
     const idempotencyKey =
       sessionIdempotencyKey ||
       `pos_pay_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -168,7 +200,7 @@ export function PaymentDialog({
     let payments: PaymentRecord[] = [];
 
     if (activeTab === "cash") {
-      if (parsedCash < totalAmount) {
+      if (cashShort) {
         return; // cannot proceed with incomplete cash payment
       }
       payments = [
@@ -186,7 +218,7 @@ export function PaymentDialog({
           amount: totalAmount,
           amountHalalas: totalAmountHalalas,
           cardScheme,
-          reference: cardRef.trim() || `بطاقة ${cardScheme}`,
+          reference: cleanReference(cardRef) || `بطاقة ${cardScheme}`,
         },
       ];
     } else if (activeTab === "bank_transfer") {
@@ -196,7 +228,7 @@ export function PaymentDialog({
           amount: totalAmount,
           amountHalalas: totalAmountHalalas,
           bankName: selectedBank,
-          reference: transferRef.trim() || `تحويل إلى ${selectedBank}`,
+          reference: cleanReference(transferRef) || `تحويل إلى ${selectedBank}`,
         },
       ];
     } else if (activeTab === "external_terminal") {
@@ -205,9 +237,20 @@ export function PaymentDialog({
           method: "external_terminal",
           amount: totalAmount,
           amountHalalas: totalAmountHalalas,
-          terminalId: extTerminalId,
-          reference: extRrn.trim() || "مدفوع عبر جهاز خارجي",
-          authCode: extAuthCode.trim() || undefined,
+          terminalId: cleanReference(extTerminalId) || undefined,
+          // Only the reference reaches the payment ledger, so the approval code
+          // and terminal id ride along with the RRN for bank reconciliation.
+          reference:
+            [
+              cleanReference(extRrn) || "مدفوع عبر جهاز خارجي",
+              cleanReference(extAuthCode) ? `AUTH ${cleanReference(extAuthCode)}` : null,
+              cleanReference(extTerminalId) ? `TID ${cleanReference(extTerminalId)}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+              // The server rejects references longer than this.
+              .slice(0, 160),
+          authCode: cleanReference(extAuthCode) || undefined,
           cardScheme: extCardScheme,
         },
       ];
@@ -219,23 +262,35 @@ export function PaymentDialog({
         method: l.method === "cash" ? "cash" : l.method === "card" ? "card_manual" : "bank_transfer",
         amount: l.amount,
         amountHalalas: Math.round(l.amount * 100),
-        reference: l.ref || `دفع مقسم (${l.method})`,
+        reference: (l.ref && cleanReference(l.ref)) || `دفع مقسم (${l.method})`,
       }));
     }
 
-    await onConfirmPayment({
-      paymentMethod: activeTab,
-      payments,
-      totalAmountSar: totalAmount,
-      totalAmountHalalas,
-      cashReceivedSar: activeTab === "cash" ? parsedCash : undefined,
-      changeDueSar: activeTab === "cash" ? cashChange : undefined,
-      idempotencyKey,
-    });
+    submittingRef.current = true;
+    try {
+      await onConfirmPayment({
+        paymentMethod: activeTab,
+        payments,
+        totalAmountSar: totalAmount,
+        totalAmountHalalas,
+        cashReceivedSar: activeTab === "cash" ? cashTenderedHalalas / 100 : undefined,
+        changeDueSar: activeTab === "cash" ? cashChange : undefined,
+        idempotencyKey,
+      });
+    } finally {
+      submittingRef.current = false;
+    }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // Esc / outside click must not hide the dialog while the invoice is being issued.
+        if (!next && (isSubmitting || submittingRef.current)) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir={dir}>
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center justify-between">
@@ -253,7 +308,7 @@ export function PaymentDialog({
         <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
           <div>
             <div className="text-xs text-emerald-800 dark:text-emerald-300 font-medium">
-              {isAr ? "المبلغ الإجمالي المستحق (شامل 15% ضريبة):" : "Total due (incl. 15% VAT):"}
+              {isAr ? "المبلغ الإجمالي المستحق (شامل الضريبة):" : "Total due (incl. VAT):"}
             </div>
             <div className="text-3xl font-extrabold tabular-data text-emerald-700 dark:text-emerald-300 mt-1">
               {totalAmount.toFixed(2)}{" "}
@@ -262,7 +317,7 @@ export function PaymentDialog({
           </div>
           <div className="text-end">
             <Badge className="bg-emerald-600 text-white font-mono text-xs py-1 px-2.5">
-              ZATCA Fatoorah Phase 1
+              {isAr ? "فوترة (زاتكا) - المرحلة الأولى" : "ZATCA Fatoorah Phase 1"}
             </Badge>
           </div>
         </div>
@@ -356,22 +411,22 @@ export function PaymentDialog({
             {/* Change Calculator (حاسبة الباقي النقدي) */}
             <div
               className={`p-3.5 rounded-xl border flex items-center justify-between transition-colors ${
-                cashChange > 0
+                cashChangeHalalas > 0
                   ? "bg-emerald-500/10 border-emerald-400 text-emerald-800 dark:text-emerald-300"
-                  : cashRemaining > 0
+                  : cashShort
                   ? "bg-destructive/10 border-destructive/40 text-destructive"
                   : "bg-muted/50 border-border text-foreground"
               }`}
             >
               <div className="flex items-center gap-2">
-                {cashRemaining > 0 ? (
+                {cashShort ? (
                   <AlertCircle className="h-5 w-5 text-destructive" />
                 ) : (
                   <CheckCircle2 className="h-5 w-5 text-emerald-600" />
                 )}
                 <div>
                   <div className="text-xs font-semibold">
-                    {cashRemaining > 0
+                    {cashShort
                       ? isAr
                         ? "المبلغ المتبقي للتحصيل:"
                         : "Still to collect:"
@@ -380,19 +435,19 @@ export function PaymentDialog({
                         : "Change due:"}
                   </div>
                   <div className="text-xl font-extrabold font-mono mt-0.5">
-                    {cashRemaining > 0 ? cashRemaining.toFixed(2) : cashChange.toFixed(2)} {sar}
+                    {cashShort ? cashRemaining.toFixed(2) : cashChange.toFixed(2)} {sar}
                   </div>
                 </div>
               </div>
               <Badge
                 variant="outline"
                 className={`text-xs font-medium ${
-                  cashChange >= 0 && cashRemaining === 0
+                  !cashShort
                     ? "border-emerald-500 text-emerald-700 bg-emerald-50 dark:bg-emerald-950"
                     : "border-destructive text-destructive"
                 }`}
               >
-                {cashRemaining > 0 ? (isAr ? "غير مكتمل" : "Incomplete") : isAr ? "جاهز للتسليم" : "Ready"}
+                {cashShort ? (isAr ? "غير مكتمل" : "Incomplete") : isAr ? "جاهز للتسليم" : "Ready"}
               </Badge>
             </div>
           </TabsContent>
@@ -400,10 +455,10 @@ export function PaymentDialog({
           {/* 2. MANUAL CARD TAB */}
           <TabsContent value="card_manual" className="space-y-4 pt-3">
             <div>
-              <label className="text-xs font-semibold text-foreground mb-1.5 block">
+              <span id="pos-card-network-label" className="text-xs font-semibold text-foreground mb-1.5 block">
                 {isAr ? "شبكة البطاقة:" : "Card network:"}
-              </label>
-              <div className="grid grid-cols-3 gap-2">
+              </span>
+              <div className="grid grid-cols-3 gap-2" role="group" aria-labelledby="pos-card-network-label">
                 {[
                   { id: "mada", label: isAr ? "مدى" : "mada" },
                   { id: "visa", label: "Visa / Mastercard" },
@@ -413,6 +468,7 @@ export function PaymentDialog({
                     key={s.id}
                     type="button"
                     variant={cardScheme === s.id ? "default" : "outline"}
+                    aria-pressed={cardScheme === s.id}
                     onClick={() => setCardScheme(s.id)}
                     className="h-10 text-xs font-bold"
                   >
@@ -662,6 +718,15 @@ export function PaymentDialog({
           </TabsContent>
         </Tabs>
 
+        {nothingToCollect && (
+          <div role="alert" className="mt-3 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            {isAr
+              ? "إجمالي الفاتورة صفر، ولا يمكن تسجيل دفعة بقيمة صفر. عدّل الخصم أو أضف صنفاً."
+              : "The invoice total is zero, and a zero payment can't be recorded. Adjust the discount or add an item."}
+          </div>
+        )}
+
         <DialogFooter className="mt-4 gap-2 sm:gap-0">
           <Button
             type="button"
@@ -678,7 +743,8 @@ export function PaymentDialog({
             onClick={handleConfirm}
             disabled={
               isSubmitting ||
-              (activeTab === "cash" && parsedCash < totalAmount) ||
+              nothingToCollect ||
+              (activeTab === "cash" && cashShort) ||
               (activeTab === "split" && !splitBalanced)
             }
             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 h-10 flex items-center gap-1.5"

@@ -40,6 +40,10 @@ export function useAnchorRect(anchor: string | undefined, dep: unknown): DOMRect
       if (update()) return;
       if (tries++ < 90) raf = requestAnimationFrame(poll); // ~1.5s @ 60fps
     };
+    // Drop the previous step's rect while the new anchor is missing, so the
+    // spotlight never lingers on the old element (and falls back to a
+    // centered card if the new anchor never appears).
+    if (!update()) setRect(null);
     poll();
 
     const onChange = () => {

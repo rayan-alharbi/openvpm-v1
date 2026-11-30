@@ -42,6 +42,7 @@ import {
   ReceiptText,
   LockOpen,
   Webhook,
+  ArrowLeft,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,7 @@ import {
 } from "@/components/templates/catalog-picker";
 import { useWelcome } from "@/components/welcome/welcome-provider";
 import { cn, isValidEmail } from "@/lib/utils";
-import { formatNumber, useTranslation } from "@/lib/i18n";
+import { formatNumber, intlLocale, useTranslation } from "@/lib/i18n";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import { regionDefaults } from "@/lib/locale/format";
@@ -220,6 +221,12 @@ const ROLE_BADGE: Record<string, string> = {
 };
 
 const ROOM_TYPES = ["exam", "surgery", "treatment", "boarding"] as const;
+const ROOM_TYPE_LABELS_AR: Record<(typeof ROOM_TYPES)[number], string> = {
+  exam: "فحص",
+  surgery: "عمليات",
+  treatment: "علاج",
+  boarding: "إيواء",
+};
 
 type PracticeInfoForm = {
   name: string;
@@ -237,6 +244,7 @@ type PracticeInfoForm = {
 function formatSettingsDateTime(
   value: Date | string | null | undefined,
   timeZone?: string | null,
+  locale?: string,
 ): string {
   if (!value) return "";
 
@@ -248,14 +256,17 @@ function formatSettingsDateTime(
     timeStyle: "short",
   };
   const resolvedTimeZone = timeZone?.trim() || "UTC";
+  // Gregorian calendar with Latin digits in Arabic (never Hijri), matching
+  // the rest of the app.
+  const intl = intlLocale(locale);
 
   try {
-    return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat(intl, {
       ...options,
       timeZone: resolvedTimeZone,
     }).format(date);
   } catch {
-    return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat(intl, {
       ...options,
       timeZone: "UTC",
     }).format(date);
@@ -293,27 +304,38 @@ function SrLabel({ en, ar }: { en: string; ar: string }) {
 function SettingsLoadError({
   message,
   title = "Could not load settings",
+  titleAr,
   onRetry,
 }: {
   message: string;
   title?: string;
+  /** Arabic title; falls back to a generic Arabic heading. */
+  titleAr?: string;
   onRetry?: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   return (
-    <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+    <div
+      role="alert"
+      className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+    >
       <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div>
-          <p className="font-medium">{title}</p>
+          <p className="font-medium">
+            {isAr ? (titleAr ?? "تعذّر تحميل الإعدادات") : title}
+          </p>
           <p className="mt-1">{message}</p>
           {onRetry ? (
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={onRetry}
               className="mt-3"
             >
-              Retry
+              {isAr ? "إعادة المحاولة" : "Retry"}
             </Button>
           ) : null}
         </div>
@@ -387,12 +409,21 @@ export default function SettingsPage() {
 function SettingsPageInner() {
   const { data: session, status } = useSession();
   const { openWelcome } = useWelcome();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get("tab") as Tab) || "practice";
   const [activeTab, setActiveTab] = useState<Tab>(
     tabs.some((t) => t.id === initialTab) ? initialTab : "practice",
   );
+  // In-app links such as /settings?tab=messaging only change the query string
+  // while this page stays mounted; follow them instead of keeping the old tab.
+  const requestedTab = searchParams.get("tab");
+  useEffect(() => {
+    if (requestedTab && tabs.some((tab) => tab.id === requestedTab)) {
+      setActiveTab(requestedTab as Tab);
+    }
+  }, [requestedTab]);
 
   const tabLabels: Record<Tab, string> = useMemo(() => ({
     practice: t.settings.tabs?.practice || "Practice Info",
@@ -422,8 +453,10 @@ function SettingsPageInner() {
   if (session?.user?.role !== "admin") {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
-        <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" />
-        <h2 className="font-heading text-xl font-semibold">Access Denied</h2>
+        <ShieldAlert className="h-12 w-12 text-muted-foreground mb-4" aria-hidden="true" />
+        <h2 className="font-heading text-xl font-semibold">
+          {isAr ? "غير مصرح بالدخول" : "Access Denied"}
+        </h2>
         <p className="text-sm text-muted-foreground mt-1">
           {t.errors.unauthorized ?? "Only administrators can access practice settings."}
         </p>
@@ -446,8 +479,8 @@ function SettingsPageInner() {
           data-tour="settings-guides"
           onClick={openWelcome}
         >
-          <Compass className="mr-2 h-4 w-4" />
-          Guides
+          <Compass className="me-2 h-4 w-4" aria-hidden="true" />
+          {isAr ? "الأدلة" : "Guides"}
         </Button>
       </div>
 
@@ -457,7 +490,7 @@ function SettingsPageInner() {
         {/* Section nav: horizontal scroll on small screens, vertical on lg+ */}
         <nav
           className="min-w-0 max-w-full overflow-hidden lg:w-56 lg:shrink-0"
-          aria-label="Settings sections"
+          aria-label={isAr ? "أقسام الإعدادات" : "Settings sections"}
         >
           <div className="flex w-full max-w-full gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
             {tabs.map((tab) => {
@@ -465,6 +498,8 @@ function SettingsPageInner() {
               return (
                 <button
                   key={tab.id}
+                  type="button"
+                  aria-current={activeTab === tab.id ? "page" : undefined}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
                     "flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors",
@@ -509,6 +544,7 @@ function PracticeInfoTab() {
     data: practice,
     isLoading,
     error: practiceError,
+    refetch: refetchPractice,
   } = trpc.settings.getPractice.useQuery();
   const {
     data: marketingEmailPreference,
@@ -647,7 +683,13 @@ function PracticeInfoTab() {
     );
   }
   if (practiceError) {
-    return <SettingsLoadError message={practiceError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل بيانات العيادة"
+        message={practiceError.message}
+        onRetry={() => void refetchPractice()}
+      />
+    );
   }
   if (!practice) {
     return (
@@ -1157,12 +1199,19 @@ function LocationsTab() {
     );
   }
   if (locationsError) {
-    return <SettingsLoadError message={locationsError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل الفروع"
+        message={locationsError.message}
+        onRetry={() => void refetchLocations()}
+      />
+    );
   }
   if (locationsMissing) {
     return (
       <SettingsLoadError
         title="Could not load locations"
+        titleAr="تعذّر تحميل الفروع"
         message="The locations request finished without returning data. Try loading it again before editing practice locations."
         onRetry={() => void refetchLocations()}
       />
@@ -2328,12 +2377,19 @@ function StaffTab() {
     );
   }
   if (staffError) {
-    return <SettingsLoadError message={staffError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل الموظفين"
+        message={staffError.message}
+        onRetry={() => void refetchStaff()}
+      />
+    );
   }
   if (staffMissing) {
     return (
       <SettingsLoadError
         title="Could not load staff"
+        titleAr="تعذّر تحميل الموظفين"
         message="The staff list request finished without returning data. Try loading it again before adding or editing staff."
         onRetry={() => void refetchStaff()}
       />
@@ -2857,7 +2913,7 @@ function AppointmentTypesTab() {
       utils.settings.listAppointmentTypes.invalidate();
       setShowAdd(false);
       resetAddForm();
-      toast.success("Appointment type created");
+      toast.success(isAr ? "تم إنشاء نوع الموعد" : "Appointment type created");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -2867,7 +2923,7 @@ function AppointmentTypesTab() {
     onSuccess: () => {
       utils.settings.listAppointmentTypes.invalidate();
       setEditingId(null);
-      toast.success("Appointment type updated");
+      toast.success(isAr ? "تم تحديث نوع الموعد" : "Appointment type updated");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -2876,7 +2932,7 @@ function AppointmentTypesTab() {
   const deleteMutation = trpc.settings.deleteAppointmentType.useMutation({
     onSuccess: () => {
       utils.settings.listAppointmentTypes.invalidate();
-      toast.success("Appointment type deleted");
+      toast.success(isAr ? "تم حذف نوع الموعد" : "Appointment type deleted");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -2893,6 +2949,12 @@ function AppointmentTypesTab() {
   });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ ...addForm });
+  // An empty duration field is kept as NaN (and rejected by isDurationValid)
+  // instead of snapping back to 30, which made the field impossible to clear.
+  const parseDurationInput = (value: string) =>
+    value.trim() === "" ? Number.NaN : Number.parseInt(value, 10);
+  const durationInputValue = (duration: number) =>
+    Number.isNaN(duration) ? "" : duration;
   const isDurationValid = (duration: number) =>
     Number.isInteger(duration) &&
     duration >= APPOINTMENT_TYPE_DURATION_MIN_MINUTES &&
@@ -2920,12 +2982,19 @@ function AppointmentTypesTab() {
     );
   }
   if (appointmentTypesError) {
-    return <SettingsLoadError message={appointmentTypesError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل أنواع المواعيد"
+        message={appointmentTypesError.message}
+        onRetry={() => void refetchAppointmentTypes()}
+      />
+    );
   }
   if (appointmentTypesMissing) {
     return (
       <SettingsLoadError
         title="Could not load appointment types"
+        titleAr="تعذّر تحميل أنواع المواعيد"
         message="The appointment type request finished without returning data. Try loading it again before editing scheduling defaults."
         onRetry={() => void refetchAppointmentTypes()}
       />
@@ -2936,46 +3005,54 @@ function AppointmentTypesTab() {
     <div className="space-y-4">
       <div className="flex justify-end">
         <Button
+          type="button"
           onClick={() => {
             setShowAdd(!showAdd);
             resetAddForm();
           }}
           size="sm"
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Type
+          <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+          {isAr ? "إضافة نوع" : "Add Type"}
         </Button>
       </div>
 
       {showAdd && (
         <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <h3 className="text-sm font-semibold">New Appointment Type</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "نوع موعد جديد" : "New Appointment Type"}
+          </h3>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              placeholder="Type name"
+              aria-label={isAr ? "اسم النوع" : "Type name"}
+              placeholder={isAr ? "اسم النوع" : "Type name"}
               maxLength={APPOINTMENT_TYPE_NAME_MAX_LENGTH}
               value={addForm.name}
               onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
             />
             <Input
               type="number"
-              placeholder="Duration (minutes)"
+              aria-label={isAr ? "المدة (بالدقائق)" : "Duration (minutes)"}
+              placeholder={isAr ? "المدة (بالدقائق)" : "Duration (minutes)"}
               min={APPOINTMENT_TYPE_DURATION_MIN_MINUTES}
               max={APPOINTMENT_TYPE_DURATION_MAX_MINUTES}
-              value={addForm.durationMinutes}
+              value={durationInputValue(addForm.durationMinutes)}
               onChange={(e) =>
                 setAddForm({
                   ...addForm,
-                  durationMinutes: parseInt(e.target.value) || 30,
+                  durationMinutes: parseDurationInput(e.target.value),
                 })
               }
             />
             <div className="space-y-1.5">
-              <span className="text-sm font-medium">Color</span>
+              <span className="text-sm font-medium">{isAr ? "اللون" : "Color"}</span>
               <div className="flex gap-1.5">
                 {PRESET_COLORS.map((c) => (
                   <button
                     key={c}
+                    type="button"
+                    aria-label={isAr ? `اللون ${c}` : `Color ${c}`}
+                    aria-pressed={addForm.color === c}
                     className={cn(
                       "h-8 w-8 rounded-full border-2 transition-transform",
                       addForm.color === c
@@ -2989,6 +3066,7 @@ function AppointmentTypesTab() {
               </div>
             </div>
             <select
+              aria-label={isAr ? "نوع الغرفة الافتراضي" : "Default room type"}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={addForm.defaultRoomType}
               onChange={(e) =>
@@ -3001,7 +3079,7 @@ function AppointmentTypesTab() {
             >
               {ROOM_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                  {isAr ? ROOM_TYPE_LABELS_AR[t] : t.charAt(0).toUpperCase() + t.slice(1)}
                 </option>
               ))}
             </select>
@@ -3017,12 +3095,18 @@ function AppointmentTypesTab() {
               onClick={() => createMutation.mutate(addForm)}
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
-              Create
+              {isAr ? "إنشاء" : "Create"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
-              Cancel
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={createMutation.isPending}
+              onClick={() => setShowAdd(false)}
+            >
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         </div>
@@ -3032,11 +3116,11 @@ function AppointmentTypesTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Name</th>
-              <th className="px-4 py-3 text-left font-medium">Duration</th>
-              <th className="px-4 py-3 text-left font-medium">Color</th>
-              <th className="px-4 py-3 text-left font-medium">Room Type</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الاسم" : "Name"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "المدة" : "Duration"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "اللون" : "Color"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "نوع الغرفة" : "Room Type"}</th>
+              <th className="px-4 py-3 text-end font-medium">{isAr ? "الإجراءات" : "Actions"}</th>
             </tr>
           </thead>
           <tbody>
@@ -3050,6 +3134,7 @@ function AppointmentTypesTab() {
                     <td className="px-4 py-2">
                       <Input
                         className="h-8"
+                        aria-label={isAr ? "اسم النوع" : "Type name"}
                         maxLength={APPOINTMENT_TYPE_NAME_MAX_LENGTH}
                         value={editForm.name}
                         onChange={(e) =>
@@ -3061,13 +3146,14 @@ function AppointmentTypesTab() {
                       <Input
                         className="h-8 w-20"
                         type="number"
+                        aria-label={isAr ? "المدة (بالدقائق)" : "Duration (minutes)"}
                         min={APPOINTMENT_TYPE_DURATION_MIN_MINUTES}
                         max={APPOINTMENT_TYPE_DURATION_MAX_MINUTES}
-                        value={editForm.durationMinutes}
+                        value={durationInputValue(editForm.durationMinutes)}
                         onChange={(e) =>
                           setEditForm({
                             ...editForm,
-                            durationMinutes: parseInt(e.target.value) || 30,
+                            durationMinutes: parseDurationInput(e.target.value),
                           })
                         }
                       />
@@ -3077,6 +3163,9 @@ function AppointmentTypesTab() {
                         {PRESET_COLORS.map((c) => (
                           <button
                             key={c}
+                            type="button"
+                            aria-label={isAr ? `اللون ${c}` : `Color ${c}`}
+                            aria-pressed={editForm.color === c}
                             className={cn(
                               "h-6 w-6 rounded-full border-2",
                               editForm.color === c
@@ -3093,6 +3182,7 @@ function AppointmentTypesTab() {
                     </td>
                     <td className="px-4 py-2">
                       <select
+                        aria-label={isAr ? "نوع الغرفة الافتراضي" : "Default room type"}
                         className="h-8 rounded-md border border-input bg-background px-2 text-sm"
                         value={editForm.defaultRoomType}
                         onChange={(e) =>
@@ -3105,12 +3195,12 @@ function AppointmentTypesTab() {
                       >
                         {ROOM_TYPES.map((t) => (
                           <option key={t} value={t}>
-                            {t.charAt(0).toUpperCase() + t.slice(1)}
+                            {isAr ? ROOM_TYPE_LABELS_AR[t] : t.charAt(0).toUpperCase() + t.slice(1)}
                           </option>
                         ))}
                       </select>
                     </td>
-                    <td className="px-4 py-2 text-right">
+                    <td className="px-4 py-2 text-end">
                       <div className="flex justify-end gap-1">
                         <Button
                           size="sm"
@@ -3145,7 +3235,7 @@ function AppointmentTypesTab() {
                   <>
                     <td className="px-4 py-3 font-medium">{type.name}</td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      {type.durationMinutes} min
+                      {type.durationMinutes} {isAr ? "دقيقة" : "min"}
                     </td>
                     <td className="px-4 py-3">
                       <span
@@ -3154,9 +3244,14 @@ function AppointmentTypesTab() {
                       />
                     </td>
                     <td className="px-4 py-3 text-muted-foreground capitalize">
-                      {type.defaultRoomType ?? "-"}
+                      {type.defaultRoomType
+                        ? isAr
+                          ? ROOM_TYPE_LABELS_AR[type.defaultRoomType as (typeof ROOM_TYPES)[number]] ??
+                            type.defaultRoomType
+                          : type.defaultRoomType
+                        : "-"}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-end">
                       <div className="flex justify-end gap-1">
                         <Button
                           size="sm"
@@ -4189,7 +4284,7 @@ function DataTab() {
     Boolean(deletionRequest?.requestedAt) &&
     (practiceSettingsMissing || !verifiedPracticeSettings);
   const deletionRequestedAt = deletionRequest?.requestedAt
-    ? formatSettingsDateTime(deletionRequest.requestedAt, settingsTimeZone)
+    ? formatSettingsDateTime(deletionRequest.requestedAt, settingsTimeZone, locale)
     : null;
   const isDeletionStatusLoading =
     accountDeletionRequest.isLoading ||
@@ -5154,12 +5249,19 @@ function RoomsTab() {
     );
   }
   if (roomsError) {
-    return <SettingsLoadError message={roomsError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل الغرف"
+        message={roomsError.message}
+        onRetry={() => void refetchRooms()}
+      />
+    );
   }
   if (roomsMissing) {
     return (
       <SettingsLoadError
         title="Could not load rooms"
+        titleAr="تعذّر تحميل الغرف"
         message="The room list request finished without returning data. Try loading it again before editing rooms."
         onRetry={() => void refetchRooms()}
       />
@@ -5169,23 +5271,25 @@ function RoomsTab() {
   return (
     <div className="space-y-4">
       <div className="flex justify-end">
-        <Button onClick={() => setShowAdd(!showAdd)} size="sm">
-          <Plus className="mr-2 h-4 w-4" />
-          Add Room
+        <Button type="button" onClick={() => setShowAdd(!showAdd)} size="sm">
+          <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+          {isAr ? "إضافة غرفة" : "Add Room"}
         </Button>
       </div>
 
       {showAdd && (
         <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <h3 className="text-sm font-semibold">New Room</h3>
+          <h3 className="text-sm font-semibold">{isAr ? "غرفة جديدة" : "New Room"}</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Input
-              placeholder="Room name"
+              aria-label={isAr ? "اسم الغرفة" : "Room name"}
+              placeholder={isAr ? "اسم الغرفة" : "Room name"}
               maxLength={ROOM_NAME_MAX_LENGTH}
               value={addForm.name}
               onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
             />
             <select
+              aria-label={isAr ? "نوع الغرفة" : "Room type"}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={addForm.type}
               onChange={(e) =>
@@ -5197,12 +5301,12 @@ function RoomsTab() {
             >
               {ROOM_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                  {isAr ? ROOM_TYPE_LABELS_AR[t] : t.charAt(0).toUpperCase() + t.slice(1)}
                 </option>
               ))}
             </select>
             <select
-              aria-label="Clinic location"
+              aria-label={isAr ? "فرع العيادة" : "Clinic location"}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={addForm.locationId}
               onChange={(event) =>
@@ -5210,7 +5314,7 @@ function RoomsTab() {
               }
               disabled={locationsQuery.isLoading || roomLocations.length === 0}
             >
-              <option value="">Select location</option>
+              <option value="">{isAr ? "اختر الفرع" : "Select location"}</option>
               {roomLocations.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name}
@@ -5229,12 +5333,18 @@ function RoomsTab() {
               onClick={() => createMutation.mutate(addForm)}
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
-              Create
+              {isAr ? "إنشاء" : "Create"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
-              Cancel
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={createMutation.isPending}
+              onClick={() => setShowAdd(false)}
+            >
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         </div>
@@ -5244,10 +5354,10 @@ function RoomsTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Name</th>
-              <th className="px-4 py-3 text-left font-medium">Type</th>
-              <th className="px-4 py-3 text-left font-medium">Location</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الاسم" : "Name"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "النوع" : "Type"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الفرع" : "Location"}</th>
+              <th className="px-4 py-3 text-end font-medium">{isAr ? "الإجراءات" : "Actions"}</th>
             </tr>
           </thead>
           <tbody>
@@ -5258,14 +5368,16 @@ function RoomsTab() {
               >
                 <td className="px-4 py-3 font-medium">{room.name}</td>
                 <td className="px-4 py-3 text-muted-foreground capitalize">
-                  {room.type}
+                  {isAr
+                    ? ROOM_TYPE_LABELS_AR[room.type as (typeof ROOM_TYPES)[number]] ?? room.type
+                    : room.type}
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">
                   {roomLocations.find(
                     (location) => location.id === room.locationId,
-                  )?.name ?? "Unassigned"}
+                  )?.name ?? (isAr ? "غير محدد" : "Unassigned")}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-end">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -5317,6 +5429,8 @@ function RoomsTab() {
 function WellnessPlansTab() {
   const formatCurrency = useCurrencyFormatter();
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const {
     data: plans,
     isLoading,
@@ -5333,7 +5447,7 @@ function WellnessPlansTab() {
         price: "",
         billingInterval: "monthly",
       });
-      toast.success("Wellness plan created");
+      toast.success(isAr ? "تم إنشاء خطة الرعاية" : "Wellness plan created");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -5345,8 +5459,12 @@ function WellnessPlansTab() {
       utils.wellness.listDue.invalidate();
       toast.success(
         variables.active
-          ? "Wellness plan reactivated"
-          : "Wellness plan deactivated",
+          ? isAr
+            ? "تمت إعادة تفعيل خطة الرعاية"
+            : "Wellness plan reactivated"
+          : isAr
+            ? "تم إيقاف خطة الرعاية"
+            : "Wellness plan deactivated",
       );
     },
     onError: (err) => {
@@ -5383,12 +5501,19 @@ function WellnessPlansTab() {
     );
   }
   if (wellnessError) {
-    return <SettingsLoadError message={wellnessError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل خطط الرعاية"
+        message={wellnessError.message}
+        onRetry={() => void refetchWellnessPlans()}
+      />
+    );
   }
   if (wellnessPlansMissing) {
     return (
       <SettingsLoadError
         title="Could not load wellness plans"
+        titleAr="تعذّر تحميل خطط الرعاية"
         message="The wellness plan request finished without returning data. Try loading it again before editing membership plans."
         onRetry={() => void refetchWellnessPlans()}
       />
@@ -5400,26 +5525,32 @@ function WellnessPlansTab() {
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">Scheduled invoice billing</h3>
-            <Badge variant="secondary">No auto-charge</Badge>
+            <h3 className="text-sm font-semibold">
+              {isAr ? "فوترة بفواتير مجدولة" : "Scheduled invoice billing"}
+            </h3>
+            <Badge variant="secondary">{isAr ? "بدون خصم تلقائي" : "No auto-charge"}</Badge>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Wellness plans generate due invoices by cadence; Stripe checkout is
-            collected on each invoice.
+            {isAr
+              ? "تُصدر خطط الرعاية فواتير مستحقة بحسب دورتها، ويتم الدفع عبر Stripe لكل فاتورة على حدة."
+              : "Wellness plans generate due invoices by cadence; Stripe checkout is collected on each invoice."}
           </p>
         </div>
-        <Button size="sm" onClick={() => setShowAdd(!showAdd)}>
-          <Plus className="mr-2 h-4 w-4" />
-          Add Plan
+        <Button type="button" size="sm" onClick={() => setShowAdd(!showAdd)}>
+          <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+          {isAr ? "إضافة خطة" : "Add Plan"}
         </Button>
       </div>
 
       {showAdd && (
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">
-          <h3 className="text-sm font-semibold">New Wellness Plan</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "خطة رعاية جديدة" : "New Wellness Plan"}
+          </h3>
           <div className="grid gap-3 md:grid-cols-[1fr_9rem_9rem]">
             <Input
-              placeholder="Plan name"
+              aria-label={isAr ? "اسم الخطة" : "Plan name"}
+              placeholder={isAr ? "اسم الخطة" : "Plan name"}
               maxLength={WELLNESS_PLAN_NAME_MAX_LENGTH}
               value={addForm.name}
               onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
@@ -5429,13 +5560,15 @@ function WellnessPlansTab() {
               min={WELLNESS_PLAN_PRICE_MIN}
               max={WELLNESS_PLAN_PRICE_MAX}
               step={10 ** -WELLNESS_PLAN_PRICE_SCALE}
-              placeholder="Price"
+              aria-label={isAr ? "السعر" : "Price"}
+              placeholder={isAr ? "السعر" : "Price"}
               value={addForm.price}
               onChange={(e) =>
                 setAddForm({ ...addForm, price: e.target.value })
               }
             />
             <select
+              aria-label={isAr ? "دورة الفوترة" : "Billing interval"}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={addForm.billingInterval}
               onChange={(e) =>
@@ -5446,12 +5579,13 @@ function WellnessPlansTab() {
                 })
               }
             >
-              <option value="monthly">Monthly</option>
-              <option value="annual">Annual</option>
+              <option value="monthly">{isAr ? "شهرية" : "Monthly"}</option>
+              <option value="annual">{isAr ? "سنوية" : "Annual"}</option>
             </select>
           </div>
           <Input
-            placeholder="Description (optional)"
+            aria-label={isAr ? "الوصف (اختياري)" : "Description (optional)"}
+            placeholder={isAr ? "الوصف (اختياري)" : "Description (optional)"}
             maxLength={WELLNESS_PLAN_DESCRIPTION_MAX_LENGTH}
             value={addForm.description}
             onChange={(e) =>
@@ -5472,12 +5606,18 @@ function WellnessPlansTab() {
               }
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
-              Create
+              {isAr ? "إنشاء" : "Create"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
-              Cancel
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={createMutation.isPending}
+              onClick={() => setShowAdd(false)}
+            >
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
         </div>
@@ -5487,11 +5627,11 @@ function WellnessPlansTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Name</th>
-              <th className="px-4 py-3 text-left font-medium">Interval</th>
-              <th className="px-4 py-3 text-right font-medium">Price</th>
-              <th className="px-4 py-3 text-left font-medium">Status</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الاسم" : "Name"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الدورة" : "Interval"}</th>
+              <th className="px-4 py-3 text-end font-medium">{isAr ? "السعر" : "Price"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الحالة" : "Status"}</th>
+              <th className="px-4 py-3 text-end font-medium">{isAr ? "الإجراءات" : "Actions"}</th>
             </tr>
           </thead>
           <tbody>
@@ -5510,21 +5650,27 @@ function WellnessPlansTab() {
                 </td>
                 <td className="px-4 py-3">
                   <div className="capitalize text-muted-foreground">
-                    {plan.billingInterval}
+                    {isAr
+                      ? plan.billingInterval === "annual"
+                        ? "سنوية"
+                        : plan.billingInterval === "monthly"
+                          ? "شهرية"
+                          : plan.billingInterval
+                      : plan.billingInterval}
                   </div>
                   <Badge variant="outline" className="mt-1">
-                    Invoice schedule
+                    {isAr ? "جدول فواتير" : "Invoice schedule"}
                   </Badge>
                 </td>
-                <td className="px-4 py-3 text-right tabular-nums">
+                <td className="px-4 py-3 text-end tabular-nums">
                   {formatCurrency(plan.price)}
                 </td>
                 <td className="px-4 py-3">
                   <Badge variant={plan.active ? "default" : "secondary"}>
-                    {plan.active ? "Active" : "Inactive"}
+                    {plan.active ? (isAr ? "نشطة" : "Active") : isAr ? "موقوفة" : "Inactive"}
                   </Badge>
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-end">
                   <Button
                     size="sm"
                     variant="outline"
@@ -5536,7 +5682,13 @@ function WellnessPlansTab() {
                       })
                     }
                   >
-                    {plan.active ? "Deactivate" : "Reactivate"}
+                    {plan.active
+                      ? isAr
+                        ? "إيقاف"
+                        : "Deactivate"
+                      : isAr
+                        ? "إعادة التفعيل"
+                        : "Reactivate"}
                   </Button>
                 </td>
               </tr>
@@ -5594,9 +5746,20 @@ interface TemplateItem {
   sortOrder: number;
 }
 
+const TEMPLATE_CATEGORY_LABELS_AR: Record<TemplateCategory, string> = {
+  surgery: "جراحة",
+  wellness: "رعاية وقائية دورية",
+  dental: "أسنان",
+  preventive: "وقاية",
+  emergency: "طوارئ",
+  other: "أخرى",
+};
+
 function TemplatesTab() {
   const formatCurrency = useCurrencyFormatter();
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [showAdd, setShowAdd] = useState(false);
   const nextTemplateItemDraftId = useRef(1);
   const {
@@ -5610,7 +5773,7 @@ function TemplatesTab() {
       utils.templates.list.invalidate();
       setShowAdd(false);
       resetAddForm();
-      toast.success("Template created");
+      toast.success(isAr ? "تم إنشاء القالب" : "Template created");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -5619,7 +5782,7 @@ function TemplatesTab() {
   const updateMutation = trpc.templates.update.useMutation({
     onSuccess: () => {
       utils.templates.list.invalidate();
-      toast.success("Template updated");
+      toast.success(isAr ? "تم تحديث القالب" : "Template updated");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -5794,12 +5957,19 @@ function TemplatesTab() {
     );
   }
   if (templatesError) {
-    return <SettingsLoadError message={templatesError.message} />;
+    return (
+      <SettingsLoadError
+        titleAr="تعذّر تحميل القوالب"
+        message={templatesError.message}
+        onRetry={() => void refetchTemplates()}
+      />
+    );
   }
   if (templatesMissing) {
     return (
       <SettingsLoadError
         title="Could not load templates"
+        titleAr="تعذّر تحميل القوالب"
         message="The template list request finished without returning data. Try loading it again before editing treatment templates."
         onRetry={() => void refetchTemplates()}
       />
@@ -5812,12 +5982,13 @@ function TemplatesTab() {
       <div className="space-y-4">
         <div className="flex items-center gap-3">
           <Button
+            type="button"
             size="sm"
             variant="ghost"
             onClick={() => setSelectedTemplateId(null)}
           >
-            <X className="mr-2 h-4 w-4" />
-            Back
+            <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
+            {isAr ? "رجوع" : "Back"}
           </Button>
           <h3 className="text-sm font-semibold">{selectedTemplate.name}</h3>
           <span
@@ -5828,23 +5999,38 @@ function TemplatesTab() {
                 : "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400",
             )}
           >
-            {selectedTemplate.isActive !== false ? "Active" : "Inactive"}
+            {selectedTemplate.isActive !== false
+              ? isAr
+                ? "نشط"
+                : "Active"
+              : isAr
+                ? "غير نشط"
+                : "Inactive"}
           </span>
           <Button
+            type="button"
             size="sm"
             variant="outline"
             disabled={updateMutation.isPending}
             onClick={() =>
               updateMutation.mutate({
                 id: selectedTemplate.id,
-                isActive: !selectedTemplate.isActive,
+                // A missing flag is shown (and treated) as active, so the
+                // toggle must deactivate it rather than send `!undefined`.
+                isActive: selectedTemplate.isActive === false,
               })
             }
           >
             {updateMutation.isPending && (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             )}
-            {selectedTemplate.isActive !== false ? "Deactivate" : "Activate"}
+            {selectedTemplate.isActive !== false
+              ? isAr
+                ? "إيقاف"
+                : "Deactivate"
+              : isAr
+                ? "تفعيل"
+                : "Activate"}
           </Button>
         </div>
 
@@ -5858,10 +6044,10 @@ function TemplatesTab() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/50">
-                <th className="px-4 py-3 text-left font-medium">Description</th>
-                <th className="px-4 py-3 text-left font-medium">Type</th>
-                <th className="px-4 py-3 text-left font-medium">Quantity</th>
-                <th className="px-4 py-3 text-right font-medium">Unit Price</th>
+                <th className="px-4 py-3 text-start font-medium">{isAr ? "الوصف" : "Description"}</th>
+                <th className="px-4 py-3 text-start font-medium">{isAr ? "النوع" : "Type"}</th>
+                <th className="px-4 py-3 text-start font-medium">{isAr ? "الكمية" : "Quantity"}</th>
+                <th className="px-4 py-3 text-end font-medium">{isAr ? "سعر الوحدة" : "Unit Price"}</th>
               </tr>
             </thead>
             <tbody>
@@ -5869,7 +6055,9 @@ function TemplatesTab() {
                 <tr>
                   <td colSpan={4} className="p-4">
                     <SettingsLoadError
+                      titleAr="تعذّر تحميل عناصر القالب"
                       message={selectedTemplateError.message}
+                      onRetry={() => void refetchSelectedTemplate()}
                     />
                   </td>
                 </tr>
@@ -5879,8 +6067,8 @@ function TemplatesTab() {
                     colSpan={4}
                     className="px-4 py-8 text-center text-muted-foreground"
                   >
-                    <Loader2 className="mr-2 inline h-4 w-4 animate-spin" />
-                    Loading template items...
+                    <Loader2 className="me-2 inline h-4 w-4 animate-spin" />
+                    {isAr ? "جارٍ تحميل عناصر القالب..." : "Loading template items..."}
                   </td>
                 </tr>
               ) : selectedTemplateMissing ? (
@@ -5888,6 +6076,7 @@ function TemplatesTab() {
                   <td colSpan={4} className="p-4">
                     <SettingsLoadError
                       title="Could not load template items"
+                      titleAr="تعذّر تحميل عناصر القالب"
                       message="The template detail request finished without returning data. Try loading it again before using this treatment template."
                       onRetry={() => void refetchSelectedTemplate()}
                     />
@@ -5895,24 +6084,33 @@ function TemplatesTab() {
                 </tr>
               ) : selectedTemplateDetail?.items?.length ? (
                 selectedTemplateDetail.items.map((item: any, i: number) => (
-                  <tr key={i} className="border-b border-border last:border-0">
+                  <tr key={item.id ?? i} className="border-b border-border last:border-0">
                     <td className="px-4 py-3 font-medium">
                       {item.description}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      <span className="capitalize">{item.itemType}</span>
+                      <span className="capitalize">
+                        {isAr
+                          ? item.itemType === "product"
+                            ? "منتج"
+                            : item.itemType === "service"
+                              ? "خدمة"
+                              : item.itemType
+                          : item.itemType}
+                      </span>
                       {item.itemType === "product" &&
                       item.hasActiveProductLink !== true ? (
                         <p className="mt-1 max-w-xs text-xs text-amber-700 dark:text-amber-400">
-                          Missing or archived inventory product — recreate this
-                          template before use.
+                          {isAr
+                            ? "منتج المخزون مفقود أو مؤرشف — أعد إنشاء هذا القالب قبل استخدامه."
+                            : "Missing or archived inventory product — recreate this template before use."}
                         </p>
                       ) : null}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {item.defaultQuantity}
                     </td>
-                    <td className="px-4 py-3 text-right text-muted-foreground">
+                    <td className="px-4 py-3 text-end text-muted-foreground">
                       {formatCurrency(item.defaultUnitPrice)}
                     </td>
                   </tr>
@@ -5940,28 +6138,33 @@ function TemplatesTab() {
     <div className="space-y-4">
       <div className="flex justify-end">
         <Button
+          type="button"
           onClick={() => {
             setShowAdd(!showAdd);
             resetAddForm();
           }}
           size="sm"
         >
-          <Plus className="mr-2 h-4 w-4" />
-          Add Template
+          <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+          {isAr ? "إضافة قالب" : "Add Template"}
         </Button>
       </div>
 
       {showAdd && (
         <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <h3 className="text-sm font-semibold">New Treatment Template</h3>
+          <h3 className="text-sm font-semibold">
+            {isAr ? "قالب علاج جديد" : "New Treatment Template"}
+          </h3>
           <div className="grid grid-cols-2 gap-3">
             <Input
-              placeholder="Template name"
+              aria-label={isAr ? "اسم القالب" : "Template name"}
+              placeholder={isAr ? "اسم القالب" : "Template name"}
               maxLength={TREATMENT_TEMPLATE_NAME_MAX_LENGTH}
               value={addForm.name}
               onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
             />
             <select
+              aria-label={isAr ? "فئة القالب" : "Template category"}
               className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               value={addForm.category}
               onChange={(e) =>
@@ -5973,13 +6176,14 @@ function TemplatesTab() {
             >
               {TEMPLATE_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
-                  {c.charAt(0).toUpperCase() + c.slice(1)}
+                  {isAr ? TEMPLATE_CATEGORY_LABELS_AR[c] : c.charAt(0).toUpperCase() + c.slice(1)}
                 </option>
               ))}
             </select>
           </div>
           <Input
-            placeholder="Description (optional)"
+            aria-label={isAr ? "الوصف (اختياري)" : "Description (optional)"}
+            placeholder={isAr ? "الوصف (اختياري)" : "Description (optional)"}
             maxLength={TREATMENT_TEMPLATE_DESCRIPTION_MAX_LENGTH}
             value={addForm.description}
             onChange={(e) =>
@@ -5989,7 +6193,7 @@ function TemplatesTab() {
 
           {/* Items */}
           <div className="space-y-2">
-            <h4 className="text-sm font-medium">Items</h4>
+            <h4 className="text-sm font-medium">{isAr ? "العناصر" : "Items"}</h4>
             {addItems.map((item, index) => (
               <div
                 key={item.draftId}
@@ -6015,7 +6219,7 @@ function TemplatesTab() {
                   />
                 </div>
                 <select
-                  aria-label={`Item type ${index + 1}`}
+                  aria-label={isAr ? `نوع العنصر ${index + 1}` : `Item type ${index + 1}`}
                   className="h-10 rounded-md border border-input bg-background px-2 text-sm"
                   value={item.itemType}
                   onChange={(e) =>
@@ -6025,28 +6229,34 @@ function TemplatesTab() {
                     )
                   }
                 >
-                  <option value="service">Service</option>
-                  <option value="product">Product</option>
+                  <option value="service">{isAr ? "خدمة" : "Service"}</option>
+                  <option value="product">{isAr ? "منتج" : "Product"}</option>
                 </select>
                 <Input
                   type="number"
-                  placeholder="Qty"
+                  aria-label={isAr ? `كمية العنصر ${index + 1}` : `Item ${index + 1} quantity`}
+                  placeholder={isAr ? "الكمية" : "Qty"}
                   min={TREATMENT_TEMPLATE_ITEM_QUANTITY_MIN}
                   max={TREATMENT_TEMPLATE_ITEM_QUANTITY_MAX}
                   step={1}
                   className="w-full lg:w-20"
-                  value={item.defaultQuantity}
+                  value={Number.isNaN(item.defaultQuantity) ? "" : item.defaultQuantity}
                   onChange={(e) =>
                     updateItem(
                       index,
                       "defaultQuantity",
-                      parseInt(e.target.value) || 1,
+                      // Keep an empty field empty (invalid) instead of
+                      // snapping back to 1 while the user retypes.
+                      e.target.value.trim() === ""
+                        ? Number.NaN
+                        : Number.parseInt(e.target.value, 10),
                     )
                   }
                 />
                 <Input
                   type="number"
-                  placeholder="Price"
+                  aria-label={isAr ? `سعر العنصر ${index + 1}` : `Item ${index + 1} unit price`}
+                  placeholder={isAr ? "السعر" : "Price"}
                   min={0}
                   max={TREATMENT_TEMPLATE_UNIT_PRICE_MAX}
                   step="0.01"
@@ -6063,24 +6273,26 @@ function TemplatesTab() {
                   disabled={addItems.length <= 1}
                   onClick={() => removeItemRow(index)}
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
                 </Button>
               </div>
             ))}
             {hasUnlinkedCatalogRows ? (
               <p className="text-sm text-muted-foreground">
-                Search for and select an active service or inventory product for
-                every template row.
+                {isAr
+                  ? "ابحث واختر خدمة نشطة أو منتجاً من المخزون لكل صف في القالب."
+                  : "Search for and select an active service or inventory product for every template row."}
               </p>
             ) : null}
             <Button
+              type="button"
               size="sm"
               variant="outline"
               disabled={addItems.length >= TREATMENT_TEMPLATE_MAX_ITEMS}
               onClick={addItemRow}
             >
-              <Plus className="mr-2 h-4 w-4" />
-              Add Item
+              <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+              {isAr ? "إضافة عنصر" : "Add Item"}
             </Button>
           </div>
 
@@ -6098,16 +6310,22 @@ function TemplatesTab() {
               }
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
-              Create
+              {isAr ? "إنشاء" : "Create"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
-              Cancel
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={createMutation.isPending}
+              onClick={() => setShowAdd(false)}
+            >
+              {isAr ? "إلغاء" : "Cancel"}
             </Button>
           </div>
           {createMutation.error && (
-            <p className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-destructive">
               {createMutation.error.message}
             </p>
           )}
@@ -6118,19 +6336,28 @@ function TemplatesTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Name</th>
-              <th className="px-4 py-3 text-left font-medium">Category</th>
-              <th className="px-4 py-3 text-left font-medium">Items</th>
-              <th className="px-4 py-3 text-left font-medium">Status</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الاسم" : "Name"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الفئة" : "Category"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "العناصر" : "Items"}</th>
+              <th className="px-4 py-3 text-start font-medium">{isAr ? "الحالة" : "Status"}</th>
+              <th className="px-4 py-3 text-end font-medium">{isAr ? "الإجراءات" : "Actions"}</th>
             </tr>
           </thead>
           <tbody>
             {templateList?.map((template) => (
               <tr
                 key={template.id}
-                className="border-b border-border last:border-0 cursor-pointer hover:bg-muted/30"
+                tabIndex={0}
+                aria-label={isAr ? `عرض القالب ${template.name}` : `View template ${template.name}`}
+                className="border-b border-border last:border-0 cursor-pointer hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => setSelectedTemplateId(template.id)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedTemplateId(template.id);
+                  }
+                }}
               >
                 <td className="px-4 py-3 font-medium">{template.name}</td>
                 <td className="px-4 py-3">
@@ -6141,7 +6368,11 @@ function TemplatesTab() {
                         CATEGORY_BADGE.other,
                     )}
                   >
-                    {template.category}
+                    {isAr
+                      ? TEMPLATE_CATEGORY_LABELS_AR[
+                          (template.category ?? "other") as TemplateCategory
+                        ] ?? template.category
+                      : template.category}
                   </span>
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">—</td>
@@ -6154,35 +6385,52 @@ function TemplatesTab() {
                         : "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400",
                     )}
                   >
-                    {template.isActive !== false ? "Active" : "Inactive"}
+                    {template.isActive !== false
+                      ? isAr
+                        ? "نشط"
+                        : "Active"
+                      : isAr
+                        ? "غير نشط"
+                        : "Inactive"}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td className="px-4 py-3 text-end">
                   <Button
+                    type="button"
                     size="sm"
                     variant="ghost"
+                    disabled={updateMutation.isPending}
                     aria-label={
                       template.isActive !== false
-                        ? `Deactivate ${template.name}`
-                        : `Activate ${template.name}`
+                        ? isAr
+                          ? `إيقاف ${template.name}`
+                          : `Deactivate ${template.name}`
+                        : isAr
+                          ? `تفعيل ${template.name}`
+                          : `Activate ${template.name}`
                     }
                     title={
                       template.isActive !== false
-                        ? "Deactivate template"
-                        : "Activate template"
+                        ? isAr
+                          ? "إيقاف القالب"
+                          : "Deactivate template"
+                        : isAr
+                          ? "تفعيل القالب"
+                          : "Activate template"
                     }
                     onClick={(e) => {
                       e.stopPropagation();
                       updateMutation.mutate({
                         id: template.id,
-                        isActive: !template.isActive,
+                        isActive: template.isActive === false,
                       });
                     }}
+                    onKeyDown={(e) => e.stopPropagation()}
                   >
                     {template.isActive !== false ? (
-                      <X className="h-4 w-4 text-destructive" />
+                      <X className="h-4 w-4 text-destructive" aria-hidden="true" />
                     ) : (
-                      <Check className="h-4 w-4 text-green-600" />
+                      <Check className="h-4 w-4 text-green-600" aria-hidden="true" />
                     )}
                   </Button>
                 </td>

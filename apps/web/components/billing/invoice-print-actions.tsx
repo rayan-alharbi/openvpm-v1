@@ -51,6 +51,9 @@ export function InvoicePrintActions({
   const isAr = locale === "ar";
   const [isThermalDialogOpen, setIsThermalDialogOpen] = useState(false);
   const [lastPrintedAt, setLastPrintedAt] = useState<Date | null>(null);
+  const draftHint = isAr
+    ? "أصدر الفاتورة أولاً: لا يمكن طباعة المسودة كفاتورة ضريبية"
+    : "Issue the invoice first: a draft can't be printed as a tax invoice";
 
   const handleA4Print = () => {
     setLastPrintedAt(new Date());
@@ -86,7 +89,21 @@ export function InvoicePrintActions({
       </Button>
 
       {/* 2. 80mm Thermal Receipt Action (POS) */}
-      {thermalReceiptData ? (
+      {/* A draft is not a tax document yet: printing it as a tax receipt or
+          ZATCA PDF would hand the client an invoice that was never issued. */}
+      {thermalReceiptData && isDraft ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled
+          className="gap-1.5 text-xs font-medium border-border shadow-xs"
+          title={draftHint}
+        >
+          <Receipt className="h-3.5 w-3.5 text-muted-foreground" />
+          <span>{isAr ? "إيصال حراري 80mm" : "80mm receipt"}</span>
+        </Button>
+      ) : thermalReceiptData ? (
         <Dialog open={isThermalDialogOpen} onOpenChange={setIsThermalDialogOpen}>
           <DialogTrigger asChild>
             <Button
@@ -133,12 +150,15 @@ export function InvoicePrintActions({
           variant="outline"
           size="sm"
           onClick={onDownloadPdf}
-          disabled={isDownloadingPdf}
+          disabled={isDownloadingPdf || isDraft}
+          aria-busy={isDownloadingPdf}
           className="gap-1.5 text-xs font-medium border-border hover:bg-muted/80 shadow-xs"
           title={
-            isAr
-              ? "تنزيل الفاتورة الضريبية بصيغة PDF معتمدة ومطابقة لهيئة الزكاة"
-              : "Download the ZATCA-compliant tax invoice as PDF"
+            isDraft
+              ? draftHint
+              : isAr
+                ? "تنزيل الفاتورة الضريبية بصيغة PDF معتمدة ومطابقة لهيئة الزكاة"
+                : "Download the ZATCA-compliant tax invoice as PDF"
           }
         >
           {isDownloadingPdf ? (

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface CloseoutActionsProps {
   stageStatus: FieldVisitStageStatus;
@@ -61,6 +62,7 @@ export function CloseoutActions({
 }: CloseoutActionsProps) {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const confirm = useConfirm();
   const isClinicalFinalized =
     clinicalStatus === "finalized" || clinicalStatus === "amended";
   const isBillingClosed =
@@ -69,6 +71,36 @@ export function CloseoutActions({
 
   const clinicalBadge = getClinicalStatusBadge(clinicalStatus, locale);
   const billingBadge = getBillingStatusBadge(billingStatus, locale);
+
+  // Both closeouts are one-way (the clinical record locks; an invoice is
+  // issued and stock deducted) and fired on a single click before.
+  const handleCloseClinical = async () => {
+    if (
+      !(await confirm({
+        title: isAr ? "إنهاء العمل السريري" : "Finalize clinical work",
+        description: isAr
+          ? "سيُقفل السجل السريري لهذه الزيارة ولن يمكن تعديله إلا عبر ملحق مدقق."
+          : "The clinical record for this visit will be locked. Later changes need an audited amendment.",
+        confirmLabel: isAr ? "إنهاء واعتماد" : "Finalize",
+      }))
+    )
+      return;
+    onCloseClinical();
+  };
+
+  const handleCloseBilling = async () => {
+    if (
+      !(await confirm({
+        title: isAr ? "إصدار الفاتورة وإغلاق الفوترة" : "Issue invoice and close billing",
+        description: isAr
+          ? `سيتم إصدار فاتورة بإجمالي ${formatSAR(totalCents, locale)} وخصم المستهلكات المنفذة من المخزون.`
+          : `An invoice for ${formatSAR(totalCents, locale)} will be issued and used consumables deducted from stock.`,
+        confirmLabel: isAr ? "إصدار الفاتورة" : "Issue invoice",
+      }))
+    )
+      return;
+    onCloseBilling();
+  };
 
   return (
     <div className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-sm space-y-5">
@@ -87,21 +119,24 @@ export function CloseoutActions({
           </p>
         </div>
 
-        {/* Reopen Action for Completed Visits */}
-        {isFullyCompleted && (
+        {/* Amend is available as soon as the clinical record is signed off
+            (it was hidden until billing also closed, leaving a locked record
+            with no way to correct it); reopen stays for completed visits. */}
+        {(isClinicalFinalized || isFullyCompleted) && (
           <div className="flex items-center gap-2 self-start sm:self-auto">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenAmendDialog}
-              disabled={isSubmitting}
-              className="h-8 px-3 text-xs gap-1.5"
-            >
-              <FileEdit className="h-3.5 w-3.5" />
-              <span>{isAr ? "تعديل مدقق (Amend)" : "Amend"}</span>
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenAmendDialog}
+                disabled={isSubmitting}
+                className="h-8 px-3 text-xs gap-1.5"
+              >
+                <FileEdit className="h-3.5 w-3.5" />
+                <span>{isAr ? "تعديل مدقق (Amend)" : "Amend"}</span>
+              </Button>
 
+            {isFullyCompleted && (
             <Button
               type="button"
               variant="outline"
@@ -113,6 +148,7 @@ export function CloseoutActions({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{isAr ? "إعادة فتح الزيارة (Reopen)" : "Reopen visit"}</span>
             </Button>
+            )}
           </div>
         )}
       </div>
@@ -181,7 +217,7 @@ export function CloseoutActions({
             <Button
               type="button"
               disabled={isSubmitting}
-              onClick={onCloseClinical}
+              onClick={handleCloseClinical}
               className="w-full h-10 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs gap-2"
             >
               <FileCheck2 className="h-4 w-4" />
@@ -226,7 +262,7 @@ export function CloseoutActions({
                     <span>{isAr ? "تم إصدار الفاتورة وتسكير الفوترة" : "Invoice issued, billing closed"}</span>
                   </div>
                   {invoiceNumber ? (
-                    <Badge variant="outline" className="font-mono bg-white">
+                    <Badge variant="outline" className="font-mono bg-background">
                       {invoiceNumber}
                     </Badge>
                   ) : null}
@@ -266,7 +302,7 @@ export function CloseoutActions({
             <Button
               type="button"
               disabled={isSubmitting || totalCents <= 0}
-              onClick={onCloseBilling}
+              onClick={handleCloseBilling}
               className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs gap-2"
             >
               <Receipt className="h-4 w-4" />

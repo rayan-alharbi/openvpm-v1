@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Holding, Herd, BreederSummary } from "@/lib/farms/types";
-import { useTranslation, Bdi } from "@/lib/i18n";
+import { useTranslation, Bdi, formatNumber } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/common/empty-state";
@@ -41,7 +41,8 @@ export function HoldingHerdsView({
   onSelectHerd,
   onAddHerdSuccess,
 }: HoldingHerdsViewProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [addHerdOpen, setAddHerdOpen] = useState(false);
 
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
@@ -138,10 +139,12 @@ export function HoldingHerdsView({
               )}
             </div>
             <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground mt-1">
-              <span className="font-semibold text-foreground/80">MEWA Holding No:</span>
-              <Bdi>{holding.holdingNumber}</Bdi>
-              <span>•</span>
-              <span className="text-foreground">{breeder.name}</span>
+              <span className="font-semibold text-foreground/80">
+                {isAr ? "رقم الحيازة (MEWA):" : "MEWA Holding No:"}
+              </span>
+              <Bdi>{holding.holdingNumber || "—"}</Bdi>
+              <span aria-hidden="true">•</span>
+              <Bdi className="text-foreground">{breeder.name}</Bdi>
             </div>
           </div>
 
@@ -151,16 +154,16 @@ export function HoldingHerdsView({
                 {t.farms.herds}
               </span>
               <span className="text-base font-bold text-foreground">
-                {herds.length}
+                {formatNumber(herds.length, locale)}
               </span>
             </div>
             <div className="h-7 w-px bg-border" />
             <div className="text-center">
               <span className="text-muted-foreground block text-[11px]">
-                إجمالي الرؤوس
+                {isAr ? "إجمالي الرؤوس" : "Total heads"}
               </span>
               <span className="text-base font-bold text-primary">
-                {totalHerdHeads} {t.farms.badges.headCount}
+                {formatNumber(totalHerdHeads, locale)} {t.farms.badges.headCount}
               </span>
             </div>
           </div>
@@ -174,7 +177,9 @@ export function HoldingHerdsView({
             </span>
             <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
-              {holding.address || `${holding.city}، ${holding.region}`}
+              {holding.address ||
+                [holding.city, holding.region].filter(Boolean).join("، ") ||
+                "—"}
             </span>
           </div>
 
@@ -184,23 +189,31 @@ export function HoldingHerdsView({
             </span>
             <span className="font-mono font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <Compass className="h-3.5 w-3.5 text-muted-foreground" />
-              {holding.latitude && holding.longitude ? (
+              {holding.latitude != null && holding.longitude != null ? (
                 <Bdi>
-                  {holding.latitude.toFixed(4)} N, {holding.longitude.toFixed(4)} E
+                  {holding.latitude.toFixed(4)}, {holding.longitude.toFixed(4)}
                 </Bdi>
-              ) : (
+              ) : isAr ? (
                 "غير محددة"
+              ) : (
+                "Not set"
               )}
             </span>
           </div>
 
           <div>
             <span className="text-muted-foreground block font-medium">
-              مسؤول الحيازة والتواصل
+              {isAr ? "مسؤول الحيازة والتواصل" : "Holding contact"}
             </span>
             <span className="font-semibold text-foreground flex items-center gap-1.5 mt-0.5">
               <Phone className="h-3.5 w-3.5 text-muted-foreground" />
-              {holding.contactName} (<Bdi>{holding.contactPhone}</Bdi>)
+              {holding.contactName || "—"}
+              {holding.contactPhone && (
+                <>
+                  {" "}
+                  (<Bdi>{holding.contactPhone}</Bdi>)
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -214,7 +227,9 @@ export function HoldingHerdsView({
               {t.farms.herds} ({herds.length})
             </h3>
             <p className="text-xs text-muted-foreground">
-              سجل القطعان الحيوانية، الفصائل، وتعداد الرؤوس المعتمد
+              {isAr
+                ? "سجل القطعان الحيوانية، الفصائل، وتعداد الرؤوس المعتمد"
+                : "Herds, species and recorded head counts"}
             </p>
           </div>
         </div>
@@ -235,8 +250,19 @@ export function HoldingHerdsView({
             {herds.map((herd) => (
               <div
                 key={herd.id}
+                role="button"
+                tabIndex={0}
+                aria-label={
+                  isAr ? `فتح بطاقة القطيع ${herd.name}` : `Open herd card ${herd.name}`
+                }
                 onClick={() => onSelectHerd(herd)}
-                className="group cursor-pointer rounded-xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-sm flex flex-col justify-between"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectHerd(herd);
+                  }
+                }}
+                className="group cursor-pointer rounded-xl border border-border bg-card p-5 shadow-xs transition-all hover:border-primary/50 hover:shadow-sm flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -284,15 +310,18 @@ export function HoldingHerdsView({
                 <div className="mt-5 pt-3.5 border-t border-border flex items-center justify-between">
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-2xl font-bold font-heading text-primary">
-                      {herd.currentCount}
+                      {formatNumber(herd.currentCount, locale)}
                     </span>
                     <span className="text-xs font-semibold text-muted-foreground">
                       {t.farms.badges.headCount}
                     </span>
                   </div>
 
-                  <span className="text-xs text-primary font-medium group-hover:underline flex items-center gap-1">
-                    دفتر الحركات
+                  <span
+                    aria-hidden="true"
+                    className="text-xs text-primary font-medium group-hover:underline flex items-center gap-1"
+                  >
+                    {isAr ? "دفتر الحركات" : "Movement ledger"}
                     <ChevronIcon className="h-3.5 w-3.5" />
                   </span>
                 </div>

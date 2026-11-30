@@ -73,6 +73,46 @@ type ImportResponse = {
 };
 
 const IMPORT_CSV_SIZE_MESSAGE = "CSV imports must be 5 MB or less.";
+const IMPORT_CSV_SIZE_MESSAGE_AR = "يجب ألا يتجاوز حجم ملف CSV للاستيراد 5 ميغابايت.";
+
+/** Arabic names for the shared migration stages, keyed by mode. */
+const MIGRATION_STEP_LABELS_AR: Record<
+  MigrationImportMode,
+  { label: string; shortLabel: string; unmatchedLabel?: string }
+> = {
+  clients: { label: "العملاء (أصحاب الحيوانات)", shortLabel: "العملاء" },
+  patients: {
+    label: "المرضى (الحيوانات)",
+    shortLabel: "الحيوانات",
+    unmatchedLabel: "ملاك غير موجودين",
+  },
+  vaccinations: {
+    label: "سجل التطعيمات",
+    shortLabel: "سجل التطعيمات",
+    unmatchedLabel: "حيوانات غير موجودة",
+  },
+  soapNotes: {
+    label: "التاريخ الطبي (ملاحظات الزيارات)",
+    shortLabel: "التاريخ الطبي",
+    unmatchedLabel: "حيوانات غير موجودة",
+  },
+};
+
+function stepLabel(mode: MigrationImportMode, isAr: boolean): string {
+  return isAr
+    ? MIGRATION_STEP_LABELS_AR[mode].label
+    : (MIGRATION_STEPS.find((step) => step.mode === mode)?.label ?? mode);
+}
+
+function stepShortLabel(mode: MigrationImportMode, isAr: boolean): string {
+  return isAr
+    ? MIGRATION_STEP_LABELS_AR[mode].shortLabel
+    : (MIGRATION_STEPS.find((step) => step.mode === mode)?.shortLabel ?? mode);
+}
+
+function plural(count: number, one: string, many: string): string {
+  return count === 1 ? one : many;
+}
 
 const textareaClass =
   "w-full resize-y rounded-md border border-input bg-background p-3 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -86,13 +126,11 @@ function importMap<T>(create: () => T): Record<MigrationImportMode, T> {
   ) as Record<MigrationImportMode, T>;
 }
 
-function migrationModeLabels(modes: readonly MigrationImportMode[]): string {
-  return modes
-    .map(
-      (mode) =>
-        MIGRATION_STEPS.find((step) => step.mode === mode)?.label ?? mode,
-    )
-    .join(", ");
+function migrationModeLabels(
+  modes: readonly MigrationImportMode[],
+  isAr: boolean,
+): string {
+  return modes.map((mode) => stepLabel(mode, isAr)).join(isAr ? "، " : ", ");
 }
 
 function readFileText(file: File): Promise<string> {
@@ -123,8 +161,12 @@ function downloadIssueReport(errors: string[], fileName: string) {
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = fileName;
+  document.body.appendChild(anchor);
   anchor.click();
-  URL.revokeObjectURL(url);
+  anchor.remove();
+  // Revoking synchronously can cancel the download before the browser has
+  // read the blob (Safari/Firefox), so release the URL on the next tick.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /**
@@ -133,6 +175,8 @@ function downloadIssueReport(errors: string[], fileName: string) {
  */
 export function BringDataStep({ register, state, setState }: StepProps) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const sizeMessage = isAr ? IMPORT_CSV_SIZE_MESSAGE_AR : IMPORT_CSV_SIZE_MESSAGE;
   const pathway = getOnboardingIntentOption(state.onboardingIntent);
   const utils = trpc.useUtils();
   const importClientsCsv = trpc.data.importClientsCsv.useMutation();
@@ -279,7 +323,7 @@ export function BringDataStep({ register, state, setState }: StepProps) {
 
     if (file.size > IMPORT_CSV_MAX_BYTES) {
       clearPickedFile();
-      toast.error(IMPORT_CSV_SIZE_MESSAGE);
+      toast.error(sizeMessage);
       return;
     }
 
@@ -288,12 +332,12 @@ export function BringDataStep({ register, state, setState }: StepProps) {
       if (fileReadVersionRef.current[mode] !== readVersion) return;
       if (!text.trim()) {
         clearPickedFile();
-        toast.error("CSV file is empty.");
+        toast.error(isAr ? "ملف CSV فارغ." : "CSV file is empty.");
         return;
       }
       if (!isImportCsvSizeValid(text)) {
         clearPickedFile();
-        toast.error(IMPORT_CSV_SIZE_MESSAGE);
+        toast.error(sizeMessage);
         return;
       }
       setCsvByMode((current) => ({ ...current, [mode]: text }));
@@ -306,7 +350,11 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     } catch {
       if (fileReadVersionRef.current[mode] !== readVersion) return;
       finishFileRead();
-      toast.error("Could not read that file. Try again.");
+      toast.error(
+        isAr
+          ? "تعذّرت قراءة الملف. حاول مرة أخرى."
+          : "Could not read that file. Try again.",
+      );
     }
   }
 
@@ -376,14 +424,13 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     ) as OnboardingImportSelections;
     const nextMode = nextOnboardingImportMode(selectedByMode, nextCommitted);
     if (nextMode) {
-      const currentLabel = MIGRATION_STEPS.find(
-        (step) => step.mode === mode,
-      )!.label;
-      const nextLabel = MIGRATION_STEPS.find(
-        (step) => step.mode === nextMode,
-      )!.shortLabel;
+      const currentLabel = stepLabel(mode, isAr);
+      const nextLabel = stepShortLabel(nextMode, isAr);
+      const changes = formatNumber(completedChanges, locale);
       setImportRecoveryMessage(
-        `${currentLabel} complete (${completedChanges} changes). Check the ${nextLabel} file next.`,
+        isAr
+          ? `اكتمل ${currentLabel} (${changes} تغييرات). افحص ملف ${nextLabel} بعد ذلك.`
+          : `${currentLabel} complete (${changes} ${plural(completedChanges, "change", "changes")}). Check the ${nextLabel} file next.`,
       );
       return;
     }
@@ -394,13 +441,23 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     const changeCount = onboardingImportChangeCount(summary);
     toast.success(
       changeCount > 0
-        ? `${formatNumber(changeCount, locale)} clinic record changes completed`
-        : "Import review complete",
+        ? isAr
+          ? `اكتمل ${formatNumber(changeCount, locale)} تغيير على سجلات العيادة`
+          : `${formatNumber(changeCount, locale)} clinic record ${plural(changeCount, "change", "changes")} completed`
+        : isAr
+          ? "اكتملت مراجعة الاستيراد"
+          : "Import review complete",
     );
   }
 
   const csvSizeErrors = MIGRATION_STEPS.flatMap(({ mode, label }) =>
-    csvMetaByMode[mode].sizeValid ? [] : [`${label} CSV must be 5 MB or less.`],
+    csvMetaByMode[mode].sizeValid
+      ? []
+      : [
+          isAr
+            ? `يجب ألا يتجاوز ملف ${stepLabel(mode, true)} 5 ميغابايت.`
+            : `${label} CSV must be 5 MB or less.`,
+        ],
   );
   const hasImportCsvSizeError = csvSizeErrors.length > 0;
   const selectedByMode = Object.fromEntries(
@@ -416,8 +473,22 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     ? activePreview.willInsert + (activePreview.willReconcile ?? 0)
     : 0;
   const previewReady = Object.values(previewByMode).some(Boolean);
-  const continueLabel =
-    choice !== "import" || !hasImportCsv || result
+  const activeShortLabel = activeStep
+    ? stepShortLabel(activeStep.mode, isAr)
+    : "";
+  const continueLabel = isAr
+    ? choice !== "import" || !hasImportCsv || result
+      ? "متابعة"
+      : !activeStep
+        ? "إنهاء مراجعة الاستيراد"
+        : !activePreview
+          ? `افحص ملف ${activeShortLabel}`
+          : previewChangeCount > 0
+            ? `استورد ${formatNumber(previewChangeCount, locale)} تغيير في ${activeShortLabel}`
+            : activePreview.total === 0
+              ? `تخطَّ ملف ${activeShortLabel}`
+              : `أكّد عدم وجود تغييرات في ${activeShortLabel}`
+    : choice !== "import" || !hasImportCsv || result
       ? "Continue"
       : !activeStep
         ? "Finish import review"
@@ -455,7 +526,7 @@ export function BringDataStep({ register, state, setState }: StepProps) {
         if (!hasImportCsv) return true;
         if (result) return true;
         if (hasImportCsvSizeError) {
-          toast.error(csvSizeErrors.join(" ") || IMPORT_CSV_SIZE_MESSAGE);
+          toast.error(csvSizeErrors.join(" ") || sizeMessage);
           return false;
         }
         if (!activeMode || !activeStep) return true;
@@ -495,7 +566,9 @@ export function BringDataStep({ register, state, setState }: StepProps) {
               },
             }));
             toast.success(
-              `${activeStep.label} checked. Review the plan before importing.`,
+              isAr
+                ? `تم فحص ${stepLabel(activeStep.mode, true)}. راجع الخطة قبل الاستيراد.`
+                : `${activeStep.label} checked. Review the plan before importing.`,
             );
           } catch (error) {
             if (importReviewVersionRef.current !== reviewVersion) return false;
@@ -504,9 +577,11 @@ export function BringDataStep({ register, state, setState }: StepProps) {
               [activeMode]: undefined,
             }));
             setImportRecoveryMessage(
-              error instanceof Error && error.message.trim()
-                ? error.message
-                : `The ${activeStep.shortLabel} file was not checked. Check your connection and try again.`,
+              isAr
+                ? `لم يتم فحص ملف ${activeShortLabel}. تحقّق من الاتصال وحاول مرة أخرى.`
+                : error instanceof Error && error.message.trim()
+                  ? error.message
+                  : `The ${activeStep.shortLabel} file was not checked. Check your connection and try again.`,
             );
           }
           return false;
@@ -540,11 +615,15 @@ export function BringDataStep({ register, state, setState }: StepProps) {
               [activeMode]: undefined,
             }));
             setImportRecoveryMessage(
-              `Nothing was imported from the ${activeStep.shortLabel} file because its preview expired or clinic records changed. Check the same file again. Earlier completed stages are safe.`,
+              isAr
+                ? `لم يُستورد أي شيء من ملف ${activeShortLabel} لأن المعاينة انتهت أو تغيّرت سجلات العيادة. افحص الملف نفسه مرة أخرى. المراحل المكتملة سابقًا آمنة.`
+                : `Nothing was imported from the ${activeStep.shortLabel} file because its preview expired or clinic records changed. Check the same file again. Earlier completed stages are safe.`,
             );
           } else {
             setImportRecoveryMessage(
-              `We could not confirm the ${activeStep.shortLabel} import response. Retry the same import. It is safe and will not add the rows twice. Earlier completed stages are safe.`,
+              isAr
+                ? `تعذّر تأكيد استجابة استيراد ${activeShortLabel}. أعد محاولة الاستيراد نفسه؛ فهذا آمن ولن يضيف الصفوف مرتين. المراحل المكتملة سابقًا آمنة.`
+                : `We could not confirm the ${activeStep.shortLabel} import response. Retry the same import. It is safe and will not add the rows twice. Earlier completed stages are safe.`,
             );
           }
         }
@@ -568,6 +647,9 @@ export function BringDataStep({ register, state, setState }: StepProps) {
     continueLabel,
     readingFiles,
     committedByMode,
+    isAr,
+    activeShortLabel,
+    sizeMessage,
     importClientsCsv,
     importPatientsCsv,
     importVaccinationsCsv,
@@ -582,8 +664,15 @@ export function BringDataStep({ register, state, setState }: StepProps) {
   const isCustomMigrationSource = !MIGRATION_SOURCES.some(
     (source) => source.id === migrationSource,
   );
-  const pathwayIntro =
-    pathway.value === "alongside"
+  const pathwayIntro = isAr
+    ? pathway.value === "alongside"
+      ? "ابدأ بخطوات صغيرة: انقل بعض السجلات الحقيقية بينما يبقى نظامك الحالي في مكانه."
+      : pathway.value === "replace"
+        ? "انتقل على مراحل: افحص الملاك والحيوانات والتطعيمات وملاحظات الزيارات قبل أن يغيّر فريقك سير العمل الفعلي."
+        : pathway.value === "self_host"
+          ? "أدوات الاستيراد والتصدير نفسها تعمل في النسخة المستضافة والمستضافة ذاتيًا من OpenVPM."
+          : "احتفظ بالعيادة التجريبية طوال ما تحتاج، أو جرّب الاستيراد عندما تكون جاهزًا."
+    : pathway.value === "alongside"
       ? "Start small: bring a few real records over while your current PIMS stays in place."
       : pathway.value === "replace"
         ? "Move in stages: check owners, pets, vaccines, and visit notes before your team changes live workflows."
@@ -594,15 +683,22 @@ export function BringDataStep({ register, state, setState }: StepProps) {
   return (
     <div className="space-y-4">
       <p className="text-sm leading-6 text-slate-600">
-        {pathwayIntro} You own your data and can export it any time.
+        {pathwayIntro}{" "}
+        {isAr
+          ? "بياناتك ملكك ويمكنك تصديرها في أي وقت."
+          : "You own your data and can export it any time."}
       </p>
 
       <div className="grid gap-3">
         <ChoiceCard
           active={choice === "import"}
-          icon={<FileSpreadsheet className="h-5 w-5" />}
-          title="Import from a file"
-          subtitle="Bring clients, pets, vaccine history, and visit notes."
+          icon={<FileSpreadsheet className="h-5 w-5" aria-hidden="true" />}
+          title={isAr ? "استيراد من ملف" : "Import from a file"}
+          subtitle={
+            isAr
+              ? "انقل العملاء والحيوانات وسجل التطعيمات وملاحظات الزيارات."
+              : "Bring clients, pets, vaccine history, and visit notes."
+          }
           onClick={() => {
             if (
               importInputsBusy ||
@@ -623,34 +719,46 @@ export function BringDataStep({ register, state, setState }: StepProps) {
             <div className="space-y-1 text-xs text-slate-500">
               {knownCompletedModes.length > 0 ? (
                 <p className="rounded-md border border-emerald-200 bg-emerald-50 p-3 font-medium text-emerald-900">
-                  Already reviewed: {migrationModeLabels(knownCompletedModes)}.
-                  Reselect only the files you still need to finish.{" "}
+                  {isAr
+                    ? `تمت مراجعة: ${migrationModeLabels(knownCompletedModes, true)}. أعد اختيار الملفات التي ما زلت تحتاج إلى إكمالها فقط. `
+                    : `Already reviewed: ${migrationModeLabels(knownCompletedModes, false)}. Reselect only the files you still need to finish. `}
                   {migrationSourceLocked
-                    ? `This migration will keep using ${selectedMigrationSourceName} so saved owner and patient IDs stay linked.`
-                    : "No clinic records changed, so you can still choose a different source."}
+                    ? isAr
+                      ? `سيستمر هذا النقل في استخدام ${selectedMigrationSourceName} لتبقى معرّفات الملاك والمرضى المحفوظة مرتبطة.`
+                      : `This migration will keep using ${selectedMigrationSourceName} so saved owner and patient IDs stay linked.`
+                    : isAr
+                      ? "لم تتغيّر أي سجلات في العيادة، لذا يمكنك اختيار مصدر مختلف."
+                      : "No clinic records changed, so you can still choose a different source."}
                 </p>
               ) : state.hasImportedData ? (
                 <p className="rounded-md border border-emerald-200 bg-emerald-50 p-3 font-medium text-emerald-900">
-                  Earlier import changes are already saved. If you are unsure
-                  which file finished, reselecting it is safe because duplicate
-                  rows are skipped.
+                  {isAr
+                    ? "تغييرات الاستيراد السابقة محفوظة بالفعل. إذا لم تكن متأكدًا من الملف الذي اكتمل، فإعادة اختياره آمنة لأن الصفوف المكررة تُتخطّى."
+                    : "Earlier import changes are already saved. If you are unsure which file finished, reselecting it is safe because duplicate rows are skipped."}
                 </p>
               ) : null}
               <p>
-                Add any files you have. OpenVPM checks each one in order. No
-                records import until you review that file's plan.
+                {isAr
+                  ? "أضف أي ملفات لديك. يفحص OpenVPM كل ملف بالترتيب، ولا يُستورد أي سجل حتى تراجع خطة ذلك الملف."
+                  : "Add any files you have. OpenVPM checks each one in order. No records import until you review that file's plan."}
               </p>
               <p>
-                Keep the same source for all four files so owner and patient IDs
-                stay linked. Rows with issues are shown before you confirm.
+                {isAr
+                  ? "استخدم المصدر نفسه للملفات الأربعة لتبقى معرّفات الملاك والمرضى مرتبطة. تظهر الصفوف التي بها مشكلات قبل أن تؤكّد."
+                  : "Keep the same source for all four files so owner and patient IDs stay linked. Rows with issues are shown before you confirm."}
               </p>
               <p>
-                Completed stages stay saved. Unfinished files stay only in this
-                setup, so reselect them if you leave and return.
+                {isAr
+                  ? "المراحل المكتملة تبقى محفوظة. الملفات غير المكتملة تبقى في هذا الإعداد فقط، لذا أعد اختيارها إذا غادرت ثم عدت."
+                  : "Completed stages stay saved. Unfinished files stay only in this setup, so reselect them if you leave and return."}
               </p>
             </div>
             <label className="block space-y-1.5 text-sm font-medium text-slate-700">
-              <span>Which system are you moving from?</span>
+              <span>
+                {isAr
+                  ? "ما النظام الذي تنتقل منه؟"
+                  : "Which system are you moving from?"}
+              </span>
               <select
                 value={migrationSource}
                 disabled={importInputsBusy || migrationSourceLocked}
@@ -717,19 +825,23 @@ export function BringDataStep({ register, state, setState }: StepProps) {
             >
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-3 text-sm font-medium text-slate-800">
                 <span>
-                  Also bring vaccine and visit history
-                  <span className="ml-1 font-normal text-slate-500">
-                    (optional)
+                  {isAr
+                    ? "انقل أيضًا سجل التطعيمات والزيارات"
+                    : "Also bring vaccine and visit history"}
+                  <span className="ms-1 font-normal text-slate-500">
+                    {isAr ? "(اختياري)" : "(optional)"}
                   </span>
                 </span>
-                <ChevronDown className="h-4 w-4 text-slate-500 transition-transform group-open:rotate-180" />
+                <ChevronDown
+                  className="h-4 w-4 text-slate-500 transition-transform group-open:rotate-180"
+                  aria-hidden="true"
+                />
               </summary>
               <div className="space-y-4 border-t border-slate-200 p-3">
                 <p className="text-xs text-slate-500">
-                  History attaches only to a safely matched real patient. Use
-                  the same patient ID from the pet file whenever possible.
-                  Existing OpenVPM pets can also match by owner email or client
-                  ID plus patient name.
+                  {isAr
+                    ? "يُربط السجل فقط بمريض حقيقي مطابق بأمان. استخدم معرّف المريض نفسه من ملف الحيوانات كلما أمكن. يمكن أيضًا مطابقة الحيوانات الموجودة في OpenVPM ببريد المالك أو معرّف العميل مع اسم المريض."
+                    : "History attaches only to a safely matched real patient. Use the same patient ID from the pet file whenever possible. Existing OpenVPM pets can also match by owner email or client ID plus patient name."}
                 </p>
                 {MIGRATION_STEPS.slice(2).map((step, index) => (
                   <ImportFileFields
@@ -758,41 +870,39 @@ export function BringDataStep({ register, state, setState }: StepProps) {
               <div className="space-y-3" aria-live="polite">
                 <div>
                   <p className="text-sm font-medium text-slate-800">
-                    Dry-run preview
+                    {isAr ? "معاينة تجريبية" : "Dry-run preview"}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
-                    No data in this preview has been imported yet. Review the
-                    planned changes and every issue before you confirm.
+                    {isAr
+                      ? "لم يُستورد أي شيء من هذه المعاينة بعد. راجع التغييرات المخطّطة وكل مشكلة قبل أن تؤكّد."
+                      : "No data in this preview has been imported yet. Review the planned changes and every issue before you confirm."}
                   </p>
                   <p className="mt-1 text-xs font-medium text-amber-800">
-                    Start with a small representative sample. A confirmed import
-                    has no one-click rollback.
+                    {isAr
+                      ? "ابدأ بعيّنة صغيرة ممثّلة. لا يمكن التراجع عن الاستيراد المؤكّد بنقرة واحدة."
+                      : "Start with a small representative sample. A confirmed import has no one-click rollback."}
                   </p>
                 </div>
                 <CsvPreviewCard mode={activeMode} preview={activePreview} />
                 {previewChangeCount > 0 && activePreview.errors.length > 0 ? (
                   <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                    {formatNumber(previewChangeCount, locale)} valid changes can
-                    import. Review{" "}
-                    {formatNumber(activePreview.errors.length, locale)}{" "}
-                    {activePreview.errors.length === 1 ? "issue" : "issues"}.
-                    Some affected rows may be skipped or imported without an
-                    optional field. Edit the file above to fix them, or import
-                    the valid changes now.
+                    {isAr
+                      ? `يمكن استيراد ${formatNumber(previewChangeCount, locale)} تغيير صالح. راجع ${formatNumber(activePreview.errors.length, locale)} مشكلة. قد تُتخطّى بعض الصفوف المتأثرة أو تُستورد دون حقل اختياري. عدّل الملف أعلاه لإصلاحها، أو استورد التغييرات الصالحة الآن.`
+                      : `${formatNumber(previewChangeCount, locale)} valid ${plural(previewChangeCount, "change", "changes")} can import. Review ${formatNumber(activePreview.errors.length, locale)} ${activePreview.errors.length === 1 ? "issue" : "issues"}. Some affected rows may be skipped or imported without an optional field. Edit the file above to fix them, or import the valid changes now.`}
                   </p>
                 ) : null}
                 {previewChangeCount === 0 && activePreview.total === 0 ? (
                   <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                    Nothing in this file can be imported yet. Edit the file to
-                    fix the listed issues, or use Skip file to continue without
-                    it.
+                    {isAr
+                      ? "لا يوجد في هذا الملف ما يمكن استيراده بعد. عدّل الملف لإصلاح المشكلات المذكورة، أو تخطَّ الملف للمتابعة بدونه."
+                      : "Nothing in this file can be imported yet. Edit the file to fix the listed issues, or use Skip file to continue without it."}
                   </p>
                 ) : null}
                 {previewChangeCount === 0 && activePreview.total > 0 ? (
                   <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                    These rows are already present or cannot be matched. Confirm
-                    the reviewed no-change plan to continue, or edit the file
-                    above.
+                    {isAr
+                      ? "هذه الصفوف موجودة بالفعل أو لا يمكن مطابقتها. أكّد خطة عدم التغيير للمتابعة، أو عدّل الملف أعلاه."
+                      : "These rows are already present or cannot be matched. Confirm the reviewed no-change plan to continue, or edit the file above."}
                   </p>
                 ) : null}
               </div>
@@ -803,16 +913,22 @@ export function BringDataStep({ register, state, setState }: StepProps) {
                 className="flex items-center gap-2 text-xs text-slate-500"
                 role="status"
               >
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Reading the selected file
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                {isAr ? "جارٍ قراءة الملف المحدد" : "Reading the selected file"}
               </p>
             ) : importing ? (
               <p
                 className="flex items-center gap-2 text-xs text-slate-500"
                 role="status"
               >
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {previewReady ? "Importing your data" : "Checking your data"}
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                {previewReady
+                  ? isAr
+                    ? "جارٍ استيراد بياناتك"
+                    : "Importing your data"
+                  : isAr
+                    ? "جارٍ فحص بياناتك"
+                    : "Checking your data"}
               </p>
             ) : null}
 
@@ -834,10 +950,12 @@ export function BringDataStep({ register, state, setState }: StepProps) {
               importVaccinationsCsv.error ||
               importSoapNotesCsv.error) ? (
               <p className="text-xs text-red-700" role="alert">
-                {importClientsCsv.error?.message ??
-                  importPatientsCsv.error?.message ??
-                  importVaccinationsCsv.error?.message ??
-                  importSoapNotesCsv.error?.message}
+                {isAr
+                  ? "تعذّر إكمال الاستيراد. حاول مرة أخرى."
+                  : (importClientsCsv.error?.message ??
+                    importPatientsCsv.error?.message ??
+                    importVaccinationsCsv.error?.message ??
+                    importSoapNotesCsv.error?.message)}
               </p>
             ) : null}
           </div>
@@ -845,9 +963,13 @@ export function BringDataStep({ register, state, setState }: StepProps) {
 
         <ChoiceCard
           active={choice === "api"}
-          icon={<PlugZap className="h-5 w-5" />}
-          title="Connect later by API"
-          subtitle="Move data in from another system whenever you want."
+          icon={<PlugZap className="h-5 w-5" aria-hidden="true" />}
+          title={isAr ? "الربط لاحقًا عبر API" : "Connect later by API"}
+          subtitle={
+            isAr
+              ? "انقل البيانات من نظام آخر متى شئت."
+              : "Move data in from another system whenever you want."
+          }
           onClick={() => {
             if (importInputsBusy || lastCommittedIndex >= 0 || result) return;
             invalidatePendingFileReads();
@@ -861,27 +983,34 @@ export function BringDataStep({ register, state, setState }: StepProps) {
         {choice === "api" ? (
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-sm text-slate-600">
             <p>
-              Your data stays yours, and you can connect by API on your own
-              schedule. Find your keys and import tools in settings.
+              {isAr
+                ? "بياناتك تبقى ملكك، ويمكنك الربط عبر API في الوقت الذي يناسبك. ستجد مفاتيحك وأدوات الاستيراد في الإعدادات."
+                : "Your data stays yours, and you can connect by API on your own schedule. Find your keys and import tools in settings."}
             </p>
             <Link
               href="/settings?tab=data"
               className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline"
             >
-              Open settings
-              <ArrowRight className="h-3.5 w-3.5" />
+              {isAr ? "افتح الإعدادات" : "Open settings"}
+              <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
             </Link>
           </div>
         ) : null}
 
         <ChoiceCard
           active={choice === "keep"}
-          icon={<Sparkles className="h-5 w-5" />}
-          title="Keep the sample data for now"
+          icon={<Sparkles className="h-5 w-5" aria-hidden="true" />}
+          title={
+            isAr ? "الإبقاء على البيانات التجريبية حاليًا" : "Keep the sample data for now"
+          }
           subtitle={
             state.hasImportedData
-              ? "Real data is saved, so sample records will be removed when setup finishes."
-              : "Explore with the example pets we set up for you."
+              ? isAr
+                ? "تم حفظ بيانات حقيقية، لذا ستُحذف السجلات التجريبية عند انتهاء الإعداد."
+                : "Real data is saved, so sample records will be removed when setup finishes."
+              : isAr
+                ? "استكشف بالحيوانات التجريبية التي جهّزناها لك."
+                : "Explore with the example pets we set up for you."
           }
           onClick={() => {
             if (
@@ -927,6 +1056,9 @@ function ImportFileFields({
   onPickFile: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onChangeCsv: (value: string) => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const label = stepLabel(step.mode, isAr);
   const [showPasteEditor, setShowPasteEditor] = useState(false);
   useEffect(() => {
     if (fileName) setShowPasteEditor(false);
@@ -937,21 +1069,31 @@ function ImportFileFields({
     <div className="space-y-1.5 rounded-md border border-slate-200 bg-white p-3">
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-medium text-slate-700">
-          {stepNumber}. {step.label}
+          {stepNumber}. {label}
         </span>
         <span className="text-[11px] text-slate-400">CSV</span>
       </div>
-      <p className="text-xs text-slate-500">Columns: {step.columnHint}</p>
+      <p className="text-xs text-slate-500">
+        {isAr ? "الأعمدة: " : "Columns: "}
+        <span dir="ltr">{step.columnHint}</span>
+      </p>
       <input
         type="file"
         disabled={locked}
         accept=".csv,text/csv"
         onChange={onPickFile}
         className={fileInputClass}
-        aria-label={`Choose a ${step.label.toLowerCase()} CSV file`}
+        aria-label={
+          isAr
+            ? `اختر ملف CSV لـ ${label}`
+            : `Choose a ${step.label.toLowerCase()} CSV file`
+        }
       />
       {fileName ? (
-        <p className="text-xs text-emerald-700">Loaded {fileName}</p>
+        <p className="text-xs text-emerald-700">
+          {isAr ? "تم تحميل " : "Loaded "}
+          <span dir="ltr">{fileName}</span>
+        </p>
       ) : null}
       {!locked ? (
         <button
@@ -961,10 +1103,16 @@ function ImportFileFields({
           aria-expanded={showPasteEditor}
         >
           {showPasteEditor
-            ? "Hide CSV text"
+            ? isAr
+              ? "إخفاء نص CSV"
+              : "Hide CSV text"
             : fileName
-              ? "Review or edit file text"
-              : "Paste CSV text instead"}
+              ? isAr
+                ? "مراجعة نص الملف أو تعديله"
+                : "Review or edit file text"
+              : isAr
+                ? "الصق نص CSV بدلًا من ذلك"
+                : "Paste CSV text instead"}
         </button>
       ) : null}
       {showPasteEditor ? (
@@ -975,7 +1123,12 @@ function ImportFileFields({
           value={csv}
           disabled={locked}
           maxLength={IMPORT_CSV_MAX_BYTES}
-          aria-label={`Paste ${step.label.toLowerCase()} CSV text`}
+          aria-label={
+            isAr
+              ? `الصق نص CSV لـ ${label}`
+              : `Paste ${step.label.toLowerCase()} CSV text`
+          }
+          dir="ltr"
           aria-invalid={tooLarge || undefined}
           aria-describedby={tooLarge ? errorId : undefined}
           onChange={(event) => onChangeCsv(event.target.value)}
@@ -984,7 +1137,9 @@ function ImportFileFields({
       ) : null}
       {tooLarge ? (
         <p id={errorId} className="text-xs text-red-700">
-          {step.label} CSV must be 5 MB or less.
+          {isAr
+            ? `يجب ألا يتجاوز ملف ${label} 5 ميغابايت.`
+            : `${step.label} CSV must be 5 MB or less.`}
         </p>
       ) : null}
     </div>
@@ -998,6 +1153,8 @@ function CsvPreviewCard({
   mode: MigrationImportMode;
   preview: CsvPreview;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const step = MIGRATION_STEPS.find((candidate) => candidate.mode === mode)!;
   const unmatched =
     mode === "patients"
@@ -1013,7 +1170,9 @@ function CsvPreviewCard({
   return (
     <div className="rounded-md border border-slate-200 bg-white p-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-slate-800">{step.label}</p>
+        <p className="text-sm font-medium text-slate-800">
+          {stepLabel(mode, isAr)}
+        </p>
         <span
           className={cn(
             "rounded-full px-2 py-0.5 text-xs font-medium",
@@ -1022,32 +1181,54 @@ function CsvPreviewCard({
               : "bg-emerald-50 text-emerald-700",
           )}
         >
-          {needsAttention
-            ? "Ready with issues to review"
-            : preview.willInsert + (preview.willReconcile ?? 0) > 0
-              ? "Ready"
-              : "No changes needed"}
+          {isAr
+            ? needsAttention
+              ? "جاهز مع مشكلات للمراجعة"
+              : preview.willInsert + (preview.willReconcile ?? 0) > 0
+                ? "جاهز"
+                : "لا حاجة لتغييرات"
+            : needsAttention
+              ? "Ready with issues to review"
+              : preview.willInsert + (preview.willReconcile ?? 0) > 0
+                ? "Ready"
+                : "No changes needed"}
         </span>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <ImportStat label="Valid rows parsed" value={preview.total} />
-        <ImportStat label="Will import" value={preview.willInsert} />
+        <ImportStat
+          label={isAr ? "صفوف صالحة مقروءة" : "Valid rows parsed"}
+          value={preview.total}
+        />
+        <ImportStat
+          label={isAr ? "سيتم استيرادها" : "Will import"}
+          value={preview.willInsert}
+        />
         {(preview.willReconcile ?? 0) > 0 ? (
           <ImportStat
-            label="IDs to connect"
+            label={isAr ? "معرّفات للربط" : "IDs to connect"}
             value={preview.willReconcile ?? 0}
           />
         ) : null}
         {typeof preview.duplicates === "number" ? (
-          <ImportStat label="Duplicates" value={preview.duplicates} />
+          <ImportStat
+            label={isAr ? "مكررات" : "Duplicates"}
+            value={preview.duplicates}
+          />
         ) : null}
         {typeof unmatched === "number" ? (
           <ImportStat
-            label={step.unmatchedLabel ?? "Unmatched"}
+            label={
+              isAr
+                ? (MIGRATION_STEP_LABELS_AR[mode].unmatchedLabel ?? "غير مطابق")
+                : (step.unmatchedLabel ?? "Unmatched")
+            }
             value={unmatched}
           />
         ) : null}
-        <ImportStat label="Issues" value={preview.errors.length} />
+        <ImportStat
+          label={isAr ? "المشكلات" : "Issues"}
+          value={preview.errors.length}
+        />
       </div>
       {preview.errors.length > 0 ? (
         <ImportIssues
@@ -1060,6 +1241,9 @@ function CsvPreviewCard({
 }
 
 function ImportResultCard({ result }: { result: OnboardingImportSummary }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const n = (value: number) => formatNumber(value, locale);
   const changeCount = onboardingImportChangeCount(result);
   const hasIssues = result.errors.length > 0;
   return (
@@ -1073,12 +1257,22 @@ function ImportResultCard({ result }: { result: OnboardingImportSummary }) {
       aria-live="polite"
     >
       <p className="font-medium">
-        {hasIssues ? "Review completed with issues. " : ""}
+        {hasIssues
+          ? isAr
+            ? "اكتملت المراجعة مع وجود مشكلات. "
+            : "Review completed with issues. "
+          : ""}
         {changeCount > 0
-          ? `Added ${result.imported.clients} clients, ${result.imported.patients} pets, ${result.imported.vaccinations} vaccine records, and ${result.imported.soapNotes} visit notes.`
-          : "Review complete. No new records were needed."}
+          ? isAr
+            ? `تمت إضافة ${n(result.imported.clients)} عميل، و${n(result.imported.patients)} حيوان، و${n(result.imported.vaccinations)} سجل تطعيم، و${n(result.imported.soapNotes)} ملاحظة زيارة.`
+            : `Added ${n(result.imported.clients)} ${plural(result.imported.clients, "client", "clients")}, ${n(result.imported.patients)} ${plural(result.imported.patients, "pet", "pets")}, ${n(result.imported.vaccinations)} vaccine ${plural(result.imported.vaccinations, "record", "records")}, and ${n(result.imported.soapNotes)} visit ${plural(result.imported.soapNotes, "note", "notes")}.`
+          : isAr
+            ? "اكتملت المراجعة. لم تكن هناك حاجة لسجلات جديدة."
+            : "Review complete. No new records were needed."}
         {result.reconciled > 0
-          ? ` Connected ${result.reconciled} existing record IDs.`
+          ? isAr
+            ? ` تم ربط ${n(result.reconciled)} معرّف لسجلات موجودة.`
+            : ` Connected ${n(result.reconciled)} existing record ${plural(result.reconciled, "ID", "IDs")}.`
           : ""}
       </p>
       {result.errors.length > 0 ? (
@@ -1093,12 +1287,16 @@ function ImportResultCard({ result }: { result: OnboardingImportSummary }) {
             rel="noopener noreferrer"
             className="mt-3 inline-flex items-center gap-1 font-medium text-amber-950 underline underline-offset-2"
           >
-            Fix skipped records in Settings, then Data
-            <ArrowRight className="h-3.5 w-3.5" />
+            {isAr
+              ? "أصلح السجلات المتخطّاة من الإعدادات ثم البيانات"
+              : "Fix skipped records in Settings, then Data"}
+            <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden="true" />
           </Link>
         </>
       ) : null}
-      <p className="mt-2">Press Continue when you are ready.</p>
+      <p className="mt-2">
+        {isAr ? "اضغط متابعة عندما تكون جاهزًا." : "Press Continue when you are ready."}
+      </p>
     </div>
   );
 }
@@ -1110,10 +1308,12 @@ function ImportIssues({
   errors: string[];
   fileName: string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const visibleErrors = errors.slice(0, 5);
   return (
     <div className="mt-3 text-xs text-amber-800">
-      <ul className="max-h-24 list-disc space-y-0.5 overflow-y-auto pl-4">
+      <ul className="max-h-24 list-disc space-y-0.5 overflow-y-auto ps-4">
         {visibleErrors.map((error, index) => (
           <li key={index}>{error}</li>
         ))}
@@ -1124,8 +1324,17 @@ function ImportIssues({
           className="mt-2 font-medium text-amber-900 underline underline-offset-2"
           onClick={() => downloadIssueReport(errors, fileName)}
         >
-          Download{" "}
-          {errors.length === 1 ? "issue report" : `all ${errors.length} issues`}
+          {isAr
+            ? errors.length === 1
+              ? "تنزيل تقرير المشكلة"
+              : `تنزيل جميع المشكلات (${formatNumber(errors.length, locale)})`
+            : null}
+          {isAr ? null : "Download "}
+          {isAr
+            ? null
+            : errors.length === 1
+              ? "issue report"
+              : `all ${errors.length} issues`}
         </button>
       ) : null}
     </div>
@@ -1166,7 +1375,7 @@ function ChoiceCard({
       disabled={disabled}
       aria-pressed={active}
       className={cn(
-        "flex items-start gap-3 rounded-lg border bg-white p-4 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+        "flex items-start gap-3 rounded-lg border bg-white p-4 text-start transition-colors disabled:cursor-not-allowed disabled:opacity-60",
         active
           ? "border-emerald-300 ring-1 ring-emerald-300"
           : "border-slate-200 hover:border-slate-300",
@@ -1188,7 +1397,9 @@ function ChoiceCard({
         </span>
         <span className="mt-0.5 block text-xs text-slate-500">{subtitle}</span>
       </span>
-      {active ? <Check className="h-5 w-5 shrink-0 text-emerald-600" /> : null}
+      {active ? (
+        <Check className="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+      ) : null}
     </button>
   );
 }

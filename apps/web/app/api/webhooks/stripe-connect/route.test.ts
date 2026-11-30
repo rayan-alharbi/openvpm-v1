@@ -285,6 +285,36 @@ describe("Stripe Connect webhook", () => {
     });
   });
 
+  it("keeps payments recorded in another ledger when it updates the paid amount", async () => {
+    mocks.constructConnectWebhookEvent.mockResolvedValueOnce({
+      id: "evt_connect_ledger",
+      account: "acct_123",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_connect_ledger",
+          amount_total: 5000,
+          metadata: {
+            invoiceId: "invoice_123",
+            source: "client_invoice_connect",
+            stripeConnectAccountId: "acct_123",
+          },
+        },
+      },
+    });
+    const invoice = {
+      id: "invoice_123", practiceId: "practice_123", total: "125.00", paidAmount: "75.00", status: "sent", isEstimate: false,
+    };
+    mocks.selectResults.push(
+      [{ practiceId: "practice_123", stripeAccountId: "acct_123" }],
+      [invoice], [invoice], [], [], [{ total: "50.00" }],
+    );
+
+    await POST(stripeRequest());
+
+    expect(mocks.updateSet).toHaveBeenCalledWith({ paidAmount: "125.00", status: "paid" });
+  });
+
   it("partially captures a stale manual Connect Checkout at the live balance", async () => {
     mocks.constructConnectWebhookEvent.mockResolvedValueOnce({
       id: "evt_connect_checkout",

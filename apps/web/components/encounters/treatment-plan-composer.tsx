@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/locale/format";
-import { formatDateTime, useTranslation } from "@/lib/i18n";
+import { formatDateTime, formatTime, useTranslation } from "@/lib/i18n";
 import { TEMPLATE_CATALOG_SEARCH_MAX_LENGTH } from "@/lib/templates/catalog-search";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -57,6 +57,20 @@ function validQuantity(value: string): boolean {
   return VALID_QUANTITY.test(value.trim()) && Number(value) > 0;
 }
 
+/**
+ * Copies text without throwing when the Clipboard API is missing (plain-HTTP
+ * clinic intranets, older browsers): resolves false instead.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function lineFingerprint(lines: DraftLine[]): string {
   return JSON.stringify(
     lines.map((line) => [line.itemType, line.id, line.quantity.trim()]),
@@ -67,11 +81,13 @@ function TreatmentPlanCatalogPicker({
   excluded,
   enabled,
   currency,
+  country,
   onSelect,
 }: {
   excluded: Set<string>;
   enabled: boolean;
   currency: string;
+  country?: string | null;
   onSelect: (item: CatalogItem) => void;
 }) {
   const { locale } = useTranslation();
@@ -268,7 +284,7 @@ function TreatmentPlanCatalogPicker({
                     </span>
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {formatCurrency(item.unitPrice, currency)}
+                    {formatCurrency(item.unitPrice, currency, country)}
                   </span>
                 </button>
               ))
@@ -285,16 +301,26 @@ export function TreatmentPlanComposer({
   clientId,
   patientId,
   patientName,
+  clinicCurrency,
+  country,
 }: {
   appointmentId: string;
   clientId: string;
   patientId: string;
   patientName: string;
+  /** Practice currency, used until the plan or quote states its own. */
+  clinicCurrency?: string | null;
+  /** Practice country, so amounts use the clinic's number format. */
+  country?: string | null;
 }) {
   const utils = trpc.useUtils();
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [presentationLink, setPresentationLink] = useState<{
+    url: string;
+    expiresAt: Date;
+  } | null>(null);
   const hydratedRevision = useRef<string | null>(null);
   const savedFingerprint = useRef("");
   const operation = useRef<{ fingerprint: string; id: string } | null>(null);
@@ -327,6 +353,8 @@ export function TreatmentPlanComposer({
     }));
     setLines(hydrated);
     savedFingerprint.current = lineFingerprint(hydrated);
+    // A client link is locked to one revision; never offer a stale one.
+    if (hydratedRevision.current !== null) setPresentationLink(null);
     hydratedRevision.current = plan.revision.id;
     operation.current = null;
   }, [plan, planQuery.isSuccess]);
@@ -353,7 +381,11 @@ export function TreatmentPlanComposer({
     quantitiesValid && deferredLines === lines && !quoteQuery.isFetching
       ? quoteQuery.data
       : undefined;
-  const currency = quote?.currency ?? plan?.revision.currency ?? "USD";
+  const currency =
+    quote?.currency ??
+    plan?.revision.currency ??
+    clinicCurrency ??
+    "USD";
   const fingerprint = lineFingerprint(lines);
   const hasChanges = fingerprint !== savedFingerprint.current;
   const excluded = useMemo(
@@ -365,12 +397,11 @@ export function TreatmentPlanComposer({
   const revisePlan = trpc.visitTreatmentPlans.revise.useMutation();
   const createPresentation =
     trpc.visitTreatmentPlans.createPresentation.useMutation();
-  const [presentationLink, setPresentationLink] = useState<{
-    url: string;
-    expiresAt: Date;
-  } | null>(null);
   const saving = createPlan.isPending || revisePlan.isPending;
   const completed = plan?.plan.status === "completed";
+  // Lines are locked while a save is in flight so the saved revision matches
+  // what is on screen when the refreshed plan hydrates back in.
+  const editingLocked = completed || saving;
 
   const operationIdFor = (payloadFingerprint: string): string => {
     if (operation.current?.fingerprint === payloadFingerprint) {
@@ -406,9 +437,22 @@ export function TreatmentPlanComposer({
       }
       operation.current = null;
       await utils.visitTreatmentPlans.getForAppointment.invalidate(context);
-      toast.success(plan ? "Treatment plan updated" : "Treatment plan saved");
+      toast.success(
+        plan
+          ? isAr
+            ? "حُدّثت خطة العلاج"
+            : "Treatment plan updated"
+          : isAr
+            ? "حُفظت خطة العلاج"
+            : "Treatment plan saved",
+      );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Save failed";
+      const message =
+        error instanceof Error
+          ? error.message
+          : isAr
+            ? "تعذّر الحفظ"
+            : "Save failed";
       toast.error(message);
       if (/changed in another session/i.test(message)) {
         await planQuery.refetch();
@@ -427,10 +471,7 @@ export function TreatmentPlanComposer({
         url: result.url,
         expiresAt: new Date(result.expiresAt),
       });
-      const copied = await navigator.clipboard
-        .writeText(result.url)
-        .then(() => true)
-        .catch(() => false);
+      const copied = await copyText(result.url);
       await utils.visitTreatmentPlans.getForAppointment.invalidate(context);
       toast.success(
         copied
@@ -443,13 +484,29 @@ export function TreatmentPlanComposer({
       );
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Could not create client link",
+        error instanceof Error
+          ? error.message
+          : isAr
+            ? "تعذّر إنشاء رابط العميل"
+            : "Could not create client link",
       );
     }
   };
 
   if (planQuery.error?.data?.code === "NOT_FOUND") return null;
-  if (planQuery.isLoading) return null;
+  if (planQuery.isLoading) {
+    return (
+      <Card>
+        <CardContent
+          className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+          role="status"
+        >
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {isAr ? "جارٍ تحميل خطة العلاج..." : "Loading treatment plan..."}
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (planQuery.error) {
     return (
@@ -505,8 +562,9 @@ export function TreatmentPlanComposer({
       <CardContent className="space-y-4">
         <TreatmentPlanCatalogPicker
           excluded={excluded}
-          enabled={planQuery.isSuccess && !completed}
+          enabled={planQuery.isSuccess && !editingLocked}
           currency={currency}
+          country={country}
           onSelect={(item) =>
             setLines((current) => [...current, { ...item, quantity: "1" }])
           }
@@ -551,7 +609,7 @@ export function TreatmentPlanComposer({
                       inputMode="decimal"
                       value={line.quantity}
                       aria-invalid={!validQuantity(line.quantity)}
-                      disabled={completed}
+                      disabled={editingLocked}
                       onChange={(event) =>
                         setLines((current) =>
                           current.map((candidate, candidateIndex) =>
@@ -565,7 +623,7 @@ export function TreatmentPlanComposer({
                   </div>
                   <p className="text-end text-sm font-medium tabular-nums sm:text-start">
                     {quotedLine
-                      ? formatCurrency(quotedLine.lineTotal, currency)
+                      ? formatCurrency(quotedLine.lineTotal, currency, country)
                       : quoteQuery.isFetching
                         ? "…"
                         : "—"}
@@ -579,7 +637,7 @@ export function TreatmentPlanComposer({
                           size="icon"
                           className="h-9 w-9"
                           aria-label={isAr ? `نقل ${line.name} للأعلى` : `Move ${line.name} up`}
-                          disabled={completed || index === 0}
+                          disabled={editingLocked || index === 0}
                           onClick={() =>
                             setLines((current) => {
                               if (index === 0) return current;
@@ -600,7 +658,7 @@ export function TreatmentPlanComposer({
                           size="icon"
                           className="h-9 w-9"
                           aria-label={isAr ? `نقل ${line.name} للأسفل` : `Move ${line.name} down`}
-                          disabled={completed || index === lines.length - 1}
+                          disabled={editingLocked || index === lines.length - 1}
                           onClick={() =>
                             setLines((current) => {
                               if (index === current.length - 1) return current;
@@ -622,7 +680,7 @@ export function TreatmentPlanComposer({
                       variant="ghost"
                       size="icon"
                       className="h-9 w-9 text-muted-foreground hover:text-destructive"
-                      disabled={completed}
+                      disabled={editingLocked}
                       aria-label={isAr ? `إزالة ${line.name}` : `Remove ${line.name}`}
                       onClick={() =>
                         setLines((current) =>
@@ -648,9 +706,26 @@ export function TreatmentPlanComposer({
         ) : null}
 
         {quoteQuery.error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {quoteQuery.error.message}
-          </p>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+          >
+            <span>
+              {isAr
+                ? "تعذّر حساب أسعار الخطة. أعد المحاولة قبل الحفظ."
+                : "Plan prices could not be calculated. Retry before saving."}{" "}
+              <span className="text-xs opacity-80">{quoteQuery.error.message}</span>
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={quoteQuery.isFetching}
+              onClick={() => void quoteQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
+          </div>
         ) : null}
 
         <div className="flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-end sm:justify-between">
@@ -659,13 +734,13 @@ export function TreatmentPlanComposer({
             <span className="text-muted-foreground">{isAr ? "الضريبة" : "Tax"}</span>
             <span className="font-medium">{isAr ? "الإجمالي" : "Total"}</span>
             <span className="tabular-nums">
-              {quote ? formatCurrency(quote.subtotal, currency) : "—"}
+              {quote ? formatCurrency(quote.subtotal, currency, country) : "—"}
             </span>
             <span className="tabular-nums">
-              {quote ? formatCurrency(quote.tax, currency) : "—"}
+              {quote ? formatCurrency(quote.tax, currency, country) : "—"}
             </span>
             <span className="font-semibold tabular-nums">
-              {quote ? formatCurrency(quote.total, currency) : "—"}
+              {quote ? formatCurrency(quote.total, currency, country) : "—"}
             </span>
           </div>
           <Button
@@ -737,6 +812,8 @@ export function TreatmentPlanComposer({
               <div className="flex items-center gap-2">
                 <Input
                   readOnly
+                  dir="ltr"
+                  onFocus={(event) => event.currentTarget.select()}
                   value={presentationLink.url}
                   aria-label={isAr ? "رابط خطة العلاج للعميل" : "Client treatment plan link"}
                 />
@@ -746,21 +823,30 @@ export function TreatmentPlanComposer({
                   size="icon"
                   aria-label={isAr ? "نسخ رابط خطة العلاج للعميل" : "Copy client treatment plan link"}
                   onClick={() => {
-                    navigator.clipboard
-                      .writeText(presentationLink.url)
-                      .then(() => toast.success(isAr ? "نُسخ الرابط" : "Link copied"))
-                      .catch(() =>
-                        toast.error(
-                          isAr
-                            ? "تعذّر النسخ. حدّد الرابط وانسخه يدويًا."
-                            : "Could not copy. Select the link and copy it manually.",
-                        ),
-                      );
+                    void copyText(presentationLink.url).then((copied) =>
+                      copied
+                        ? toast.success(isAr ? "نُسخ الرابط" : "Link copied")
+                        : toast.error(
+                            isAr
+                              ? "تعذّر النسخ. حدّد الرابط وانسخه يدويًا."
+                              : "Could not copy. Select the link and copy it manually.",
+                          ),
+                    );
                   }}
                 >
                   <Copy className="h-4 w-4" />
                 </Button>
               </div>
+            ) : null}
+            {presentationLink ? (
+              <p className="text-xs text-muted-foreground">
+                {isAr ? "ينتهي الرابط الساعة " : "Link expires at "}
+                {formatTime(presentationLink.expiresAt, locale, {
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+                .
+              </p>
             ) : null}
           </div>
         ) : null}

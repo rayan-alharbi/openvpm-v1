@@ -324,6 +324,9 @@ export function PracticeControls({ draft, update }: SceneProps) {
             on={draft.practiceType === type}
             icon={PRACTICE_ICONS[type]}
             onClick={() =>
+              // Re-clicking the selected type used to reset its recommended
+              // services, wiping the prices and toggles the clinic had set.
+              type !== draft.practiceType &&
               update({
                 practiceType: type,
                 services: [
@@ -485,8 +488,14 @@ export function BrandControls({ draft, update }: SceneProps) {
 
   return (
     <div>
-      <Label>Clinic name</Label>
+      <Label>
+        <label htmlFor="build-clinic-name">Clinic name</label>
+      </Label>
       <input
+        id="build-clinic-name"
+        aria-describedby={
+          draft.clinicName.trim().length < 2 ? "build-clinic-name-hint" : undefined
+        }
         value={draft.clinicName}
         onChange={(event) => update({ clinicName: event.target.value })}
         maxLength={120}
@@ -494,6 +503,11 @@ export function BrandControls({ draft, update }: SceneProps) {
         autoComplete="organization"
         className={cn(field, "w-full")}
       />
+      {draft.clinicName.trim().length < 2 ? (
+        <p id="build-clinic-name-hint" className="mt-1.5 text-xs text-slate-500">
+          Add your clinic name (at least 2 characters) to continue.
+        </p>
+      ) : null}
       <Label>Logo</Label>
       <div className="flex h-10 items-center gap-3">
         <input
@@ -510,16 +524,18 @@ export function BrandControls({ draft, update }: SceneProps) {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="text-sm font-medium text-slate-700 underline-offset-4 hover:underline"
+              disabled={busy}
+              className="text-sm font-medium text-slate-700 underline-offset-4 hover:underline disabled:opacity-50"
             >
-              Change
+              {busy ? "Processing…" : "Change"}
             </button>
             <button
               type="button"
               onClick={() => update({ logo: null })}
-              className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
+              disabled={busy}
+              className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800 disabled:opacity-50"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
               Remove
             </button>
           </>
@@ -539,7 +555,9 @@ export function BrandControls({ draft, update }: SceneProps) {
           </button>
         )}
       </div>
-      {note ? <p className="mt-2 text-sm text-slate-500">{note}</p> : null}
+      <p className="mt-2 text-sm text-slate-500 empty:hidden" role="status" aria-live="polite">
+        {note}
+      </p>
       <Label>Brand color</Label>
       <div className="flex flex-wrap items-center gap-2">
         {BUILD_BRAND_COLORS.map((color) => (

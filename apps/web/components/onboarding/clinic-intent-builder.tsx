@@ -23,6 +23,7 @@ import {
   UserRoundPlus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 import {
   CLINIC_MODEL_OPTIONS,
   FIRST_GOAL_OPTIONS,
@@ -57,6 +58,62 @@ const taskIcons = [
   ClipboardCheck,
 ] as const;
 
+// Arabic copy for the shared clinic-profile options, keyed by their stable
+// values (labels) or English task text so the shared catalog stays untouched.
+const MODEL_LABELS_AR: Record<ClinicModel, { label: string; shortLabel: string }> = {
+  companion: { label: "عيادة حيوانات أليفة", shortLabel: "الحيوانات الأليفة" },
+  mobile: { label: "عيادة متنقلة أو زيارات منزلية", shortLabel: "المتنقلة والزيارات المنزلية" },
+  equine: { label: "عيادة خيول أو مزارع", shortLabel: "الخيول والمزارع" },
+  specialty: { label: "عيادة تخصصية أو عافية", shortLabel: "التخصصية والعافية" },
+  shelter: { label: "مأوى أو جهة غير ربحية", shortLabel: "المآوي والجهات غير الربحية" },
+  exploring: { label: "أستكشف فقط", shortLabel: "الاستكشاف" },
+};
+
+const GOAL_LABELS_AR: Record<FirstGoal, string> = {
+  run_visit: "إجراء زيارة حقيقية واحدة",
+  import_records: "نقل السجلات من نظامي الحالي",
+  start_fresh: "البدء من الصفر",
+  explore_sample: "الاستكشاف ببيانات تجريبية",
+  self_host: "تقييم الاستضافة الذاتية",
+};
+
+const TASK_LABELS_AR: Record<string, string> = {
+  "Review today’s schedule": "راجع مواعيد اليوم",
+  "Add your first real client": "أضف أول عميل حقيقي",
+  "Complete one visit": "أكمل زيارة واحدة",
+  "Review the client handoff": "راجع ملخص التسليم للعميل",
+  "Map one house-call workflow": "حدّد سير عمل لزيارة منزلية",
+  "Add a real client and patient": "أضف عميلًا ومريضًا حقيقيين",
+  "Test a visit from your phone": "جرّب زيارة من جوالك",
+  "Review the field handoff": "راجع تسليم الزيارة الميدانية",
+  "Map one farm-call workflow": "حدّد سير عمل لزيارة مزرعة",
+  "Add an owner, animal, and location": "أضف مالكًا وحيوانًا وموقعًا",
+  "Test one low-risk visit": "جرّب زيارة واحدة منخفضة المخاطر",
+  "Review the ambulatory gaps together": "راجعوا معًا فجوات العمل الميداني",
+  "Choose your first consult type": "اختر أول نوع استشارة",
+  "Capture the history you rely on": "سجّل التاريخ المرضي الذي تعتمد عليه",
+  "Complete one specialty visit": "أكمل زيارة تخصصية واحدة",
+  "Plan the next follow-up": "خطّط للمتابعة التالية",
+  "Map one intake workflow": "حدّد سير عمل للاستقبال",
+  "Add a real animal record": "أضف سجل حيوان حقيقي",
+  "Complete one care handoff": "أكمل تسليم رعاية واحدًا",
+  "Review team access together": "راجعوا صلاحيات الفريق معًا",
+  "Meet the sample clinic": "تعرّف على العيادة التجريبية",
+  "Open a patient timeline": "افتح السجل الزمني لمريض",
+  "Walk through one visit": "استعرض زيارة واحدة خطوة بخطوة",
+  "Choose what to make yours": "اختر ما تريد تخصيصه",
+  "Inventory your current export": "راجع محتويات ملف التصدير الحالي",
+  "Preview supported record counts": "استعرض أعداد السجلات المدعومة",
+  "Review a representative chart": "راجع ملفًا طبيًا نموذجيًا",
+  "Plan your first live visit": "خطّط لأول زيارة فعلية",
+  "Set your clinic basics": "اضبط بيانات عيادتك الأساسية",
+  "Book the first appointment": "احجز أول موعد",
+  "Confirm your deployment path": "أكّد طريقة النشر",
+  "Make the workspace yours": "خصّص مساحة العمل",
+  "Review data ownership controls": "راجع ضوابط ملكية البيانات",
+  "Plan your first local workflow": "خطّط لأول سير عمل محلي",
+};
+
 const toneClasses = {
   emerald: "bg-emerald-50 text-emerald-700",
   coral: "bg-orange-50 text-orange-700",
@@ -71,10 +128,10 @@ export function ClinicIntentBuilder({
   firstGoal,
   onClinicModelChange,
   onFirstGoalChange,
-  intro = "Start with one useful workflow. We’ll shape OpenVPM around the way your team works—and you stay in control.",
+  intro,
   showClinicModel = true,
   showFirstGoal = true,
-  goalLegend = "What would feel useful first?",
+  goalLegend,
   beforeChoices,
   afterChoices,
 }: {
@@ -89,6 +146,18 @@ export function ClinicIntentBuilder({
   beforeChoices?: ReactNode;
   afterChoices?: ReactNode;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  // `undefined` means "use the default"; `null` hides the intro.
+  const introText =
+    intro === undefined
+      ? isAr
+        ? "ابدأ بسير عمل واحد مفيد. سنهيّئ OpenVPM بما يناسب طريقة عمل فريقك، وتبقى أنت المتحكّم."
+        : "Start with one useful workflow. We’ll shape OpenVPM around the way your team works—and you stay in control."
+      : intro;
+  const goalLegendText =
+    goalLegend ??
+    (isAr ? "ما الذي سيفيدك أولًا؟" : "What would feel useful first?");
   const selectedModel = clinicModelOption(clinicModel);
   const tasks = firstDayTasks(clinicModel, firstGoal);
   const goalOptions =
@@ -107,16 +176,16 @@ export function ClinicIntentBuilder({
       <div className="min-w-0">
         {beforeChoices}
 
-        {intro ? (
+        {introText ? (
           <p className="max-w-2xl text-[15px] leading-7 text-slate-600 sm:text-base">
-            {intro}
+            {introText}
           </p>
         ) : null}
 
         {showClinicModel ? (
-          <fieldset className={intro ? "mt-7" : undefined}>
+          <fieldset className={introText ? "mt-7" : undefined}>
             <legend className="text-sm font-semibold text-slate-950 sm:text-base">
-              What kind of care do you provide?
+              {isAr ? "ما نوع الرعاية التي تقدّمها؟" : "What kind of care do you provide?"}
             </legend>
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
               {CLINIC_MODEL_OPTIONS.map((option) => {
@@ -129,7 +198,7 @@ export function ClinicIntentBuilder({
                     aria-pressed={active}
                     onClick={() => onClinicModelChange(option.value)}
                     className={cn(
-                      "group relative min-h-[104px] rounded-2xl border bg-white p-3 text-left transition duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-[118px] sm:p-4",
+                      "group relative min-h-[104px] rounded-2xl border bg-white p-3 text-start transition duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-[118px] sm:p-4",
                       active
                         ? "-translate-y-0.5 border-primary bg-primary/5 shadow-[0_12px_30px_-18px_rgba(5,150,105,0.65)]"
                         : "border-slate-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_10px_24px_-20px_rgba(15,23,42,0.45)]",
@@ -144,10 +213,10 @@ export function ClinicIntentBuilder({
                       <Icon className="h-5 w-5" strokeWidth={1.8} />
                     </span>
                     <span className="mt-2.5 block max-w-[10rem] text-[13px] font-semibold leading-[1.3] text-slate-900 sm:text-sm">
-                      {option.label}
+                      {isAr ? MODEL_LABELS_AR[option.value].label : option.label}
                     </span>
                     {active ? (
-                      <span className="absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
+                      <span className="absolute end-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
                         <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
                       </span>
                     ) : null}
@@ -161,11 +230,11 @@ export function ClinicIntentBuilder({
         {showFirstGoal ? (
           <fieldset
             className={
-              showClinicModel || intro || beforeChoices ? "mt-6" : undefined
+              showClinicModel || introText || beforeChoices ? "mt-6" : undefined
             }
           >
             <legend className="text-sm font-semibold text-slate-950 sm:text-base">
-              {goalLegend}
+              {goalLegendText}
             </legend>
             <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
               {goalOptions.map((option) => {
@@ -178,7 +247,7 @@ export function ClinicIntentBuilder({
                     aria-pressed={active}
                     onClick={() => onFirstGoalChange(option.value)}
                     className={cn(
-                      "flex min-h-14 items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
+                      "flex min-h-14 items-center gap-3 rounded-xl border px-3.5 py-2.5 text-start transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
                       active
                         ? "border-primary bg-primary/5 shadow-[0_8px_24px_-20px_rgba(5,150,105,0.7)]"
                         : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70",
@@ -195,7 +264,7 @@ export function ClinicIntentBuilder({
                       <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
                     </span>
                     <span className="min-w-0 flex-1 text-[13px] font-medium leading-5 text-slate-800 sm:text-sm">
-                      {option.label}
+                      {isAr ? GOAL_LABELS_AR[option.value] : option.label}
                     </span>
                     <span
                       className={cn(
@@ -237,10 +306,12 @@ export function ClinicIntentBuilder({
               </span>
               <div>
                 <h3 className="font-heading text-lg font-semibold text-slate-950 sm:text-xl">
-                  Your first OpenVPM day
+                  {isAr ? "يومك الأول في OpenVPM" : "Your first OpenVPM day"}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Shaped for {selectedModel.shortLabel.toLowerCase()} care
+                  {isAr
+                    ? `مهيّأ لرعاية ${MODEL_LABELS_AR[selectedModel.value].shortLabel}`
+                    : `Shaped for ${selectedModel.shortLabel.toLowerCase()} care`}
                 </p>
               </div>
             </div>
@@ -254,14 +325,14 @@ export function ClinicIntentBuilder({
                     style={{ animationDelay: `${index * 90}ms` }}
                     className="onboarding-task-in relative flex items-center gap-3 rounded-2xl border border-white bg-white/90 p-2.5 shadow-[0_12px_30px_-22px_rgba(15,23,42,0.4)] sm:p-3"
                   >
-                    <span className="absolute -left-3 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground shadow-sm">
+                    <span className="absolute -start-3 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground shadow-sm">
                       {index + 1}
                     </span>
-                    <span className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <span className="ms-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                       <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
                     </span>
                     <span className="text-sm font-medium leading-5 text-slate-800">
-                      {task}
+                      {isAr ? (TASK_LABELS_AR[task] ?? task) : task}
                     </span>
                   </li>
                 );
@@ -270,7 +341,11 @@ export function ClinicIntentBuilder({
 
             <div className="mt-4 flex items-center gap-2 text-xs text-primary">
               <ShieldCheck className="h-4 w-4" strokeWidth={1.8} />
-              <span>Nothing moves until you review it.</span>
+              <span>
+                {isAr
+                  ? "لن يُنقل أي شيء قبل أن تراجعه."
+                  : "Nothing moves until you review it."}
+              </span>
             </div>
           </div>
           <style>{`

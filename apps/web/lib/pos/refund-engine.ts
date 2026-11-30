@@ -10,6 +10,7 @@ import {
   posShiftSummaries,
   posCashDrawerLogs,
   inventoryBatches,
+  products,
   inventoryMovements,
   type SaudiCreditNote,
   type SaudiCreditNoteLine,
@@ -177,6 +178,13 @@ export async function processRefund(
     );
   }
 
+  // Two refunds of the same invoice must not both fit its remaining balance.
+  if (typeof (db as any).execute === "function") {
+    await db.execute(
+      sql`select id from invoices where id = ${input.originalInvoiceId} and practice_id = ${input.practiceId} for update`
+    );
+  }
+
   // 2. Fetch and validate original invoice
   const [invoice] = await db
     .select()
@@ -311,6 +319,14 @@ export async function processRefund(
   let totalCreditTaxHalalas = 0;
   let totalCreditTotalHalalas = 0;
 
+  // Each line's remaining quantity is read once, so a repeat would be refunded twice.
+  if (new Set(input.lines.map((l) => l.originalInvoiceItemId)).size !== input.lines.length) {
+    throw new RefundOperationError(
+      "The same invoice line is listed more than once.",
+      "INVALID_AMOUNT"
+    );
+  }
+
   for (const lineInput of input.lines) {
     const origItem = existingInvoiceLines.find(
       (item) => item.id === lineInput.originalInvoiceItemId
@@ -348,8 +364,14 @@ export async function processRefund(
 
     // Calculate unit price and line totals
     const unitPriceHalalas = sarToHalalas(origItem.unitPrice || "0.00");
-    const isTaxInclusive = invoice.isTaxInclusive ?? false;
-    const taxCat = "standard_15";
+    const isTaxInclusive = origItem.isTaxInclusive ?? invoice.isTaxInclusive ?? false;
+    const taxCat = origItem.taxCategory ?? "standard_15";
+    const vatBasisPoints = taxCat === "standard_15" ? BigInt(STANDARD_VAT_BASIS_POINTS) : 0n;
+    // Lines written by POS and the Saudi invoice keep the amount charged, after
+    // discounts and with VAT. Refund a share of that, never of the list price.
+    const hasChargedAmount = Number(origItem.grossAmount ?? 0) > 0;
+    const customAmount =
+      lineInput.creditAmountHalalas !== undefined || lineInput.creditAmountSar !== undefined;
 
     let lineCreditHalalas = 0;
     if (lineInput.creditAmountHalalas !== undefined) {
@@ -366,19 +388,48 @@ export async function processRefund(
     let lineBaseHalalas = 0;
     let lineTaxHalalas = 0;
 
-    if (isTaxInclusive) {
-      // Base = lineCredit * 10000 / 11500
-      const num = BigInt(lineCreditHalalas) * BASIS_POINTS_DENOMINATOR;
-      const den = BASIS_POINTS_DENOMINATOR + BigInt(STANDARD_VAT_BASIS_POINTS);
-      lineBaseHalalas = Number(divideRoundHalfUp(num, den));
+    let chargedTotal: number | null = null;
+    let chargedTax = 0;
+    if (hasChargedAmount) {
+      // Cumulative rounding: several partial refunds add up to exactly the line.
+      const thousandths = (n: number) => BigInt(Math.round(n * 1000));
+      const origQty = thousandths(Number(origItem.quantity));
+      const before = thousandths(previouslyCreditedQty);
+      const after = before + thousandths(lineInput.quantityCredited);
+      const share = (halalas: number) => {
+        const upTo = (q: bigint) => Number(divideRoundHalfUp(BigInt(halalas) * q, origQty));
+        return upTo(after) - upTo(before);
+      };
+      chargedTotal = share(sarToHalalas(origItem.total));
+      chargedTax = share(sarToHalalas(origItem.taxAmount ?? "0"));
+    }
+
+    if (chargedTotal !== null && !customAmount) {
+      lineTaxHalalas = chargedTax;
+      lineBaseHalalas = chargedTotal - chargedTax;
+    } else if (isTaxInclusive) {
+      lineBaseHalalas = Number(
+        divideRoundHalfUp(
+          BigInt(lineCreditHalalas) * BASIS_POINTS_DENOMINATOR,
+          BASIS_POINTS_DENOMINATOR + vatBasisPoints,
+        ),
+      );
       lineTaxHalalas = lineCreditHalalas - lineBaseHalalas;
     } else {
       lineBaseHalalas = lineCreditHalalas;
-      const num = BigInt(lineBaseHalalas) * BigInt(STANDARD_VAT_BASIS_POINTS);
-      lineTaxHalalas = Number(divideRoundHalfUp(num, BASIS_POINTS_DENOMINATOR));
+      lineTaxHalalas = Number(
+        divideRoundHalfUp(BigInt(lineBaseHalalas) * vatBasisPoints, BASIS_POINTS_DENOMINATOR),
+      );
     }
 
     const lineTotalHalalas = lineBaseHalalas + lineTaxHalalas;
+
+    if (chargedTotal !== null && lineTotalHalalas > chargedTotal) {
+      throw new RefundOperationError(
+        `Refund of ${halalasToSar(lineTotalHalalas)} SAR for "${origItem.description}" exceeds the ${halalasToSar(chargedTotal)} SAR charged for that quantity.`,
+        "EXCEEDS_ITEM_AMOUNT"
+      );
+    }
 
     totalCreditSubtotalHalalas += lineBaseHalalas;
     totalCreditTaxHalalas += lineTaxHalalas;
@@ -404,6 +455,21 @@ export async function processRefund(
       batchId: lineInput.batchId || null,
       locationId: lineInput.locationId || null,
     });
+  }
+
+  // Credit notes without a line reference use up the invoice too.
+  const creditedHalalas = existingCreditNotes.reduce(
+    (sum, cn) => sum + (cn.status === "void" ? 0 : Number(cn.totalHalalas ?? 0)),
+    0
+  );
+  if (
+    existingCreditNotes.length > 0 &&
+    creditedHalalas + totalCreditTotalHalalas > sarToHalalas(invoice.total)
+  ) {
+    throw new RefundOperationError(
+      "This invoice has already been credited; the refund would exceed its total.",
+      "EXCEEDS_PAYMENT_BALANCE"
+    );
   }
 
   // Validate total credit amount does not exceed payment balance
@@ -470,7 +536,7 @@ export async function processRefund(
         unitPrice: cLine.unitPriceSar,
         discount: "0.00",
         subtotal: cLine.subtotalSar,
-        taxRate: "0.1500",
+        taxRate: cLine.taxCategory === "standard_15" ? "0.1500" : "0.0000",
         tax: cLine.taxSar,
         total: cLine.totalSar,
         subtotalHalalas: cLine.subtotalHalalas,
@@ -536,6 +602,11 @@ export async function processRefund(
   // 11. Update Shift & Cash Drawer if active shift is specified
   let drawerLog: typeof posCashDrawerLogs.$inferSelect | null = null;
   if (input.shiftId) {
+    if (typeof (db as any).execute === "function") {
+      await db.execute(
+        sql`select id from pos_shifts where id = ${input.shiftId} and practice_id = ${input.practiceId} for update`
+      );
+    }
     const [shift] = await db
       .select()
       .from(posShifts)
@@ -711,6 +782,11 @@ export async function processRefund(
 
   for (const cLine of calculatedLines) {
     if (cLine.restock && cLine.batchId) {
+      if (typeof (db as any).execute === "function") {
+        await db.execute(
+          sql`select id from inventory_batches where id = ${cLine.batchId} and practice_id = ${input.practiceId} for update`
+        );
+      }
       // Find batch
       const [batch] = await db
         .select()
@@ -723,6 +799,13 @@ export async function processRefund(
           )
         )
         .limit(1);
+
+      if (batch && cLine.itemId && batch.productId !== cLine.itemId) {
+        throw new RefundOperationError(
+          "The batch does not belong to the returned product.",
+          "INVALID_AMOUNT"
+        );
+      }
 
       if (batch) {
         const returnedQty = cLine.quantity;
@@ -746,7 +829,8 @@ export async function processRefund(
             balanceAfter: newStock,
             referenceType: "return_case",
             referenceId: creditNote.id,
-            idempotencyKey: `restock-${creditNote.id}-${batch.id}`,
+            // Two lines of one refund can go back to the same batch.
+            idempotencyKey: `restock-${creditNote.id}-${batch.id}-${cLine.originalInvoiceItemId}`,
             notes: `إرجاع إلى المخزون بموجب الإشعار الدائن ${creditNote.creditNoteNumber}`,
           })
           .returning();
@@ -762,6 +846,20 @@ export async function processRefund(
             updatedAt: new Date(),
           })
           .where(eq(inventoryBatches.id, batch.id));
+
+        // Checkout lowers the product total with the batch; restocking raises both.
+        await db
+          .update(products)
+          .set({
+            stockQuantity: sql`${products.stockQuantity} + ${returnedQty}`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(products.id, batch.productId),
+              eq(products.practiceId, input.practiceId)
+            )
+          );
       }
     }
   }

@@ -8,7 +8,8 @@ import { useTranslation } from "@/lib/i18n";
 interface ReopenDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmReopen: (reason: string) => void;
+  /** May return a promise; the dialog stays open (keeping the reason) if it rejects. */
+  onConfirmReopen: (reason: string) => void | Promise<unknown>;
   visitId: string;
   currentVersion: number;
 }
@@ -32,15 +33,15 @@ export function ReopenDialog({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !isSubmitting) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isSubmitting]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
       setError(
@@ -62,9 +63,13 @@ export function ReopenDialog({
     setError("");
     setIsSubmitting(true);
     try {
-      onConfirmReopen(reason.trim());
+      // Wait for the server: closing first lost the typed reason when the
+      // reopen failed (e.g. a version conflict).
+      await onConfirmReopen(reason.trim());
       setReason("");
       onClose();
+    } catch {
+      // The failure is toasted by the caller; keep the dialog and reason.
     } finally {
       setIsSubmitting(false);
     }
@@ -82,6 +87,7 @@ export function ReopenDialog({
         <button
           type="button"
           onClick={onClose}
+          disabled={isSubmitting}
           aria-label={isAr ? "إغلاق" : "Close"}
           className="absolute top-4 end-4 text-muted-foreground hover:text-foreground"
         >
@@ -129,6 +135,7 @@ export function ReopenDialog({
             </label>
             <textarea
               id={reasonId}
+              autoFocus
               rows={4}
               required
               value={reason}

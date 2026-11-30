@@ -133,7 +133,7 @@ describe("onboarding import UI", () => {
     expect(source).toContain("maxLength={IMPORT_CSV_MAX_BYTES}");
     expect(source).toContain("aria-invalid={tooLarge || undefined}");
     expect(source).toContain(
-      "aria-label={`Paste ${step.label.toLowerCase()} CSV text`}",
+      "`Paste ${step.label.toLowerCase()} CSV text`",
     );
     expect(source).toContain("aria-pressed={active}");
     expect(source).toContain("`${step.mode}-csv-size-error`");
@@ -154,7 +154,7 @@ describe("onboarding import UI", () => {
         ?.unmatchedLabel,
     ).toBe("Missing pets");
     expect(source).toContain("Ready with issues to review");
-    expect(source).toContain('label="Valid rows parsed"');
+    expect(source).toContain('"Valid rows parsed"');
     expect(source).not.toContain("issue rows will be skipped");
     expect(source).toContain("Review completed with issues");
     expect(source).toContain("Fix skipped records in Settings, then Data");

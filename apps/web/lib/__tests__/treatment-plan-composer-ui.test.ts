@@ -37,7 +37,7 @@ describe("treatment-plan composer UI", () => {
       "maxLength={TEMPLATE_CATALOG_SEARCH_MAX_LENGTH}",
     );
     expect(composer).toContain("trpc.visitTreatmentPlans.quote.useQuery");
-    expect(composer).toContain("formatCurrency(quote.total, currency)");
+    expect(composer).toContain("formatCurrency(quote.total, currency");
     expect(providers).toContain('"visitTreatmentPlans.searchCatalog"');
     expect(providers).toContain('"visitTreatmentPlans.quote"');
     expect(providers).toContain('methodOverride: "POST"');

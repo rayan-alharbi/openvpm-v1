@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import { useTranslation } from "@/lib/i18n";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 
 export interface PosShiftData {
   id: string;
@@ -90,6 +90,9 @@ export function ShiftDialog({
   const isAr = locale === "ar";
   const resolvedCashierName = cashierName || (isAr ? "الكاشير المناوب" : "Duty Cashier");
   const sar = isAr ? "ر.س" : "SAR";
+  // Shift totals run into thousands: show them grouped, always with 2 decimals.
+  const money = (sarValue: number) =>
+    formatNumber(sarValue, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const isShiftOpen = Boolean(currentShift && currentShift.status === "open");
 
   // Open Shift Form State
@@ -163,14 +166,21 @@ export function ShiftDialog({
   const varianceSar = varianceHalalas / 100;
   const hasVariance = hasEnteredActual && varianceHalalas !== 0;
 
+  // Reset the forms each time the dialog opens (or the shift changes) — not on
+  // every refetch of the live totals, which used to overwrite the cash the
+  // cashier was typing. The counted field starts empty: pre-filling the expected
+  // figure let a shift be closed as "balanced" in one click, without counting.
+  const shiftId = currentShift?.id ?? null;
   useEffect(() => {
-    if (open) {
-      setValidationError(null);
-      if (isShiftOpen) {
-        setActualCashSar(expectedCashSar.toFixed(2));
-      }
-    }
-  }, [open, isShiftOpen, expectedCashSar]);
+    if (!open) return;
+    setValidationError(null);
+    setActualCashSar("");
+    setDifferenceReason("");
+    setSupervisorNotes("");
+    setShowDenomHelper(false);
+    setDenoms({ 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 1: 0 });
+    setOpenNotes("");
+  }, [open, shiftId]);
 
   const handleOpenSubmit = async () => {
     setValidationError(null);
@@ -375,25 +385,25 @@ export function ShiftDialog({
                 <div className="p-2 rounded-lg bg-muted/30">
                   <span className="text-muted-foreground block text-[11px]">{isAr ? "العهدة الافتتاحية:" : "Opening float:"}</span>
                   <span className="font-mono font-bold text-foreground text-sm">
-                    {openingFloatSarVal.toFixed(2)} {sar}
+                    {money(openingFloatSarVal)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
                   <span className="text-emerald-800 dark:text-emerald-300 block text-[11px]">{isAr ? "مبيعات نقدية:" : "Cash sales:"}</span>
                   <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                    {cashSalesSarVal.toFixed(2)} {sar}
+                    {money(cashSalesSarVal)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-sky-50/50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800">
                   <span className="text-sky-800 dark:text-sky-300 block text-[11px]">{isAr ? "مبيعات بطاقة ومدى:" : "Card & mada sales:"}</span>
                   <span className="font-mono font-bold text-sky-700 dark:text-sky-300 text-sm">
-                    {((currentShift?.totalCardSalesHalalas ?? 0) / 100).toFixed(2)} {sar}
+                    {money((currentShift?.totalCardSalesHalalas ?? 0) / 100)} {sar}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-purple-50/50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800">
                   <span className="text-purple-800 dark:text-purple-300 block text-[11px]">{isAr ? "تحويلات بنكية:" : "Bank transfers:"}</span>
                   <span className="font-mono font-bold text-purple-700 dark:text-purple-300 text-sm">
-                    {((currentShift?.totalTransferSalesHalalas ?? 0) / 100).toFixed(2)} {sar}
+                    {money((currentShift?.totalTransferSalesHalalas ?? 0) / 100)} {sar}
                   </span>
                 </div>
               </div>
@@ -401,7 +411,7 @@ export function ShiftDialog({
               {refundsSarVal > 0 && (
                 <div className="flex justify-between text-red-600 font-medium pt-1">
                   <span>{isAr ? "مرتجعات نقدية منصرفة:" : "Cash refunds paid out:"}</span>
-                  <span className="font-mono">-{refundsSarVal.toFixed(2)} {sar}</span>
+                  <span className="font-mono">-{money(refundsSarVal)} {sar}</span>
                 </div>
               )}
 
@@ -409,7 +419,7 @@ export function ShiftDialog({
               <div className="flex justify-between items-baseline pt-2 border-t border-border font-bold">
                 <span className="text-foreground">{isAr ? "النقد المتوقع في الدرج:" : "Expected cash in drawer:"}</span>
                 <span className="text-lg font-mono text-emerald-600 dark:text-emerald-400">
-                  {expectedCashSar.toFixed(2)} {sar}
+                  {money(expectedCashSar)} {sar}
                 </span>
               </div>
             </div>
@@ -483,7 +493,7 @@ export function ShiftDialog({
                 <div className="flex justify-between items-center pt-2 border-t border-border">
                   <span className="text-xs font-semibold">{isAr ? "المجموع المحسوب:" : "Counted total:"}</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-xs">{countedDenomTotal.toFixed(2)} {sar}</span>
+                    <span className="font-mono font-bold text-xs">{money(countedDenomTotal)} {sar}</span>
                     <Button
                       type="button"
                       size="sm"
@@ -529,7 +539,7 @@ export function ShiftDialog({
                           : "Drawer is short by:"}
                     </div>
                     <div className="text-base font-extrabold font-mono mt-0.5">
-                      {Math.abs(varianceSar).toFixed(2)} {sar}
+                      {money(Math.abs(varianceSar))} {sar}
                     </div>
                   </div>
                 </div>

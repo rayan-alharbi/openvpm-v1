@@ -719,17 +719,19 @@ export function embedQrCodeIntoXml(xml: string, qrCodeBase64: string): string {
     `    </cac:Attachment>\n` +
     `  </cac:AdditionalDocumentReference>`;
 
-  // If QR node already exists, replace it
-  if (
-    /<(?:\w+:)?AdditionalDocumentReference\b[^>]*>[\s\S]*?<cbc:ID>\s*QR\s*<\/cbc:ID>[\s\S]*?<\/(?:\w+:)?AdditionalDocumentReference>/i.test(
-      xml
-    )
-  ) {
-    return xml.replace(
-      /<(?:\w+:)?AdditionalDocumentReference\b[^>]*>[\s\S]*?<cbc:ID>\s*QR\s*<\/cbc:ID>[\s\S]*?<\/(?:\w+:)?AdditionalDocumentReference>/i,
-      qrNode.trim()
-    );
-  }
+  // If a QR node already exists, replace it. Each reference is matched on its
+  // own: one pattern running up to "QR" would also delete the ICV and PIH
+  // references before it, breaking the hash the document was signed with.
+  let replaced = false;
+  const withQr = xml.replace(
+    /<((?:\w+:)?AdditionalDocumentReference)\b[^>]*>[\s\S]*?<\/\1>/gi,
+    (reference) => {
+      if (!/<(?:\w+:)?ID\b[^>]*>\s*QR\s*<\/(?:\w+:)?ID>/i.test(reference)) return reference;
+      replaced = true;
+      return qrNode.trim();
+    }
+  );
+  if (replaced) return withQr;
 
   // Otherwise insert after the last AdditionalDocumentReference, or before Signature / AccountingSupplierParty
   const lastAddDocMatch = [...xml.matchAll(/<\/(?:\w+:)?AdditionalDocumentReference>/gi)].pop();

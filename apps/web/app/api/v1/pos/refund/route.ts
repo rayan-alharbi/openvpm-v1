@@ -96,33 +96,33 @@ export async function POST(req: Request) {
       const active = await assertActivePractice(tx as any, practiceId);
       if (!active.ok) return active.response;
 
-      try {
-        const result = await processRefund(
-          {
-            ...input,
-            idempotencyKey,
-            practiceId,
-            performedBy: userId || "00000000-0000-0000-0000-000000000000",
-          },
-          tx as any
-        );
+      const result = await processRefund(
+        {
+          ...input,
+          idempotencyKey,
+          practiceId,
+          performedBy: userId || "00000000-0000-0000-0000-000000000000",
+        },
+        tx as any
+      );
 
-        return NextResponse.json({ refund: result }, { status: 200 });
-      } catch (err: any) {
-        if (err instanceof RefundOperationError) {
-          if (
-            err.code === "INVOICE_NOT_FOUND" ||
-            err.code === "PAYMENT_NOT_FOUND"
-          ) {
-            return apiError(err.message, 404);
-          }
-          if (err.code === "SHIFT_CLOSED") {
-            return apiError(err.message, 412);
-          }
-          return apiError(err.message, 400);
+      return NextResponse.json({ refund: result }, { status: 200 });
+    }).catch((err: any) => {
+      // Mapped outside the transaction: an error caught inside it would commit
+      // the writes made before the failure.
+      if (err instanceof RefundOperationError) {
+        if (
+          err.code === "INVOICE_NOT_FOUND" ||
+          err.code === "PAYMENT_NOT_FOUND"
+        ) {
+          return apiError(err.message, 404);
         }
-        throw err;
+        if (err.code === "SHIFT_CLOSED") {
+          return apiError(err.message, 412);
+        }
+        return apiError(err.message, 400);
       }
+      throw err;
     });
   });
 }

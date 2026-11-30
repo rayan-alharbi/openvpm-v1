@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { ServicePicker } from "@/components/billing/service-picker";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { formatCurrency } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
 import {
   CLIENT_SEARCH_MAX_LENGTH,
   isClientSearchInputValid,
@@ -91,12 +92,14 @@ function defaultDueDate(timeZone?: string | null): string {
 export default function NewInvoicePage() {
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   if (status === "loading") {
     return (
       <div className="mx-auto max-w-3xl">
         <InlineQueryMessage kind="loading">
-          Checking billing access...
+          {isAr ? "جاري التحقق من صلاحيات الفوترة..." : "Checking billing access..."}
         </InlineQueryMessage>
       </div>
     );
@@ -111,15 +114,19 @@ export default function NewInvoicePage() {
           className="mb-4"
           onClick={() => router.push("/billing")}
         >
-          <ArrowLeft className="mr-1 h-4 w-4" />
-          Back to Billing
+          <ArrowLeft className="me-1 h-4 w-4 rtl:rotate-180" />
+          {isAr ? "العودة إلى الفوترة" : "Back to Billing"}
         </Button>
         <EmptyState
           icon={FileText}
-          title="Billing actions are read-only"
-          description="Only admins and front desk staff can create invoices or estimates."
+          title={isAr ? "صلاحية الفوترة للعرض فقط" : "Billing actions are read-only"}
+          description={
+            isAr
+              ? "إنشاء الفواتير وعروض الأسعار متاح للمدير وموظفي الاستقبال فقط."
+              : "Only admins and front desk staff can create invoices or estimates."
+          }
           action={{
-            label: "Back to Billing",
+            label: isAr ? "العودة إلى الفوترة" : "Back to Billing",
             onClick: () => router.push("/billing"),
           }}
         />
@@ -131,7 +138,7 @@ export default function NewInvoicePage() {
     <Suspense
       fallback={
         <InlineQueryMessage kind="loading">
-          Loading invoice...
+          {isAr ? "جاري تحميل الفاتورة..." : "Loading invoice..."}
         </InlineQueryMessage>
       }
     >
@@ -142,6 +149,8 @@ export default function NewInvoicePage() {
 
 function PatientInvoiceContext() {
   const searchParams = useSearchParams();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const patientId = searchParams.get("patientId");
   const validPatientId = isUuid(patientId ?? "");
   const patient = trpc.patients.getById.useQuery(
@@ -152,13 +161,15 @@ function PatientInvoiceContext() {
   if (!validPatientId)
     return (
       <InlineQueryMessage kind="error">
-        The patient link is invalid. Open the patient chart and try again.
+        {isAr
+          ? "رابط المريض غير صالح. افتح ملف المريض وحاول مرة أخرى."
+          : "The patient link is invalid. Open the patient chart and try again."}
       </InlineQueryMessage>
     );
   if (patient.isLoading)
     return (
       <InlineQueryMessage kind="loading">
-        Loading patient and owner...
+        {isAr ? "جاري تحميل المريض والمالك..." : "Loading patient and owner..."}
       </InlineQueryMessage>
     );
   if (
@@ -169,10 +180,11 @@ function PatientInvoiceContext() {
   ) {
     return (
       <InlineQueryMessage kind="error">
-        Unable to load this patient's owner. Open the patient chart and check
-        the owner before creating an invoice.{" "}
+        {isAr
+          ? "تعذّر تحميل مالك هذا المريض. افتح ملف المريض وتحقق من المالك قبل إنشاء الفاتورة."
+          : "Unable to load this patient's owner. Open the patient chart and check the owner before creating an invoice."}{" "}
         <Button variant="outline" onClick={() => void patient.refetch()}>
-          Retry
+          {isAr ? "إعادة المحاولة" : "Retry"}
         </Button>
       </InlineQueryMessage>
     );
@@ -198,6 +210,8 @@ function NewInvoiceForm({
   initialClient?: { id: string; firstName: string; lastName: string } | null;
 }) {
   const router = useRouter();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
 
   // Client search
   const [clientSearch, setClientSearch] = useState("");
@@ -280,12 +294,23 @@ function NewInvoiceForm({
   const utils = trpc.useUtils();
   const createInvoice = trpc.billing.createInvoice.useMutation({
     onSuccess: () => {
-      toast.success("Invoice created");
+      toast.success(
+        isEstimate
+          ? isAr
+            ? "تم إنشاء عرض السعر"
+            : "Estimate created"
+          : isAr
+            ? "تم إنشاء الفاتورة"
+            : "Invoice created"
+      );
       utils.billing.listInvoices.invalidate();
       router.push("/billing");
     },
     onError: (err) => {
-      toast.error(err.message);
+      toast.error(
+        err.message ||
+          (isAr ? "تعذّر إنشاء الفاتورة. حاول مرة أخرى." : "Couldn't create the invoice. Please try again.")
+      );
     },
   });
 
@@ -369,7 +394,7 @@ function NewInvoiceForm({
   }
 
   function handleSubmit() {
-    if (!selectedClient || items.length === 0) return;
+    if (!selectedClient || items.length === 0 || !canSubmitInvoice) return;
     createInvoice.mutate({
       clientId: selectedClient.id,
       patientId: selectedPatientId || undefined,
@@ -393,19 +418,29 @@ function NewInvoiceForm({
         className="mb-4"
         onClick={() => router.push("/billing")}
       >
-        <ArrowLeft className="mr-1 h-4 w-4" />
-        Back to Billing
+        <ArrowLeft className="me-1 h-4 w-4 rtl:rotate-180" />
+        {isAr ? "العودة إلى الفوترة" : "Back to Billing"}
       </Button>
 
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-heading text-xl font-semibold">
-            {isEstimate ? "New Estimate" : "New Invoice"}
+            {isEstimate
+              ? isAr
+                ? "عرض سعر جديد"
+                : "New Estimate"
+              : isAr
+                ? "فاتورة جديدة"
+                : "New Invoice"}
           </h2>
           <p className="text-sm text-muted-foreground">
             {isEstimate
-              ? "Create an estimate that can be converted to an invoice later."
-              : "Create a new invoice for a client."}
+              ? isAr
+                ? "أنشئ عرض سعر يمكن تحويله إلى فاتورة لاحقاً."
+                : "Create an estimate that can be converted to an invoice later."
+              : isAr
+                ? "أنشئ فاتورة جديدة لعميل."
+                : "Create a new invoice for a client."}
           </p>
         </div>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -415,14 +450,16 @@ function NewInvoiceForm({
             onChange={(e) => setIsEstimate(e.target.checked)}
             className="rounded border-gray-300"
           />
-          <span className="font-medium">Estimate</span>
+          <span className="font-medium">{isAr ? "عرض سعر" : "Estimate"}</span>
         </label>
       </div>
 
       {/* Client Search */}
       <div className="mt-6 space-y-4">
         <div>
-          <label className="block text-sm font-medium mb-1">Client *</label>
+          <label htmlFor="invoice-client-search" className="block text-sm font-medium mb-1">
+            {isAr ? "العميل *" : "Client *"}
+          </label>
           {selectedClient ? (
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium">
@@ -437,13 +474,14 @@ function NewInvoiceForm({
                   setClientSearch("");
                 }}
               >
-                Change
+                {isAr ? "تغيير" : "Change"}
               </Button>
             </div>
           ) : (
             <div className="relative">
               <Input
-                placeholder="Search clients..."
+                id="invoice-client-search"
+                placeholder={isAr ? "ابحث عن عميل..." : "Search clients..."}
                 value={clientSearch}
                 maxLength={CLIENT_SEARCH_MAX_LENGTH}
                 onChange={(e) => setClientSearch(e.target.value)}
@@ -457,23 +495,25 @@ function NewInvoiceForm({
                   {clientResults.error || clientResultsMissing ? (
                     <div className="px-4 py-3 text-sm text-destructive">
                       {clientResults.error?.message ??
-                        "Unable to search clients. Please retry."}
+                        (isAr
+                          ? "تعذّر البحث عن العملاء. حاول مرة أخرى."
+                          : "Unable to search clients. Please retry.")}
                     </div>
                   ) : clientResults.isLoading ? (
                     <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Searching clients...
+                      {isAr ? "جاري البحث عن العملاء..." : "Searching clients..."}
                     </div>
                   ) : clientOptions.length === 0 ? (
                     <div className="px-4 py-3 text-sm text-muted-foreground">
-                      No clients found
+                      {isAr ? "لا يوجد عملاء مطابقون" : "No clients found"}
                     </div>
                   ) : (
                     clientOptions.map((client) => (
                       <button
                         key={client.id}
                         type="button"
-                        className="w-full px-4 py-2 text-left text-sm hover:bg-muted/50 transition-colors"
+                        className="w-full px-4 py-2 text-start text-sm hover:bg-muted/50 transition-colors"
                         onClick={() => {
                           setSelectedClient({
                             id: client.id,
@@ -487,7 +527,7 @@ function NewInvoiceForm({
                           {client.firstName} {client.lastName}
                         </span>
                         {client.email && (
-                          <span className="ml-2 text-muted-foreground">
+                          <span className="ms-2 text-muted-foreground" dir="ltr">
                             {client.email}
                           </span>
                         )}
@@ -507,7 +547,7 @@ function NewInvoiceForm({
               htmlFor="invoice-patient"
               className="block text-sm font-medium mb-1"
             >
-              Patient (optional)
+              {isAr ? "المريض (اختياري)" : "Patient (optional)"}
             </label>
             <select
               id="invoice-patient"
@@ -515,7 +555,7 @@ function NewInvoiceForm({
               value={selectedPatientId}
               onChange={(e) => setSelectedPatientId(e.target.value)}
             >
-              <option value="">-- No patient --</option>
+              <option value="">{isAr ? "-- بدون مريض --" : "-- No patient --"}</option>
               {patientOptions.map((patient) => (
                 <option key={patient.id} value={patient.id}>
                   {patient.name} ({patient.species})
@@ -525,13 +565,15 @@ function NewInvoiceForm({
             {patientResults.error || patientResultsMissing ? (
               <InlineQueryMessage kind="error">
                 {patientResults.error
-                  ? `Unable to load client patients. ${patientResults.error.message}`
-                  : "Unable to load client patients. Please retry."}
+                  ? `${isAr ? "تعذّر تحميل مرضى العميل." : "Unable to load client patients."} ${patientResults.error.message}`
+                  : isAr
+                    ? "تعذّر تحميل مرضى العميل. حاول مرة أخرى."
+                    : "Unable to load client patients. Please retry."}
               </InlineQueryMessage>
             ) : patientResults.isLoading ? (
               <div className="mt-2">
                 <InlineQueryMessage kind="loading">
-                  Loading client patients...
+                  {isAr ? "جاري تحميل مرضى العميل..." : "Loading client patients..."}
                 </InlineQueryMessage>
               </div>
             ) : null}
@@ -540,17 +582,19 @@ function NewInvoiceForm({
 
         {/* Add Line Item */}
         <div>
-          <label className="block text-sm font-medium mb-1">Line Items</label>
+          <h3 className="block text-sm font-medium mb-1">{isAr ? "بنود الفاتورة" : "Line Items"}</h3>
           <div className="rounded-lg border border-border p-4 space-y-3">
             {servicesQuery.error || servicesMissing ? (
               <InlineQueryMessage kind="error">
                 {servicesQuery.error
-                  ? `Unable to load billing services. ${servicesQuery.error.message}`
-                  : "Unable to load billing services. Please retry."}
+                  ? `${isAr ? "تعذّر تحميل خدمات الفوترة." : "Unable to load billing services."} ${servicesQuery.error.message}`
+                  : isAr
+                    ? "تعذّر تحميل خدمات الفوترة. حاول مرة أخرى."
+                    : "Unable to load billing services. Please retry."}
               </InlineQueryMessage>
             ) : servicesQuery.isLoading ? (
               <InlineQueryMessage kind="loading">
-                Loading billing services...
+                {isAr ? "جاري تحميل خدمات الفوترة..." : "Loading billing services..."}
               </InlineQueryMessage>
             ) : null}
             <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-12 lg:gap-2">
@@ -559,6 +603,7 @@ function NewInvoiceForm({
                   services={serviceOptions}
                   value={selectedServiceId}
                   onSelect={handleServiceSelect}
+                  formatPrice={fmt}
                   disabled={
                     servicesQuery.isLoading ||
                     !!servicesQuery.error ||
@@ -571,11 +616,11 @@ function NewInvoiceForm({
                   htmlFor="invoice-item-description"
                   className="mb-1 block text-xs font-medium text-muted-foreground"
                 >
-                  Description
+                  {isAr ? "الوصف" : "Description"}
                 </label>
                 <Input
                   id="invoice-item-description"
-                  placeholder="Description"
+                  placeholder={isAr ? "الوصف" : "Description"}
                   value={itemDescription}
                   maxLength={BILLING_INVOICE_LINE_DESCRIPTION_MAX_LENGTH}
                   onChange={(e) => setItemDescription(e.target.value)}
@@ -586,16 +631,15 @@ function NewInvoiceForm({
                   htmlFor="invoice-item-quantity"
                   className="mb-1 block text-xs font-medium text-muted-foreground"
                 >
-                  Qty
+                  {isAr ? "الكمية" : "Qty"}
                 </label>
                 <Input
                   id="invoice-item-quantity"
-                  aria-label="Quantity"
                   type="number"
                   min={BILLING_INVOICE_LINE_QUANTITY_MIN}
                   max={BILLING_INVOICE_LINE_QUANTITY_MAX}
                   step="0.001"
-                  placeholder="Qty"
+                  placeholder={isAr ? "الكمية" : "Qty"}
                   value={itemQuantity}
                   onChange={(e) =>
                     setItemQuantity(Number(e.target.value))
@@ -607,7 +651,7 @@ function NewInvoiceForm({
                   htmlFor="invoice-item-unit-price"
                   className="mb-1 block text-xs font-medium text-muted-foreground"
                 >
-                  Unit price
+                  {isAr ? "سعر الوحدة" : "Unit price"}
                 </label>
                 <Input
                   id="invoice-item-unit-price"
@@ -615,7 +659,7 @@ function NewInvoiceForm({
                   step="0.01"
                   min={0}
                   max={BILLING_UNIT_PRICE_MAX}
-                  placeholder="Unit Price"
+                  placeholder={isAr ? "سعر الوحدة" : "Unit Price"}
                   value={itemUnitPrice}
                   onChange={(e) => setItemUnitPrice(e.target.value)}
                 />
@@ -628,8 +672,8 @@ function NewInvoiceForm({
                   onClick={handleAddItem}
                   disabled={!canAddItem}
                 >
-                  <Plus className="mr-1 h-4 w-4" />
-                  Add
+                  <Plus className="me-1 h-4 w-4" />
+                  {isAr ? "إضافة" : "Add"}
                 </Button>
               </div>
             </div>
@@ -640,17 +684,17 @@ function NewInvoiceForm({
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border">
-                      <th className="py-2 text-left font-medium text-muted-foreground">
-                        Description
+                      <th className="py-2 text-start font-medium text-muted-foreground">
+                        {isAr ? "الوصف" : "Description"}
                       </th>
-                      <th className="px-2 py-2 text-right font-medium text-muted-foreground whitespace-nowrap">
-                        Qty
+                      <th className="px-2 py-2 text-end font-medium text-muted-foreground whitespace-nowrap">
+                        {isAr ? "الكمية" : "Qty"}
                       </th>
-                      <th className="px-2 py-2 text-right font-medium text-muted-foreground whitespace-nowrap">
-                        Unit Price
+                      <th className="px-2 py-2 text-end font-medium text-muted-foreground whitespace-nowrap">
+                        {isAr ? "سعر الوحدة" : "Unit Price"}
                       </th>
-                      <th className="px-2 py-2 text-right font-medium text-muted-foreground whitespace-nowrap">
-                        Total
+                      <th className="px-2 py-2 text-end font-medium text-muted-foreground whitespace-nowrap">
+                        {isAr ? "الإجمالي" : "Total"}
                       </th>
                       <th className="py-2 w-10" />
                     </tr>
@@ -663,23 +707,35 @@ function NewInvoiceForm({
                       >
                         <td className="py-2">
                           {item.description}
-                          <span className="ml-2 text-xs text-muted-foreground">
-                            {item.taxable ? "Taxable" : "Not taxable"}
+                          <span className="ms-2 text-xs text-muted-foreground">
+                            {item.taxable
+                              ? isAr
+                                ? "خاضع للضريبة"
+                                : "Taxable"
+                              : isAr
+                                ? "غير خاضع للضريبة"
+                                : "Not taxable"}
                           </span>
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                        <td className="px-2 py-2 text-end tabular-nums whitespace-nowrap">
                           {item.quantity}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                        <td className="px-2 py-2 text-end tabular-nums whitespace-nowrap">
                           {fmt(item.unitPrice)}
                         </td>
-                        <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
-                          {fmt(item.quantity * parseFloat(item.unitPrice))}
+                        <td className="px-2 py-2 text-end tabular-nums whitespace-nowrap">
+                          {/* Same per-line cent rounding as the totals below, so
+                              the line column always adds up to the subtotal. */}
+                          {fmt(
+                            centsToMoney(
+                              quantityLineTotalCents(moneyToCents(item.unitPrice || "0"), item.quantity) || 0
+                            )
+                          )}
                         </td>
-                        <td className="py-2 text-right">
+                        <td className="py-2 text-end">
                           <button
                             type="button"
-                            aria-label={`Remove ${item.description}`}
+                            aria-label={isAr ? `حذف ${item.description}` : `Remove ${item.description}`}
                             className="text-muted-foreground hover:text-destructive transition-colors"
                             onClick={() => handleRemoveItem(item.id)}
                           >
@@ -701,35 +757,38 @@ function NewInvoiceForm({
             {!previewTotals && taxConfigReady ? (
               <div className="mb-3">
                 <InlineQueryMessage kind="error">
-                  Set the practice tax rate between 0 and 100% and keep the
-                  invoice total within the supported currency range before
-                  creating this invoice.
+                  {isAr
+                    ? "اضبط نسبة ضريبة العيادة بين 0 و100% وأبقِ إجمالي الفاتورة ضمن الحد المدعوم قبل إنشائها."
+                    : "Set the practice tax rate between 0 and 100% and keep the invoice total within the supported currency range before creating this invoice."}
                 </InlineQueryMessage>
               </div>
             ) : taxConfigQuery.error || taxConfigMissing ? (
               <div className="mb-3">
                 <InlineQueryMessage kind="error">
-                  Unable to load practice tax settings. Preview totals omit tax
-                  until settings load.
+                  {isAr
+                    ? "تعذّر تحميل إعدادات ضريبة العيادة. الإجماليات المعروضة لا تشمل الضريبة حتى يتم تحميلها."
+                    : "Unable to load practice tax settings. Preview totals omit tax until settings load."}
                 </InlineQueryMessage>
               </div>
             ) : taxConfigQuery.isLoading ? (
               <div className="mb-3">
                 <InlineQueryMessage kind="loading">
-                  Loading practice tax settings...
+                  {isAr ? "جاري تحميل إعدادات الضريبة..." : "Loading practice tax settings..."}
                 </InlineQueryMessage>
               </div>
             ) : null}
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Subtotal</span>
+              <span className="text-muted-foreground">{isAr ? "المجموع الفرعي" : "Subtotal"}</span>
               <span className="tabular-nums">{fmt(subtotal)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Tax ({taxPercent}%)</span>
+              <span className="text-muted-foreground">
+                {isAr ? "الضريبة" : "Tax"} ({taxPercent}%)
+              </span>
               <span className="tabular-nums">{fmt(tax)}</span>
             </div>
             <div className="flex justify-between font-semibold border-t border-border pt-1">
-              <span>Total</span>
+              <span>{isAr ? "الإجمالي" : "Total"}</span>
               <span className="tabular-nums">{fmt(total)}</span>
             </div>
           </div>
@@ -737,8 +796,11 @@ function NewInvoiceForm({
 
         {/* Due Date */}
         <div>
-          <label className="block text-sm font-medium mb-1">Due Date</label>
+          <label htmlFor="invoice-due-date" className="block text-sm font-medium mb-1">
+            {isAr ? "تاريخ الاستحقاق" : "Due Date"}
+          </label>
           <Input
+            id="invoice-due-date"
             type="date"
             value={dueDate}
             onChange={(e) => {
@@ -748,12 +810,14 @@ function NewInvoiceForm({
           />
           {!dueDate && taxConfigQuery.isLoading ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              Loading practice date settings...
+              {isAr ? "جاري تحميل إعدادات التاريخ..." : "Loading practice date settings..."}
             </p>
           ) : null}
           {!dueDate && (taxConfigQuery.error || taxConfigMissing) ? (
             <p className="mt-1 text-xs text-destructive">
-              Choose a due date manually. Practice settings could not load.
+              {isAr
+                ? "اختر تاريخ الاستحقاق يدوياً، تعذّر تحميل إعدادات العيادة."
+                : "Choose a due date manually. Practice settings could not load."}
             </p>
           ) : null}
         </div>
@@ -767,13 +831,19 @@ function NewInvoiceForm({
             }
           >
             {createInvoice.isPending
-              ? "Creating..."
+              ? isAr
+                ? "جاري الإنشاء..."
+                : "Creating..."
               : isEstimate
-              ? "Create Estimate"
-              : "Create Invoice"}
+              ? isAr
+                ? "إنشاء عرض السعر"
+                : "Create Estimate"
+              : isAr
+                ? "إنشاء الفاتورة"
+                : "Create Invoice"}
           </Button>
           <Button variant="outline" onClick={() => router.push("/billing")}>
-            Cancel
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
         </div>
 

@@ -35,6 +35,16 @@ import {
   type LabOrderAttachment,
 } from "@openpims/db";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
+
+/** Entering or correcting a lab result is clinical work. */
+const LAB_RESULT_ROLES = [
+  "admin",
+  "manager",
+  "veterinarian",
+  "technician",
+  "lab_tech",
+] as const;
 import {
   createLabOrderRecord,
   isOrderOverdue,
@@ -156,7 +166,7 @@ export const labOrdersRouter = createRouter({
           patientId: z.string().guid().optional(),
           holdingId: z.string().guid().optional(),
           overdue: z.boolean().optional(),
-          search: z.string().optional(),
+          search: z.string().max(200).optional(),
           limit: z.number().int().min(1).max(100).default(50),
           offset: z.number().int().min(0).default(0),
         })
@@ -197,7 +207,7 @@ export const labOrdersRouter = createRouter({
           );
         }
         if (input?.search && input.search.trim()) {
-          const term = `%${input.search.trim()}%`;
+          const term = containsLikePattern(input.search.trim());
           conditions.push(
             or(
               ilike(labOrders.orderNumber, term),
@@ -709,18 +719,19 @@ export const labOrdersRouter = createRouter({
    * 4. Record preliminary laboratory test results.
    */
   recordResult: protectedProcedure
+    .use(requireRole(...LAB_RESULT_ROLES))
     .input(
       z.object({
         labOrderId: z.string().guid(),
         specimenId: z.string().guid().nullable().optional(),
         labOrderItemId: z.string().guid().nullable().optional(),
-        testName: z.string().min(1),
-        resultValue: z.string(),
-        unit: z.string().nullable().optional(),
-        referenceRangeLow: z.string().nullable().optional(),
-        referenceRangeHigh: z.string().nullable().optional(),
-        resultFlag: z.string().nullable().optional(),
-        interpretation: z.string().nullable().optional(),
+        testName: z.string().trim().min(1).max(200),
+        resultValue: z.string().trim().max(2000),
+        unit: z.string().trim().max(64).nullable().optional(),
+        referenceRangeLow: z.string().trim().max(64).nullable().optional(),
+        referenceRangeHigh: z.string().trim().max(64).nullable().optional(),
+        resultFlag: z.string().trim().max(32).nullable().optional(),
+        interpretation: z.string().trim().max(5000).nullable().optional(),
         source: z.enum(["internal", "external_lab"]).default("internal"),
       }),
     )
@@ -755,13 +766,18 @@ export const labOrdersRouter = createRouter({
    * 5. Record attributed correction with reason, actor, previous and new values.
    */
   correctResult: protectedProcedure
+    .use(requireRole(...LAB_RESULT_ROLES))
     .input(
       z.object({
         labOrderId: z.string().guid(),
         labResultId: z.string().guid(),
-        newValue: z.string(),
-        newFlag: z.string().nullable().optional(),
-        correctionReason: z.string().min(1, "Correction reason is required"),
+        newValue: z.string().trim().max(2000),
+        newFlag: z.string().trim().max(32).nullable().optional(),
+        correctionReason: z
+          .string()
+          .trim()
+          .min(1, "Correction reason is required")
+          .max(1000),
         operationId: z.string().guid().optional(),
       }),
     )

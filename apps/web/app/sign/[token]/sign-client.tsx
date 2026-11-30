@@ -19,6 +19,26 @@ const EXPIRED_MESSAGE =
 const EXPIRED_MESSAGE_AR =
   "انتهت صلاحية هذا الرابط. اطلب رمزًا جديدًا من موظف الاستقبال.";
 
+// Arabic readings of the recorded (English, versioned) attestation and
+// signature-intent text. The English wording stays the canonical record and
+// is shown alongside so an Arabic-reading signer knows what they confirm.
+const SIGNER_AUTHORITY_ATTESTATION_AR =
+  "أؤكد أنني مالك هذا الحيوان أو وكيل مفوَّض من المالك باتخاذ قرارات الرعاية وتوقيع هذا السجل.";
+const ELECTRONIC_SIGNATURE_INTENT_AR =
+  "باختيار «أوافق وأوقّع»، أقصد توقيع هذا السجل إلكترونيًا.";
+
+function AttestationText({ isAr }: { isAr: boolean }) {
+  if (!isAr) return <span>{CONSENT_SIGNER_AUTHORITY_ATTESTATION}</span>;
+  return (
+    <span>
+      {SIGNER_AUTHORITY_ATTESTATION_AR}
+      <span className="mt-1 block text-xs text-gray-500" dir="ltr" lang="en">
+        {CONSENT_SIGNER_AUTHORITY_ATTESTATION}
+      </span>
+    </span>
+  );
+}
+
 type ConsentView =
   | {
       status: "pending";
@@ -83,22 +103,45 @@ function SignaturePad({
   const drawingRef = useRef(false);
   const hasInkRef = useRef(false);
 
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ratio = Math.max(window.devicePixelRatio || 1, 1);
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = Math.round(rect.width * ratio);
-    canvas.height = Math.round(rect.height * ratio);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.scale(ratio, ratio);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, rect.width, rect.height);
-    ctx.strokeStyle = "#111827";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    let sizedWidth = 0;
+    function setup() {
+      if (!canvas) return;
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      const rect = canvas.getBoundingClientRect();
+      sizedWidth = rect.width;
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.scale(ratio, ratio);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, rect.width, rect.height);
+      ctx.strokeStyle = "#111827";
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+    }
+    setup();
+    // Rotating a phone resizes the pad; the stretched bitmap would no longer
+    // line up with the finger, so start a fresh pad and drop the old ink.
+    function handleResize() {
+      if (!canvas) return;
+      if (Math.abs(canvas.getBoundingClientRect().width - sizedWidth) < 1) return;
+      setup();
+      if (hasInkRef.current) {
+        hasInkRef.current = false;
+        onChangeRef.current(null);
+      }
+    }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   const pointFromEvent = useCallback((event: React.PointerEvent) => {
@@ -487,7 +530,7 @@ export function SignClient({ token }: { token: string }) {
             }
             className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
           />
-          <span>{CONSENT_SIGNER_AUTHORITY_ATTESTATION}</span>
+          <AttestationText isAr={isAr} />
         </label>
         <button
           type="button"
@@ -560,7 +603,12 @@ export function SignClient({ token }: { token: string }) {
               name="signature-method"
               value="drawn"
               checked={signatureMethod === "drawn"}
-              onChange={() => setSignatureMethod("drawn")}
+              onChange={() => {
+                // The pad remounts blank; never submit ink the signer can
+                // no longer see.
+                setSignature(null);
+                setSignatureMethod("drawn");
+              }}
             />
             {isAr ? "رسم التوقيع" : "Draw signature"}
           </label>
@@ -612,7 +660,7 @@ export function SignClient({ token }: { token: string }) {
           onChange={(event) => setSignerAuthorityAccepted(event.target.checked)}
           className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500"
         />
-        <span>{CONSENT_SIGNER_AUTHORITY_ATTESTATION}</span>
+        <AttestationText isAr={isAr} />
       </label>
 
       {submitError && (
@@ -641,7 +689,7 @@ export function SignClient({ token }: { token: string }) {
       </button>
 
       <p className="text-center text-xs text-gray-400">
-        {CONSENT_ELECTRONIC_SIGNATURE_INTENT}
+        {isAr ? ELECTRONIC_SIGNATURE_INTENT_AR : CONSENT_ELECTRONIC_SIGNATURE_INTENT}
       </p>
     </div>
   );

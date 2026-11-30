@@ -68,6 +68,10 @@ export default function VaccinationRecallsPage() {
     .map((recipient) => recipient.patientId)
     .filter((patientId) => selected.has(patientId))
     .slice(0, MAX_BATCH_SIZE);
+  const selectedEligibleCount = eligibleRecipients.filter((recipient) =>
+    selected.has(recipient.patientId)
+  ).length;
+  const batchFull = selectedEligibleCount >= MAX_BATCH_SIZE;
   const allEligibleSelected =
     eligibleRecipients.length > 0 &&
     eligibleRecipients
@@ -108,7 +112,7 @@ export default function VaccinationRecallsPage() {
       !(await confirm({
         title: isAr ? "إرسال تذكيرات التطعيم؟" : "Send vaccination reminders?",
         description: isAr
-          ? `سيتم إرسال تذكيرات التطعيم إلى ${count === 1 ? "مريض واحد" : `${count} مرضى`} الآن عبر القناة المتاحة لكل عميل، وتُسجَّل في سجل التواصل.`
+          ? `سيتم إرسال تذكيرات التطعيم إلى ${count === 1 ? "مريض واحد" : count === 2 ? "مريضَين" : count <= 10 ? `${count} مرضى` : `${count} مريضًا`} الآن عبر القناة المتاحة لكل عميل، وتُسجَّل في سجل التواصل.`
           : `Send vaccination reminders to ${count} ${count === 1 ? "patient" : "patients"} now? Delivery will use each client's eligible channel and will be logged in Communications.`,
         confirmLabel: isAr ? "إرسال الآن" : "Send now",
       }))
@@ -317,7 +321,20 @@ export default function VaccinationRecallsPage() {
                                 : `Select ${recipient.patientName}`
                             }
                             checked={eligible && selected.has(recipient.patientId)}
-                            disabled={!eligible || sendReminders.isPending}
+                            // Past the batch cap a tick was accepted but then
+                            // silently dropped from the send; block it instead.
+                            disabled={
+                              !eligible ||
+                              sendReminders.isPending ||
+                              (batchFull && !selected.has(recipient.patientId))
+                            }
+                            title={
+                              eligible && batchFull && !selected.has(recipient.patientId)
+                                ? isAr
+                                  ? `الحد الأقصى ${MAX_BATCH_SIZE} مريض في كل دفعة`
+                                  : `Up to ${MAX_BATCH_SIZE} patients per batch`
+                                : undefined
+                            }
                             onChange={(event) =>
                               setSelected((current) => {
                                 const next = new Set(current);

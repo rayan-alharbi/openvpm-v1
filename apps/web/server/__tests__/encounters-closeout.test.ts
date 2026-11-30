@@ -195,10 +195,12 @@ describe("encounter closeout database locking", () => {
     expect(pageSource).toContain("const zeroDollarInvoiceReady = Boolean(");
     expect(pageSource).toContain('activeInvoice.status === "draft"');
     expect(pageSource).toContain('moneyToCents(activeInvoice.total) === 0');
-    expect(pageSource).toContain('"No charge — $0 invoice"');
+    // The zero amount is formatted in the clinic's currency, not a hardcoded "$".
+    expect(pageSource).toContain("`No charge — ${fmt(0)} invoice`");
     expect(pageSource).toContain(
-      "the $0 invoice will be finalized without recording a payment",
+      "invoice will be finalized without recording a payment",
     );
+    expect(pageSource).not.toContain("$0 invoice");
   });
 
   it("preserves visit-work resolver attribution after staff deactivation", () => {

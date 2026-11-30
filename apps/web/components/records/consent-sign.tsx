@@ -71,7 +71,15 @@ export function ConsentSign({
     { patientId },
     {
       enabled: open && Boolean(request),
-      refetchInterval: open && request ? CONSENT_POLL_INTERVAL_MS : false,
+      // Stop polling once this request is signed; nothing else can change.
+      refetchInterval: (query) =>
+        open &&
+        request &&
+        !query.state.data?.some(
+          (row) => row.id === request.id && row.status === "signed",
+        )
+          ? CONSENT_POLL_INTERVAL_MS
+          : false,
     }
   );
 
@@ -192,6 +200,15 @@ export function ConsentSign({
                           {isAr ? "إعادة المحاولة" : "Retry"}
                         </Button>
                       </div>
+                    ) : forms.data && forms.data.length === 0 ? (
+                      <p
+                        role="status"
+                        className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground"
+                      >
+                        {isAr
+                          ? "لا توجد نماذج موافقة في مكتبة العيادة بعد. أضف نموذجًا من الإعدادات أولاً."
+                          : "There are no consent forms in the practice library yet. Add one in Settings first."}
+                      </p>
                     ) : forms.isLoading || !forms.data ? (
                       <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-background px-3 text-sm text-muted-foreground">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -270,37 +287,22 @@ export function ConsentSign({
                     >
                       {createRequest.isPending ? (
                         <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                      ) : createRequest.isError ? (
+                        <RefreshCw className="me-2 h-4 w-4" />
                       ) : (
                         <FileSignature className="me-2 h-4 w-4" />
                       )}
-                      {isAr ? "إنشاء الرمز" : "Make the code"}
+                      {createRequest.isError
+                        ? isAr ? "إعادة المحاولة" : "Try again"
+                        : isAr ? "إنشاء الرمز" : "Make the code"}
                     </Button>
                   </div>
                   {createRequest.isError && (
-                    <div className="flex justify-end">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={
-                          createRequest.isPending ||
-                          !formId ||
-                          title.trim().length === 0 ||
-                          bodyText.trim().length === 0
-                        }
-                        onClick={() =>
-                          createRequest.mutate({
-                            patientId,
-                            appointmentId,
-                            formId: formId!,
-                            title: title.trim(),
-                            bodyText: bodyText.trim(),
-                          })
-                        }
-                      >
-                        <RefreshCw className="me-2 h-4 w-4" />
-                        {isAr ? "إعادة المحاولة" : "Try again"}
-                      </Button>
-                    </div>
+                    <p role="alert" className="text-end text-sm text-destructive">
+                      {isAr
+                        ? "تعذّر إنشاء الرمز. راجع النص ثم حاول مرة أخرى."
+                        : "The code could not be made. Check the text and try again."}
+                    </p>
                   )}
                 </div>
               ) : (
@@ -353,8 +355,14 @@ export function ConsentSign({
                       <p className="w-full break-all text-center text-xs text-muted-foreground">
                         {request.url}
                       </p>
-                      <p className="text-sm text-muted-foreground">
-                        {isAr ? "بانتظار التوقيع…" : "Waiting for a signature…"}
+                      <p className="text-sm text-muted-foreground" role="status">
+                        {consents.isError
+                          ? isAr
+                            ? "تعذّر التحقق من حالة التوقيع. ستُعاد المحاولة تلقائيًا…"
+                            : "Could not check the signature status. Retrying automatically…"
+                          : isAr
+                            ? "بانتظار التوقيع…"
+                            : "Waiting for a signature…"}
                       </p>
                     </>
                   )}

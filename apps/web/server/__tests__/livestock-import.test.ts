@@ -163,6 +163,19 @@ describe("Saudi Livestock CSV Import Test Suite", () => {
       "شركة الأنعام,للتجارة,+966555112233,2010382910,commercial_entity,AGRI-2024-9912,الخرج",
     ].join("\n");
 
+    it("rejects herd-router bulk imports and the sample migration for non-admin staff", async () => {
+      const tech = createHerdsCaller(practiceAId, userAId, "technician");
+      await expect(
+        tech.importBreedersCsv({ csv: breedersCsv, dryRun: true }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(
+        tech.importLivestockCsv({ csv: breedersCsv, dryRun: true }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(tech.executeMigration(undefined)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    });
+
     it("previews breeders import in dryRun without writing to database", async () => {
       const res = await caller().importBreedersCsv({
         csv: breedersCsv,

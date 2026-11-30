@@ -72,7 +72,8 @@ import {
   isAppointmentPatientSearchInputValid,
 } from "@/lib/scheduling/appointment-policy";
 import { ServicePicker } from "@/components/billing/service-picker";
-import { intlLocale, useTranslation } from "@/lib/i18n";
+import { formatTime, intlLocale, useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { CapturePhotos } from "@/components/records/capture-photos";
 import { ConsentSign } from "@/components/records/consent-sign";
 import { EncounterVitalsCard } from "@/components/records/encounter-vitals-card";
@@ -106,11 +107,15 @@ type CloseoutQueryState = {
   data: RouterOutputs["encounters"]["getCloseout"] | undefined;
   error: { message: string } | null;
   isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 };
 type InvoiceQueryState = {
   data: RouterOutputs["billing"]["listInvoices"] | undefined;
   error: { message: string } | null;
   isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 };
 
 type ChargeItem = {
@@ -180,6 +185,87 @@ const APPOINTMENT_STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
+const APPOINTMENT_STATUS_LABELS_AR: Record<string, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم تسجيل الوصول",
+  in_exam: "قيد الفحص",
+  checked_out: "تم تسجيل المغادرة",
+  no_show: "لم يحضر",
+  cancelled: "ملغى",
+};
+
+function appointmentStatusLabel(status: string, isAr: boolean): string {
+  return (
+    (isAr ? APPOINTMENT_STATUS_LABELS_AR : APPOINTMENT_STATUS_LABELS)[status] ??
+    status.replace(/_/g, " ")
+  );
+}
+
+const INVOICE_STATUS_LABELS: Record<string, { en: string; ar: string }> = {
+  draft: { en: "draft", ar: "مسودة" },
+  sent: { en: "sent", ar: "مُرسلة" },
+  paid: { en: "paid", ar: "مدفوعة" },
+  overdue: { en: "overdue", ar: "متأخرة السداد" },
+  void: { en: "void", ar: "ملغاة" },
+};
+
+function invoiceStatusLabel(status: string, isAr: boolean): string {
+  const label = INVOICE_STATUS_LABELS[status];
+  return label ? (isAr ? label.ar : label.en) : status.replace(/_/g, " ");
+}
+
+const STAFF_ROLE_LABELS: Record<string, { en: string; ar: string }> = {
+  admin: { en: "admin", ar: "مدير" },
+  veterinarian: { en: "veterinarian", ar: "طبيب بيطري" },
+  technician: { en: "technician", ar: "فني" },
+  front_desk: { en: "front desk", ar: "الاستقبال" },
+};
+
+function staffRoleLabel(role: string, isAr: boolean): string {
+  const label = STAFF_ROLE_LABELS[role];
+  return label ? (isAr ? label.ar : label.en) : role.replace(/_/g, " ");
+}
+
+const CHARGE_DISPOSITION_LABELS: Record<string, { en: string; ar: string }> = {
+  paid: { en: "paid", ar: "مدفوعة" },
+  accounts_receivable: { en: "pay later", ar: "دفع لاحق" },
+  no_charge: { en: "no charge", ar: "بدون رسوم" },
+};
+
+const HANDOFF_METHOD_LABELS: Record<string, { en: string; ar: string }> = {
+  print: { en: "printed or downloaded", ar: "مطبوعة أو محمّلة" },
+  verbal: { en: "reviewed verbally", ar: "شُرحت شفهيًا" },
+  declined: { en: "owner declined", ar: "رفضها المالك" },
+};
+
+const FOLLOW_UP_LABELS: Record<string, { en: string; ar: string }> = {
+  none: { en: "no follow-up", ar: "لا متابعة" },
+  needed: { en: "follow-up needed", ar: "متابعة مطلوبة" },
+  scheduled: { en: "follow-up scheduled", ar: "متابعة مجدولة" },
+  completed: { en: "completed another way", ar: "أُنجزت بطريقة أخرى" },
+  not_needed: { en: "no longer needed", ar: "لم تعد مطلوبة" },
+};
+
+function enumLabel(
+  labels: Record<string, { en: string; ar: string }>,
+  value: string | null | undefined,
+  isAr: boolean,
+): string {
+  if (!value) return "";
+  const label = labels[value];
+  return label ? (isAr ? label.ar : label.en) : value.replace(/_/g, " ");
+}
+
+const ALLERGY_SEVERITY_AR: Record<string, string> = {
+  mild: "خفيفة",
+  moderate: "متوسطة",
+  severe: "شديدة",
+  "life-threatening": "مهددة للحياة",
+  life_threatening: "مهددة للحياة",
+  unknown: "غير معروفة",
+};
+
 function canManageVisit(role?: string | null): boolean {
   return (
     role === "admin" ||
@@ -211,13 +297,14 @@ function canManageBilling(role?: string | null): boolean {
 
 function nextVisitAction(status: string): {
   label: string;
+  labelAr: string;
   status: "checked_in" | "in_exam";
 } | null {
   if (status === "scheduled" || status === "confirmed") {
-    return { label: "Check in", status: "checked_in" };
+    return { label: "Check in", labelAr: "تسجيل الوصول", status: "checked_in" };
   }
   if (status === "checked_in") {
-    return { label: "Start exam", status: "in_exam" };
+    return { label: "Start exam", labelAr: "بدء الفحص", status: "in_exam" };
   }
   return null;
 }
@@ -230,6 +317,8 @@ function PatientAssignmentPanel({
   clientName: string;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [search, setSearch] = useState("");
   const [selectedPatient, setSelectedPatient] = useState<{
     id: string;
@@ -248,7 +337,7 @@ function PatientAssignmentPanel({
   );
   const attachPatient = trpc.appointments.attachPatient.useMutation({
     onSuccess: async () => {
-      toast.success("Patient attached to visit");
+      toast.success(isAr ? "رُبط المريض بالزيارة" : "Patient attached to visit");
       await Promise.all([
         utils.appointments.getById.invalidate({ id: appointmentId }),
         utils.appointments.list.invalidate(),
@@ -263,12 +352,22 @@ function PatientAssignmentPanel({
       <div className="flex items-start gap-3">
         <UserRound className="mt-0.5 h-5 w-5 shrink-0" />
         <div>
-          <p className="font-medium">Attach a patient before clinical care</p>
+          <p className="font-medium">
+            {isAr
+              ? "اربط مريضًا قبل بدء الرعاية السريرية"
+              : "Attach a patient before clinical care"}
+          </p>
           <p className="mt-1 text-sm">
-            {clientName
-              ? "Choose a patient belonging to " + clientName + "."
-              : "Choose the patient and OpenVPM will attach the matching client."}{" "}
-            The exam cannot start until both records are active and matched.
+            {isAr
+              ? clientName
+                ? `اختر مريضًا يتبع ${clientName}.`
+                : "اختر المريض وسيربط OpenVPM العميل المطابق تلقائيًا."
+              : clientName
+                ? "Choose a patient belonging to " + clientName + "."
+                : "Choose the patient and OpenVPM will attach the matching client."}{" "}
+            {isAr
+              ? "لا يمكن بدء الفحص حتى يكون السجلان نشطين ومتطابقين."
+              : "The exam cannot start until both records are active and matched."}
           </p>
         </div>
       </div>
@@ -281,7 +380,8 @@ function PatientAssignmentPanel({
               <p className="text-xs text-muted-foreground">
                 {[selectedPatient.species, selectedPatient.breed]
                   .filter(Boolean)
-                  .join(" · ") || "Patient details unavailable"}
+                  .join(" · ") ||
+                  (isAr ? "تفاصيل المريض غير متاحة" : "Patient details unavailable")}
                 {selectedPatient.clientFirstName
                   ? " · " +
                     selectedPatient.clientFirstName +
@@ -298,7 +398,7 @@ function PatientAssignmentPanel({
                 disabled={attachPatient.isPending}
                 onClick={() => setSelectedPatient(null)}
               >
-                Change
+                {isAr ? "تغيير" : "Change"}
               </Button>
               <Button
                 type="button"
@@ -312,9 +412,9 @@ function PatientAssignmentPanel({
                 }
               >
                 {attachPatient.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 ) : null}
-                Attach patient
+                {isAr ? "ربط المريض" : "Attach patient"}
               </Button>
             </div>
           </div>
@@ -324,31 +424,51 @@ function PatientAssignmentPanel({
           <Input
             value={search}
             maxLength={APPOINTMENT_PATIENT_SEARCH_MAX_LENGTH}
-            aria-label="Search patient to attach"
+            aria-label={isAr ? "ابحث عن المريض لربطه" : "Search patient to attach"}
             aria-invalid={!searchIsValid}
-            placeholder="Search patient, owner, or breed"
+            placeholder={
+              isAr
+                ? "ابحث باسم المريض أو المالك أو السلالة"
+                : "Search patient, owner, or breed"
+            }
             onChange={(event) => setSearch(event.target.value)}
           />
           {!searchIsValid ? (
             <p className="mt-2 text-xs text-destructive">
-              Patient search is too long.
+              {isAr ? "نص البحث طويل جدًا." : "Patient search is too long."}
             </p>
           ) : patientSearch.error ? (
-            <p className="mt-2 text-xs text-destructive">
-              Patient search failed. Retry before attaching a record.
-            </p>
+            <div
+              role="alert"
+              className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive"
+            >
+              <span>
+                {isAr
+                  ? "تعذّر البحث عن المرضى. أعد المحاولة قبل ربط السجل."
+                  : "Patient search failed. Retry before attaching a record."}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={patientSearch.isFetching}
+                onClick={() => void patientSearch.refetch()}
+              >
+                {isAr ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            </div>
           ) : canSearch && patientSearch.isLoading ? (
             <p className="mt-2 inline-flex items-center gap-2 text-xs">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Searching patients...
+              {isAr ? "جارٍ البحث عن المرضى..." : "Searching patients..."}
             </p>
           ) : canSearch && patientSearch.data?.length === 0 ? (
             <p className="mt-2 text-xs">
-              No active patient matched.{" "}
+              {isAr ? "لا يوجد مريض نشط مطابق." : "No active patient matched."}{" "}
               <Link className="font-medium underline" href="/patients/new">
-                Create the patient record
+                {isAr ? "أنشئ سجل المريض" : "Create the patient record"}
               </Link>{" "}
-              and then return to this visit.
+              {isAr ? "ثم عُد إلى هذه الزيارة." : "and then return to this visit."}
             </p>
           ) : patientSearch.data?.length ? (
             <div className="mt-2 overflow-hidden rounded-md border border-amber-300 bg-background text-foreground dark:border-amber-800">
@@ -356,12 +476,12 @@ function PatientAssignmentPanel({
                 <button
                   type="button"
                   key={patient.id}
-                  className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-left text-sm last:border-0 hover:bg-muted"
+                  className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2 text-start text-sm last:border-0 hover:bg-muted"
                   onClick={() => setSelectedPatient(patient)}
                 >
                   <span>
                     <span className="font-medium">{patient.name}</span>
-                    <span className="ml-2 text-xs text-muted-foreground">
+                    <span className="ms-2 text-xs text-muted-foreground">
                       {[patient.species, patient.breed]
                         .filter(Boolean)
                         .join(" · ")}
@@ -370,7 +490,7 @@ function PatientAssignmentPanel({
                   <span className="text-xs text-muted-foreground">
                     {[patient.clientFirstName, patient.clientLastName]
                       .filter(Boolean)
-                      .join(" ") || "No active client"}
+                      .join(" ") || (isAr ? "لا يوجد عميل نشط" : "No active client")}
                   </span>
                 </button>
               ))}
@@ -444,8 +564,14 @@ function formatClinicDate(value: string, locale?: string): string {
 }
 
 function EncounterLoading() {
+  const { locale } = useTranslation();
   return (
-    <div className="space-y-4 animate-pulse" aria-label="Loading visit workspace">
+    <div
+      className="space-y-4 animate-pulse"
+      role="status"
+      aria-busy="true"
+      aria-label={locale === "ar" ? "جارٍ تحميل مساحة الزيارة" : "Loading visit workspace"}
+    >
       <div className="h-24 rounded-xl border border-border bg-card/80 p-5" />
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="h-64 rounded-xl border border-border bg-card/70 lg:col-span-2" />
@@ -457,6 +583,7 @@ function EncounterLoading() {
 
 export default function EncounterWorkspacePage() {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const params = useParams<{ appointmentId: string }>();
   const { data: session, status: sessionStatus } = useSession();
   const appointmentId = params.appointmentId;
@@ -489,7 +616,7 @@ export default function EncounterWorkspacePage() {
 
   const updateStatus = trpc.appointments.updateStatus.useMutation({
     onSuccess: () => {
-      toast.success("Visit status updated");
+      toast.success(isAr ? "حُدّثت حالة الزيارة" : "Visit status updated");
       utils.appointments.getById.invalidate({ id: appointmentId });
       utils.appointments.list.invalidate();
     },
@@ -504,16 +631,29 @@ export default function EncounterWorkspacePage() {
     return (
       <EmptyState
         icon={AlertCircle}
-        title="Unable to load this visit"
+        title={isAr ? "تعذّر تحميل هذه الزيارة" : "Unable to load this visit"}
         description={
-          appointmentQuery.error?.message ??
-          "The appointment may have been removed or belongs to another clinic."
+          appointmentQuery.error
+            ? isAr
+              ? "حدث خطأ أثناء تحميل الموعد. أعد المحاولة أو ارجع إلى الجدول."
+              : appointmentQuery.error.message
+            : isAr
+              ? "ربما حُذف الموعد أو أنه يتبع عيادة أخرى."
+              : "The appointment may have been removed or belongs to another clinic."
         }
         action={{
-          label: "Back to schedule",
+          label: isAr ? "العودة إلى الجدول" : "Back to schedule",
           onClick: () => window.location.assign("/schedule"),
           icon: ArrowLeft,
         }}
+        secondaryAction={
+          appointmentQuery.error
+            ? {
+                label: isAr ? "إعادة المحاولة" : "Retry",
+                onClick: () => void appointmentQuery.refetch(),
+              }
+            : undefined
+        }
       />
     );
   }
@@ -551,8 +691,8 @@ export default function EncounterWorkspacePage() {
       <div>
         <Button variant="ghost" size="sm" asChild>
           <Link href="/schedule">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to schedule
+            <ArrowLeft className="me-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
+            {isAr ? "العودة إلى الجدول" : "Back to schedule"}
           </Link>
         </Button>
       </div>
@@ -568,22 +708,24 @@ export default function EncounterWorkspacePage() {
       {isAmbulatoryWorkspace && appointment.status === "in_exam" ? (
         <section
           className="rounded-lg border border-primary/20 bg-primary/5 p-4"
-          aria-label="Field billing and documentation"
+          aria-label={isAr ? "الفوترة والتوثيق الميداني" : "Field billing and documentation"}
         >
-          <p className="font-medium">Bill now, finish notes later</p>
+          <p className="font-medium">
+            {isAr ? "افتح الفاتورة الآن وأكمل الملاحظات لاحقًا" : "Bill now, finish notes later"}
+          </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Save any notes you have entered, then prepare charges or take
-            payment. Your clinical record stays unfinished until you return to
-            sign it and complete closeout.
+            {isAr
+              ? "احفظ أي ملاحظات أدخلتها، ثم جهّز الرسوم أو استلم الدفعة. يبقى السجل السريري غير مكتمل حتى تعود لتوقيعه وإتمام الإغلاق."
+              : "Save any notes you have entered, then prepare charges or take payment. Your clinical record stays unfinished until you return to sign it and complete closeout."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {canManageBilling(role) ? (
               <Button variant="outline" size="sm" asChild>
-                <a href="#charge-capture">Charges and payment</a>
+                <a href="#charge-capture">{isAr ? "الرسوم والدفع" : "Charges and payment"}</a>
               </Button>
             ) : null}
             <Button variant="outline" size="sm" asChild>
-              <Link href="/">Unfinished field visits</Link>
+              <Link href="/">{isAr ? "الزيارات الميدانية غير المكتملة" : "Unfinished field visits"}</Link>
             </Button>
           </div>
         </section>
@@ -597,18 +739,19 @@ export default function EncounterWorkspacePage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-heading text-2xl font-semibold">
-                {appointment.patientName ?? "Unassigned visit"}
+                {appointment.patientName ?? (isAr ? "زيارة بلا مريض" : "Unassigned visit")}
               </h1>
               <Badge variant="outline">
-                {APPOINTMENT_STATUS_LABELS[appointment.status] ??
-                  appointment.status}
+                {appointmentStatusLabel(appointment.status, isAr)}
               </Badge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               {appointment.origin === "field"
-                ? "Field visit"
-                : (appointment.typeName ?? "Appointment")}{" "}
-              · {clientName || "No client"}
+                ? isAr
+                  ? "زيارة ميدانية"
+                  : "Field visit"
+                : (appointment.typeName ?? (isAr ? "موعد" : "Appointment"))}{" "}
+              · {clientName || (isAr ? "بلا عميل" : "No client")}
             </p>
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
@@ -642,7 +785,9 @@ export default function EncounterWorkspacePage() {
             }
             title={
               nextAction.status === "in_exam" && missingClinicalTarget
-                ? "Attach a patient before starting the exam."
+                ? isAr
+                  ? "اربط مريضًا قبل بدء الفحص."
+                  : "Attach a patient before starting the exam."
                 : undefined
             }
             onClick={() =>
@@ -653,11 +798,11 @@ export default function EncounterWorkspacePage() {
             }
           >
             {updateStatus.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
             ) : (
-              <Check className="mr-2 h-4 w-4" />
+              <Check className="me-2 h-4 w-4" />
             )}
-            {nextAction.label}
+            {isAr ? nextAction.labelAr : nextAction.label}
           </Button>
         ) : appointment.status === "in_exam" && canManageVisit(role) ? (
           <Button
@@ -667,8 +812,8 @@ export default function EncounterWorkspacePage() {
               closeout?.focus({ preventScroll: true });
             }}
           >
-            <ClipboardCheck className="mr-2 h-4 w-4" />
-            Review closeout
+            <ClipboardCheck className="me-2 h-4 w-4" />
+            {isAr ? "مراجعة إغلاق الزيارة" : "Review closeout"}
           </Button>
         ) : null}
       </header>
@@ -685,15 +830,30 @@ export default function EncounterWorkspacePage() {
 
       {appointment.notes ? (
         <div className="rounded-lg border border-border bg-muted/30 px-4 py-3 text-sm">
-          <span className="font-medium">Visit note:</span> {appointment.notes}
+          <span className="font-medium">{isAr ? "ملاحظة الزيارة:" : "Visit note:"}</span>{" "}
+          <span className="whitespace-pre-wrap">{appointment.notes}</span>
         </div>
       ) : null}
 
       {appointment.origin === "field" &&
-      (recordsSettingsQuery.error || !ambulatoryProfile) ? (
+      (recordsSettingsQuery.error ||
+        (!recordsSettingsQuery.isLoading && !ambulatoryProfile)) ? (
         <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-          Ambulatory settings could not be verified. Clinical writes are locked
-          until the practice profile reloads.
+          <p>
+            {isAr
+              ? "تعذّر التحقق من إعدادات العمل الميداني. الإدخالات السريرية مقفلة حتى يُعاد تحميل ملف العيادة."
+              : "Ambulatory settings could not be verified. Clinical writes are locked until the practice profile reloads."}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-3"
+            disabled={recordsSettingsQuery.isFetching}
+            onClick={() => void recordsSettingsQuery.refetch()}
+          >
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
         </div>
       ) : null}
 
@@ -701,9 +861,11 @@ export default function EncounterWorkspacePage() {
         <div className="flex flex-col gap-6">
           <Card id="clinical-work" className="scroll-mt-4">
             <CardHeader>
-              <CardTitle>Clinical work</CardTitle>
+              <CardTitle>{isAr ? "العمل السريري" : "Clinical work"}</CardTitle>
               <CardDescription>
-                Document and capture visit work without losing the appointment.
+                {isAr
+                  ? "وثّق أعمال الزيارة وسجّلها دون مغادرة الموعد."
+                  : "Document and capture visit work without losing the appointment."}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -716,20 +878,41 @@ export default function EncounterWorkspacePage() {
                 ) : (
                   <EmptyState
                     icon={UserRound}
-                    title="Patient assignment required"
-                    description="A teammate with visit access must attach the active patient and matching client before clinical care begins."
+                    title={isAr ? "يلزم ربط مريض" : "Patient assignment required"}
+                    description={
+                      isAr
+                        ? "يجب على زميل لديه صلاحية الزيارات ربط المريض النشط والعميل المطابق قبل بدء الرعاية السريرية."
+                        : "A teammate with visit access must attach the active patient and matching client before clinical care begins."
+                    }
                     className="p-8"
                   />
                 )
               ) : patientQuery.error ||
                 (!patientQuery.isLoading && !patient) ? (
-                <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-                  Unable to load the patient chart. Refresh before documenting.
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+                >
+                  <p>
+                    {isAr
+                      ? "تعذّر تحميل ملف المريض. أعد المحاولة قبل التوثيق."
+                      : "Unable to load the patient chart. Refresh before documenting."}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-3"
+                    disabled={patientQuery.isFetching}
+                    onClick={() => void patientQuery.refetch()}
+                  >
+                    {isAr ? "إعادة المحاولة" : "Retry"}
+                  </Button>
                 </div>
               ) : patientQuery.isLoading ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading patient context...
+                  {isAr ? "جارٍ تحميل بيانات المريض..." : "Loading patient context..."}
                 </div>
               ) : (
                 <div className="flex flex-col gap-4">
@@ -740,18 +923,21 @@ export default function EncounterWorkspacePage() {
                         <p className="text-sm capitalize text-muted-foreground">
                           {[patient?.species, patient?.breed]
                             .filter(Boolean)
-                            .join(" · ") || "Patient details unavailable"}
+                            .join(" · ") ||
+                            (isAr ? "تفاصيل المريض غير متاحة" : "Patient details unavailable")}
                         </p>
                       </div>
                       {!patient?.allergies.length ? (
-                        <Badge variant="secondary">No recorded allergies</Badge>
+                        <Badge variant="secondary">
+                          {isAr ? "لا توجد حساسية مسجلة" : "No recorded allergies"}
+                        </Badge>
                       ) : null}
                     </div>
                     {patient?.allergies.length ? (
                       <div
                         className="mt-3 grid gap-2"
                         role="alert"
-                        aria-label="Current allergy warnings"
+                        aria-label={isAr ? "تحذيرات الحساسية الحالية" : "Current allergy warnings"}
                       >
                         {patient.allergies.map((allergy) => (
                           <div
@@ -763,11 +949,14 @@ export default function EncounterWorkspacePage() {
                                 {allergy.allergen}
                               </span>
                               <span className="text-xs font-semibold uppercase tracking-wide text-destructive">
-                                {allergy.severity}
+                                {isAr
+                                  ? (ALLERGY_SEVERITY_AR[allergy.severity] ?? allergy.severity)
+                                  : allergy.severity}
                               </span>
                             </div>
                             <p className="mt-1 text-xs text-foreground">
-                              Reaction: {allergy.reaction || "Not documented"}
+                              {isAr ? "التفاعل: " : "Reaction: "}
+                              {allergy.reaction || (isAr ? "غير موثّق" : "Not documented")}
                             </p>
                           </div>
                         ))}
@@ -785,8 +974,8 @@ export default function EncounterWorkspacePage() {
                         <Link
                           href={`/records/replace-soap/${appointment.patientId}?sourceNoteId=${closeoutQuery.data.missingSoapReplacement.sourceNoteId}&return=patient`}
                         >
-                          <FileText className="mr-2 h-4 w-4" />
-                          Create missing SOAP replacement
+                          <FileText className="me-2 h-4 w-4" />
+                          {isAr ? "إنشاء بديل لملاحظة SOAP المفقودة" : "Create missing SOAP replacement"}
                         </Link>
                       </Button>
                     ) : null}
@@ -802,10 +991,14 @@ export default function EncounterWorkspacePage() {
                         <a
                           href={`/records/new-soap/${appointment.patientId}?appointmentId=${appointmentId}`}
                         >
-                          <FileText className="mr-2 h-4 w-4" />
+                          <FileText className="me-2 h-4 w-4" />
                           {closeoutQuery.data?.soapDraft
-                            ? "Resume SOAP draft"
-                            : "Write SOAP note"}
+                            ? isAr
+                              ? "متابعة مسودة SOAP"
+                              : "Resume SOAP draft"
+                            : isAr
+                              ? "كتابة ملاحظة SOAP"
+                              : "Write SOAP note"}
                         </a>
                       </Button>
                     ) : null}
@@ -816,8 +1009,8 @@ export default function EncounterWorkspacePage() {
                         <Link
                           href={`/records?patientId=${appointment.patientId}&appointmentId=${appointmentId}&tab=prescriptions&new=1`}
                         >
-                          <Pill className="mr-2 h-4 w-4" />
-                          Prescribe
+                          <Pill className="me-2 h-4 w-4" />
+                          {isAr ? "وصفة" : "Prescribe"}
                         </Link>
                       </Button>
                     ) : null}
@@ -828,8 +1021,8 @@ export default function EncounterWorkspacePage() {
                             <Link
                               href={`/records?patientId=${appointment.patientId}&appointmentId=${appointmentId}&tab=vaccinations&new=1`}
                             >
-                              <Syringe className="mr-2 h-4 w-4" />
-                              Vaccination
+                              <Syringe className="me-2 h-4 w-4" />
+                              {isAr ? "تطعيم" : "Vaccination"}
                             </Link>
                           </Button>
                         ) : null}
@@ -837,8 +1030,8 @@ export default function EncounterWorkspacePage() {
                           <Link
                             href={`/records?patientId=${appointment.patientId}&appointmentId=${appointmentId}&tab=labResults&new=1`}
                           >
-                            <FlaskConical className="mr-2 h-4 w-4" />
-                            Lab result
+                            <FlaskConical className="me-2 h-4 w-4" />
+                            {isAr ? "نتيجة مختبر" : "Lab result"}
                           </Link>
                         </Button>
                       </>
@@ -848,15 +1041,15 @@ export default function EncounterWorkspacePage() {
                         <Link
                           href={`/records?patientId=${appointment.patientId}&appointmentId=${appointmentId}&tab=procedures&new=1`}
                         >
-                          <Scissors className="mr-2 h-4 w-4" />
-                          Procedure
+                          <Scissors className="me-2 h-4 w-4" />
+                          {isAr ? "إجراء" : "Procedure"}
                         </Link>
                       </Button>
                     ) : null}
                     <Button size="sm" variant="outline" asChild>
                       <Link href={`/patients/${appointment.patientId}`}>
-                        <ClipboardList className="mr-2 h-4 w-4" />
-                        Open patient chart
+                        <ClipboardList className="me-2 h-4 w-4" />
+                        {isAr ? "فتح ملف المريض" : "Open patient chart"}
                       </Link>
                     </Button>
                     {canManageVisit(role) ? (
@@ -874,10 +1067,9 @@ export default function EncounterWorkspacePage() {
                   </div>
 
                   <p className="text-xs text-muted-foreground">
-                    Use these visit actions so SOAP notes, prescriptions,
-                    vaccinations, lab results, procedures, photos, and
-                    signatures stay linked to this appointment and its charge
-                    reconciliation.
+                    {isAr
+                      ? "استخدم إجراءات الزيارة هذه لتبقى ملاحظات SOAP والوصفات والتطعيمات ونتائج المختبر والإجراءات والصور والتواقيع مرتبطة بهذا الموعد ومطابقة رسومه."
+                      : "Use these visit actions so SOAP notes, prescriptions, vaccinations, lab results, procedures, photos, and signatures stay linked to this appointment and its charge reconciliation."}
                   </p>
                 </div>
               )}
@@ -947,7 +1139,9 @@ export default function EncounterWorkspacePage() {
               appointmentId={appointment.id}
               clientId={appointment.clientId}
               patientId={appointment.patientId}
-              patientName={appointment.patientName ?? "Patient"}
+              patientName={appointment.patientName ?? (isAr ? "المريض" : "Patient")}
+              clinicCurrency={taxConfigQuery.data?.currency}
+              country={taxConfigQuery.data?.country}
             />
           ) : null}
 
@@ -990,13 +1184,19 @@ export default function EncounterWorkspacePage() {
             appointmentId={appointmentId}
             clientId={appointment.clientId}
             patientId={appointment.patientId}
-            lock={getChargeCaptureLock({
-              roleCanManageBilling: canManageBilling(role),
-              appointmentStatus: appointment.status,
-              appointmentStatusLabel:
-                APPOINTMENT_STATUS_LABELS[appointment.status],
-              closeoutStatus: closeoutQuery.data?.closeout?.status,
-            })}
+            lock={localizeChargeCaptureLock(
+              getChargeCaptureLock({
+                roleCanManageBilling: canManageBilling(role),
+                appointmentStatus: appointment.status,
+                appointmentStatusLabel: appointmentStatusLabel(
+                  appointment.status,
+                  false,
+                ),
+                closeoutStatus: closeoutQuery.data?.closeout?.status,
+              }),
+              appointment.status,
+              isAr,
+            )}
             activeInvoice={
               activeInvoices[0]
                 ? {
@@ -1017,6 +1217,86 @@ export default function EncounterWorkspacePage() {
   );
 }
 
+const PRE_EXAM_STATUSES = new Set(["scheduled", "confirmed", "checked_in"]);
+
+function localizeChargeCaptureLock(
+  lock: ChargeCaptureLock | null,
+  appointmentStatus: string,
+  isAr: boolean,
+): ChargeCaptureLock | null {
+  if (!lock || !isAr) return lock;
+  const status = appointmentStatusLabel(appointmentStatus, true);
+  const message =
+    lock.reason === "role"
+      ? "تسجيل الرسوم للعرض فقط لدورك. يمكن لزميل من الإدارة أو الاستقبال إضافة الرسوم وإنشاء الفاتورة."
+      : lock.reason === "closed_out"
+        ? "تسجيل الرسوم مغلق لأن إغلاق هذه الزيارة مكتمل."
+        : PRE_EXAM_STATUSES.has(appointmentStatus)
+          ? `تُفتح الرسوم عند بدء فحص الزيارة. حالة الزيارة الحالية: ${status}.`
+          : `لا يمكن إضافة الرسوم إلا أثناء الفحص. حالة الزيارة الحالية: ${status}.`;
+  return { ...lock, message };
+}
+
+/** Arabic copy for the shared visit-completion guidance, keyed by its English title. */
+const VISIT_COMPLETION_COPY_AR: Record<string, { title: string; description: string }> = {
+  "Visit complete": {
+    title: "اكتملت الزيارة",
+    description: "سُجّل التسليم السريري وحالة الفوترة وتسجيل المغادرة.",
+  },
+  "Attach the patient": {
+    title: "اربط المريض",
+    description: "أكّد المريض والعميل قبل توثيق الرعاية السريرية.",
+  },
+  "Start the exam": {
+    title: "ابدأ الفحص",
+    description: "استخدم إجراء حالة الزيارة في الأعلى قبل توثيق هذه الزيارة أو فوترتها.",
+  },
+  "Confirming visit state": {
+    title: "جارٍ التحقق من حالة الزيارة",
+    description: "يتحقق OpenVPM من التوثيق والفواتير والأعمال المنجزة قبل اقتراح الخطوة التالية.",
+  },
+  "Document the clinical visit": {
+    title: "وثّق الزيارة السريرية",
+    description: "اكتب ملاحظة SOAP واعتمدها، أو سجّل استثناءً موثقًا لزيارة معفاة.",
+  },
+  "Clinical documentation needs a veterinarian": {
+    title: "التوثيق السريري يحتاج طبيبًا بيطريًا",
+    description: "يجب على طبيب بيطري أو مدير إكمال ملاحظة SOAP أو الاستثناء الموثق.",
+  },
+  "Capture the visit charges": {
+    title: "سجّل رسوم الزيارة",
+    description: "أضف الخدمات المنفذة والمنتجات المصروفة، ثم احفظ مسودة الفاتورة المرتبطة بالزيارة.",
+  },
+  "Billing needs the front desk": {
+    title: "الفوترة تحتاج الاستقبال",
+    description: "يجب على مدير أو موظف استقبال تسجيل الرسوم أو توثيق الإعفاء من الرسوم.",
+  },
+  "Reconcile performed work": {
+    title: "طابق الأعمال المنجزة",
+    description: "اربط كل عمل منجز ببند الفاتورة المحفوظ أو سجّل استثناءً منسوبًا لصاحبه.",
+  },
+  "Performed work needs reconciliation": {
+    title: "الأعمال المنجزة تحتاج مطابقة",
+    description: "يجب على زميل في الزيارة ربط كل عمل منجز بالفوترة أو تسجيل استثناء منسوب.",
+  },
+  "Finalize the owner handoff": {
+    title: "اعتمد التسليم للمالك",
+    description: "أكّد التعليمات والوصفات والمتابعة قبل توقيع سجل الخروج الدائم.",
+  },
+  "Owner handoff needs a clinical teammate": {
+    title: "التسليم للمالك يحتاج زميلًا سريريًا",
+    description: "يجب على زميل مخوّل إكمال تعليمات الخروج واعتمادها.",
+  },
+  "Complete checkout": {
+    title: "أكمل تسجيل المغادرة",
+    description: "أكّد الدفع أو الدفع اللاحق وسجّل طريقة استلام المالك للتعليمات.",
+  },
+  "Checkout needs an authorized teammate": {
+    title: "تسجيل المغادرة يحتاج زميلًا مخوّلًا",
+    description: "يجب على زميل مخوّل تسجيل حالة الفوترة وطريقة التسليم للمالك.",
+  },
+};
+
 function VisitCompletionGuide({
   appointmentId,
   appointmentStatus,
@@ -1034,6 +1314,8 @@ function VisitCompletionGuide({
   invoicesQuery: InvoiceQueryState;
   hasActiveInvoice: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const reconciliation = trpc.encounters.getVisitReconciliation.useQuery(
     { appointmentId },
     { enabled: Boolean(appointmentId && patientId) },
@@ -1070,12 +1352,36 @@ function VisitCompletionGuide({
     canManageBilling: canManageBilling(role),
     canManageVisit: canManageVisit(role),
   });
+  const actionCopy = (isAr ? VISIT_COMPLETION_COPY_AR[action.title] : null) ?? {
+    title: action.title,
+    description: action.description,
+  };
   const steps = [
-    { label: "Clinical record", complete: clinicalRecordComplete },
-    { label: "Visit charges", complete: billingComplete },
-    { label: "Reconcile work", complete: reconciliationComplete },
-    { label: "Owner handoff", complete: handoffComplete },
-    { label: "Checkout", complete: completed },
+    {
+      key: "clinical",
+      label: isAr ? "السجل السريري" : "Clinical record",
+      complete: clinicalRecordComplete,
+    },
+    {
+      key: "charges",
+      label: isAr ? "رسوم الزيارة" : "Visit charges",
+      complete: billingComplete,
+    },
+    {
+      key: "reconcile",
+      label: isAr ? "مطابقة الأعمال" : "Reconcile work",
+      complete: reconciliationComplete,
+    },
+    {
+      key: "handoff",
+      label: isAr ? "التسليم للمالك" : "Owner handoff",
+      complete: handoffComplete,
+    },
+    {
+      key: "checkout",
+      label: isAr ? "تسجيل المغادرة" : "Checkout",
+      complete: completed,
+    },
   ];
   const actionHref =
     action.target === "patient"
@@ -1093,19 +1399,19 @@ function VisitCompletionGuide({
                 : null;
   const actionLabel =
     action.target === "patient"
-      ? "Attach patient"
+      ? isAr ? "ربط المريض" : "Attach patient"
       : action.target === "soap"
-        ? "Write SOAP note"
+        ? isAr ? "كتابة ملاحظة SOAP" : "Write SOAP note"
         : action.target === "charge_capture"
-          ? "Capture charges"
+          ? isAr ? "تسجيل الرسوم" : "Capture charges"
           : action.target === "reconciliation"
-            ? "Reconcile work"
+            ? isAr ? "مطابقة الأعمال" : "Reconcile work"
             : action.target === "closeout"
               ? handoffComplete
-                ? "Complete checkout"
-                : "Finish owner handoff"
+                ? isAr ? "إكمال تسجيل المغادرة" : "Complete checkout"
+                : isAr ? "إنهاء التسليم للمالك" : "Finish owner handoff"
               : action.target === "complete"
-                ? "Back to schedule"
+                ? isAr ? "العودة إلى الجدول" : "Back to schedule"
                 : null;
 
   return (
@@ -1114,11 +1420,11 @@ function VisitCompletionGuide({
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-primary">
-              Finish this visit
+              {isAr ? "أنهِ هذه الزيارة" : "Finish this visit"}
             </p>
-            <CardTitle className="mt-1">{action.title}</CardTitle>
+            <CardTitle className="mt-1">{actionCopy.title}</CardTitle>
             <CardDescription className="mt-1 max-w-2xl">
-              {action.description}
+              {actionCopy.description}
             </CardDescription>
           </div>
           {actionHref && actionLabel ? (
@@ -1126,43 +1432,75 @@ function VisitCompletionGuide({
               <Button asChild>
                 <a href={actionHref}>
                   {actionLabel}
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight className="ms-2 h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                 </a>
               </Button>
               {action.target === "charge_capture" ? (
                 <Button variant="ghost" asChild>
-                  <a href="#visit-closeout">No charge? Continue handoff</a>
+                  <a href="#visit-closeout">
+                    {isAr ? "بدون رسوم؟ تابع التسليم" : "No charge? Continue handoff"}
+                  </a>
                 </Button>
               ) : null}
             </div>
           ) : action.target === "loading" ? (
-            <div className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <div
+              className="inline-flex items-center gap-2 text-sm text-muted-foreground"
+              role="status"
+            >
               <Loader2 className="h-4 w-4 animate-spin" />
-              Checking visit
+              {isAr ? "جارٍ التحقق من الزيارة" : "Checking visit"}
             </div>
           ) : null}
         </div>
         {action.target === "soap" ? (
           <p className="text-xs text-muted-foreground">
-            Truly exempt visit? Use the documented SOAP exception in Visit
-            closeout instead.
+            {isAr
+              ? "زيارة معفاة فعلًا؟ استخدم استثناء SOAP الموثق في إغلاق الزيارة بدلًا من ذلك."
+              : "Truly exempt visit? Use the documented SOAP exception in Visit closeout instead."}
           </p>
         ) : action.target === "charge_capture" ? (
           <p className="text-xs text-muted-foreground">
-            OpenVPM will not bill a suggestion automatically. A teammate must
-            add and save each charge, or document a no-charge disposition at
-            checkout.
+            {isAr
+              ? "لا يفوتر OpenVPM أي اقتراح تلقائيًا. يجب على أحد الزملاء إضافة كل رسم وحفظه، أو توثيق الإعفاء من الرسوم عند تسجيل المغادرة."
+              : "OpenVPM will not bill a suggestion automatically. A teammate must add and save each charge, or document a no-charge disposition at checkout."}
           </p>
+        ) : null}
+        {reconciliation.error ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+          >
+            <span>
+              {isAr
+                ? "تعذّر التحقق من مطابقة الأعمال المنجزة."
+                : "Performed-work reconciliation could not be verified."}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={reconciliation.isFetching}
+              onClick={() => void reconciliation.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
+          </div>
         ) : null}
       </CardHeader>
       <CardContent>
         <ol
           className="grid gap-2 sm:grid-cols-5"
-          aria-label="Visit completion progress"
+          aria-label={isAr ? "تقدّم إكمال الزيارة" : "Visit completion progress"}
         >
           {steps.map((step, index) => (
             <li
-              key={step.label}
+              key={step.key}
+              aria-current={
+                !step.complete && steps.findIndex((s) => !s.complete) === index
+                  ? "step"
+                  : undefined
+              }
               className="flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
             >
               <span
@@ -1172,7 +1510,16 @@ function VisitCompletionGuide({
                     : "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground"
                 }
               >
-                {step.complete ? <Check className="h-3 w-3" /> : index + 1}
+                {step.complete ? (
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <span className="sr-only">
+                {step.complete
+                  ? isAr ? "مكتملة: " : "Complete: "
+                  : isAr ? "غير مكتملة: " : "Not complete: "}
               </span>
               <span
                 className={
@@ -1224,6 +1571,8 @@ function VisitCloseout({
   soapPlan?: string;
 }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const utils = trpc.useUtils();
   const isOnline = useOnlineStatus();
   const [compactExpanded, setCompactExpanded] = useState(!compact);
@@ -1405,7 +1754,7 @@ function VisitCloseout({
       conflictRef.current = false;
       setConflictRevision(null);
       setDraftSaveState("saved");
-      toast.success("Clinical handoff finalized");
+      toast.success(isAr ? "اعتُمد التسليم السريري" : "Clinical handoff finalized");
       await refresh();
     },
     onError: async (error) => {
@@ -1426,7 +1775,7 @@ function VisitCloseout({
   });
   const completeVisit = trpc.encounters.completeVisit.useMutation({
     onSuccess: async () => {
-      toast.success("Visit completed safely");
+      toast.success(isAr ? "اكتملت الزيارة بنجاح" : "Visit completed safely");
       await refresh();
     },
     onError: (error) => toast.error(error.message),
@@ -1434,7 +1783,9 @@ function VisitCloseout({
   const reopenClinical = trpc.encounters.reopenClinical.useMutation({
     onSuccess: async () => {
       toast.success(
-        "Amendment draft started; the signed handoff remains active",
+        isAr
+          ? "بدأت مسودة التعديل؛ يبقى التسليم الموقّع ساريًا"
+          : "Amendment draft started; the signed handoff remains active",
       );
       setAmendmentReason("");
       await refresh();
@@ -1444,7 +1795,11 @@ function VisitCloseout({
   const resolveNeededFollowUp =
     trpc.encounters.resolveNeededFollowUp.useMutation({
       onSuccess: async () => {
-        toast.success("Follow-up obligation resolved with attribution");
+        toast.success(
+          isAr
+            ? "حُلّت المتابعة المطلوبة ونُسبت إلى صاحبها"
+            : "Follow-up obligation resolved with attribution",
+        );
         setFollowUpResolution("");
         setResolutionAppointmentId("");
         setResolutionNotes("");
@@ -1483,7 +1838,11 @@ function VisitCloseout({
       plan: normalizedSoapPlan,
       instructions: normalizedSoapPlan,
     });
-    toast.success("Plan copied to owner instructions for review");
+    toast.success(
+      isAr
+        ? "نُسخت الخطة إلى تعليمات المالك للمراجعة"
+        : "Plan copied to owner instructions for review",
+    );
   }
   const persistCloseoutDraft = useCallback(async () => {
     if (!draftInitializedRef.current || clinicalLocked || !canDraftClinical) {
@@ -1543,14 +1902,18 @@ function VisitCloseout({
           }
           setDraftSaveState("conflict");
           toast.error(
-            "Closeout changed in another session. Your local work is still here.",
+            isAr
+              ? "تغيّر الإغلاق في جلسة أخرى. عملك المحلي ما زال هنا."
+              : "Closeout changed in another session. Your local work is still here.",
           );
         } else {
           setDraftSaveState("error");
           toast.error(
             error instanceof Error
               ? error.message
-              : "Clinical closeout draft could not be saved",
+              : isAr
+                ? "تعذّر حفظ مسودة الإغلاق السريري"
+                : "Clinical closeout draft could not be saved",
           );
         }
         return null;
@@ -1562,6 +1925,7 @@ function VisitCloseout({
     appointmentId,
     canDraftClinical,
     clinicalLocked,
+    isAr,
     utils.encounters.getCloseout,
   ]);
 
@@ -1613,7 +1977,9 @@ function VisitCloseout({
 
   useUnsavedChangesGuard(
     closeoutNeedsLeaveGuard(),
-    "This closeout has changes that are not saved on the server. Leave and lose those changes?",
+    isAr
+      ? "في هذا الإغلاق تغييرات لم تُحفظ على الخادم. هل تريد المغادرة وفقدانها؟"
+      : "This closeout has changes that are not saved on the server. Leave and lose those changes?",
   );
 
   async function finalizeClinicalHandoff() {
@@ -1661,6 +2027,18 @@ function VisitCloseout({
   };
 
   async function restoreServerCloseoutDraft() {
+    if (
+      !(await confirm({
+        title: isAr ? "استخدام نسخة الخادم؟" : "Use the server version?",
+        description: isAr
+          ? "ستُستبدل الحقول المحلية الظاهرة بأحدث نسخة محفوظة على الخادم، وستفقد تعديلاتك غير المحفوظة."
+          : "The local fields shown below will be replaced with the newest server version. Your unsaved edits will be lost.",
+        confirmLabel: isAr ? "استخدام نسخة الخادم" : "Use server version",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     try {
       const latest = await utils.encounters.getCloseout.fetch({
         appointmentId,
@@ -1678,14 +2056,32 @@ function VisitCloseout({
       toast.error(
         error instanceof Error
           ? error.message
-          : "The server closeout could not be loaded",
+          : isAr
+            ? "تعذّر تحميل إغلاق الخادم"
+            : "The server closeout could not be loaded",
       );
     }
   }
 
   async function overwriteServerCloseoutDraft() {
     if (!window.navigator.onLine) {
-      toast.error("Reconnect before replacing the server closeout draft");
+      toast.error(
+        isAr
+          ? "أعد الاتصال قبل استبدال مسودة الإغلاق على الخادم"
+          : "Reconnect before replacing the server closeout draft",
+      );
+      return;
+    }
+    if (
+      !(await confirm({
+        title: isAr ? "استبدال نسخة الخادم؟" : "Overwrite the server version?",
+        description: isAr
+          ? "ستحل نسختك المحلية محل التغييرات التي حُفظت من جلسة أخرى. لا يمكن التراجع عن ذلك."
+          : "Your local version will replace the changes saved from another session. This cannot be undone.",
+        confirmLabel: isAr ? "استبدال بالنسخة المحلية" : "Overwrite with local version",
+        destructive: true,
+      }))
+    ) {
       return;
     }
     try {
@@ -1703,7 +2099,9 @@ function VisitCloseout({
       toast.error(
         error instanceof Error
           ? error.message
-          : "The local closeout could not replace the server draft",
+          : isAr
+            ? "تعذّر استبدال مسودة الخادم بالإغلاق المحلي"
+            : "The local closeout could not replace the server draft",
       );
     }
   }
@@ -1757,9 +2155,15 @@ function VisitCloseout({
       }).save(
         `discharge_${(appointment.patientName ?? "patient").replace(/\s+/g, "_")}.pdf`,
       );
-      toast.success("Discharge instructions downloaded");
+      toast.success(
+        isAr ? "نُزّلت تعليمات الخروج" : "Discharge instructions downloaded",
+      );
     } catch {
-      toast.error("Discharge instructions could not be generated");
+      toast.error(
+        isAr
+          ? "تعذّر إنشاء تعليمات الخروج"
+          : "Discharge instructions could not be generated",
+      );
     }
   }
 
@@ -1814,18 +2218,29 @@ function VisitCloseout({
       }).save(
         `discharge_${(appointment.patientName ?? "patient").replace(/\s+/g, "_")}_revision_${amendment.priorRevision}.pdf`,
       );
-      toast.success(`Discharge revision ${amendment.priorRevision} downloaded`);
+      toast.success(
+        isAr
+          ? `نُزّلت المراجعة ${amendment.priorRevision} من تعليمات الخروج`
+          : `Discharge revision ${amendment.priorRevision} downloaded`,
+      );
     } catch {
-      toast.error("Prior discharge instructions could not be generated");
+      toast.error(
+        isAr
+          ? "تعذّر إنشاء تعليمات الخروج السابقة"
+          : "Prior discharge instructions could not be generated",
+      );
     }
   }
 
   if (closeoutQuery.isLoading) {
     return (
       <Card id="visit-closeout">
-        <CardContent className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
+        <CardContent
+          className="flex items-center gap-2 p-6 text-sm text-muted-foreground"
+          role="status"
+        >
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading closeout readiness...
+          {isAr ? "جارٍ تحميل جاهزية الإغلاق..." : "Loading closeout readiness..."}
         </CardContent>
       </Card>
     );
@@ -1834,12 +2249,30 @@ function VisitCloseout({
     return (
       <Card id="visit-closeout" className="border-destructive">
         <CardHeader>
-          <CardTitle>Visit closeout unavailable</CardTitle>
+          <CardTitle>
+            {isAr ? "إغلاق الزيارة غير متاح" : "Visit closeout unavailable"}
+          </CardTitle>
           <CardDescription className="text-destructive">
-            {closeoutQuery.error?.message ??
-              "Readiness could not be verified. The visit cannot be checked out."}
+            {isAr
+              ? "تعذّر التحقق من الجاهزية. لا يمكن تسجيل مغادرة الزيارة."
+              : (closeoutQuery.error?.message ??
+                "Readiness could not be verified. The visit cannot be checked out.")}
           </CardDescription>
         </CardHeader>
+        <CardContent>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={closeoutQuery.isFetching}
+            onClick={() => void closeoutQuery.refetch()}
+          >
+            {closeoutQuery.isFetching ? (
+              <Loader2 className="me-2 h-4 w-4 animate-spin" />
+            ) : null}
+            {isAr ? "إعادة المحاولة" : "Retry"}
+          </Button>
+        </CardContent>
       </Card>
     );
   }
@@ -1849,37 +2282,51 @@ function VisitCloseout({
     : !signedClinical
       ? [
           appointment.status !== "in_exam" && !amendingClinical
-            ? "Start the exam"
+            ? isAr ? "ابدأ الفحص" : "Start the exam"
             : null,
           data.soapDraft
-            ? "Finalize or discard the SOAP draft"
+            ? isAr ? "اعتمد مسودة SOAP أو احذفها" : "Finalize or discard the SOAP draft"
             : data.linkedSoapCount === 0 && !documentationExceptionReason.trim()
-              ? "Link SOAP documentation or record an exception"
+              ? isAr
+                ? "اربط توثيق SOAP أو سجّل استثناءً"
+                : "Link SOAP documentation or record an exception"
               : null,
           !dischargeInstructions.trim() && !noInstructionsReason.trim()
-            ? "Prepare owner home-care instructions"
+            ? isAr
+              ? "جهّز تعليمات الرعاية المنزلية للمالك"
+              : "Prepare owner home-care instructions"
             : null,
           !prescriptionDisposition
-            ? "Confirm prescription disposition"
+            ? isAr ? "أكّد حالة الوصفة" : "Confirm prescription disposition"
             : data.activeMedications.length > 0 &&
                 prescriptionDisposition !== "prescribed"
-              ? "Include linked prescriptions in the handoff"
+              ? isAr
+                ? "أدرج الوصفات المرتبطة في التسليم"
+                : "Include linked prescriptions in the handoff"
               : data.activeMedications.length === 0 &&
                   prescriptionDisposition !== "not_needed"
-                ? "Confirm that no prescription is needed"
+                ? isAr
+                  ? "أكّد عدم الحاجة إلى وصفة"
+                  : "Confirm that no prescription is needed"
                 : null,
           !followUpDisposition
-            ? "Confirm follow-up disposition"
+            ? isAr ? "أكّد حالة المتابعة" : "Confirm follow-up disposition"
             : followUpDisposition === "scheduled" && !followUpAppointmentId
-              ? "Choose the scheduled follow-up"
+              ? isAr ? "اختر موعد المتابعة المجدول" : "Choose the scheduled follow-up"
               : followUpDisposition === "needed" &&
                   (!followUpDueDate || !followUpAssignedTo)
-                ? "Set a due date and accountable follow-up owner"
+                ? isAr
+                  ? "حدّد تاريخ الاستحقاق والمسؤول عن المتابعة"
+                  : "Set a due date and accountable follow-up owner"
                 : null,
         ].filter((action): action is string => Boolean(action))
       : [
-          !chargeDisposition ? "Resolve billing disposition" : null,
-          !handoffMethod ? "Record the owner handoff method" : null,
+          !chargeDisposition
+            ? isAr ? "حدّد حالة الفوترة" : "Resolve billing disposition"
+            : null,
+          !handoffMethod
+            ? isAr ? "سجّل طريقة التسليم للمالك" : "Record the owner handoff method"
+            : null,
         ].filter((action): action is string => Boolean(action));
 
   if (compact && !compactExpanded) {
@@ -1888,20 +2335,21 @@ function VisitCloseout({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>Finish field visit</CardTitle>
+              <CardTitle>{isAr ? "إنهاء الزيارة الميدانية" : "Finish field visit"}</CardTitle>
               <CardDescription>
-                Review only the clinical, billing, or owner-handoff decisions
-                still needed before safe checkout.
+                {isAr
+                  ? "راجع فقط القرارات السريرية أو قرارات الفوترة أو التسليم للمالك المتبقية قبل تسجيل المغادرة الآمن."
+                  : "Review only the clinical, billing, or owner-handoff decisions still needed before safe checkout."}
               </CardDescription>
             </div>
             <Badge variant={isCompleted ? "success" : "outline"}>
               {isCompleted
-                ? "Completed"
+                ? isAr ? "مكتملة" : "Completed"
                 : signedClinical
-                  ? "Clinical instructions signed"
+                  ? isAr ? "التعليمات السريرية موقّعة" : "Clinical instructions signed"
                   : closeout
-                    ? "Draft saved"
-                    : "Ready for review"}
+                    ? isAr ? "المسودة محفوظة" : "Draft saved"
+                    : isAr ? "جاهزة للمراجعة" : "Ready for review"}
             </Badge>
           </div>
         </CardHeader>
@@ -1909,8 +2357,15 @@ function VisitCloseout({
           {compactPendingActions.length > 0 ? (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
               <p className="text-sm font-medium">
-                {compactPendingActions.length} decision
-                {compactPendingActions.length === 1 ? "" : "s"} still needed
+                {isAr
+                  ? compactPendingActions.length === 1
+                    ? "يتبقى قرار واحد"
+                    : compactPendingActions.length === 2
+                      ? "يتبقى قراران"
+                      : compactPendingActions.length <= 10
+                        ? `يتبقى ${compactPendingActions.length} قرارات`
+                        : `يتبقى ${compactPendingActions.length} قرارًا`
+                  : `${compactPendingActions.length} decision${compactPendingActions.length === 1 ? "" : "s"} still needed`}
               </p>
               <ul className="mt-2 grid gap-1 text-sm text-muted-foreground sm:grid-cols-2">
                 {compactPendingActions.map((action) => (
@@ -1924,18 +2379,29 @@ function VisitCloseout({
           ) : (
             <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
               {isCompleted
-                ? "The field visit has a durable clinical and operational closeout."
-                : "Visible field decisions are complete. Review the final server-validated safety checks."}
+                ? isAr
+                  ? "للزيارة الميدانية إغلاق سريري وتشغيلي دائم."
+                  : "The field visit has a durable clinical and operational closeout."
+                : isAr
+                  ? "اكتملت القرارات الميدانية الظاهرة. راجع فحوص السلامة النهائية التي يتحقق منها الخادم."
+                  : "Visible field decisions are complete. Review the final server-validated safety checks."}
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="max-w-2xl text-sm text-muted-foreground">
-              SOAP, performed-work reconciliation, and payment controls remain
-              enforced. Only outstanding field decisions are surfaced here.
+              {isAr
+                ? "تبقى ضوابط SOAP ومطابقة الأعمال المنجزة والدفع مطبّقة. لا يظهر هنا سوى القرارات الميدانية المتبقية."
+                : "SOAP, performed-work reconciliation, and payment controls remain enforced. Only outstanding field decisions are surfaced here."}
             </p>
-            <Button type="button" onClick={() => setCompactExpanded(true)}>
-              <ClipboardCheck className="mr-2 h-4 w-4" />
-              {isCompleted ? "View closeout" : "Review and finish"}
+            <Button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setCompactExpanded(true)}
+            >
+              <ClipboardCheck className="me-2 h-4 w-4" />
+              {isCompleted
+                ? isAr ? "عرض الإغلاق" : "View closeout"
+                : isAr ? "مراجعة وإنهاء" : "Review and finish"}
             </Button>
           </div>
         </CardContent>
@@ -1949,35 +2415,42 @@ function VisitCloseout({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle>
-              {compact ? "Finish field visit" : "Visit closeout"}
+              {compact
+                ? isAr ? "إنهاء الزيارة الميدانية" : "Finish field visit"
+                : isAr ? "إغلاق الزيارة" : "Visit closeout"}
             </CardTitle>
             <CardDescription>
               {compact
-                ? "Resolve the remaining owner, clinical, and billing decisions without bypassing checkout safeguards."
-                : "Finalize clinical instructions, then verify billing and owner handoff before checkout."}
+                ? isAr
+                  ? "أنهِ القرارات المتبقية الخاصة بالمالك والجانب السريري والفوترة دون تجاوز ضوابط تسجيل المغادرة."
+                  : "Resolve the remaining owner, clinical, and billing decisions without bypassing checkout safeguards."
+                : isAr
+                  ? "اعتمد التعليمات السريرية، ثم تحقّق من الفوترة والتسليم للمالك قبل تسجيل المغادرة."
+                  : "Finalize clinical instructions, then verify billing and owner handoff before checkout."}
             </CardDescription>
           </div>
           <Badge variant={isCompleted ? "success" : "outline"}>
             {amendingClinical
               ? isCompleted
-                ? "Completed · amendment draft"
-                : "Signed · amendment draft"
+                ? isAr ? "مكتملة · مسودة تعديل" : "Completed · amendment draft"
+                : isAr ? "موقّعة · مسودة تعديل" : "Signed · amendment draft"
               : isCompleted
-                ? "Completed"
+                ? isAr ? "مكتملة" : "Completed"
                 : clinicalLocked
-                  ? "Clinical handoff finalized"
+                  ? isAr ? "اعتُمد التسليم السريري" : "Clinical handoff finalized"
                   : closeout
-                    ? "Draft saved"
-                    : "Not started"}
+                    ? isAr ? "المسودة محفوظة" : "Draft saved"
+                    : isAr ? "لم يبدأ" : "Not started"}
           </Badge>
           {compact ? (
             <Button
               type="button"
               size="sm"
               variant="ghost"
+              aria-expanded={true}
               onClick={() => setCompactExpanded(false)}
             >
-              Collapse
+              {isAr ? "طيّ" : "Collapse"}
             </Button>
           ) : null}
         </div>
@@ -1985,33 +2458,43 @@ function VisitCloseout({
       <CardContent className="space-y-6">
         <div className="grid gap-3 sm:grid-cols-3">
           <ReadinessTile
-            label="Clinical note"
+            label={isAr ? "الملاحظة السريرية" : "Clinical note"}
             value={
               data.soapDraft
-                ? `Draft in progress · revision ${data.soapDraft.revision}`
+                ? isAr
+                  ? `مسودة قيد العمل · المراجعة ${data.soapDraft.revision}`
+                  : `Draft in progress · revision ${data.soapDraft.revision}`
                 : data.linkedSoapCount > 0
-                  ? `${data.linkedSoapCount} linked SOAP note${data.linkedSoapCount === 1 ? "" : "s"}`
+                  ? isAr
+                    ? `ملاحظات SOAP المرتبطة: ${data.linkedSoapCount}`
+                    : `${data.linkedSoapCount} linked SOAP note${data.linkedSoapCount === 1 ? "" : "s"}`
                   : closeout?.documentationExceptionReason
-                    ? "Documented exception"
+                    ? isAr ? "استثناء موثّق" : "Documented exception"
                     : data.missingSoapReplacement
-                      ? "Replacement or exception needed"
-                      : "Missing"
+                      ? isAr
+                        ? "يلزم بديل أو استثناء"
+                        : "Replacement or exception needed"
+                      : isAr ? "غير موجودة" : "Missing"
             }
           />
           <ReadinessTile
-            label="Visit medications"
+            label={isAr ? "أدوية الزيارة" : "Visit medications"}
             value={
               data.activeMedications.length > 0
-                ? `${data.activeMedications.length} active linked prescription${data.activeMedications.length === 1 ? "" : "s"}`
-                : "None linked"
+                ? isAr
+                  ? `الوصفات النشطة المرتبطة: ${data.activeMedications.length}`
+                  : `${data.activeMedications.length} active linked prescription${data.activeMedications.length === 1 ? "" : "s"}`
+                : isAr ? "لا توجد وصفات مرتبطة" : "None linked"
             }
           />
           <ReadinessTile
-            label="Billing"
+            label={isAr ? "الفوترة" : "Billing"}
             value={
               activeInvoice
-                ? `${activeInvoice.status} · ${activeInvoice.itemCount} line${activeInvoice.itemCount === 1 ? "" : "s"}`
-                : "No active invoice"
+                ? isAr
+                  ? `${invoiceStatusLabel(activeInvoice.status, true)} · البنود: ${activeInvoice.itemCount}`
+                  : `${invoiceStatusLabel(activeInvoice.status, false)} · ${activeInvoice.itemCount} line${activeInvoice.itemCount === 1 ? "" : "s"}`
+                : isAr ? "لا توجد فاتورة نشطة" : "No active invoice"
             }
           />
         </div>
@@ -2019,8 +2502,9 @@ function VisitCloseout({
         {!clinicalLocked ? (
           appointment.status !== "in_exam" && !amendingClinical ? (
             <div className="rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-              Check the patient in and start the exam before preparing the
-              clinical closeout.
+              {isAr
+                ? "سجّل وصول المريض وابدأ الفحص قبل تجهيز الإغلاق السريري."
+                : "Check the patient in and start the exam before preparing the clinical closeout."}
             </div>
           ) : canDraftClinical ? (
             <ClinicalCloseoutForm
@@ -2081,7 +2565,9 @@ function VisitCloseout({
             />
           ) : (
             <div className="rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-              Your role cannot prepare clinical closeout instructions.
+              {isAr
+                ? "لا يسمح دورك بتجهيز تعليمات الإغلاق السريري."
+                : "Your role cannot prepare clinical closeout instructions."}
             </div>
           )
         ) : null}
@@ -2090,25 +2576,36 @@ function VisitCloseout({
           <div className="space-y-3 rounded-md border border-border bg-muted/20 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-medium">1. Clinical handoff finalized</h3>
+                <h3 className="font-medium">
+                  {isAr ? "1. اعتُمد التسليم السريري" : "1. Clinical handoff finalized"}
+                </h3>
                 <p className="text-sm text-muted-foreground">
-                  {closeout?.medicationSnapshot.length ?? 0} visit medication
-                  {closeout?.medicationSnapshot.length === 1 ? "" : "s"} ·{" "}
-                  {closeout?.followUpDisposition?.replace("_", " ")}
+                  {isAr
+                    ? `أدوية الزيارة: ${closeout?.medicationSnapshot.length ?? 0}`
+                    : `${closeout?.medicationSnapshot.length ?? 0} visit medication${closeout?.medicationSnapshot.length === 1 ? "" : "s"}`}
+                  {closeout?.followUpDisposition
+                    ? ` · ${enumLabel(FOLLOW_UP_LABELS, closeout.followUpDisposition, isAr)}`
+                    : ""}
                 </p>
               </div>
-              <Button variant="outline" size="sm" onClick={downloadDischarge}>
-                <Download className="mr-2 h-4 w-4" />
-                Download discharge
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void downloadDischarge()}
+              >
+                <Download className="me-2 h-4 w-4" />
+                {isAr ? "تنزيل تعليمات الخروج" : "Download discharge"}
               </Button>
             </div>
             <dl className="grid gap-3 rounded-md border border-border bg-background p-3 text-sm sm:grid-cols-2">
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Finalized by
+                  {isAr ? "اعتمده" : "Finalized by"}
                 </dt>
                 <dd className="mt-1">
-                  {closeout?.clinicalFinalizerName ?? "Unknown clinician"}
+                  {closeout?.clinicalFinalizerName ??
+                    (isAr ? "طبيب غير معروف" : "Unknown clinician")}
                   {closeout?.clinicalFinalizedAt
                     ? ` · ${formatAppointmentTime(
                         closeout.clinicalFinalizedAt,
@@ -2120,33 +2617,35 @@ function VisitCloseout({
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Follow-up
+                  {isAr ? "المتابعة" : "Follow-up"}
                 </dt>
                 <dd className="mt-1">
                   {closeout?.followUpDisposition === "scheduled" &&
                   closeout.followUpScheduledAt
-                    ? `Scheduled ${formatAppointmentTime(
+                    ? `${isAr ? "مجدولة" : "Scheduled"} ${formatAppointmentTime(
                         closeout.followUpScheduledAt,
                         data.practice.timezone,
                         locale,
                       )}`
                     : closeout?.followUpDisposition === "needed" &&
                         closeout.followUpDueDate
-                      ? `Needed by ${formatClinicDate(closeout.followUpDueDate, locale)} · Assigned to ${closeout.followUpAssigneeName ?? "clinic team"}`
-                      : "No follow-up needed"}
+                      ? isAr
+                        ? `مطلوبة قبل ${formatClinicDate(closeout.followUpDueDate, locale)} · المسؤول: ${closeout.followUpAssigneeName ?? "فريق العيادة"}`
+                        : `Needed by ${formatClinicDate(closeout.followUpDueDate, locale)} · Assigned to ${closeout.followUpAssigneeName ?? "clinic team"}`
+                      : isAr ? "لا حاجة إلى متابعة" : "No follow-up needed"}
                 </dd>
               </div>
               <div className="sm:col-span-2">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Diagnosis or visit summary
+                  {isAr ? "التشخيص أو ملخص الزيارة" : "Diagnosis or visit summary"}
                 </dt>
                 <dd className="mt-1 whitespace-pre-wrap">
-                  {closeout?.diagnosisSummary || "Not recorded"}
+                  {closeout?.diagnosisSummary || (isAr ? "غير مسجّل" : "Not recorded")}
                 </dd>
               </div>
             </dl>
             <div className="space-y-2">
-              <h4 className="text-sm font-medium">Medications</h4>
+              <h4 className="text-sm font-medium">{isAr ? "الأدوية" : "Medications"}</h4>
               {closeout?.medicationSnapshot.length ? (
                 <ul className="space-y-2">
                   {closeout.medicationSnapshot.map((medication) => (
@@ -2158,7 +2657,7 @@ function VisitCloseout({
                       <p className="text-muted-foreground">
                         {medication.dosage} · {medication.frequency}
                         {medication.quantity
-                          ? ` · Quantity ${medication.quantity}`
+                          ? ` · ${isAr ? "الكمية" : "Quantity"} ${medication.quantity}`
                           : ""}
                       </p>
                       {medication.instructions ? (
@@ -2171,27 +2670,28 @@ function VisitCloseout({
                 </ul>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No visit medications.
+                  {isAr ? "لا توجد أدوية للزيارة." : "No visit medications."}
                 </p>
               )}
             </div>
             <div className="space-y-3 rounded-md border border-border bg-background p-3 text-sm">
               <div>
-                <h4 className="font-medium">Home care</h4>
+                <h4 className="font-medium">{isAr ? "الرعاية المنزلية" : "Home care"}</h4>
                 {closeout?.dischargeInstructions ? (
                   <p className="mt-1 whitespace-pre-wrap">
                     {closeout.dischargeInstructions}
                   </p>
                 ) : (
                   <p className="mt-1 text-muted-foreground">
-                    No additional instructions: {closeout?.noInstructionsReason}
+                    {isAr ? "لا توجد تعليمات إضافية: " : "No additional instructions: "}
+                    {closeout?.noInstructionsReason}
                   </p>
                 )}
               </div>
               {closeout?.warningSigns ? (
                 <div>
                   <h4 className="font-medium">
-                    Warning signs and when to call
+                    {isAr ? "علامات الخطر ومتى يجب الاتصال" : "Warning signs and when to call"}
                   </h4>
                   <p className="mt-1 whitespace-pre-wrap">
                     {closeout.warningSigns}
@@ -2200,7 +2700,7 @@ function VisitCloseout({
               ) : null}
               {closeout?.followUpNotes ? (
                 <div>
-                  <h4 className="font-medium">Follow-up notes</h4>
+                  <h4 className="font-medium">{isAr ? "ملاحظات المتابعة" : "Follow-up notes"}</h4>
                   <p className="mt-1 whitespace-pre-wrap">
                     {closeout.followUpNotes}
                   </p>
@@ -2210,7 +2710,8 @@ function VisitCloseout({
             {closeout?.amendmentHistory.length ? (
               <div className="space-y-2">
                 <p className="text-sm font-medium">
-                  Prior finalized versions ({closeout.amendmentHistory.length})
+                  {isAr ? "النسخ المعتمدة السابقة" : "Prior finalized versions"} (
+                  {closeout.amendmentHistory.length})
                 </p>
                 {closeout.amendmentHistory.map((amendment) => (
                   <details
@@ -2218,32 +2719,39 @@ function VisitCloseout({
                     className="rounded-md border border-border bg-background p-3 text-sm"
                   >
                     <summary className="cursor-pointer font-medium">
-                      Revision {amendment.priorRevision} · {amendment.reason}
+                      {isAr ? "المراجعة" : "Revision"} {amendment.priorRevision} ·{" "}
+                      {amendment.reason}
                     </summary>
                     <div className="mt-3 space-y-2 text-muted-foreground">
                       <p>
-                        Finalized by {amendment.clinicalFinalizerName} on{" "}
-                        {formatAppointmentTime(
-                          amendment.clinicalFinalizedAt,
-                          data.practice.timezone,
-                          locale,
-                        )}
-                        . Correction opened by {amendment.reopenedByName} on{" "}
-                        {formatAppointmentTime(
-                          amendment.reopenedAt,
-                          data.practice.timezone,
-                          locale,
-                        )}
-                        .
+                        {isAr
+                          ? `اعتمدها ${amendment.clinicalFinalizerName} في ${formatAppointmentTime(
+                              amendment.clinicalFinalizedAt,
+                              data.practice.timezone,
+                              locale,
+                            )}. وفتح التصحيح ${amendment.reopenedByName} في ${formatAppointmentTime(
+                              amendment.reopenedAt,
+                              data.practice.timezone,
+                              locale,
+                            )}.`
+                          : `Finalized by ${amendment.clinicalFinalizerName} on ${formatAppointmentTime(
+                              amendment.clinicalFinalizedAt,
+                              data.practice.timezone,
+                              locale,
+                            )}. Correction opened by ${amendment.reopenedByName} on ${formatAppointmentTime(
+                              amendment.reopenedAt,
+                              data.practice.timezone,
+                              locale,
+                            )}.`}
                       </p>
                       <p className="whitespace-pre-wrap">
                         {amendment.dischargeInstructions ||
-                          `No additional instructions: ${amendment.noInstructionsReason}`}
+                          `${isAr ? "لا توجد تعليمات إضافية: " : "No additional instructions: "}${amendment.noInstructionsReason}`}
                       </p>
                       {amendment.diagnosisSummary ? (
                         <p className="whitespace-pre-wrap">
                           <span className="font-medium text-foreground">
-                            {"Visit summary: "}
+                            {isAr ? "ملخص الزيارة: " : "Visit summary: "}
                           </span>
                           {amendment.diagnosisSummary}
                         </p>
@@ -2251,14 +2759,14 @@ function VisitCloseout({
                       {amendment.warningSigns ? (
                         <p className="whitespace-pre-wrap">
                           <span className="font-medium text-foreground">
-                            {"Warning signs: "}
+                            {isAr ? "علامات الخطر: " : "Warning signs: "}
                           </span>
                           {amendment.warningSigns}
                         </p>
                       ) : null}
                       <p>
                         <span className="font-medium text-foreground">
-                          {"Follow-up: "}
+                          {isAr ? "المتابعة: " : "Follow-up: "}
                         </span>
                         {amendment.followUpDisposition === "scheduled" &&
                         amendment.followUpScheduledAt
@@ -2269,14 +2777,16 @@ function VisitCloseout({
                             )
                           : amendment.followUpDisposition === "needed" &&
                               amendment.followUpDueDate
-                            ? `Needed by ${formatClinicDate(amendment.followUpDueDate, locale)} · Assigned to ${amendment.followUpAssigneeName ?? "clinic team"}`
-                            : "None needed"}
+                            ? isAr
+                              ? `مطلوبة قبل ${formatClinicDate(amendment.followUpDueDate, locale)} · المسؤول: ${amendment.followUpAssigneeName ?? "فريق العيادة"}`
+                              : `Needed by ${formatClinicDate(amendment.followUpDueDate, locale)} · Assigned to ${amendment.followUpAssigneeName ?? "clinic team"}`
+                            : isAr ? "لا حاجة" : "None needed"}
                         {amendment.followUpNotes
                           ? ` · ${amendment.followUpNotes}`
                           : ""}
                       </p>
                       {amendment.medicationSnapshot.length ? (
-                        <ul className="list-disc pl-5">
+                        <ul className="list-disc ps-5">
                           {amendment.medicationSnapshot.map((medication) => (
                             <li key={medication.prescriptionId}>
                               {medication.medicationName} · {medication.dosage}{" "}
@@ -2289,10 +2799,11 @@ function VisitCloseout({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => downloadHistoricalDischarge(amendment)}
+                        onClick={() => void downloadHistoricalDischarge(amendment)}
                       >
-                        <Download className="mr-2 h-4 w-4" />
-                        Download revision {amendment.priorRevision}
+                        <Download className="me-2 h-4 w-4" />
+                        {isAr ? "تنزيل المراجعة" : "Download revision"}{" "}
+                        {amendment.priorRevision}
                       </Button>
                     </div>
                   </details>
@@ -2306,36 +2817,50 @@ function VisitCloseout({
                   className="text-sm font-medium"
                   htmlFor="closeout-amendment-reason"
                 >
-                  Create an attributed correction
+                  {isAr ? "إنشاء تصحيح منسوب" : "Create an attributed correction"}
                 </label>
                 <Input
                   id="closeout-amendment-reason"
                   value={amendmentReason}
+                  aria-describedby="closeout-amendment-reason-hint"
                   onChange={(event) => setAmendmentReason(event.target.value)}
-                  placeholder="Reason this signed handoff needs correction"
+                  placeholder={
+                    isAr
+                      ? "سبب حاجة هذا التسليم الموقّع إلى تصحيح"
+                      : "Reason this signed handoff needs correction"
+                  }
                 />
+                <p
+                  id="closeout-amendment-reason-hint"
+                  className="text-xs text-muted-foreground"
+                >
+                  {isAr ? "5 أحرف على الأقل." : "At least 5 characters."}
+                </p>
                 <div className="flex justify-end">
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     disabled={
+                      !closeout ||
                       amendmentReason.trim().length < 5 ||
                       reopenClinical.isPending
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      if (!closeout) return;
                       reopenClinical.mutate({
                         appointmentId,
-                        expectedRevision: closeout!.revision,
-                        reason: amendmentReason,
-                      })
-                    }
+                        expectedRevision: closeout.revision,
+                        reason: amendmentReason.trim(),
+                      });
+                    }}
                   >
                     {reopenClinical.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <Save className="mr-2 h-4 w-4" />
+                      <Save className="me-2 h-4 w-4" />
                     )}
-                    Start amendment
+                    {isAr ? "بدء التعديل" : "Start amendment"}
                   </Button>
                 </div>
               </div>
@@ -2372,7 +2897,7 @@ function VisitCloseout({
                   followUpResolution === "scheduled"
                     ? resolutionAppointmentId || null
                     : null,
-                notes: resolutionNotes || null,
+                notes: resolutionNotes.trim() || null,
               });
             }}
           />
@@ -2404,7 +2929,7 @@ function VisitCloseout({
                 chargeDisposition,
                 noChargeReason:
                   chargeDisposition === "no_charge"
-                    ? noChargeReason || null
+                    ? noChargeReason.trim() || null
                     : null,
                 invoiceDueDate:
                   chargeDisposition === "accounts_receivable"
@@ -2419,11 +2944,15 @@ function VisitCloseout({
         {isCompleted ? (
           <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm">
             <p className="font-medium">
-              Visit completed with a durable closeout.
+              {isAr
+                ? "اكتملت الزيارة بإغلاق دائم."
+                : "Visit completed with a durable closeout."}
             </p>
             <p className="mt-1 text-muted-foreground">
-              Billing: {closeout?.chargeDisposition?.replace("_", " ")} · Owner
-              handoff: {closeout?.handoffMethod}
+              {isAr ? "الفوترة: " : "Billing: "}
+              {enumLabel(CHARGE_DISPOSITION_LABELS, closeout?.chargeDisposition, isAr)} ·{" "}
+              {isAr ? "التسليم للمالك: " : "Owner handoff: "}
+              {enumLabel(HANDOFF_METHOD_LABELS, closeout?.handoffMethod, isAr)}
             </p>
           </div>
         ) : null}
@@ -2509,34 +3038,57 @@ type ClinicalCloseoutFormProps = {
 
 function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const todayInput = formatDateInputForTimeZone(new Date(), props.timeZone);
   const finalizationIssues = [
     props.soapDraft
-      ? "Finalize or discard the SOAP draft before signing clinical closeout."
+      ? isAr
+        ? "اعتمد مسودة SOAP أو احذفها قبل توقيع الإغلاق السريري."
+        : "Finalize or discard the SOAP draft before signing clinical closeout."
       : null,
     !props.dischargeInstructions.trim() && !props.noInstructionsReason.trim()
-      ? "Enter home-care instructions or a clinical reason why none are needed."
+      ? isAr
+        ? "أدخل تعليمات الرعاية المنزلية أو سببًا سريريًا لعدم الحاجة إليها."
+        : "Enter home-care instructions or a clinical reason why none are needed."
       : null,
     !props.prescriptionDisposition
-      ? "Confirm the prescription disposition."
+      ? isAr ? "أكّد حالة الوصفة." : "Confirm the prescription disposition."
       : props.linkedMedicationCount > 0 &&
           props.prescriptionDisposition !== "prescribed"
-        ? "Linked visit prescriptions must be included in the handoff."
+        ? isAr
+          ? "يجب إدراج وصفات الزيارة المرتبطة في التسليم."
+          : "Linked visit prescriptions must be included in the handoff."
         : props.linkedMedicationCount === 0 &&
             props.prescriptionDisposition !== "not_needed"
-          ? "No active visit prescription is linked."
+          ? isAr
+            ? "لا توجد وصفة نشطة مرتبطة بالزيارة."
+            : "No active visit prescription is linked."
           : null,
     !props.followUpDisposition
-      ? "Choose a follow-up disposition."
+      ? isAr ? "اختر حالة المتابعة." : "Choose a follow-up disposition."
       : props.followUpDisposition === "scheduled" &&
           !props.followUpAppointmentId
-        ? "Choose the scheduled follow-up appointment."
+        ? isAr
+          ? "اختر موعد المتابعة المجدول."
+          : "Choose the scheduled follow-up appointment."
         : props.followUpDisposition === "needed" && !props.followUpDueDate
-          ? "Set the date by which follow-up is needed."
-          : props.followUpDisposition === "needed" && !props.followUpAssignedTo
-            ? "Assign a staff member to own the follow-up."
-            : null,
+          ? isAr
+            ? "حدّد التاريخ الذي تلزم فيه المتابعة."
+            : "Set the date by which follow-up is needed."
+          : props.followUpDisposition === "needed" &&
+              props.followUpDueDate < todayInput
+            ? isAr
+              ? "تاريخ استحقاق المتابعة في الماضي. اختر تاريخ اليوم أو بعده."
+              : "The follow-up due date is in the past. Choose today or later."
+            : props.followUpDisposition === "needed" && !props.followUpAssignedTo
+              ? isAr
+                ? "عيّن موظفًا مسؤولًا عن المتابعة."
+                : "Assign a staff member to own the follow-up."
+              : null,
     props.linkedSoapCount === 0 && !props.documentationExceptionReason.trim()
-      ? "Link a SOAP note or document why one is not required."
+      ? isAr
+        ? "اربط ملاحظة SOAP أو وثّق سبب عدم الحاجة إليها."
+        : "Link a SOAP note or document why one is not required."
       : null,
   ].filter((issue): issue is string => Boolean(issue));
   const canFinalizeNow =
@@ -2545,31 +3097,49 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
     props.saveState !== "conflict" &&
     finalizationIssues.length === 0 &&
     !props.isSaving;
+  const savedAtLabel = props.lastSavedAt
+    ? formatTime(props.lastSavedAt, locale, {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: props.timeZone ?? undefined,
+      })
+    : null;
   const saveStatus = !props.isOnline
-    ? "Offline — changes are only on this device until you reconnect."
+    ? isAr
+      ? "غير متصل — التغييرات محفوظة على هذا الجهاز فقط حتى تعود للاتصال."
+      : "Offline — changes are only on this device until you reconnect."
     : props.saveState === "saving"
-      ? "Saving closeout draft to the server..."
+      ? isAr
+        ? "جارٍ حفظ مسودة الإغلاق على الخادم..."
+        : "Saving closeout draft to the server..."
       : props.saveState === "saved"
-        ? `Saved to the server${
-            props.lastSavedAt
-              ? ` at ${props.lastSavedAt.toLocaleTimeString(intlLocale(locale), {
-                  hour: "numeric",
-                  minute: "2-digit",
-                })}`
-              : ""
-          }.`
+        ? isAr
+          ? `حُفظت على الخادم${savedAtLabel ? ` الساعة ${savedAtLabel}` : ""}.`
+          : `Saved to the server${savedAtLabel ? ` at ${savedAtLabel}` : ""}.`
         : props.saveState === "error"
-          ? "Draft save failed. Your changes remain on this device; retry before leaving."
+          ? isAr
+            ? "فشل حفظ المسودة. تغييراتك باقية على هذا الجهاز؛ أعد المحاولة قبل المغادرة."
+            : "Draft save failed. Your changes remain on this device; retry before leaving."
           : props.saveState === "conflict"
-            ? "Another session changed this closeout. Your local version remains visible."
+            ? isAr
+              ? "غيّرت جلسة أخرى هذا الإغلاق. نسختك المحلية ما زالت ظاهرة."
+              : "Another session changed this closeout. Your local version remains visible."
             : props.saveState === "unsaved"
-              ? "Changes have not reached the server yet."
-              : "Server draft recovery is ready.";
+              ? isAr
+                ? "لم تصل التغييرات إلى الخادم بعد."
+                : "Changes have not reached the server yet."
+              : isAr
+                ? "استعادة المسودة من الخادم جاهزة."
+                : "Server draft recovery is ready.";
+  const optionalLabel = (
+    <span className="text-muted-foreground">{isAr ? "(اختياري)" : "(optional)"}</span>
+  );
+  const chooseLabel = isAr ? "اختر..." : "Choose...";
   const diagnosisField = (
     <div>
       <label className="text-sm font-medium" htmlFor="closeout-diagnosis">
-        Diagnosis or visit summary{" "}
-        <span className="text-muted-foreground">(optional)</span>
+        {isAr ? "التشخيص أو ملخص الزيارة" : "Diagnosis or visit summary"}{" "}
+        {optionalLabel}
       </label>
       <Textarea
         id="closeout-diagnosis"
@@ -2585,15 +3155,23 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
     <div className="space-y-4 rounded-md border border-border p-4">
       <div>
         <h3 className="font-medium">
-          1. {props.compact ? "Field owner handoff" : "Clinical owner handoff"}
-          {props.isAmendment ? " amendment" : ""}
+          1.{" "}
+          {isAr
+            ? `${props.isAmendment ? "تعديل " : ""}${props.compact ? "التسليم الميداني للمالك" : "التسليم السريري للمالك"}`
+            : `${props.compact ? "Field owner handoff" : "Clinical owner handoff"}${props.isAmendment ? " amendment" : ""}`}
         </h3>
         <p className="text-sm text-muted-foreground">
           {props.isAmendment
-            ? "The current signed discharge remains active until this attributed replacement is finalized."
+            ? isAr
+              ? "يبقى الخروج الموقّع الحالي ساريًا حتى يُعتمد هذا البديل المنسوب."
+              : "The current signed discharge remains active until this attributed replacement is finalized."
             : props.compact
-              ? "Complete only the outstanding owner-facing decisions. Finalization still creates the same durable discharge record."
-              : "Finalized content becomes the durable discharge record and cannot be silently edited."}
+              ? isAr
+                ? "أكمل فقط القرارات المتبقية الموجهة للمالك. الاعتماد ينشئ سجل الخروج الدائم نفسه."
+                : "Complete only the outstanding owner-facing decisions. Finalization still creates the same durable discharge record."
+              : isAr
+                ? "يصبح المحتوى المعتمد سجل الخروج الدائم ولا يمكن تعديله دون أثر."
+                : "Finalized content becomes the durable discharge record and cannot be silently edited."}
         </p>
       </div>
       <div
@@ -2611,22 +3189,31 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
       </div>
       {props.saveState === "conflict" ? (
         <div className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-3">
-          <p className="text-sm font-medium">Choose which closeout to keep</p>
+          <p className="text-sm font-medium">
+            {isAr ? "اختر نسخة الإغلاق التي تريد الاحتفاظ بها" : "Choose which closeout to keep"}
+          </p>
           <p className="text-xs text-muted-foreground">
-            Use the newest server version, or deliberately replace it with the
-            local fields still visible below. Nothing is overwritten silently.
+            {isAr
+              ? "استخدم أحدث نسخة على الخادم، أو استبدلها عمدًا بالحقول المحلية الظاهرة أدناه. لا يُستبدل شيء دون علمك."
+              : "Use the newest server version, or deliberately replace it with the local fields still visible below. Nothing is overwritten silently."}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
               variant="outline"
+              disabled={props.isSaving}
               onClick={props.onUseServer}
             >
-              Use server version
+              {isAr ? "استخدام نسخة الخادم" : "Use server version"}
             </Button>
-            <Button type="button" size="sm" onClick={props.onOverwrite}>
-              Overwrite with local version
+            <Button
+              type="button"
+              size="sm"
+              disabled={props.isSaving || !props.isOnline}
+              onClick={props.onOverwrite}
+            >
+              {isAr ? "استبدال بالنسخة المحلية" : "Overwrite with local version"}
             </Button>
           </div>
         </div>
@@ -2639,11 +3226,13 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
               className="text-sm font-medium"
               htmlFor="closeout-instructions"
             >
-              Home-care instructions <span aria-hidden="true">*</span>
+              {isAr ? "تعليمات الرعاية المنزلية" : "Home-care instructions"}{" "}
+              <span aria-hidden="true">*</span>
             </label>
             <p className="text-xs text-muted-foreground">
-              Internal SOAP content is never added automatically. Copy the Plan
-              only as a starting point, then review the owner-facing wording.
+              {isAr
+                ? "لا يُضاف محتوى SOAP الداخلي تلقائيًا أبدًا. انسخ الخطة كنقطة بداية فقط، ثم راجع الصياغة الموجهة للمالك."
+                : "Internal SOAP content is never added automatically. Copy the Plan only as a starting point, then review the owner-facing wording."}
             </p>
           </div>
           <Button
@@ -2653,8 +3242,8 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             disabled={!props.soapPlan.trim() || props.isSaving}
             onClick={props.onCopySoapPlan}
           >
-            <Copy className="mr-2 h-4 w-4" />
-            Copy from Plan
+            <Copy className="me-2 h-4 w-4" />
+            {isAr ? "نسخ من الخطة" : "Copy from Plan"}
           </Button>
         </div>
         <div
@@ -2670,14 +3259,24 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
           aria-live="polite"
         >
           {props.planCopyState === "copied"
-            ? "Copied from the current Plan. Review and edit the text below before signing the owner handoff."
+            ? isAr
+              ? "نُسخت من الخطة الحالية. راجع النص أدناه وعدّله قبل توقيع التسليم للمالك."
+              : "Copied from the current Plan. Review and edit the text below before signing the owner handoff."
             : props.planCopyState === "instructions_edited"
-              ? "Owner instructions were edited after the Plan was copied. Verify the final wording before signing."
+              ? isAr
+                ? "عُدّلت تعليمات المالك بعد نسخ الخطة. تحقّق من الصياغة النهائية قبل التوقيع."
+                : "Owner instructions were edited after the Plan was copied. Verify the final wording before signing."
               : props.planCopyState === "plan_changed"
-                ? "The SOAP Plan changed after the last copy. Review both records and copy again only if the owner instructions should be replaced."
+                ? isAr
+                  ? "تغيّرت خطة SOAP بعد آخر نسخ. راجع السجلين وأعد النسخ فقط إذا كان يجب استبدال تعليمات المالك."
+                  : "The SOAP Plan changed after the last copy. Review both records and copy again only if the owner instructions should be replaced."
                 : props.soapPlan.trim()
-                  ? "The current Plan is available. Existing owner instructions stay unchanged unless you copy it."
-                  : "Add or load a SOAP Plan before using the copy action."}
+                  ? isAr
+                    ? "الخطة الحالية متاحة. تبقى تعليمات المالك الحالية كما هي ما لم تنسخها."
+                    : "The current Plan is available. Existing owner instructions stay unchanged unless you copy it."
+                  : isAr
+                    ? "أضف خطة SOAP أو حمّلها قبل استخدام النسخ."
+                    : "Add or load a SOAP Plan before using the copy action."}
         </div>
         <Textarea
           id="closeout-instructions"
@@ -2688,7 +3287,11 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
           }}
           rows={5}
           className="mt-1"
-          placeholder="Medication administration, diet, activity, wound care, or monitoring instructions reviewed with the owner."
+          placeholder={
+            isAr
+              ? "تعليمات إعطاء الدواء أو الغذاء أو النشاط أو العناية بالجرح أو المراقبة التي رُوجعت مع المالك."
+              : "Medication administration, diet, activity, wound care, or monitoring instructions reviewed with the owner."
+          }
         />
       </div>
       <div>
@@ -2696,7 +3299,8 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
           className="text-sm font-medium"
           htmlFor="closeout-no-instructions"
         >
-          If none, clinical reason <span aria-hidden="true">*</span>
+          {isAr ? "إن لم توجد، السبب السريري" : "If none, clinical reason"}{" "}
+          <span aria-hidden="true">*</span>
         </label>
         <Input
           id="closeout-no-instructions"
@@ -2706,13 +3310,17 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             if (event.target.value) props.setDischargeInstructions("");
           }}
           className="mt-1"
-          placeholder="Example: No additional home care needed for this technician visit"
+          placeholder={
+            isAr
+              ? "مثال: لا حاجة لرعاية منزلية إضافية لزيارة الفني هذه"
+              : "Example: No additional home care needed for this technician visit"
+          }
         />
       </div>
       <div>
         <label className="text-sm font-medium" htmlFor="closeout-warning-signs">
-          Warning signs and when to call{" "}
-          <span className="text-muted-foreground">(optional)</span>
+          {isAr ? "علامات الخطر ومتى يجب الاتصال" : "Warning signs and when to call"}{" "}
+          {optionalLabel}
         </label>
         <Textarea
           id="closeout-warning-signs"
@@ -2729,7 +3337,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             className="text-sm font-medium"
             htmlFor="closeout-prescriptions"
           >
-            Prescriptions <span aria-hidden="true">*</span>
+            {isAr ? "الوصفات" : "Prescriptions"} <span aria-hidden="true">*</span>
           </label>
           <select
             id="closeout-prescriptions"
@@ -2741,24 +3349,24 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             }
             className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
-            <option value="">Choose...</option>
+            <option value="">{chooseLabel}</option>
             <option
               value="prescribed"
               disabled={props.linkedMedicationCount === 0}
             >
-              Prescription created for this visit
+              {isAr ? "أُنشئت وصفة لهذه الزيارة" : "Prescription created for this visit"}
             </option>
             <option
               value="not_needed"
               disabled={props.linkedMedicationCount > 0}
             >
-              No prescription needed
+              {isAr ? "لا حاجة إلى وصفة" : "No prescription needed"}
             </option>
           </select>
         </div>
         <div>
           <label className="text-sm font-medium" htmlFor="closeout-follow-up">
-            Follow-up <span aria-hidden="true">*</span>
+            {isAr ? "المتابعة" : "Follow-up"} <span aria-hidden="true">*</span>
           </label>
           <select
             id="closeout-follow-up"
@@ -2775,10 +3383,12 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             }}
             className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
-            <option value="">Choose...</option>
-            <option value="none">No follow-up needed</option>
-            <option value="needed">Needed — not scheduled yet</option>
-            <option value="scheduled">Already scheduled</option>
+            <option value="">{chooseLabel}</option>
+            <option value="none">{isAr ? "لا حاجة إلى متابعة" : "No follow-up needed"}</option>
+            <option value="needed">
+              {isAr ? "مطلوبة — لم تُجدول بعد" : "Needed — not scheduled yet"}
+            </option>
+            <option value="scheduled">{isAr ? "مجدولة بالفعل" : "Already scheduled"}</option>
           </select>
         </div>
       </div>
@@ -2788,7 +3398,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             className="text-sm font-medium"
             htmlFor="closeout-follow-up-appointment"
           >
-            Scheduled appointment
+            {isAr ? "الموعد المجدول" : "Scheduled appointment"}
           </label>
           <select
             id="closeout-follow-up-appointment"
@@ -2798,7 +3408,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             }
             className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
-            <option value="">Choose...</option>
+            <option value="">{chooseLabel}</option>
             {props.followUpAppointments.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
                 {formatAppointmentTime(candidate.startTime, props.timeZone, locale)}
@@ -2811,26 +3421,28 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              Schedule follow-up (opens new tab)
+              {isAr ? "جدولة متابعة (تفتح في علامة تبويب جديدة)" : "Schedule follow-up (opens new tab)"}
             </Link>
           </Button>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="mt-2 ml-2"
+            className="mt-2 ms-2"
             onClick={props.onRefreshAppointments}
           >
-            Refresh appointments
+            {isAr ? "تحديث المواعيد" : "Refresh appointments"}
           </Button>
           <p className="mt-1 text-xs text-muted-foreground">
-            Create the appointment, then refresh appointments here and select it
-            to link the follow-up. Your closeout stays open in this tab.
+            {isAr
+              ? "أنشئ الموعد، ثم حدّث المواعيد هنا واختره لربط المتابعة. يبقى الإغلاق مفتوحًا في علامة التبويب هذه."
+              : "Create the appointment, then refresh appointments here and select it to link the follow-up. Your closeout stays open in this tab."}
           </p>
           {props.followUpAppointments.length === 0 ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              No future appointment is scheduled. Save this draft, create the
-              follow-up from the schedule, then return to finalize.
+              {isAr
+                ? "لا يوجد موعد قادم مجدول. احفظ هذه المسودة وأنشئ المتابعة من الجدول ثم عُد للاعتماد."
+                : "No future appointment is scheduled. Save this draft, create the follow-up from the schedule, then return to finalize."}
             </p>
           ) : null}
         </div>
@@ -2842,11 +3454,16 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
               className="text-sm font-medium"
               htmlFor="closeout-follow-up-due-date"
             >
-              Follow-up due date <span aria-hidden="true">*</span>
+              {isAr ? "تاريخ استحقاق المتابعة" : "Follow-up due date"}{" "}
+              <span aria-hidden="true">*</span>
             </label>
             <Input
               id="closeout-follow-up-due-date"
               type="date"
+              min={todayInput}
+              aria-invalid={
+                Boolean(props.followUpDueDate) && props.followUpDueDate < todayInput
+              }
               value={props.followUpDueDate}
               onChange={(event) => props.setFollowUpDueDate(event.target.value)}
               className="mt-1"
@@ -2857,7 +3474,8 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
               className="text-sm font-medium"
               htmlFor="closeout-follow-up-assignee"
             >
-              Accountable staff owner <span aria-hidden="true">*</span>
+              {isAr ? "الموظف المسؤول" : "Accountable staff owner"}{" "}
+              <span aria-hidden="true">*</span>
             </label>
             <select
               id="closeout-follow-up-assignee"
@@ -2867,11 +3485,10 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
               }
               className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
-              <option value="">Choose...</option>
+              <option value="">{chooseLabel}</option>
               {props.followUpAssignees.map((assignee) => (
                 <option key={assignee.id} value={assignee.id}>
-                  {assignee.name || assignee.email} ·{" "}
-                  {assignee.role.replace("_", " ")}
+                  {`${assignee.name || assignee.email} · ${staffRoleLabel(assignee.role, isAr)}`}
                 </option>
               ))}
             </select>
@@ -2884,8 +3501,7 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
             className="text-sm font-medium"
             htmlFor="closeout-follow-up-notes"
           >
-            Follow-up notes{" "}
-            <span className="text-muted-foreground">(optional)</span>
+            {isAr ? "ملاحظات المتابعة" : "Follow-up notes"} {optionalLabel}
           </label>
           <Textarea
             id="closeout-follow-up-notes"
@@ -2898,58 +3514,71 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
       ) : null}
       {props.soapDraft ? (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-          <p className="text-sm font-medium">SOAP draft in progress</p>
+          <p className="text-sm font-medium">
+            {isAr ? "مسودة SOAP قيد العمل" : "SOAP draft in progress"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Revision {props.soapDraft.revision} is not part of the signed chart.
-            Finalize or discard it before clinical closeout; a documentation
-            exception cannot leave an unfinished draft behind.
+            {isAr
+              ? `المراجعة ${props.soapDraft.revision} ليست جزءًا من الملف الموقّع. اعتمدها أو احذفها قبل الإغلاق السريري؛ فاستثناء التوثيق لا يسمح بترك مسودة غير مكتملة.`
+              : `Revision ${props.soapDraft.revision} is not part of the signed chart. Finalize or discard it before clinical closeout; a documentation exception cannot leave an unfinished draft behind.`}
           </p>
           <Button className="mt-3" size="sm" variant="outline" asChild>
             <a href={props.soapDraftHref}>
-              <FileText className="mr-2 h-4 w-4" />
-              Resume SOAP draft
+              <FileText className="me-2 h-4 w-4" />
+              {isAr ? "متابعة مسودة SOAP" : "Resume SOAP draft"}
             </a>
           </Button>
         </div>
       ) : props.missingSoapReplacement ? (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-          <p className="text-sm font-medium">The signed SOAP was voided</p>
+          <p className="text-sm font-medium">
+            {isAr ? "أُلغيت ملاحظة SOAP الموقّعة" : "The signed SOAP was voided"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Create an attributed replacement to keep current clinical
-            documentation linked to this visit. If a replacement is not
-            clinically appropriate—for example, the note belonged to another
-            encounter—document the reason below.
+            {isAr
+              ? "أنشئ بديلًا منسوبًا لإبقاء التوثيق السريري الحالي مرتبطًا بهذه الزيارة. إذا لم يكن البديل مناسبًا سريريًا — مثلًا لأن الملاحظة تخص زيارة أخرى — فوثّق السبب أدناه."
+              : "Create an attributed replacement to keep current clinical documentation linked to this visit. If a replacement is not clinically appropriate—for example, the note belonged to another encounter—document the reason below."}
           </p>
           <Button className="mt-3" size="sm" asChild>
             <Link href={props.soapReplacementHref ?? props.soapDraftHref}>
-              <FileText className="mr-2 h-4 w-4" />
-              Create signed replacement
+              <FileText className="me-2 h-4 w-4" />
+              {isAr ? "إنشاء بديل موقّع" : "Create signed replacement"}
             </Link>
           </Button>
           <Input
-            aria-label="SOAP documentation exception"
+            aria-label={isAr ? "استثناء توثيق SOAP" : "SOAP documentation exception"}
             value={props.documentationExceptionReason}
             onChange={(event) =>
               props.setDocumentationExceptionReason(event.target.value)
             }
             className="mt-3"
-            placeholder="Why a replacement SOAP is not required"
+            placeholder={
+              isAr
+                ? "لماذا لا يلزم بديل لملاحظة SOAP"
+                : "Why a replacement SOAP is not required"
+            }
           />
         </div>
       ) : props.linkedSoapCount === 0 ? (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-          <p className="text-sm font-medium">No SOAP note is linked</p>
+          <p className="text-sm font-medium">
+            {isAr ? "لا توجد ملاحظة SOAP مرتبطة" : "No SOAP note is linked"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Link a SOAP note, or document the bounded exception below.
+            {isAr
+              ? "اربط ملاحظة SOAP، أو وثّق الاستثناء المحدود أدناه."
+              : "Link a SOAP note, or document the bounded exception below."}
           </p>
           <Input
-            aria-label="SOAP documentation exception"
+            aria-label={isAr ? "استثناء توثيق SOAP" : "SOAP documentation exception"}
             value={props.documentationExceptionReason}
             onChange={(event) =>
               props.setDocumentationExceptionReason(event.target.value)
             }
             className="mt-2"
-            placeholder="Why a SOAP note is not required"
+            placeholder={
+              isAr ? "لماذا لا تلزم ملاحظة SOAP" : "Why a SOAP note is not required"
+            }
           />
         </div>
       ) : null}
@@ -2958,8 +3587,8 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
           className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
           role="status"
         >
-          <p className="text-sm font-medium">Before finalizing</p>
-          <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+          <p className="text-sm font-medium">{isAr ? "قبل الاعتماد" : "Before finalizing"}</p>
+          <ul className="mt-1 list-disc space-y-1 ps-5 text-xs text-muted-foreground">
             {finalizationIssues.map((issue) => (
               <li key={issue}>{issue}</li>
             ))}
@@ -2968,27 +3597,34 @@ function ClinicalCloseoutForm(props: ClinicalCloseoutFormProps) {
       ) : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button
+          type="button"
           variant="outline"
           disabled={
             props.isSaving || !props.isOnline || props.saveState === "conflict"
           }
           onClick={props.onSave}
         >
-          <Save className="mr-2 h-4 w-4" />
-          Save draft
-        </Button>
-        <Button disabled={!canFinalizeNow} onClick={props.onFinalize}>
-          {props.isFinalizing ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          {props.isSaving && !props.isFinalizing ? (
+            <Loader2 className="me-2 h-4 w-4 animate-spin" />
           ) : (
-            <ClipboardCheck className="mr-2 h-4 w-4" />
+            <Save className="me-2 h-4 w-4" />
           )}
-          Finalize clinical handoff
+          {isAr ? "حفظ المسودة" : "Save draft"}
+        </Button>
+        <Button type="button" disabled={!canFinalizeNow} onClick={props.onFinalize}>
+          {props.isFinalizing ? (
+            <Loader2 className="me-2 h-4 w-4 animate-spin" />
+          ) : (
+            <ClipboardCheck className="me-2 h-4 w-4" />
+          )}
+          {isAr ? "اعتماد التسليم السريري" : "Finalize clinical handoff"}
         </Button>
       </div>
       {!props.canFinalize ? (
-        <p className="text-right text-xs text-muted-foreground">
-          A veterinarian must finalize doctor-required visit instructions.
+        <p className="text-end text-xs text-muted-foreground">
+          {isAr
+            ? "يجب أن يعتمد طبيب بيطري تعليمات الزيارات التي تتطلب طبيبًا."
+            : "A veterinarian must finalize doctor-required visit instructions."}
         </p>
       ) : null}
     </div>
@@ -3037,6 +3673,8 @@ function FollowUpResolutionPanel({
   onResolve: () => void;
 }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const chooseLabel = isAr ? "اختر..." : "Choose...";
   const ready = Boolean(
     selectedResolution &&
     (selectedResolution === "scheduled"
@@ -3047,23 +3685,24 @@ function FollowUpResolutionPanel({
   return (
     <div className="space-y-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-4">
       <div>
-        <h3 className="font-medium">Follow-up obligation</h3>
+        <h3 className="font-medium">{isAr ? "متابعة مطلوبة" : "Follow-up obligation"}</h3>
         <p className="text-sm text-muted-foreground">
-          Due {dueDate ? formatClinicDate(dueDate, locale) : "date unavailable"} ·
-          Assigned to {assigneeName ?? "clinic team"}. This queue state is
-          audited separately from the signed discharge.
+          {isAr
+            ? `تستحق في ${dueDate ? formatClinicDate(dueDate, locale) : "تاريخ غير متاح"} · المسؤول: ${assigneeName ?? "فريق العيادة"}. تُدقَّق حالة هذه القائمة بشكل منفصل عن الخروج الموقّع.`
+            : `Due ${dueDate ? formatClinicDate(dueDate, locale) : "date unavailable"} · Assigned to ${assigneeName ?? "clinic team"}. This queue state is audited separately from the signed discharge.`}
         </p>
       </div>
       {resolvedAt && resolution ? (
         <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
           <p className="font-medium">
-            Resolved as {resolution.replace("_", " ")}
+            {isAr ? "حُلّت: " : "Resolved as "}
+            {enumLabel(FOLLOW_UP_LABELS, resolution, isAr)}
           </p>
           <p className="mt-1 text-muted-foreground">
-            {resolverName ?? "Clinic staff"} ·{" "}
+            {resolverName ?? (isAr ? "طاقم العيادة" : "Clinic staff")} ·{" "}
             {formatAppointmentTime(resolvedAt, timeZone, locale)}
             {resolutionScheduledAt
-              ? ` · Scheduled ${formatAppointmentTime(
+              ? ` · ${isAr ? "مجدولة" : "Scheduled"} ${formatAppointmentTime(
                   resolutionScheduledAt,
                   timeZone,
                   locale,
@@ -3082,7 +3721,7 @@ function FollowUpResolutionPanel({
                 className="text-sm font-medium"
                 htmlFor="closeout-follow-up-resolution"
               >
-                Resolution
+                {isAr ? "طريقة الحل" : "Resolution"}
               </label>
               <select
                 id="closeout-follow-up-resolution"
@@ -3094,12 +3733,16 @@ function FollowUpResolutionPanel({
                 }}
                 className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
-                <option value="">Choose...</option>
-                <option value="scheduled">Follow-up scheduled</option>
-                <option value="completed">
-                  Follow-up completed another way
+                <option value="">{chooseLabel}</option>
+                <option value="scheduled">
+                  {isAr ? "جُدولت المتابعة" : "Follow-up scheduled"}
                 </option>
-                <option value="not_needed">Clinically no longer needed</option>
+                <option value="completed">
+                  {isAr ? "أُنجزت المتابعة بطريقة أخرى" : "Follow-up completed another way"}
+                </option>
+                <option value="not_needed">
+                  {isAr ? "لم تعد مطلوبة سريريًا" : "Clinically no longer needed"}
+                </option>
               </select>
             </div>
             {selectedResolution === "scheduled" ? (
@@ -3108,7 +3751,7 @@ function FollowUpResolutionPanel({
                   className="text-sm font-medium"
                   htmlFor="closeout-resolution-appointment"
                 >
-                  Scheduled appointment
+                  {isAr ? "الموعد المجدول" : "Scheduled appointment"}
                 </label>
                 <select
                   id="closeout-resolution-appointment"
@@ -3118,13 +3761,20 @@ function FollowUpResolutionPanel({
                   }
                   className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
-                  <option value="">Choose...</option>
+                  <option value="">{chooseLabel}</option>
                   {followUpAppointments.map((appointment) => (
                     <option key={appointment.id} value={appointment.id}>
                       {formatAppointmentTime(appointment.startTime, timeZone, locale)}
                     </option>
                   ))}
                 </select>
+                {followUpAppointments.length === 0 ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {isAr
+                      ? "لا يوجد موعد قادم لهذا المريض. أنشئ موعد المتابعة من الجدول أولًا."
+                      : "No upcoming appointment exists for this patient. Create the follow-up from the schedule first."}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -3134,7 +3784,7 @@ function FollowUpResolutionPanel({
                 className="text-sm font-medium"
                 htmlFor="closeout-resolution-notes"
               >
-                Resolution notes
+                {isAr ? "ملاحظات الحل" : "Resolution notes"}
               </label>
               <Textarea
                 id="closeout-resolution-notes"
@@ -3142,24 +3792,30 @@ function FollowUpResolutionPanel({
                 onChange={(event) => setNotes(event.target.value)}
                 rows={2}
                 className="mt-1"
-                placeholder="Document the owner contact or clinical reason."
+                placeholder={
+                  isAr
+                    ? "وثّق التواصل مع المالك أو السبب السريري."
+                    : "Document the owner contact or clinical reason."
+                }
               />
             </div>
           ) : null}
           <div className="flex justify-end">
-            <Button disabled={!ready || isPending} onClick={onResolve}>
+            <Button type="button" disabled={!ready || isPending} onClick={onResolve}>
               {isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <Check className="mr-2 h-4 w-4" />
+                <Check className="me-2 h-4 w-4" />
               )}
-              Resolve follow-up
+              {isAr ? "حل المتابعة" : "Resolve follow-up"}
             </Button>
           </div>
         </>
       ) : (
         <p className="text-sm text-muted-foreground">
-          A clinic staff member must resolve this obligation from the visit.
+          {isAr
+            ? "يجب على أحد موظفي العيادة حل هذه المتابعة من صفحة الزيارة."
+            : "A clinic staff member must resolve this obligation from the visit."}
         </p>
       )}
     </div>
@@ -3208,6 +3864,10 @@ function OperationalCloseoutForm({
   onDownload: () => void;
   onComplete: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const fmt = useCurrencyFormatterWithConfig();
+  const chooseLabel = isAr ? "اختر..." : "Choose...";
   const paidReady = Boolean(
     activeInvoice &&
     activeInvoice.itemCount > 0 &&
@@ -3245,10 +3905,13 @@ function OperationalCloseoutForm({
   return (
     <div className="space-y-4 rounded-md border border-border p-4">
       <div>
-        <h3 className="font-medium">2. Billing and owner handoff</h3>
+        <h3 className="font-medium">
+          {isAr ? "2. الفوترة والتسليم للمالك" : "2. Billing and owner handoff"}
+        </h3>
         <p className="text-sm text-muted-foreground">
-          Confirm the paid, pay-later, or documented no-charge outcome before
-          completing the visit.
+          {isAr
+            ? "أكّد نتيجة الدفع أو الدفع اللاحق أو الإعفاء الموثق من الرسوم قبل إكمال الزيارة."
+            : "Confirm the paid, pay-later, or documented no-charge outcome before completing the visit."}
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -3257,7 +3920,7 @@ function OperationalCloseoutForm({
             className="text-sm font-medium"
             htmlFor="closeout-charge-state"
           >
-            Billing disposition
+            {isAr ? "حالة الفوترة" : "Billing disposition"}
           </label>
           <select
             id="closeout-charge-state"
@@ -3269,30 +3932,40 @@ function OperationalCloseoutForm({
             }
             className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
-            <option value="">Choose...</option>
+            <option value="">{chooseLabel}</option>
             <option value="paid" disabled={!paidReady}>
-              Invoice fully paid{paidReady ? "" : " — not ready"}
+              {isAr
+                ? `الفاتورة مدفوعة بالكامل${paidReady ? "" : " — غير جاهزة"}`
+                : `Invoice fully paid${paidReady ? "" : " — not ready"}`}
             </option>
             <option
               value="accounts_receivable"
               disabled={!accountsReceivableReady}
             >
-              Pay later — present with due date
+              {isAr
+                ? "دفع لاحق — تُقدَّم مع تاريخ استحقاق"
+                : "Pay later — present with due date"}
             </option>
             <option value="no_charge" disabled={!noChargeReady}>
               {!canWaiveCharges
-                ? "No charge — admin or front desk only"
+                ? isAr
+                  ? "بدون رسوم — للإدارة أو الاستقبال فقط"
+                  : "No charge — admin or front desk only"
                 : zeroDollarInvoiceReady
-                  ? "No charge — $0 invoice"
-                  : `No charge for this visit${
-                      noChargeReady ? "" : " — invoice has a balance"
-                    }`}
+                  ? isAr
+                    ? `بدون رسوم — فاتورة بقيمة ${fmt(0)}`
+                    : `No charge — ${fmt(0)} invoice`
+                  : isAr
+                    ? `بدون رسوم لهذه الزيارة${noChargeReady ? "" : " — على الفاتورة رصيد"}`
+                    : `No charge for this visit${
+                        noChargeReady ? "" : " — invoice has a balance"
+                      }`}
             </option>
           </select>
         </div>
         <div>
           <label className="text-sm font-medium" htmlFor="closeout-handoff">
-            Owner handoff
+            {isAr ? "التسليم للمالك" : "Owner handoff"}
           </label>
           <select
             id="closeout-handoff"
@@ -3302,21 +3975,30 @@ function OperationalCloseoutForm({
             }
             className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
-            <option value="">Choose...</option>
-            <option value="print">Printed or downloaded for owner</option>
-            <option value="verbal">Reviewed verbally with owner</option>
-            <option value="declined">Owner declined instructions</option>
+            <option value="">{chooseLabel}</option>
+            <option value="print">
+              {isAr ? "طُبعت أو نُزّلت للمالك" : "Printed or downloaded for owner"}
+            </option>
+            <option value="verbal">
+              {isAr ? "شُرحت للمالك شفهيًا" : "Reviewed verbally with owner"}
+            </option>
+            <option value="declined">
+              {isAr ? "رفض المالك التعليمات" : "Owner declined instructions"}
+            </option>
           </select>
         </div>
       </div>
       {chargeDisposition === "no_charge" ? (
         <div>
           <label className="text-sm font-medium" htmlFor="closeout-no-charge">
-            No-charge reason
+            {isAr ? "سبب الإعفاء من الرسوم" : "No-charge reason"}{" "}
+            <span aria-hidden="true">*</span>
           </label>
           <Input
             id="closeout-no-charge"
             value={noChargeReason}
+            required
+            aria-invalid={!noChargeReason.trim()}
             onChange={(event) => setNoChargeReason(event.target.value)}
             className="mt-1"
           />
@@ -3328,65 +4010,98 @@ function OperationalCloseoutForm({
             className="text-sm font-medium"
             htmlFor="closeout-invoice-due-date"
           >
-            Payment due date
+            {isAr ? "تاريخ استحقاق الدفع" : "Payment due date"}
           </label>
           <Input
             id="closeout-invoice-due-date"
             type="date"
             min={minimumDueDate}
             value={invoiceDueDate}
+            aria-invalid={!invoiceDueDate || invoiceDueDate < minimumDueDate}
             onChange={(event) => setInvoiceDueDate(event.target.value)}
             className="mt-1 max-w-xs"
           />
+          {!invoiceDueDate || invoiceDueDate < minimumDueDate ? (
+            <p className="mt-1 text-xs text-destructive">
+              {isAr
+                ? "اختر تاريخ اليوم أو تاريخًا لاحقًا."
+                : "Choose today or a later date."}
+            </p>
+          ) : null}
           <p className="mt-2 text-xs text-muted-foreground">
-            Completing the visit will present this invoice, preserve its open
-            balance, and place it in accounts receivable. This does not charge a
-            card or send an email automatically.
+            {isAr
+              ? "إكمال الزيارة يقدّم هذه الفاتورة ويحتفظ برصيدها المفتوح ويضعها في الذمم المدينة. لا يتم خصم أي بطاقة أو إرسال بريد إلكتروني تلقائيًا."
+              : "Completing the visit will present this invoice, preserve its open balance, and place it in accounts receivable. This does not charge a card or send an email automatically."}
           </p>
         </div>
       ) : null}
       {activeInvoice ? (
         <div className="rounded-md border border-border bg-muted/20 p-3 text-sm">
-          Invoice is <strong>{activeInvoice.status}</strong>, has{" "}
-          {activeInvoice.itemCount} line
-          {activeInvoice.itemCount === 1 ? "" : "s"}, and a balance of{" "}
-          {formatCurrency(activeInvoice.balanceDueCents / 100)}.{" "}
+          {isAr ? (
+            <>
+              حالة الفاتورة <strong>{invoiceStatusLabel(activeInvoice.status, true)}</strong>،
+              وعدد بنودها {activeInvoice.itemCount}، والرصيد المستحق{" "}
+              <span className="tabular-nums">
+                {fmt(centsToMoney(activeInvoice.balanceDueCents))}
+              </span>
+              .{" "}
+            </>
+          ) : (
+            <>
+              Invoice is <strong>{invoiceStatusLabel(activeInvoice.status, false)}</strong>, has{" "}
+              {activeInvoice.itemCount} line
+              {activeInvoice.itemCount === 1 ? "" : "s"}, and a balance of{" "}
+              <span className="tabular-nums">
+                {fmt(centsToMoney(activeInvoice.balanceDueCents))}
+              </span>
+              .{" "}
+            </>
+          )}
           {paidReady
-            ? "Ready for paid checkout. "
+            ? isAr
+              ? "جاهزة لتسجيل المغادرة مدفوعة. "
+              : "Ready for paid checkout. "
             : zeroDollarInvoiceReady
-              ? "Ready for no-charge checkout; the $0 invoice will be finalized without recording a payment. "
+              ? isAr
+                ? `جاهزة لتسجيل المغادرة بدون رسوم؛ ستُعتمد الفاتورة بقيمة ${fmt(0)} دون تسجيل دفعة. `
+                : `Ready for no-charge checkout; the ${fmt(0)} invoice will be finalized without recording a payment. `
               : accountsReceivableReady
-                ? "Ready for accounts-receivable checkout. "
-                : "Save charges and choose a valid due date before checkout. "}
+                ? isAr
+                  ? "جاهزة لتسجيل المغادرة كذمم مدينة. "
+                  : "Ready for accounts-receivable checkout. "
+                : isAr
+                  ? "احفظ الرسوم واختر تاريخ استحقاق صالحًا قبل تسجيل المغادرة. "
+                  : "Save charges and choose a valid due date before checkout. "}
           <Button variant="link" size="sm" asChild className="h-auto p-0">
             <Link href={`/billing?expand=${activeInvoice.id}`}>
-              Open billing
+              {isAr ? "فتح الفوترة" : "Open billing"}
             </Link>
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           <p>
-            No active invoice exists. Choose no charge with a reason, or save
-            visit charges first.
+            {isAr
+              ? "لا توجد فاتورة نشطة. اختر الإعفاء من الرسوم مع ذكر السبب، أو احفظ رسوم الزيارة أولًا."
+              : "No active invoice exists. Choose no charge with a reason, or save visit charges first."}
           </p>
           <Button variant="outline" size="sm" asChild>
-            <a href="#charge-capture">Capture visit charges</a>
+            <a href="#charge-capture">{isAr ? "تسجيل رسوم الزيارة" : "Capture visit charges"}</a>
           </Button>
         </div>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" onClick={onDownload}>
-          <Download className="mr-2 h-4 w-4" />
-          Download discharge
+        <Button type="button" variant="outline" onClick={onDownload}>
+          <Download className="me-2 h-4 w-4" />
+          {isAr ? "تنزيل تعليمات الخروج" : "Download discharge"}
         </Button>
-        <Button disabled={!canComplete} onClick={onComplete}>
+        <Button type="button" disabled={!canComplete} onClick={onComplete}>
           {isPending ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            <Loader2 className="me-2 h-4 w-4 animate-spin" />
           ) : (
-            <Check className="mr-2 h-4 w-4" />
+            <Check className="me-2 h-4 w-4" />
           )}
-          Complete visit
+          {isAr ? "إكمال الزيارة" : "Complete visit"}
         </Button>
       </div>
     </div>
@@ -3411,46 +4126,74 @@ function EncounterInvoices({
   }>;
   canManage: boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const fmt = useCurrencyFormatterWithConfig();
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Invoice state</CardTitle>
+        <CardTitle>{isAr ? "حالة الفاتورة" : "Invoice state"}</CardTitle>
         <CardDescription>
-          Charges and payment status linked directly to this visit.
+          {isAr
+            ? "الرسوم وحالة الدفع المرتبطة مباشرة بهذه الزيارة."
+            : "Charges and payment status linked directly to this visit."}
         </CardDescription>
       </CardHeader>
       <CardContent>
         {invoicesQuery.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading visit invoices...
+            {isAr ? "جارٍ تحميل فواتير الزيارة..." : "Loading visit invoices..."}
           </div>
         ) : invoicesQuery.error || !invoicesQuery.data ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Unable to load invoice state. Do not create duplicate charges until
-            this is resolved.
+          <div
+            role="alert"
+            className="space-y-3 rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            <p>
+              {isAr
+                ? "تعذّر تحميل حالة الفاتورة. لا تُنشئ رسومًا مكررة حتى تُحل المشكلة."
+                : "Unable to load invoice state. Do not create duplicate charges until this is resolved."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={invoicesQuery.isFetching}
+              onClick={() => void invoicesQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : visitInvoices.length === 0 ? (
           <EmptyState
             icon={Receipt}
-            title="No active invoice for this visit"
+            title={isAr ? "لا توجد فاتورة نشطة لهذه الزيارة" : "No active invoice for this visit"}
             description={
               canManage
-                ? "Add all known services and products in Charge capture to create a visit-linked draft."
-                : "An admin or front desk teammate can create this visit's charges."
+                ? isAr
+                  ? "أضف جميع الخدمات والمنتجات المعروفة في تسجيل الرسوم لإنشاء مسودة مرتبطة بالزيارة."
+                  : "Add all known services and products in Charge capture to create a visit-linked draft."
+                : isAr
+                  ? "يمكن لزميل من الإدارة أو الاستقبال إنشاء رسوم هذه الزيارة."
+                  : "An admin or front desk teammate can create this visit's charges."
             }
             className="p-8"
           />
         ) : (
           <div className="flex flex-col gap-3">
             {visitInvoices.map((invoice) => {
-              const paid = Number(invoice.paidAmount ?? 0);
-              const adjusted = Number(invoice.adjustedAmount ?? 0);
-              const balance = Math.max(
-                0,
-                Number(invoice.total ?? 0) - paid - adjusted,
+              const balance = centsToMoney(
+                Math.max(
+                  0,
+                  moneyToCents(invoice.total) -
+                    moneyToCents(invoice.paidAmount) -
+                    moneyToCents(invoice.adjustedAmount),
+                ),
               );
               return (
                 <div
@@ -3460,23 +4203,26 @@ function EncounterInvoices({
                   <div>
                     <div className="flex items-center gap-2">
                       <p className="font-medium">
-                        {invoice.isEstimate ? "Estimate" : "Invoice"}
+                        {invoice.isEstimate
+                          ? isAr ? "عرض سعر" : "Estimate"
+                          : isAr ? "فاتورة" : "Invoice"}
                       </p>
                       <Badge
                         variant={
                           invoice.status === "paid" ? "success" : "outline"
                         }
                       >
-                        {invoice.status}
+                        {invoiceStatusLabel(invoice.status, isAr)}
                       </Badge>
                     </div>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Total {fmt(invoice.total)} · Balance {fmt(balance)}
+                    <p className="mt-1 text-sm text-muted-foreground tabular-nums">
+                      {isAr ? "الإجمالي" : "Total"} {fmt(invoice.total)} ·{" "}
+                      {isAr ? "الرصيد" : "Balance"} {fmt(balance)}
                     </p>
                   </div>
                   <Button size="sm" variant="outline" asChild>
                     <Link href={`/billing?expand=${invoice.id}`}>
-                      Open invoice
+                      {isAr ? "فتح الفاتورة" : "Open invoice"}
                     </Link>
                   </Button>
                 </div>
@@ -3484,7 +4230,9 @@ function EncounterInvoices({
             })}
           </div>
         )}
-        <span className="sr-only">Appointment {appointmentId}</span>
+        <span className="sr-only">
+          {isAr ? "الموعد" : "Appointment"} {appointmentId}
+        </span>
       </CardContent>
     </Card>
   );
@@ -3502,6 +4250,20 @@ function useCurrencyFormatterWithConfig() {
     );
 }
 
+const WORK_SOURCE_TYPE_AR: Record<string, string> = {
+  vaccination: "تطعيم",
+  lab: "فحص مختبر",
+  procedure: "إجراء",
+  prescription: "وصفة",
+};
+
+const WORK_STATUS_LABELS: Record<string, { en: string; ar: string }> = {
+  unresolved: { en: "unresolved", ar: "غير مطابق" },
+  charged: { en: "charged", ar: "مفوتر" },
+  no_charge: { en: "no charge", ar: "بدون رسوم" },
+  voided: { en: "voided", ar: "ملغى" },
+};
+
 function VisitWorkReconciliation({
   appointmentId,
   canManage,
@@ -3516,6 +4278,8 @@ function VisitWorkReconciliation({
   canVoid: boolean;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const fmt = useCurrencyFormatterWithConfig();
   const reconciliation = trpc.encounters.getVisitReconciliation.useQuery({
     appointmentId,
@@ -3525,15 +4289,25 @@ function VisitWorkReconciliation({
   >({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const resolve = trpc.encounters.resolveVisitWork.useMutation({
-    onSuccess: () => {
-      toast.success("Performed item reconciled");
+    onSuccess: (_result, variables) => {
+      toast.success(isAr ? "طوبق العمل المنجز" : "Performed item reconciled");
+      setSelectedCharges((current) => {
+        const { [variables.workItemId]: _removed, ...rest } = current;
+        return rest;
+      });
       utils.encounters.getVisitReconciliation.invalidate({ appointmentId });
     },
     onError: (error) => toast.error(error.message),
   });
   const reopen = trpc.encounters.reopenVisitWork.useMutation({
-    onSuccess: () => {
-      toast.success("Reconciliation reopened for correction");
+    onSuccess: (_result, variables) => {
+      toast.success(
+        isAr ? "أُعيد فتح المطابقة للتصحيح" : "Reconciliation reopened for correction",
+      );
+      setReasons((current) => {
+        const { [variables.workItemId]: _removed, ...rest } = current;
+        return rest;
+      });
       utils.encounters.getVisitReconciliation.invalidate({ appointmentId });
       utils.billing.listInvoices.invalidate({
         appointmentId,
@@ -3547,33 +4321,52 @@ function VisitWorkReconciliation({
   return (
     <Card id="visit-work-reconciliation" className="scroll-mt-4">
       <CardHeader>
-        <CardTitle>Performed work reconciliation</CardTitle>
+        <CardTitle>{isAr ? "مطابقة الأعمال المنجزة" : "Performed work reconciliation"}</CardTitle>
         <CardDescription>
-          Every vaccination, lab, procedure, and visit prescription must be
-          linked to a confirmed invoice line or given an attributable no-charge
-          or void/correction reason before checkout.
+          {isAr
+            ? "يجب ربط كل تطعيم وفحص مختبر وإجراء ووصفة في الزيارة ببند فاتورة مؤكد، أو تسجيل سبب منسوب للإعفاء من الرسوم أو الإلغاء/التصحيح قبل تسجيل المغادرة."
+            : "Every vaccination, lab, procedure, and visit prescription must be linked to a confirmed invoice line or given an attributable no-charge or void/correction reason before checkout."}
         </CardDescription>
       </CardHeader>
       <CardContent>
         {reconciliation.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Checking performed work...
+            {isAr ? "جارٍ التحقق من الأعمال المنجزة..." : "Checking performed work..."}
           </div>
         ) : reconciliation.error || !reconciliation.data ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Reconciliation state is unavailable. Checkout remains blocked until
-            it can be verified.
+          <div
+            role="alert"
+            className="space-y-3 rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            <p>
+              {isAr
+                ? "حالة المطابقة غير متاحة. يبقى تسجيل المغادرة محظورًا حتى يتم التحقق منها."
+                : "Reconciliation state is unavailable. Checkout remains blocked until it can be verified."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={reconciliation.isFetching}
+              onClick={() => void reconciliation.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : reconciliation.data.items.length === 0 ? (
           <p className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
-            No visit-owned vaccinations, labs, procedures, or prescriptions have
-            been recorded.
+            {isAr
+              ? "لم تُسجَّل أي تطعيمات أو فحوص مختبر أو إجراءات أو وصفات تابعة لهذه الزيارة."
+              : "No visit-owned vaccinations, labs, procedures, or prescriptions have been recorded."}
           </p>
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between rounded-md bg-muted/30 px-3 py-2 text-sm">
-              <span>Items requiring attention</span>
+              <span>{isAr ? "عناصر تحتاج إلى متابعة" : "Items requiring attention"}</span>
               <Badge
                 variant={
                   reconciliation.data.unresolvedCount > 0
@@ -3599,14 +4392,20 @@ function VisitWorkReconciliation({
                 <div
                   key={item.id}
                   role="group"
-                  aria-label={`Performed work ${item.sourceLabel}`}
+                  aria-label={
+                    isAr
+                      ? `العمل المنجز ${item.sourceLabel}`
+                      : `Performed work ${item.sourceLabel}`
+                  }
                   className="rounded-md border border-border p-4"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-medium">{item.sourceLabel}</p>
                       <p className="text-xs capitalize text-muted-foreground">
-                        {item.sourceType}
+                        {isAr
+                          ? (WORK_SOURCE_TYPE_AR[item.sourceType] ?? item.sourceType)
+                          : item.sourceType.replace(/_/g, " ")}
                       </p>
                     </div>
                     <Badge
@@ -3615,8 +4414,8 @@ function VisitWorkReconciliation({
                       }
                     >
                       {staleCharge
-                        ? "charge removed"
-                        : item.status.replace("_", " ")}
+                        ? isAr ? "أُزيل الرسم" : "charge removed"
+                        : enumLabel(WORK_STATUS_LABELS, item.status, isAr)}
                     </Badge>
                   </div>
 
@@ -3624,15 +4423,23 @@ function VisitWorkReconciliation({
                     <div className="mt-4 flex flex-col gap-3">
                       <p className="text-xs text-muted-foreground">
                         {suggestedCatalog
-                          ? `Suggested catalog match: ${suggestedCatalog}. Add and save it in Charge capture, then link the saved invoice line here.`
-                          : "Add and save the appropriate service or product in Charge capture, then link the saved invoice line here. OpenVPM never bills a suggestion automatically."}
+                          ? isAr
+                            ? `المطابقة المقترحة من الكتالوج: ${suggestedCatalog}. أضفها واحفظها في تسجيل الرسوم، ثم اربط بند الفاتورة المحفوظ هنا.`
+                            : `Suggested catalog match: ${suggestedCatalog}. Add and save it in Charge capture, then link the saved invoice line here.`
+                          : isAr
+                            ? "أضف الخدمة أو المنتج المناسب واحفظه في تسجيل الرسوم، ثم اربط بند الفاتورة المحفوظ هنا. لا يفوتر OpenVPM أي اقتراح تلقائيًا."
+                            : "Add and save the appropriate service or product in Charge capture, then link the saved invoice line here. OpenVPM never bills a suggestion automatically."}
                       </p>
                       {unresolved && canManage ? (
                         <>
                           <div className="flex flex-col gap-2 sm:flex-row">
                             <select
                               className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
-                              aria-label={`Invoice charge for ${item.sourceLabel}`}
+                              aria-label={
+                                isAr
+                                  ? `بند الفاتورة لـ ${item.sourceLabel}`
+                                  : `Invoice charge for ${item.sourceLabel}`
+                              }
                               value={selectedCharge}
                               disabled={resolve.isPending || reopen.isPending}
                               onChange={(event) =>
@@ -3643,18 +4450,24 @@ function VisitWorkReconciliation({
                               }
                             >
                               <option value="">
-                                Choose saved invoice line
+                                {reconciliation.data.invoiceItemOptions.length === 0
+                                  ? isAr
+                                    ? "لا توجد بنود فاتورة محفوظة بعد"
+                                    : "No saved invoice lines yet"
+                                  : isAr
+                                    ? "اختر بند فاتورة محفوظًا"
+                                    : "Choose saved invoice line"}
                               </option>
                               {reconciliation.data.invoiceItemOptions.map(
                                 (charge) => (
                                   <option key={charge.id} value={charge.id}>
-                                    {charge.description} · qty {charge.quantity}{" "}
-                                    · {fmt(charge.total)}
+                                    {`${charge.description} · ${isAr ? "الكمية" : "qty"} ${charge.quantity} · ${fmt(charge.total)}`}
                                   </option>
                                 ),
                               )}
                             </select>
                             <Button
+                              type="button"
                               variant="outline"
                               disabled={
                                 !selectedCharge ||
@@ -3672,7 +4485,11 @@ function VisitWorkReconciliation({
                                 })
                               }
                             >
-                              Link confirmed charge
+                              {resolve.isPending &&
+                              resolve.variables?.workItemId === item.id ? (
+                                <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                              ) : null}
+                              {isAr ? "ربط الرسم المؤكد" : "Link confirmed charge"}
                             </Button>
                           </div>
                           <ReconciliationReasonActions
@@ -3691,25 +4508,25 @@ function VisitWorkReconciliation({
                         </>
                       ) : staleCharge ? (
                         <p className="text-sm text-destructive">
-                          The linked invoice line is no longer active. Reopen
-                          this resolution with a correction reason, fix the
-                          invoice, and link the replacement line before
-                          checkout.
+                          {isAr
+                            ? "بند الفاتورة المرتبط لم يعد نشطًا. أعد فتح هذه المطابقة مع سبب للتصحيح، وأصلح الفاتورة، واربط البند البديل قبل تسجيل المغادرة."
+                            : "The linked invoice line is no longer active. Reopen this resolution with a correction reason, fix the invoice, and link the replacement line before checkout."}
                         </p>
                       ) : (
                         <p className="text-sm text-muted-foreground">
-                          A clinic teammate with visit access must reconcile
-                          this item.
+                          {isAr
+                            ? "يجب على زميل لديه صلاحية الزيارات مطابقة هذا العنصر."
+                            : "A clinic teammate with visit access must reconcile this item."}
                         </p>
                       )}
                     </div>
                   ) : (
                     <p className="mt-2 text-xs text-muted-foreground">
                       {item.status === "charged"
-                        ? `Linked charge: ${item.invoiceItemDescription}`
+                        ? `${isAr ? "الرسم المرتبط: " : "Linked charge: "}${item.invoiceItemDescription}`
                         : item.status === "no_charge"
-                          ? `No-charge reason: ${item.noChargeReason}`
-                          : `Void/correction reason: ${item.voidReason}`}
+                          ? `${isAr ? "سبب الإعفاء من الرسوم: " : "No-charge reason: "}${item.noChargeReason}`
+                          : `${isAr ? "سبب الإلغاء/التصحيح: " : "Void/correction reason: "}${item.voidReason}`}
                       {item.resolvedByName ? ` · ${item.resolvedByName}` : ""}
                     </p>
                   )}
@@ -3719,8 +4536,16 @@ function VisitWorkReconciliation({
                       <Input
                         value={reason}
                         maxLength={500}
-                        placeholder="Why does this reconciliation need correction?"
-                        aria-label={`Correction reason for ${item.sourceLabel}`}
+                        placeholder={
+                          isAr
+                            ? "لماذا تحتاج هذه المطابقة إلى تصحيح؟"
+                            : "Why does this reconciliation need correction?"
+                        }
+                        aria-label={
+                          isAr
+                            ? `سبب تصحيح ${item.sourceLabel}`
+                            : `Correction reason for ${item.sourceLabel}`
+                        }
                         disabled={resolve.isPending || reopen.isPending}
                         onChange={(event) =>
                           setReasons((current) => ({
@@ -3730,6 +4555,7 @@ function VisitWorkReconciliation({
                         }
                       />
                       <Button
+                        type="button"
                         variant="outline"
                         disabled={
                           reason.trim().length < 5 ||
@@ -3744,7 +4570,11 @@ function VisitWorkReconciliation({
                           })
                         }
                       >
-                        Reopen for correction
+                        {reopen.isPending &&
+                        reopen.variables?.workItemId === item.id ? (
+                          <Loader2 className="me-2 h-4 w-4 animate-spin" />
+                        ) : null}
+                        {isAr ? "إعادة الفتح للتصحيح" : "Reopen for correction"}
                       </Button>
                     </div>
                   ) : null}
@@ -3879,7 +4709,9 @@ function ChargeCapture({
       itemType: "service" as const,
       name: service.name,
       code: service.code,
-      category: ["Service", service.category].filter(Boolean).join(" · "),
+      category: [isAr ? "خدمة" : "Service", service.category]
+        .filter(Boolean)
+        .join(" · "),
       defaultPrice: service.defaultPrice,
       taxable: service.taxable,
       inventoryTracked: null as boolean | null,
@@ -3919,7 +4751,9 @@ function ChargeCapture({
         itemId: prescription.productId!,
         itemType: "product" as const,
         name: prescription.dispenseChargeDescription!,
-        category: "Visit prescription · inventory already dispensed",
+        category: isAr
+          ? "وصفة الزيارة · صُرف المخزون مسبقًا"
+          : "Visit prescription · inventory already dispensed",
         defaultPrice: prescription.productUnitPrice!,
         taxable: prescription.productTaxable ?? true,
         inventoryTracked: true as boolean | null,
@@ -3939,8 +4773,12 @@ function ChargeCapture({
         itemType: "product" as const,
         name: product.name,
         category: product.inventoryTracked
-          ? `Product · ${product.stockQuantity} in stock`
-          : "Product · stock not tracked",
+          ? isAr
+            ? `منتج · المتوفر ${product.stockQuantity}`
+            : `Product · ${product.stockQuantity} in stock`
+          : isAr
+            ? "منتج · المخزون غير متتبَّع"
+            : "Product · stock not tracked",
         defaultPrice: product.unitPrice,
         taxable: product.taxable,
         inventoryTracked: product.inventoryTracked,
@@ -3950,7 +4788,7 @@ function ChargeCapture({
         sourceDispenseChargeId: undefined as string | undefined,
       }));
     return [...prescriptionCharges, ...services, ...products];
-  }, [linkedPrescriptions, productsQuery.data, servicesQuery.data, selectedProduct]);
+  }, [isAr, linkedPrescriptions, productsQuery.data, servicesQuery.data, selectedProduct]);
 
   const selected = catalog.find((entry) => entry.id === selectedCatalogId);
   const readyVisitPrescriptionCharges = catalog.filter(
@@ -4018,7 +4856,11 @@ function ChargeCapture({
 
   const createInvoice = trpc.billing.createInvoice.useMutation({
     onSuccess: () => {
-      toast.success("Visit charges saved as a draft invoice");
+      toast.success(
+        isAr
+          ? "حُفظت رسوم الزيارة كمسودة فاتورة"
+          : "Visit charges saved as a draft invoice",
+      );
       setItems([]);
       lastSavedItemsFingerprintRef.current = chargeItemsFingerprint([]);
       setSelectedCatalogId("");
@@ -4034,7 +4876,7 @@ function ChargeCapture({
   });
   const updateInvoiceItems = trpc.billing.updateInvoiceItems.useMutation({
     onSuccess: () => {
-      toast.success("Visit invoice charges updated");
+      toast.success(isAr ? "حُدّثت رسوم فاتورة الزيارة" : "Visit invoice charges updated");
       lastSavedItemsFingerprintRef.current = chargeItemsFingerprint(items);
       utils.billing.listInvoices.invalidate({
         appointmentId,
@@ -4053,7 +4895,9 @@ function ChargeCapture({
     chargeItemsFingerprint(items) !== lastSavedItemsFingerprintRef.current;
   useUnsavedChangesGuard(
     hasUnsavedCharges,
-    "Visit charges have not been saved on the server. Leave and lose these changes?",
+    isAr
+      ? "لم تُحفظ رسوم الزيارة على الخادم. هل تريد المغادرة وفقدان هذه التغييرات؟"
+      : "Visit charges have not been saved on the server. Leave and lose these changes?",
   );
 
   function addCatalogItem(
@@ -4148,11 +4992,15 @@ function ChargeCapture({
   return (
     <Card className="h-fit lg:sticky lg:top-4">
       <CardHeader>
-        <CardTitle>Charge capture</CardTitle>
+        <CardTitle>{isAr ? "تسجيل الرسوم" : "Charge capture"}</CardTitle>
         <CardDescription>
           {activeInvoiceIsDraft
-            ? "Correct or add services and products before this invoice is sent."
-            : "Add the services and products performed or dispensed during this visit."}
+            ? isAr
+              ? "صحّح الخدمات والمنتجات أو أضفها قبل إرسال هذه الفاتورة."
+              : "Correct or add services and products before this invoice is sent."
+            : isAr
+              ? "أضف الخدمات والمنتجات التي نُفذت أو صُرفت خلال هذه الزيارة."
+              : "Add the services and products performed or dispensed during this visit."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -4161,25 +5009,35 @@ function ChargeCapture({
             {lock.message}
           </div>
         ) : invoiceStateLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Confirming visit invoice state...
+            {isAr ? "جارٍ التحقق من حالة فاتورة الزيارة..." : "Confirming visit invoice state..."}
           </div>
         ) : !invoiceStateReady ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Charge capture is locked because invoice state could not be
-            confirmed. Refresh before creating charges.
+          <div
+            role="alert"
+            className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive"
+          >
+            {isAr
+              ? "تسجيل الرسوم مقفل لأنه تعذّر تأكيد حالة الفاتورة. استخدم زر إعادة المحاولة في قسم حالة الفاتورة قبل إنشاء الرسوم."
+              : "Charge capture is locked because invoice state could not be confirmed. Refresh before creating charges."}
           </div>
         ) : activeInvoice && !activeInvoiceIsDraft ? (
           <div className="rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-            This visit invoice is already {activeInvoice.status}. Open it from
-            Invoice state to collect payment or review the balance. Only unpaid
-            draft charges can be edited.
+            {isAr
+              ? `فاتورة هذه الزيارة حالتها الآن: ${invoiceStatusLabel(activeInvoice.status, true)}. افتحها من قسم حالة الفاتورة لتحصيل الدفعة أو مراجعة الرصيد. لا يمكن تعديل إلا رسوم المسودات غير المدفوعة.`
+              : `This visit invoice is already ${invoiceStatusLabel(activeInvoice.status, false)}. Open it from Invoice state to collect payment or review the balance. Only unpaid draft charges can be edited.`}
           </div>
         ) : activeInvoiceIsDraft && invoiceDetailQuery.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading existing visit charges...
+            {isAr ? "جارٍ تحميل رسوم الزيارة الحالية..." : "Loading existing visit charges..."}
           </div>
         ) : activeInvoiceIsDraft &&
           (invoiceDetailQuery.error || !invoiceDetailQuery.data) ? (
@@ -4203,9 +5061,14 @@ function ChargeCapture({
             </Button>
           </div>
         ) : configQuery.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading practice tax and currency settings...
+            {isAr
+              ? "جارٍ تحميل إعدادات الضريبة والعملة للعيادة..."
+              : "Loading practice tax and currency settings..."}
           </div>
         ) : !configReady ? (
           <div
@@ -4229,8 +5092,9 @@ function ChargeCapture({
           </div>
         ) : !clientId || !patientId ? (
           <div className="rounded-md border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
-            Add both a client and patient to the appointment before capturing
-            charges.
+            {isAr
+              ? "أضف العميل والمريض إلى الموعد قبل تسجيل الرسوم."
+              : "Add both a client and patient to the appointment before capturing charges."}
           </div>
         ) : servicesQuery.error ? (
           <div
@@ -4253,9 +5117,12 @@ function ChargeCapture({
             </Button>
           </div>
         ) : servicesQuery.isLoading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div
+            className="flex items-center gap-2 text-sm text-muted-foreground"
+            role="status"
+          >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading services and products...
+            {isAr ? "جارٍ تحميل الخدمات والمنتجات..." : "Loading services and products..."}
           </div>
         ) : (
           <div className="flex flex-col gap-4">
@@ -4264,8 +5131,9 @@ function ChargeCapture({
                 className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-950 dark:text-amber-100"
                 role="status"
               >
-                Offline — charges stay only in this form. Reconnect before
-                creating or updating the visit invoice.
+                {isAr
+                  ? "غير متصل — تبقى الرسوم في هذا النموذج فقط. أعد الاتصال قبل إنشاء فاتورة الزيارة أو تحديثها."
+                  : "Offline — charges stay only in this form. Reconnect before creating or updating the visit invoice."}
               </div>
             ) : null}
             {!previewTotals && (
@@ -4274,22 +5142,32 @@ function ChargeCapture({
                 className="rounded-md border border-destructive p-3 text-sm text-destructive"
               >
                 {isValidSettingsTaxRate(configQuery.data?.taxRatePercent ?? "")
-                  ? "Check charge quantities and prices. Use positive quantities with at most three decimals and valid currency amounts within the supported range."
-                  : "Set the practice tax rate between 0 and 100% in Settings before saving charges."}
+                  ? isAr
+                    ? "تحقّق من كميات الرسوم وأسعارها. استخدم كميات موجبة بثلاث خانات عشرية كحد أقصى ومبالغ صحيحة ضمن النطاق المدعوم."
+                    : "Check charge quantities and prices. Use positive quantities with at most three decimals and valid currency amounts within the supported range."
+                  : isAr
+                    ? "اضبط نسبة ضريبة العيادة بين 0 و100% من الإعدادات قبل حفظ الرسوم."
+                    : "Set the practice tax rate between 0 and 100% in Settings before saving charges."}
               </p>
             )}
             {readyVisitPrescriptionCharges.length > 0 ? (
               <div className="rounded-md border border-primary/30 bg-primary/[0.04] p-3">
-                <p className="text-sm font-medium">Ready from this visit</p>
+                <p className="text-sm font-medium">
+                  {isAr ? "جاهزة من هذه الزيارة" : "Ready from this visit"}
+                </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  These prescription charges are linked to medication already
-                  dispensed during this appointment. Quantity and price use the
-                  inventory item&apos;s individual dispensing unit. Confirm both
-                  before saving the invoice.
+                  {isAr
+                    ? "رسوم الوصفات هذه مرتبطة بأدوية صُرفت خلال هذا الموعد. تعتمد الكمية والسعر على وحدة الصرف الفردية لصنف المخزون. أكّدهما قبل حفظ الفاتورة."
+                    : "These prescription charges are linked to medication already dispensed during this appointment. Quantity and price use the inventory item\u2019s individual dispensing unit. Confirm both before saving the invoice."}
                 </p>
                 <div
                   className="mt-3 flex flex-col gap-2"
-                  aria-label="Ready-to-add visit prescription charges"
+                  role="group"
+                  aria-label={
+                    isAr
+                      ? "رسوم وصفات الزيارة الجاهزة للإضافة"
+                      : "Ready-to-add visit prescription charges"
+                  }
                 >
                   {readyVisitPrescriptionCharges.map((entry) => (
                     <Button
@@ -4305,13 +5183,15 @@ function ChargeCapture({
                       onClick={() => addCatalogItem(entry, entry.quantity ?? 1)}
                     >
                       <span>{entry.name}</span>
-                      <span className="shrink-0 text-right text-muted-foreground">
+                      <span className="shrink-0 text-end text-muted-foreground tabular-nums">
                         {entry.quantity ?? 1} × {fmt(entry.defaultPrice)}
                         <span className="block font-medium text-foreground">
                           {fmt(
                             centsToMoney(
-                              moneyToCents(entry.defaultPrice) *
-                                (entry.quantity ?? 1),
+                              quantityLineTotalCents(
+                                moneyToCents(entry.defaultPrice),
+                                entry.quantity ?? 1,
+                              ),
                             ),
                           )}
                         </span>
@@ -4327,19 +5207,21 @@ function ChargeCapture({
                 role="alert"
               >
                 <p className="font-medium">
-                  Review medication unit before charging
+                  {isAr
+                    ? "راجع وحدة الدواء قبل الفوترة"
+                    : "Review medication unit before charging"}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  OpenVPM blocked a legacy package-priced dispense snapshot. Do
-                  not copy that package price into an invoice. Record an
-                  attributable exception for the legacy work item, then add the
-                  current inventory product using its verified per-unit price.
+                  {isAr
+                    ? "حظر OpenVPM لقطة صرف قديمة مسعّرة بالعبوة. لا تنسخ سعر العبوة إلى الفاتورة. سجّل استثناءً منسوبًا لعنصر العمل القديم، ثم أضف منتج المخزون الحالي بسعر الوحدة الموثّق."
+                    : "OpenVPM blocked a legacy package-priced dispense snapshot. Do not copy that package price into an invoice. Record an attributable exception for the legacy work item, then add the current inventory product using its verified per-unit price."}
                 </p>
                 <ul className="mt-2 space-y-1 text-xs">
                   {prescriptionChargesNeedingUnitReview.map((prescription) => (
                     <li key={prescription.id}>
-                      {prescription.dispenseChargeDescription} · quantity{" "}
-                      {prescription.quantity ?? "not recorded"}
+                      {prescription.dispenseChargeDescription} ·{" "}
+                      {isAr ? "الكمية" : "quantity"}{" "}
+                      {prescription.quantity ?? (isAr ? "غير مسجّلة" : "not recorded")}
                     </li>
                   ))}
                 </ul>
@@ -4350,12 +5232,14 @@ function ChargeCapture({
                   variant="outline"
                   className="mt-3"
                 >
-                  <Link href="/inventory">Review inventory units</Link>
+                  <Link href="/inventory">
+                    {isAr ? "مراجعة وحدات المخزون" : "Review inventory units"}
+                  </Link>
                 </Button>
               </div>
             ) : null}
             <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-              {catalog.length === 0 && !productSearch && !productsQuery.isFetching && !productsQuery.error ? <p className="col-span-2 text-sm text-muted-foreground">Charge catalog is empty. Add services or inventory products to get started.</p> : null}
+              {catalog.length === 0 && !productSearch && !productsQuery.isFetching && !productsQuery.error ? <p className="col-span-2 text-sm text-muted-foreground">{isAr ? "كتالوج الرسوم فارغ. أضف خدمات أو منتجات مخزون للبدء." : "Charge catalog is empty. Add services or inventory products to get started."}</p> : null}
               <div className="col-span-2 min-w-0">
                 <ServicePicker
                   services={catalog}
@@ -4380,9 +5264,16 @@ function ChargeCapture({
                 step="0.001"
                 max={selected?.stockQuantity ?? undefined}
                 value={quantity}
-                aria-label="Charge quantity"
+                aria-label={isAr ? "كمية الرسم" : "Charge quantity"}
                 aria-invalid={!selectedHasStock}
+                disabled={isSaving}
                 onChange={(event) => setQuantity(Number(event.target.value))}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addSelectedItem();
+                  }
+                }}
               />
               <Button
                 type="button"
@@ -4390,20 +5281,29 @@ function ChargeCapture({
                 disabled={!canAdd || isSaving}
                 onClick={addSelectedItem}
               >
-                <Plus className="mr-2 h-4 w-4" />
-                Add
+                <Plus className="me-2 h-4 w-4" />
+                {isAr ? "إضافة" : "Add"}
               </Button>
             </div>
 
             {!selectedHasStock ? (
-              <p className="text-xs font-medium text-destructive">
-                Quantity exceeds available inventory.
+              <p className="text-xs font-medium text-destructive" role="alert">
+                {isAr
+                  ? `الكمية تتجاوز المخزون المتاح${selected?.stockQuantity !== null && selected?.stockQuantity !== undefined ? ` (${selected.stockQuantity})` : ""}.`
+                  : `Quantity exceeds available inventory${selected?.stockQuantity !== null && selected?.stockQuantity !== undefined ? ` (${selected.stockQuantity} in stock)` : ""}.`}
+              </p>
+            ) : null}
+            {items.length >= BILLING_INVOICE_MAX_ITEMS ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                {isAr
+                  ? `وصلت الفاتورة إلى الحد الأقصى وهو ${BILLING_INVOICE_MAX_ITEMS} بندًا.`
+                  : `This invoice has reached the ${BILLING_INVOICE_MAX_ITEMS}-line limit.`}
               </p>
             ) : null}
 
             {items.length === 0 ? (
               <p className="rounded-md border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-                No charges added yet.
+                {isAr ? "لم تُضف أي رسوم بعد." : "No charges added yet."}
               </p>
             ) : (
               <div className="flex flex-col gap-2">
@@ -4417,20 +5317,32 @@ function ChargeCapture({
                         {item.description}
                       </p>
                       <p className="text-xs capitalize text-muted-foreground">
-                        {item.itemType} ·{" "}
-                        {item.taxable ? "Taxable" : "Not taxable"}
+                        {item.itemType === "service"
+                          ? isAr ? "خدمة" : "service"
+                          : isAr ? "منتج" : "product"}{" "}
+                        ·{" "}
+                        {item.taxable
+                          ? isAr ? "خاضع للضريبة" : "Taxable"
+                          : isAr ? "غير خاضع للضريبة" : "Not taxable"}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                        Qty
+                        {isAr ? "الكمية" : "Qty"}
                         <Input
                           type="number"
                           min={0.001}
                           step="0.001"
                           max={10000}
                           value={item.quantity}
-                          aria-label={`${item.description} quantity`}
+                          aria-label={
+                            isAr
+                              ? `كمية ${item.description}`
+                              : `${item.description} quantity`
+                          }
+                          aria-invalid={
+                            !isSupportedQuantity(item.quantity) || item.quantity <= 0
+                          }
                           className="w-20 text-foreground"
                           disabled={isSaving}
                           onChange={(event) =>
@@ -4448,13 +5360,20 @@ function ChargeCapture({
                         />
                       </label>
                       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                        Unit price
+                        {isAr ? "سعر الوحدة" : "Unit price"}
                         <Input
                           type="number"
                           min={0}
                           step="0.01"
                           value={item.unitPrice}
-                          aria-label={`${item.description} unit price`}
+                          aria-label={
+                            isAr
+                              ? `سعر وحدة ${item.description}`
+                              : `${item.description} unit price`
+                          }
+                          aria-invalid={
+                            !isBillingInvoiceLineTotalValid(item.unitPrice, item.quantity)
+                          }
                           className="w-28 text-foreground"
                           disabled={isSaving}
                           onChange={(event) =>
@@ -4474,7 +5393,14 @@ function ChargeCapture({
                       <span className="flex w-24 flex-col gap-1 text-end text-xs text-muted-foreground">
                         {isAr ? "إجمالي البند" : "Line total"}
                         <span className="text-sm font-medium text-foreground tabular-nums">
-                          {fmt(item.quantity * Number(item.unitPrice || 0))}
+                          {fmt(
+                            centsToMoney(
+                              quantityLineTotalCents(
+                                moneyToCents(item.unitPrice || "0"),
+                                item.quantity,
+                              ),
+                            ),
+                          )}
                         </span>
                       </span>
                       <Button
@@ -4503,36 +5429,51 @@ function ChargeCapture({
             {items.length > 0 ? (
               <div className="flex flex-col gap-1 rounded-md bg-muted/30 p-4 text-sm tabular-data">
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Subtotal</span>
+                  <span className="text-muted-foreground">
+                    {isAr ? "المجموع الفرعي" : "Subtotal"}
+                  </span>
                   <span>{fmt(subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">
-                    Tax ({configQuery.data?.taxRatePercent ?? "0.00"}%)
+                    {isAr ? "الضريبة" : "Tax"} (
+                    {configQuery.data?.taxRatePercent ?? "0.00"}%)
                   </span>
                   <span>{fmt(tax)}</span>
                 </div>
                 <div className="mt-1 flex justify-between border-t border-border pt-2 font-semibold">
-                  <span>Draft total</span>
+                  <span>{isAr ? "إجمالي المسودة" : "Draft total"}</span>
                   <span>{fmt(total)}</span>
                 </div>
               </div>
             ) : null}
 
-            <Button disabled={!canSubmit || isSaving} onClick={saveCharges}>
+            <Button
+              type="button"
+              disabled={
+                !canSubmit ||
+                isSaving ||
+                (activeInvoiceIsDraft && !hasUnsavedCharges)
+              }
+              onClick={saveCharges}
+            >
               {isSaving ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <Receipt className="mr-2 h-4 w-4" />
+                <Receipt className="me-2 h-4 w-4" />
               )}
               {activeInvoiceIsDraft
-                ? "Update visit invoice"
-                : "Create visit invoice"}
+                ? isAr ? "تحديث فاتورة الزيارة" : "Update visit invoice"
+                : isAr ? "إنشاء فاتورة الزيارة" : "Create visit invoice"}
             </Button>
             <p className="text-xs text-muted-foreground">
               {activeInvoiceIsDraft
-                ? "Unsourced product stock is restored and re-deducted atomically when draft charges change. Visit-prescription stock was already dispensed and is not moved twice."
-                : "This creates a draft linked to the appointment. Product stock is deducted atomically; visit prescriptions retain their original dispensation."}
+                ? isAr
+                  ? "عند تغيير رسوم المسودة يُعاد مخزون المنتجات غير المرتبطة بمصدر ويُخصم من جديد في عملية واحدة. أما مخزون وصفات الزيارة فقد صُرف مسبقًا ولا يُنقل مرتين."
+                  : "Unsourced product stock is restored and re-deducted atomically when draft charges change. Visit-prescription stock was already dispensed and is not moved twice."
+                : isAr
+                  ? "يُنشئ هذا مسودة مرتبطة بالموعد. يُخصم مخزون المنتجات في عملية واحدة، وتحتفظ وصفات الزيارة بصرفها الأصلي."
+                  : "This creates a draft linked to the appointment. Product stock is deducted atomically; visit prescriptions retain their original dispensation."}
             </p>
           </div>
         )}

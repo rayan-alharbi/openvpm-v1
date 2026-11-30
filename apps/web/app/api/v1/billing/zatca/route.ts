@@ -13,6 +13,9 @@ import {
 } from "@/lib/billing/zatca-outbox";
 import { apiError, notFound } from "@/lib/compat/shared/errors";
 import { readJsonRequestBody } from "@/lib/request-json";
+import { db } from "@openpims/db/client";
+import { withTenant } from "@/lib/tenant-db";
+import { redactEgsUnit } from "@/server/lib/zatca-redact";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +39,10 @@ export async function GET(req: Request) {
     const units = await getEgsUnitsList({
       practiceId: auth.ctx.practiceId,
     });
-    return NextResponse.json({ ok: true, data: units });
+    return NextResponse.json({
+      ok: true,
+      data: units.map((unit: Record<string, unknown>) => redactEgsUnit(unit)),
+    });
   }
 
   if (!invoiceId) {
@@ -126,15 +132,16 @@ export async function POST(req: Request) {
         return apiError("egsUnitId, invoiceId, and documentType are required.", 400);
       }
 
-      const result = await issueAndEnqueueZatcaInvoice({
+      const result = await withTenant(db, auth.ctx.practiceId, (tx) => issueAndEnqueueZatcaInvoice({
         practiceId: auth.ctx.practiceId,
         egsUnitId: body.egsUnitId,
         invoiceId: body.invoiceId,
         documentType: body.documentType,
         subtype: body.subtype,
         uuid: body.uuid,
+        invoiceNumber: body.invoiceNumber,
         ublInput: body.ublInput,
-      });
+      }, { db: tx }));
 
       return NextResponse.json({
         ok: true,

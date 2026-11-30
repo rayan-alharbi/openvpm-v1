@@ -9,7 +9,8 @@ import {
   HerdPatientLink,
   MovementType,
 } from "@/lib/farms/types";
-import { useTranslation, Bdi } from "@/lib/i18n";
+import { useTranslation, Bdi, formatNumber } from "@/lib/i18n";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatClinicalDate } from "@/lib/records/clinical-dates";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -78,7 +79,9 @@ export function HerdCardView({
   onAddPatientLink,
   onUnlinkPatient,
 }: HerdCardViewProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState<"ledger" | "patients" | "mewa">("ledger");
 
   // Modals state
@@ -115,7 +118,7 @@ export function HerdCardView({
           className="border-teal-300 bg-teal-50 text-teal-800 dark:bg-teal-950/40 dark:text-teal-300 gap-1 text-xs"
         >
           <Stethoscope className="h-3 w-3" />
-          زيارة ميدانية (فحص سريري)
+          {isAr ? "زيارة ميدانية (فحص سريري)" : "Field visit (clinical exam)"}
         </Badge>
       );
     }
@@ -220,7 +223,7 @@ export function HerdCardView({
       reason: data.reason,
       notes: data.notes,
       idempotencyKey: data.idempotencyKey,
-      recordedBy: "المستخدم الحالي (طبيب بيطري)",
+      recordedBy: isAr ? "المستخدم الحالي" : "Current user",
       createdAt: new Date().toISOString(),
     };
     onAddLedgerEntry(newEntry);
@@ -247,10 +250,30 @@ export function HerdCardView({
       reason: data.reason,
       notes: data.notes,
       idempotencyKey: data.idempotencyKey,
-      recordedBy: "المستخدم الحالي (طبيب بيطري)",
+      recordedBy: isAr ? "المستخدم الحالي" : "Current user",
       createdAt: new Date().toISOString(),
     };
     onAddLedgerEntry(newEntry);
+  };
+
+  const mewaHerdId = herd.identifiers?.find(
+    (i) => i.identifierType === "mewa_herd_id"
+  )?.identifierValue;
+
+  const handleUnlink = async (link: HerdPatientLink) => {
+    const label = link.patientName || link.tagNumber;
+    if (
+      !(await confirm({
+        title: isAr ? "فك ربط الحيوان بالقطيع" : "Unlink animal from herd",
+        description: isAr
+          ? `سيُزال ربط ${label} بهذا القطيع. يبقى سجل الحيوان الفردي محفوظاً.`
+          : `${label} will be unlinked from this herd. The animal's own record is kept.`,
+        confirmLabel: isAr ? "فك الربط" : "Unlink",
+        destructive: true,
+      }))
+    )
+      return;
+    onUnlinkPatient(link.id);
   };
 
   const handleArchiveToggle = () => {
@@ -278,7 +301,7 @@ export function HerdCardView({
           className="text-muted-foreground hover:text-foreground -ms-2 gap-1.5"
         >
           <BackIcon className="h-4 w-4" />
-          العودة لقطعان الحيازة ({holding.name})
+          {isAr ? "العودة لقطعان الحيازة" : "Back to holding herds"} (<Bdi>{holding.name}</Bdi>)
         </Button>
       </div>
 
@@ -347,14 +370,15 @@ export function HerdCardView({
                   <Tag className="h-3 w-3 text-primary" />
                   <span>
                     {id.identifierType === "mewa_herd_id"
-                      ? "MEWA Herd:"
-                      : "Tag:"}
+                      ? isAr ? "رقم القطيع (MEWA):" : "MEWA Herd:"
+                      : isAr ? "وسم:" : "Tag:"}
                   </span>
                   <Bdi className="font-bold">{id.identifierValue}</Bdi>
                 </span>
               ))}
               <span className="text-xs text-muted-foreground font-mono">
-                الحيازة: <Bdi>{holding.holdingNumber}</Bdi> • المربي: {breeder.name}
+                {isAr ? "الحيازة:" : "Holding:"} <Bdi>{holding.holdingNumber || "—"}</Bdi> •{" "}
+                {isAr ? "المربي:" : "Breeder:"} <Bdi>{breeder.name}</Bdi>
               </span>
             </div>
           </div>
@@ -367,7 +391,7 @@ export function HerdCardView({
               </span>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-4xl sm:text-5xl font-black font-heading text-primary">
-                  {herd.currentCount}
+                  {formatNumber(herd.currentCount, locale)}
                 </span>
                 <span className="text-sm font-bold text-muted-foreground">
                   {t.farms.badges.headCount}
@@ -420,7 +444,11 @@ export function HerdCardView({
             className="text-xs text-muted-foreground hover:text-destructive ms-auto"
           >
             <Archive className="h-3.5 w-3.5 me-1" />
-            {herd.status === "archived" ? "إلغاء الأرشفة" : t.farms.actions.archiveHerd}
+            {herd.status === "archived"
+              ? isAr
+                ? "إلغاء الأرشفة"
+                : "Unarchive herd"
+              : t.farms.actions.archiveHerd}
           </Button>
         </div>
       </div>
@@ -428,9 +456,15 @@ export function HerdCardView({
       {/* Tabs: Ledger, Patients, MEWA Info */}
       <div className="space-y-4">
         <div className="border-b border-border">
-          <div className="flex items-center gap-6">
+          <div
+            role="tablist"
+            aria-label={isAr ? "أقسام بطاقة القطيع" : "Herd card sections"}
+            className="flex items-center gap-6 overflow-x-auto"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "ledger"}
               onClick={() => setActiveTab("ledger")}
               className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 ${
                 activeTab === "ledger"
@@ -444,6 +478,8 @@ export function HerdCardView({
 
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "patients"}
               onClick={() => setActiveTab("patients")}
               className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 ${
                 activeTab === "patients"
@@ -452,11 +488,13 @@ export function HerdCardView({
               }`}
             >
               <Tag className="h-4 w-4" />
-              الحيوانات الموسومة المرتبطة ({patientLinks.length})
+              {isAr ? "الحيوانات الموسومة المرتبطة" : "Linked tagged animals"} ({patientLinks.length})
             </button>
 
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "mewa"}
               onClick={() => setActiveTab("mewa")}
               className={`pb-3 text-sm font-semibold transition-colors border-b-2 flex items-center gap-2 ${
                 activeTab === "mewa"
@@ -465,7 +503,7 @@ export function HerdCardView({
               }`}
             >
               <FileCheck className="h-4 w-4" />
-              بيانات التوثيق و MEWA
+              {isAr ? "بيانات التوثيق و MEWA" : "Registration & MEWA"}
             </button>
           </div>
         </div>
@@ -524,7 +562,7 @@ export function HerdCardView({
                           <div className="flex items-center gap-1.5 font-medium">
                             <Calendar className="h-3.5 w-3.5 text-muted-foreground/70" />
                             <span>
-                              {formatClinicalDate(entry.createdAt, null, "—")}
+                              {formatClinicalDate(entry.createdAt, null, "—", locale)}
                             </span>
                           </div>
                         </td>
@@ -543,7 +581,11 @@ export function HerdCardView({
                           {entry.servedCount && entry.delta === 0 ? (
                             <div className="flex items-center gap-1 text-teal-700 dark:text-teal-300 font-semibold bg-teal-50 dark:bg-teal-950/40 px-2 py-0.5 rounded-full w-fit">
                               <CheckCircle2 className="h-3 w-3" />
-                              <span>{entry.servedCount} رأس مشمول بالكشف</span>
+                              <span>
+                                {isAr
+                                  ? `${entry.servedCount} رأس مشمول بالكشف`
+                                  : `${entry.servedCount} heads examined`}
+                              </span>
                               <span className="text-[10px] text-muted-foreground">
                                 (Δ = 0)
                               </span>
@@ -617,10 +659,14 @@ export function HerdCardView({
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">
-                  الحيوانات الفردية الموسومة (RFID / أرقام الأذن)
+                  {isAr
+                    ? "الحيوانات الفردية الموسومة (RFID / أرقام الأذن)"
+                    : "Individually tagged animals (RFID / ear tags)"}
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  ربط الحيوانات ذات السجلات الفردية بالقطيع
+                  {isAr
+                    ? "ربط الحيوانات ذات السجلات الفردية بالقطيع"
+                    : "Link animals that have their own records to this herd"}
                 </p>
               </div>
               <Button
@@ -636,8 +682,16 @@ export function HerdCardView({
             {patientLinks.length === 0 ? (
               <EmptyState
                 icon={Tag}
-                title="لا توجد حيوانات موسومة مرتبطة بهذا القطيع حتى الآن"
-                description="يمكنك ربط الحيوانات الموسومة بشرائح RFID أو أرقام أذن بسجل القطيع."
+                title={
+                  isAr
+                    ? "لا توجد حيوانات موسومة مرتبطة بهذا القطيع حتى الآن"
+                    : "No tagged animals linked to this herd yet"
+                }
+                description={
+                  isAr
+                    ? "يمكنك ربط الحيوانات الموسومة بشرائح RFID أو أرقام أذن بسجل القطيع."
+                    : "Link animals tagged with RFID chips or ear tags to this herd's record."
+                }
                 action={{
                   label: t.farms.actions.linkPatient,
                   onClick: () => setLinkPatientOpen(true),
@@ -651,21 +705,23 @@ export function HerdCardView({
                   <thead>
                     <tr className="border-b border-border bg-muted/40">
                       <th className="px-4 py-3 text-start font-semibold text-muted-foreground">
-                        رقم الوسم / الشريحة
+                        {isAr ? "رقم الوسم / الشريحة" : "Tag / chip number"}
                       </th>
                       <th className="px-4 py-3 text-start font-semibold text-muted-foreground">
-                        نوع الوسم
+                        {isAr ? "نوع الوسم" : "Tag type"}
                       </th>
                       <th className="px-4 py-3 text-start font-semibold text-muted-foreground">
-                        اسم المريض / الحيوان
+                        {isAr ? "اسم المريض / الحيوان" : "Patient / animal"}
                       </th>
                       <th className="px-4 py-3 text-start font-semibold text-muted-foreground">
-                        تاريخ الربط
+                        {isAr ? "تاريخ الربط" : "Linked on"}
                       </th>
                       <th className="px-4 py-3 text-start font-semibold text-muted-foreground">
-                        ملاحظات
+                        {isAr ? "ملاحظات" : "Notes"}
                       </th>
-                      <th className="px-4 py-3 text-end font-semibold text-muted-foreground"></th>
+                      <th className="px-4 py-3 text-end font-semibold text-muted-foreground">
+                        <span className="sr-only">{isAr ? "إجراءات" : "Actions"}</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -683,7 +739,7 @@ export function HerdCardView({
                           {link.patientName}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground">
-                          {formatClinicalDate(link.linkedAt, null, "—")}
+                          {formatClinicalDate(link.linkedAt, null, "—", locale)}
                         </td>
                         <td className="px-4 py-3 text-muted-foreground max-w-xs truncate">
                           {link.notes || "—"}
@@ -692,7 +748,12 @@ export function HerdCardView({
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => onUnlinkPatient(link.id)}
+                            onClick={() => handleUnlink(link)}
+                            aria-label={
+                              isAr
+                                ? `فك ربط ${link.patientName || link.tagNumber} من القطيع`
+                                : `Unlink ${link.patientName || link.tagNumber} from the herd`
+                            }
                             className="text-muted-foreground hover:text-destructive h-8 px-2"
                           >
                             <Trash2 className="h-3.5 w-3.5 me-1" />
@@ -715,7 +776,9 @@ export function HerdCardView({
             <div className="rounded-xl border border-border bg-card p-5 space-y-4">
               <h3 className="font-semibold text-sm text-foreground flex items-center gap-2">
                 <FileCheck className="h-4 w-4 text-primary" />
-                بيانات التسجيل المعتمدة لدى وزارة البيئة والمياه والزراعة (MEWA)
+                {isAr
+                  ? "بيانات التسجيل المعتمدة لدى وزارة البيئة والمياه والزراعة (MEWA)"
+                  : "Registration with the Ministry of Environment, Water and Agriculture (MEWA)"}
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
@@ -724,7 +787,7 @@ export function HerdCardView({
                     {t.farms.mewaLabels.mewaHoldingNumber}
                   </span>
                   <span className="font-mono font-bold text-foreground text-sm block mt-1">
-                    <Bdi>{holding.holdingNumber}</Bdi>
+                    <Bdi>{holding.holdingNumber || "—"}</Bdi>
                   </span>
                   <span className="text-[10px] text-muted-foreground mt-0.5 block">
                     {holding.name}
@@ -736,14 +799,16 @@ export function HerdCardView({
                     {t.farms.mewaLabels.mewaHerdNumber}
                   </span>
                   <span className="font-mono font-bold text-foreground text-sm block mt-1">
-                    <Bdi>
-                      {herd.identifiers?.find(
-                        (i) => i.identifierType === "mewa_herd_id"
-                      )?.identifierValue || "MEWA-HRD-SA-77210"}
-                    </Bdi>
+                    <Bdi>{mewaHerdId || "—"}</Bdi>
                   </span>
                   <span className="text-[10px] text-muted-foreground mt-0.5 block">
-                    معرف موحد معتمد
+                    {mewaHerdId
+                      ? isAr
+                        ? "معرف موحد معتمد"
+                        : "Official unified identifier"
+                      : isAr
+                        ? "لم يُسجل رقم القطيع بعد"
+                        : "No MEWA herd number recorded yet"}
                   </span>
                 </div>
 
@@ -752,20 +817,33 @@ export function HerdCardView({
                     {t.farms.fields.agriculturalRegistry}
                   </span>
                   <span className="font-mono font-bold text-foreground text-sm block mt-1">
-                    <Bdi>{breeder.agriculturalRegistryNumber || "AR-99410"}</Bdi>
+                    <Bdi>{breeder.agriculturalRegistryNumber || "—"}</Bdi>
                   </span>
                   <span className="text-[10px] text-muted-foreground mt-0.5 block">
-                    سجل المربي: {breeder.name}
+                    {isAr ? "سجل المربي:" : "Breeder record:"} <Bdi>{breeder.name}</Bdi>
                   </span>
                 </div>
               </div>
 
-              <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>
-                  هذا القطيع مسجل ومعتمد بيطرياً وصالح لإصدار شهادات الفحص والشهادات الصحية الرسمية.
-                </span>
-              </div>
+              {mewaHerdId ? (
+                <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {isAr
+                      ? "هذا القطيع مسجل لدى الوزارة برقم قطيع رسمي."
+                      : "This herd is registered with MEWA under an official herd number."}
+                  </span>
+                </div>
+              ) : (
+                <div className="p-4 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                  <span>
+                    {isAr
+                      ? "لا يوجد رقم قطيع معتمد من الوزارة مسجل لهذا القطيع. أضِفه قبل إصدار الشهادات الرسمية."
+                      : "No MEWA herd number is recorded for this herd. Add one before issuing official certificates."}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -803,13 +881,23 @@ export function HerdCardView({
 
       <ActionConfirmationDialog
         open={archiveConfirmOpen}
-        title={herd.status === "archived" ? "إعادة تفعيل القطيع" : "أرشفة القطيع"}
+        title={
+          herd.status === "archived"
+            ? isAr ? "إعادة تفعيل القطيع" : "Reactivate herd"
+            : isAr ? "أرشفة القطيع" : "Archive herd"
+        }
         description={
           herd.status === "archived"
-            ? "هل تريد إعادة تفعيل هذا القطيع وإعادته للقائمة النشطة؟"
+            ? isAr
+              ? "هل تريد إعادة تفعيل هذا القطيع وإعادته للقائمة النشطة؟"
+              : "Reactivate this herd and return it to the active list?"
             : t.farms.actions.confirmArchive
         }
-        confirmLabel={herd.status === "archived" ? "إعادة التفعيل" : "تأكيد الأرشفة"}
+        confirmLabel={
+          herd.status === "archived"
+            ? isAr ? "إعادة التفعيل" : "Reactivate"
+            : isAr ? "تأكيد الأرشفة" : "Archive"
+        }
         confirmVariant={herd.status === "archived" ? "default" : "destructive"}
         onCancel={() => setArchiveConfirmOpen(false)}
         onConfirm={confirmArchiveToggle}

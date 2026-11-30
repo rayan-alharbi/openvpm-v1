@@ -20,6 +20,7 @@ export function PortalShell({ children }: { children: ReactNode }) {
   const { t, locale } = useTranslation();
   const isAr = locale === "ar";
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
   const isAccessExchange = pathname.startsWith("/portal/access/");
   const client = trpc.portal.getClient.useQuery(
     {},
@@ -41,10 +42,16 @@ export function PortalShell({ children }: { children: ReactNode }) {
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
+    setSignOutError(false);
     try {
-      await fetch("/api/portal/session", { method: "DELETE" });
-    } finally {
+      const response = await fetch("/api/portal/session", { method: "DELETE" });
+      if (!response.ok) throw new Error(`Sign-out failed (${response.status})`);
       window.location.replace("/");
+    } catch {
+      // Leaving the page would look like a sign-out while the session cookie
+      // is still valid on this (possibly shared) device. Stay and say so.
+      setSignOutError(true);
+      setSigningOut(false);
     }
   }
 
@@ -97,6 +104,16 @@ export function PortalShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </header>
+      {signOutError ? (
+        <div
+          role="alert"
+          className="border-b border-destructive/20 bg-destructive-subtle px-4 py-2 text-center text-sm text-destructive-subtle-foreground"
+        >
+          {isAr
+            ? "تعذّر تسجيل الخروج. تحقّق من اتصالك وحاول مرة أخرى."
+            : "Could not sign out. Check your connection and try again."}
+        </div>
+      ) : null}
       <main id="main-content" className="mx-auto max-w-4xl px-4 py-6">
         {children}
       </main>

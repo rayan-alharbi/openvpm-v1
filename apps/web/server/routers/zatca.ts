@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { createRouter, protectedProcedure } from "../trpc";
+import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import {
   getEgsUnitsList,
   onboardEgsDevice,
@@ -9,6 +9,15 @@ import {
   reconcileZatcaInvoice,
   issueAndEnqueueZatcaInvoice,
 } from "@/lib/billing/zatca-outbox";
+import { isValidSaudiVatNumber } from "@/lib/billing/saudi-invoice-snapshot";
+import { redactEgsUnit } from "../lib/zatca-redact";
+
+/** Registering a device binds the clinic's tax identity: owners/managers only. */
+const zatcaAdminProcedure = protectedProcedure.use(requireRole("admin", "manager"));
+/** Issuing, reporting and reconciling invoices: billing staff. */
+const zatcaBillingProcedure = protectedProcedure.use(
+  requireRole("admin", "manager", "accountant", "cashier", "front_desk")
+);
 
 export const zatcaRouter = createRouter({
   /**
@@ -30,38 +39,44 @@ export const zatcaRouter = createRouter({
           message: "Cross-tenant practice access is forbidden.",
         });
       }
-      return getEgsUnitsList({
+      const units = await getEgsUnitsList({
         practiceId: ctx.practiceId,
         db: ctx.db,
       });
+      return units.map((unit: Record<string, unknown>) => redactEgsUnit(unit));
     }),
 
   /**
    * Onboard and register a new EGS device with ZATCA OTP.
    * Generates ECDSA secp256k1 key pair, CSR, requests CSID, and initializes the counter.
    */
-  onboardEgs: protectedProcedure
+  onboardEgs: zatcaAdminProcedure
     .input(
       z.object({
-        unitIdentifier: z.string().min(1),
-        otp: z.string().min(6),
+        unitIdentifier: z.string().trim().min(1).max(128),
+        otp: z.string().trim().min(6).max(32),
         branchId: z.string().guid().optional(),
-        vatNumber: z.string().optional(),
+        vatNumber: z
+          .string()
+          .trim()
+          .refine(isValidSaudiVatNumber, "Enter a valid 15-digit Saudi VAT number.")
+          .optional(),
         environment: z.enum(["local", "simulation", "production"]).default("simulation"),
-        solutionName: z.string().optional(),
-        model: z.string().optional(),
-        serialNumber: z.string().optional(),
-        branchName: z.string().optional(),
-        branchCity: z.string().optional(),
+        solutionName: z.string().trim().max(128).optional(),
+        model: z.string().trim().max(128).optional(),
+        serialNumber: z.string().trim().max(128).optional(),
+        branchName: z.string().trim().max(200).optional(),
+        branchCity: z.string().trim().max(128).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       try {
-        return await onboardEgsDevice({
+        const unit = await onboardEgsDevice({
           ...input,
           practiceId: ctx.practiceId,
           db: ctx.db,
         });
+        return redactEgsUnit(unit as Record<string, unknown>) as typeof unit;
       } catch (err: any) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -100,7 +115,7 @@ export const zatcaRouter = createRouter({
   /**
    * Trigger outbox queue processing (admin/cron job).
    */
-  processOutbox: protectedProcedure
+  processOutbox: protectedProcedure.use(requireRole("admin", "manager", "accountant"))
     .input(
       z
         .object({
@@ -129,7 +144,7 @@ export const zatcaRouter = createRouter({
   /**
    * Retry clearance or check status for stuck or failed invoice.
    */
-  reconcileInvoice: protectedProcedure
+  reconcileInvoice: zatcaBillingProcedure
     .input(
       z.object({
         invoiceId: z.string().guid(),
@@ -154,17 +169,17 @@ export const zatcaRouter = createRouter({
   /**
    * Issue a ZATCA invoice under transactional sequence locking.
    */
-  issueInvoice: protectedProcedure
+  issueInvoice: zatcaBillingProcedure
     .input(
       z.object({
         egsUnitId: z.string().guid(),
         invoiceId: z.string().guid(),
         documentType: z.enum(["standard", "simplified", "credit_note", "debit_note"]),
-        subtype: z.string().optional(),
+        subtype: z.string().max(32).optional(),
         uuid: z.string().uuid().optional(),
-        invoiceNumber: z.string().optional(),
+        invoiceNumber: z.string().trim().max(64).optional(),
         ublInput: z.any().optional(),
-        rawXml: z.string().optional(),
+        rawXml: z.string().max(2_000_000).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

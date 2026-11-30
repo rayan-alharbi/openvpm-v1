@@ -12,6 +12,7 @@ import { Check, ChevronsUpDown, Loader2, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { TEMPLATE_CATALOG_SEARCH_MAX_LENGTH } from "@/lib/templates/catalog-search";
+import { useTranslation } from "@/lib/i18n";
 
 export type TemplateCatalogItem = {
   id: string;
@@ -37,12 +38,15 @@ export function TemplateCatalogPicker({
   onSelect: (item: TemplateCatalogItem | null) => void;
   formatPrice: (price: string) => string;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const deferredQuery = useDeferredValue(query);
   const queryIsStale = query !== deferredQuery;
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
@@ -97,6 +101,8 @@ export function TemplateCatalogPicker({
   const choose = (item: TemplateCatalogItem) => {
     onSelect(item);
     close();
+    // Keep keyboard focus on the field instead of losing it with the popover.
+    triggerRef.current?.focus();
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -113,21 +119,25 @@ export function TemplateCatalogPicker({
       event.preventDefault();
     } else if (event.key === "Escape") {
       close();
+      triggerRef.current?.focus();
       event.preventDefault();
     }
   };
 
   const label = itemType === "service" ? "service" : "inventory product";
+  const labelAr = itemType === "service" ? "الخدمات" : "منتجات المخزون";
+  const labelArSingular = itemType === "service" ? "الخدمة" : "المنتج";
 
   return (
     <div ref={rootRef} className="relative min-w-0">
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         className={cn(
-          "flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-sm",
+          "flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-start text-sm",
           !value && "text-muted-foreground",
         )}
         onClick={() => {
@@ -147,26 +157,30 @@ export function TemplateCatalogPicker({
         }}
       >
         <span className="truncate">
-          {value ? selectedLabel : `Search ${label}s...`}
+          {value ? selectedLabel : isAr ? `ابحث في ${labelAr}...` : `Search ${label}s...`}
         </span>
-        <ChevronsUpDown className="h-4 w-4 shrink-0" />
+        <ChevronsUpDown className="h-4 w-4 shrink-0" aria-hidden="true" />
       </button>
 
       {open ? (
         <div className="absolute z-40 mt-1 w-[min(28rem,calc(100vw-2rem))] rounded-md border border-border bg-popover shadow-lg">
           <div className="flex min-h-11 items-center gap-2 border-b border-border px-3">
-            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               ref={inputRef}
               role="combobox"
-              aria-label={`Search ${label}s`}
+              aria-label={isAr ? `البحث في ${labelAr}` : `Search ${label}s`}
               aria-autocomplete="list"
               aria-expanded="true"
               aria-controls={listboxId}
               aria-activedescendant={activeOptionId}
               maxLength={TEMPLATE_CATALOG_SEARCH_MAX_LENGTH}
               value={query}
-              placeholder={`Search ${label} name, code, or category`}
+              placeholder={
+                isAr
+                  ? `ابحث باسم ${labelArSingular} أو الرمز أو التصنيف`
+                  : `Search ${label} name, code, or category`
+              }
               className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={handleKeyDown}
@@ -174,14 +188,14 @@ export function TemplateCatalogPicker({
             {query ? (
               <button
                 type="button"
-                aria-label="Clear search"
+                aria-label={isAr ? "مسح البحث" : "Clear search"}
                 className="rounded p-2 text-muted-foreground hover:bg-accent"
                 onClick={() => {
                   setQuery("");
                   inputRef.current?.focus();
                 }}
               >
-                <X className="h-4 w-4" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             ) : null}
           </div>
@@ -189,14 +203,15 @@ export function TemplateCatalogPicker({
           {value ? (
             <button
               type="button"
-              className="flex min-h-11 w-full items-center gap-2 border-b border-border px-3 text-left text-sm text-muted-foreground hover:bg-accent"
+              className="flex min-h-11 w-full items-center gap-2 border-b border-border px-3 text-start text-sm text-muted-foreground hover:bg-accent"
               onClick={() => {
                 onSelect(null);
                 setQuery("");
                 inputRef.current?.focus();
               }}
             >
-              <X className="h-4 w-4" /> Clear selected {label}
+              <X className="h-4 w-4" aria-hidden="true" />{" "}
+              {isAr ? `إلغاء اختيار ${labelArSingular}` : <>Clear selected {label}</>}
             </button>
           ) : null}
 
@@ -204,21 +219,35 @@ export function TemplateCatalogPicker({
             ref={listRef}
             id={listboxId}
             role="listbox"
-            aria-label={`Available ${label}s`}
+            aria-label={isAr ? `${labelAr} المتاحة` : `Available ${label}s`}
             aria-busy={queryIsStale || catalogQuery.isFetching}
             className="max-h-72 overflow-y-auto p-1"
           >
             {queryIsStale || catalogQuery.isFetching ? (
               <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Searching...
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{" "}
+                {isAr ? "جارٍ البحث..." : "Searching..."}
               </div>
             ) : catalogQuery.error ? (
-              <div role="alert" className="px-3 py-6 text-sm text-destructive">
-                Catalog search failed. Edit the query to retry.
+              <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-6 text-sm text-destructive">
+                <span>{isAr ? "فشل البحث في الدليل." : "Catalog search failed."}</span>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void catalogQuery.refetch()}
+                >
+                  {isAr ? "إعادة المحاولة" : "Retry"}
+                </button>
               </div>
             ) : results.length === 0 ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No active {label}s match &quot;{query.trim()}&quot;.
+                {query.trim()
+                  ? isAr
+                    ? `لا توجد ${labelAr} نشطة تطابق "${query.trim()}".`
+                    : `No active ${label}s match "${query.trim()}".`
+                  : isAr
+                    ? `لا توجد ${labelAr} نشطة متاحة.`
+                    : `No active ${label}s are available.`}
               </p>
             ) : (
               results.map((item, index) => (
@@ -230,7 +259,7 @@ export function TemplateCatalogPicker({
                   aria-selected={item.id === value}
                   data-index={index}
                   className={cn(
-                    "flex min-h-11 w-full items-center gap-2 rounded-sm px-2 py-2 text-left text-sm",
+                    "flex min-h-11 w-full items-center gap-2 rounded-sm px-2 py-2 text-start text-sm",
                     index === highlight && "bg-accent",
                   )}
                   onMouseEnter={() => setHighlight(index)}
@@ -242,7 +271,7 @@ export function TemplateCatalogPicker({
                       item.id === value ? "text-primary" : "text-transparent",
                     )}
                   >
-                    <Check className="h-4 w-4" />
+                    <Check className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">
@@ -250,7 +279,7 @@ export function TemplateCatalogPicker({
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {[item.code, item.category].filter(Boolean).join(" · ") ||
-                        "No code or category"}
+                        (isAr ? "بلا رمز أو تصنيف" : "No code or category")}
                     </span>
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">

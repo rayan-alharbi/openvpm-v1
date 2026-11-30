@@ -19,6 +19,7 @@ import {
 } from "@/lib/records/soap-content";
 import { useOnlineStatus } from "@/lib/use-online-status";
 import { useUnsavedChangesGuard } from "@/lib/use-unsaved-changes-guard";
+import { useTranslation } from "@/lib/i18n";
 
 type SoapSections = {
   subjective: string;
@@ -37,27 +38,37 @@ const EMPTY_SECTIONS: SoapSections = {
 const SECTION_FIELDS: ReadonlyArray<{
   name: keyof SoapSections;
   label: string;
+  labelAr: string;
   placeholder: string;
+  placeholderAr: string;
 }> = [
   {
     name: "subjective",
     label: "Subjective",
+    labelAr: "الشكوى والتاريخ (S)",
     placeholder: "History, presenting concern, owner observations",
+    placeholderAr: "التاريخ المرضي، سبب الزيارة، ملاحظات المالك",
   },
   {
     name: "objective",
     label: "Objective",
+    labelAr: "الفحص السريري (O)",
     placeholder: "Exam findings and field observations",
+    placeholderAr: "نتائج الفحص والملاحظات الميدانية",
   },
   {
     name: "assessment",
     label: "Assessment",
+    labelAr: "التقييم والتشخيص (A)",
     placeholder: "Problems, differentials, diagnosis",
+    placeholderAr: "المشكلات، التشخيصات التفريقية، التشخيص",
   },
   {
     name: "plan",
     label: "Plan",
+    labelAr: "الخطة العلاجية (P)",
     placeholder: "Treatment, prescriptions, monitoring, follow-up",
+    placeholderAr: "العلاج، الوصفات، المتابعة والمراقبة",
   },
 ];
 
@@ -77,6 +88,8 @@ export function AmbulatorySoapCard({
   onPlanChange?: (plan: string) => void;
 }) {
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const isOnline = useOnlineStatus();
   const [sections, setSections] = useState<SoapSections>({ ...EMPTY_SECTIONS });
   const [dirty, setDirty] = useState(false);
@@ -128,7 +141,9 @@ export function AmbulatorySoapCard({
 
   useUnsavedChangesGuard(
     dirty,
-    "SOAP changes have not been saved on the server. Leave and lose these values?",
+    isAr
+      ? "لم تُحفظ تغييرات SOAP على الخادم بعد. هل تريد المغادرة وفقدان هذه القيم؟"
+      : "SOAP changes have not been saved on the server. Leave and lose these values?",
   );
 
   const saveDraft = trpc.records.saveSoapDraft.useMutation({
@@ -140,14 +155,20 @@ export function AmbulatorySoapCard({
           saved.draft,
         );
         setDirty(false);
-        toast.success("SOAP draft saved");
+        toast.success(isAr ? "حُفظت مسودة SOAP" : "SOAP draft saved");
       } else if (saved.outcome === "conflict") {
         toast.error(
-          "SOAP changed in another session. Refresh before saving again.",
+          isAr
+            ? "تغيّرت ملاحظة SOAP في جلسة أخرى. حدّث الصفحة قبل الحفظ مرة أخرى."
+            : "SOAP changed in another session. Refresh before saving again.",
         );
       } else {
         setDirty(false);
-        toast.info("SOAP was already finalized in another session.");
+        toast.info(
+          isAr
+            ? "اعتُمدت ملاحظة SOAP مسبقًا في جلسة أخرى."
+            : "SOAP was already finalized in another session.",
+        );
       }
       await Promise.all([
         utils.records.getSoapDraft.invalidate({ patientId, appointmentId }),
@@ -157,14 +178,31 @@ export function AmbulatorySoapCard({
     onError: (error) => toast.error(error.message),
   });
   const finalize = trpc.records.finalizeSoapNote.useMutation({
-    onSuccess: async () => {
-      setDirty(false);
+    onSuccess: async (result) => {
+      // A revision conflict means this draft was NOT signed; keep the local
+      // text (and the leave guard) unless another session already finalized.
+      const finalizedHere = result.outcome === "finalized";
+      if (finalizedHere || result.note.status === "finalized") setDirty(false);
       await Promise.all([
         utils.records.getSoapDraft.invalidate({ patientId, appointmentId }),
         utils.records.listSoapNotes.invalidate({ patientId }),
         utils.encounters.getCloseout.invalidate({ appointmentId }),
       ]);
-      toast.success("SOAP note finalized");
+      if (finalizedHere) {
+        toast.success(isAr ? "اعتُمدت ملاحظة SOAP" : "SOAP note finalized");
+      } else if (result.note.status === "finalized") {
+        toast.info(
+          isAr
+            ? "اعتُمدت ملاحظة SOAP مسبقًا في جلسة أخرى."
+            : "SOAP was already finalized in another session.",
+        );
+      } else {
+        toast.error(
+          isAr
+            ? "تغيّرت مسودة SOAP في جلسة أخرى ولم تُعتمد. حدّث الصفحة وراجع المسودة."
+            : "The SOAP draft changed in another session and was not finalized. Refresh and review the draft.",
+        );
+      }
     },
     onError: (error) => toast.error(error.message),
   });
@@ -221,9 +259,11 @@ export function AmbulatorySoapCard({
         <div className="flex items-start gap-3">
           <FileText className="mt-0.5 h-5 w-5 text-primary" />
           <div>
-            <CardTitle>SOAP note</CardTitle>
+            <CardTitle>{isAr ? "ملاحظة SOAP" : "SOAP note"}</CardTitle>
             <CardDescription>
-              Document the visit here without leaving the field workspace.
+              {isAr
+                ? "وثّق الزيارة هنا دون مغادرة مساحة العمل الميدانية."
+                : "Document the visit here without leaving the field workspace."}
             </CardDescription>
           </div>
         </div>
@@ -231,34 +271,59 @@ export function AmbulatorySoapCard({
       <CardContent className="space-y-4">
         {linkedSoapCount > 0 ? (
           <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm">
-            Finalized SOAP documentation is linked to this visit.
+            {isAr
+              ? "توثيق SOAP المعتمد مرتبط بهذه الزيارة."
+              : "Finalized SOAP documentation is linked to this visit."}
           </div>
         ) : !canWrite ? (
           <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-            Only an administrator or veterinarian can author the SOAP note.
+            {isAr
+              ? "يمكن للمسؤول أو الطبيب البيطري فقط كتابة ملاحظة SOAP."
+              : "Only an administrator or veterinarian can author the SOAP note."}
           </div>
         ) : draftQuery.error ? (
-          <div className="rounded-md border border-destructive bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            SOAP draft state could not be verified. Entry is locked to avoid
-            overwriting another clinician’s work.
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            <span>
+              {isAr
+                ? "تعذّر التحقق من حالة مسودة SOAP. الإدخال مقفل لتجنّب الكتابة فوق عمل طبيب آخر."
+                : "SOAP draft state could not be verified. Entry is locked to avoid overwriting another clinician’s work."}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={draftQuery.isFetching}
+              onClick={() => void draftQuery.refetch()}
+            >
+              {isAr ? "إعادة المحاولة" : "Retry"}
+            </Button>
           </div>
         ) : draftQuery.isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading SOAP draft...
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            {isAr ? "جارٍ تحميل مسودة SOAP..." : "Loading SOAP draft..."}
           </div>
         ) : (
           <>
             {!isOnline ? (
-              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-                Offline — keep this page open. These values are not saved until
-                the server confirms them.
+              <div
+                role="status"
+                className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+              >
+                {isAr
+                  ? "غير متصل — أبقِ هذه الصفحة مفتوحة. لن تُحفظ هذه القيم حتى يؤكدها الخادم."
+                  : "Offline — keep this page open. These values are not saved until the server confirms them."}
               </div>
             ) : null}
             <div className="grid gap-4 lg:grid-cols-2">
               {SECTION_FIELDS.map((field) => (
                 <label key={field.name} className="space-y-1.5">
-                  <span className="text-sm font-medium">{field.label}</span>
+                  <span className="text-sm font-medium">
+                    {isAr ? field.labelAr : field.label}
+                  </span>
                   <Textarea
                     value={sections[field.name]}
                     maxLength={SOAP_SECTION_MAX_LENGTH}
@@ -266,7 +331,7 @@ export function AmbulatorySoapCard({
                     disabled={
                       !visitOpen || saveDraft.isPending || finalize.isPending
                     }
-                    placeholder={field.placeholder}
+                    placeholder={isAr ? field.placeholderAr : field.placeholder}
                     onChange={(event) => {
                       const value = event.currentTarget.value;
                       setSections((current) => ({
@@ -287,11 +352,11 @@ export function AmbulatorySoapCard({
                 onClick={() => void persistDraft()}
               >
                 {saveDraft.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Save className="mr-2 h-4 w-4" />
+                  <Save className="me-2 h-4 w-4" aria-hidden="true" />
                 )}
-                Save draft
+                {isAr ? "حفظ المسودة" : "Save draft"}
               </Button>
               <Button
                 type="button"
@@ -306,9 +371,9 @@ export function AmbulatorySoapCard({
                 onClick={() => void finalizeNote()}
               >
                 {finalize.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : null}
-                Finalize SOAP note
+                {isAr ? "اعتماد ملاحظة SOAP" : "Finalize SOAP note"}
               </Button>
             </div>
           </>

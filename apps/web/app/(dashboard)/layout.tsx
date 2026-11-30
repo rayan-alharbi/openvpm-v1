@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { X } from "lucide-react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopBar } from "@/components/layout/top-bar";
@@ -26,6 +26,16 @@ export default function DashboardLayout({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { locale } = useTranslation();
   const isAr = locale === "ar";
+  const mobileNavCloseRef = useRef<HTMLButtonElement | null>(null);
+
+  // Move focus into the mobile navigation dialog when it opens, and hand it
+  // back to the element that opened it (the menu button) when it closes.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    mobileNavCloseRef.current?.focus();
+    return () => opener?.focus?.();
+  }, [mobileNavOpen]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     // e.key is "ن" on an Arabic layout and "K" with Caps Lock; e.code is the
@@ -76,6 +86,7 @@ export default function DashboardLayout({
                     width="full"
                   />
                   <button
+                    ref={mobileNavCloseRef}
                     type="button"
                     aria-label={isAr ? "إغلاق قائمة التنقل" : "Close navigation"}
                     className="absolute end-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

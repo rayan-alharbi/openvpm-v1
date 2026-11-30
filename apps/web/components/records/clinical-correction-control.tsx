@@ -47,11 +47,12 @@ export function ClinicalCorrectionControl({
       correction.correctedAt,
       timeZone,
       isAr ? "وقت غير معروف" : "Unknown time",
+      locale,
     );
     return (
       <div className="mt-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
         <div className="flex items-center gap-2 font-medium text-destructive">
-          <AlertTriangle className="h-4 w-4" />
+          <AlertTriangle className="h-4 w-4" aria-hidden="true" />
           {isAr
             ? "أُدخل بالخطأ — محفوظ في سجل الملف الطبي"
             : "Entered in error — retained in chart history"}

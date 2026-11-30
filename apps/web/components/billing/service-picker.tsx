@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTranslation } from "@/lib/i18n";
 
 export interface ServicePickerService {
   id: string;
@@ -46,6 +47,10 @@ export function ServicePicker({
   searchError?: string;
   onRetry?: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const listboxId = useId();
+  const optionId = (index: number) => `${listboxId}-option-${index}`;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -160,13 +165,13 @@ export function ServicePicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         className={cn(
-          "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-left text-sm",
+          "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-start text-sm",
           "disabled:cursor-not-allowed disabled:opacity-50",
           !selected && "text-muted-foreground",
         )}
       >
         <span className="min-w-0 whitespace-normal break-words">
-          {selected ? selected.name : "Search services..."}
+          {selected ? selected.name : isAr ? "ابحث عن خدمة..." : "Search services..."}
         </span>
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
       </button>
@@ -181,32 +186,47 @@ export function ServicePicker({
               maxLength={120}
               onChange={(e) => changeQuery(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Type a service name..."
-              aria-label="Search services"
+              placeholder={isAr ? "اكتب اسم الخدمة أو رمزها..." : "Type a service name..."}
+              aria-label={isAr ? "البحث في الخدمات" : "Search services"}
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              aria-activedescendant={results[highlight] ? optionId(highlight) : undefined}
               className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
           <div
             ref={listRef}
+            id={listboxId}
             role="listbox"
+            aria-label={isAr ? "الخدمات" : "Services"}
             className="max-h-64 overflow-y-auto p-1"
           >
             {results.length === 0 && !loading && !searchError ? (
               <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                No services match &quot;{query}&quot;.
+                {query.trim()
+                  ? isAr
+                    ? `لا توجد خدمات مطابقة لـ "${query}".`
+                    : `No services match "${query}".`
+                  : isAr
+                    ? "لا توجد خدمات بعد."
+                    : "No services yet."}
               </p>
             ) : (
               results.map((service, index) => (
                 <button
                   key={service.id}
+                  id={optionId(index)}
                   type="button"
+                  tabIndex={-1}
                   role="option"
                   aria-selected={service.id === value}
                   data-index={index}
                   onMouseEnter={() => setHighlight(index)}
                   onClick={() => choose(service)}
                   className={cn(
-                    "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-left text-sm",
+                    "flex w-full items-start gap-2 rounded-sm px-2 py-2 text-start text-sm",
                     index === highlight && "bg-accent",
                   )}
                 >
@@ -248,7 +268,7 @@ export function ServicePicker({
                   <span className="shrink-0 tabular-nums text-muted-foreground">
                     {formatPrice
                       ? formatPrice(service.defaultPrice)
-                      : `$${service.defaultPrice}`}
+                      : `${service.defaultPrice}`}
                   </span>
                 </button>
               ))
@@ -260,9 +280,13 @@ export function ServicePicker({
             className="px-3 text-xs text-muted-foreground"
           >
             {loading
-              ? "Loading products…"
+              ? isAr
+                ? "جاري التحميل…"
+                : "Loading products…"
               : searchError
-                ? "Products could not be loaded."
+                ? isAr
+                  ? "تعذّر تحميل المنتجات."
+                  : "Products could not be loaded."
                 : null}
           </div>
           {searchError ? (
@@ -271,7 +295,7 @@ export function ServicePicker({
               onClick={onRetry}
               className="w-full p-2 text-sm"
             >
-              Retry products
+              {isAr ? "إعادة المحاولة" : "Retry products"}
             </button>
           ) : null}
           {hasMore ? (
@@ -281,7 +305,7 @@ export function ServicePicker({
               onClick={onLoadMore}
               className="w-full p-2 text-sm"
             >
-              Load more products
+              {isAr ? "تحميل المزيد" : "Load more products"}
             </button>
           ) : null}
         </div>

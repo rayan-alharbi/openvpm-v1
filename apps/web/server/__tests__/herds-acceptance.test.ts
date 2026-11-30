@@ -453,6 +453,36 @@ describe("Saudi Herd & Farm Acceptance Test Suite", () => {
       expect(ledgerIn!.idempotencyKey).toBe(`${transferIdempotencyKey}:in`);
     });
 
+    it("refuses to transfer heads into another breeder's herd", async () => {
+      const [otherClient] = await db
+        .insert(clients)
+        .values({
+          practiceId: practiceAId,
+          firstName: "سعد",
+          lastName: "الدوسري",
+          phone: "+966507778899",
+        })
+        .returning();
+      const otherHerd = await callerA().createHerd({
+        clientId: otherClient!.id,
+        name: "قطيع مربٍ آخر",
+        species: "caprine",
+        purpose: "dairy",
+        initialCount: 10,
+      });
+
+      await expect(
+        callerA().transferHeads({
+          sourceHerdId: herdAId,
+          targetHerdId: otherHerd.id,
+          count: 5,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      const target = await callerA().getHerd({ id: otherHerd.id });
+      expect(target.currentCount).toBe(10);
+    });
+
     it("executes exactly once upon retry with same idempotency key (idempotency deduplication)", async () => {
       // Retry the identical transfer request with the identical key
       const retryRes = await callerA().transferHeads({

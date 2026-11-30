@@ -221,6 +221,27 @@ export function CapturePhotos({
                     {isAr ? "تظهر الصور الجديدة هنا." : "New photos show up here."}
                   </p>
                 </div>
+                {captureFiles.isError ? (
+                  <div
+                    role="alert"
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive"
+                  >
+                    <span>
+                      {isAr
+                        ? "تعذّر التحقق من الصور الجديدة. ستُعاد المحاولة تلقائيًا."
+                        : "Could not check for new photos. Retrying automatically."}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={captureFiles.isFetching}
+                      onClick={() => void captureFiles.refetch()}
+                    >
+                      {isAr ? "إعادة المحاولة" : "Retry now"}
+                    </Button>
+                  </div>
+                ) : null}
                 {recentFiles.length > 0 && (
                   <div className="mt-3 grid grid-cols-4 gap-2">
                     {recentFiles.map((file) => (

@@ -32,6 +32,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import {
   calculateSaudiInvoiceTotals,
   type SaudiLineItemInput,
@@ -317,6 +318,13 @@ export function createInMemoryCheckoutStore(): InMemoryCheckoutStore {
 
 export const defaultInMemoryStore = createInMemoryCheckoutStore();
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** YYYYMM in Riyadh (UTC+3, no DST); servers run in UTC. */
+function riyadhYearMonth(date: Date): string {
+  return new Date(date.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 7).replace("-", "");
+}
+
 // --- Checkout Execution Engine ---
 
 export interface CheckoutEngineOptions {
@@ -487,10 +495,10 @@ async function runAtomicCheckout(
 
     if (db) {
       // Query PostgreSQL pos_shifts with FOR UPDATE
-      const shiftRows = await db.execute(`
+      const shiftRows = await db.execute(sql`
         SELECT id, practice_id, register_id, status, expected_cash_halalas, total_sales_halalas, total_net_halalas
         FROM pos_shifts
-        WHERE id = '${input.shiftId}' AND practice_id = '${input.practiceId}'
+        WHERE id = ${input.shiftId} AND practice_id = ${input.practiceId}
         FOR UPDATE
       `);
       const row = shiftRows.rows ? shiftRows.rows[0] : shiftRows[0];
@@ -639,7 +647,7 @@ async function runAtomicCheckout(
     // ------------------------------------------------------------------------
     const inventoryDeductions: InventoryDeductionRecord[] = [];
 
-    for (const item of input.items) {
+    for (const [itemIndex, item] of input.items.entries()) {
       const isTracked = item.inventoryTracked !== false;
       if (!isTracked) continue;
 
@@ -647,11 +655,11 @@ async function runAtomicCheckout(
 
       if (db) {
         // Query batches from PostgreSQL with row locking FOR UPDATE
-        const batchQuery = `
+        const batchQuery = sql`
           SELECT id, product_id, location_id, batch_number, expiration_date, cost_price, status, stock_quantity, created_at
           FROM inventory_batches
-          WHERE product_id = '${item.productId}'
-            AND practice_id = '${input.practiceId}'
+          WHERE product_id = ${item.productId}
+            AND practice_id = ${input.practiceId}
             AND status = 'active'
             AND (expiration_date IS NULL OR expiration_date > (now() AT TIME ZONE 'Asia/Riyadh')::date)
           ORDER BY expiration_date ASC NULLS LAST, created_at ASC
@@ -686,36 +694,40 @@ async function runAtomicCheckout(
       for (const alloc of fefoResult.allocations) {
         const movementId = randomUUID();
         const saleLineId = randomUUID();
+        // The same product can be on two cart lines, drawn from the same batch.
+        const dispenseKey =
+          `pos-dispense-${input.idempotencyKey}-${alloc.batchId}` +
+          (itemIndex > 0 ? `-${itemIndex}` : "");
 
         if (db) {
           // Update inventory_batches in PostgreSQL
-          await db.execute(`
+          await db.execute(sql`
             UPDATE inventory_batches
             SET stock_quantity = ${alloc.remainingBatchStock},
-                status = CASE WHEN ${alloc.remainingBatchStock} <= 0 THEN 'depleted'::inventory_batch_status ELSE status END,
+                status = CASE WHEN ${alloc.remainingBatchStock}::numeric <= 0 THEN 'depleted'::inventory_batch_status ELSE status END,
                 updated_at = now()
-            WHERE id = '${alloc.batchId}'
+            WHERE id = ${alloc.batchId} AND practice_id = ${input.practiceId}
           `);
 
           // Insert append-only dispense movement
-          await db.execute(`
+          await db.execute(sql`
             INSERT INTO inventory_movements (
               id, practice_id, product_id, batch_id, movement_type,
               quantity, unit_cost, total_cost, balance_after,
               reference_type, reference_id, idempotency_key, created_by, created_at
             ) VALUES (
-              '${movementId}', '${input.practiceId}', '${item.productId}', '${alloc.batchId}', 'dispense',
+              ${movementId}, ${input.practiceId}, ${item.productId}, ${alloc.batchId}, 'dispense',
               ${-alloc.quantity}, ${alloc.unitCost}, ${-alloc.totalCost}, ${alloc.remainingBatchStock},
-              'sale_line', '${saleLineId}', 'pos-dispense-${input.idempotencyKey}-${alloc.batchId}', '${input.cashierId}', now()
+              'sale_line', ${saleLineId}, ${dispenseKey}, ${input.cashierId}, now()
             )
           `);
 
           // Update product total stock
-          await db.execute(`
+          await db.execute(sql`
             UPDATE products
             SET stock_quantity = stock_quantity - ${alloc.quantity},
                 updated_at = now()
-            WHERE id = '${item.productId}' AND practice_id = '${input.practiceId}'
+            WHERE id = ${item.productId} AND practice_id = ${input.practiceId}
           `);
         } else {
           // Update in-memory batch & product
@@ -766,17 +778,42 @@ async function runAtomicCheckout(
     // 5. Create Invoice and Invoice Items
     // ------------------------------------------------------------------------
     const invoiceId = randomUUID();
-    const invoiceNumber = `INV-POS-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const invoiceNumber = `INV-POS-${riyadhYearMonth(now)}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     if (db) {
-      await db.execute(`
+      await db.execute(sql`
         INSERT INTO invoices (
           id, practice_id, client_id, patient_id, invoice_number,
           status, subtotal, tax, total, paid_amount, issue_date, tax_category, created_at, updated_at
         ) VALUES (
-          '${invoiceId}', '${input.practiceId}', ${input.clientId ? `'${input.clientId}'` : "NULL"}, ${input.patientId ? `'${input.patientId}'` : "NULL"}, '${invoiceNumber}',
-          'paid', ${invoiceTotals.taxExclusiveAmountSar}, ${invoiceTotals.taxAmountSar}, ${invoiceTotals.totalSar}, ${invoiceTotals.totalSar}, now(), 'standard_15', now(), now()
+          ${invoiceId}, ${input.practiceId}, ${input.clientId || null}, ${input.patientId || null}, ${invoiceNumber},
+          'draft', ${invoiceTotals.taxExclusiveAmountSar}, ${invoiceTotals.taxAmountSar}, ${invoiceTotals.totalSar}, ${invoiceTotals.totalSar}, now(), 'standard_15', now(), now()
         )
+      `);
+
+      // Lines go in while the invoice is a draft: the database refuses line
+      // changes once it is paid. Same transaction, so no draft is ever visible.
+      for (let i = 0; i < invoiceTotals.lines.length; i++) {
+        const line = invoiceTotals.lines[i]!;
+        const item = input.items[i]!;
+        // now() is fixed per transaction; offset it to keep the cart's order.
+        await db.execute(sql`
+          INSERT INTO invoice_items (
+            id, invoice_id, description, quantity, unit_price, total, taxable, item_type, item_id,
+            tax_category, discount, is_tax_inclusive, tax_rate, tax_amount, gross_amount, created_at, updated_at
+          ) VALUES (
+            ${randomUUID()}, ${invoiceId}, ${line.description.slice(0, 500)}, ${line.quantity}, ${line.unitPriceSar}, ${line.lineTotalSar},
+            ${line.rateBasisPoints > 0}, ${item.inventoryTracked === false ? "service" : "product"}, ${UUID_PATTERN.test(item.productId) ? item.productId : null},
+            ${line.taxCategory}, ${line.totalDiscountSar}, ${line.isTaxInclusive}, ${(line.rateBasisPoints / 10000).toFixed(4)},
+            ${line.taxSar}, ${line.grossLineAmountSar}, now() + ${i} * interval '1 millisecond', now()
+          )
+        `);
+      }
+
+      await db.execute(sql`
+        UPDATE invoices
+        SET status = 'paid', locked_at = now(), is_tax_inclusive = ${invoiceTotals.isTaxInclusive}, updated_at = now()
+        WHERE id = ${invoiceId} AND practice_id = ${input.practiceId}
       `);
     } else {
       store.invoices.set(invoiceId, {
@@ -807,13 +844,13 @@ async function runAtomicCheckout(
       }
 
       if (db) {
-        await db.execute(`
+        await db.execute(sql`
           INSERT INTO saudi_payment_ledger (
             id, practice_id, invoice_id, idempotency_key, amount_halalas, amount,
             currency, method, status, transaction_ref, received_by, received_at, created_at, updated_at
           ) VALUES (
-            '${paymentId}', '${input.practiceId}', '${invoiceId}', '${pIdempKey}', ${p.amountHalalas}, ${amountSar},
-            'SAR', '${methodEnumVal}', 'succeeded', ${p.transactionRef ? `'${p.transactionRef}'` : "NULL"}, '${input.cashierId}', now(), now(), now()
+            ${paymentId}, ${input.practiceId}, ${invoiceId}, ${pIdempKey}, ${p.amountHalalas}, ${amountSar},
+            'SAR', ${methodEnumVal}, 'succeeded', ${p.transactionRef || null}, ${input.cashierId}, now(), now(), now()
           )
         `);
       } else {
@@ -862,9 +899,9 @@ async function runAtomicCheckout(
 
       if (db) {
         // Query preceding log to link cryptographic hash chain
-        const lastRows = await db.execute(`
+        const lastRows = await db.execute(sql`
           SELECT metadata FROM pos_cash_drawer_logs
-          WHERE shift_id = '${input.shiftId}'
+          WHERE shift_id = ${input.shiftId} AND practice_id = ${input.practiceId}
           ORDER BY performed_at DESC
           LIMIT 1
         `);
@@ -887,17 +924,17 @@ async function runAtomicCheckout(
           performedAt: now,
           sequence,
         });
-        const metaJson = JSON.stringify(chainedMeta).replace(/'/g, "''");
+        const metaJson = JSON.stringify(chainedMeta);
 
-        await db.execute(`
+        await db.execute(sql`
           INSERT INTO pos_cash_drawer_logs (
             id, practice_id, register_id, shift_id, entry_type,
             amount_halalas, balance_after_halalas, currency, reference_type, reference_id,
             performed_by, performed_at, metadata, created_at, updated_at
           ) VALUES (
-            '${cashDrawerLogId}', '${input.practiceId}', '${input.registerId}', '${input.shiftId}', 'cash_sale',
-            ${totalCashPaidHalalas}, ${newExpectedCash}, 'SAR', 'invoice', '${invoiceId}',
-            '${input.cashierId}', now(), '${metaJson}', now(), now()
+            ${cashDrawerLogId}, ${input.practiceId}, ${input.registerId}, ${input.shiftId}, 'cash_sale',
+            ${totalCashPaidHalalas}, ${newExpectedCash}, 'SAR', 'invoice', ${invoiceId},
+            ${input.cashierId}, now(), ${metaJson}::jsonb, now(), now()
           )
         `);
       } else {
@@ -940,13 +977,13 @@ async function runAtomicCheckout(
 
     // Update shift totals
     if (db) {
-      await db.execute(`
+      await db.execute(sql`
         UPDATE pos_shifts
         SET expected_cash_halalas = ${newExpectedCash},
             total_sales_halalas = ${newTotalSales},
             total_net_halalas = ${newTotalNet},
             updated_at = now()
-        WHERE id = '${input.shiftId}'
+        WHERE id = ${input.shiftId} AND practice_id = ${input.practiceId}
       `);
     } else {
       shiftState.expectedCashHalalas = newExpectedCash;
@@ -958,19 +995,24 @@ async function runAtomicCheckout(
     // 8. Generate ZATCA Phase 1 QR TLV & Receipt Snapshot
     // ------------------------------------------------------------------------
     const sellerName = options.practiceName || "OpenVPM Veterinary Clinic";
-    const rawVat = options.practiceVatNumber || "310122393500003";
-    const vatNumber = isValidSaudiVatNumber(rawVat) ? rawVat : "310122393500003";
+    // A ZATCA QR must carry the clinic's own VAT number. When none is
+    // configured (or it is malformed) the QR is omitted rather than issued
+    // with a placeholder VAT number that belongs to nobody.
+    const rawVat = (options.practiceVatNumber || "").trim();
+    const vatNumber = isValidSaudiVatNumber(rawVat) ? rawVat : null;
 
-    const tlvInput: ZatcaTlvInput = {
-      sellerName,
-      vatNumber,
-      timestamp: now.toISOString(),
-      total: invoiceTotals.totalSar,
-      vatTotal: invoiceTotals.taxAmountSar,
-      isTaxRegistered: true,
-    };
-
-    const zatcaQrPayload = encodeZatcaTlv(tlvInput) || "";
+    let zatcaQrPayload = "";
+    if (vatNumber) {
+      const tlvInput: ZatcaTlvInput = {
+        sellerName,
+        vatNumber,
+        timestamp: now.toISOString(),
+        total: invoiceTotals.totalSar,
+        vatTotal: invoiceTotals.taxAmountSar,
+        isTaxRegistered: true,
+      };
+      zatcaQrPayload = encodeZatcaTlv(tlvInput) || "";
+    }
 
     const receipt: ReceiptSnapshot = {
       invoiceId,

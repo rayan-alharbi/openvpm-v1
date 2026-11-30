@@ -4,6 +4,7 @@ import React, { useRef } from "react";
 import { Printer, Download, ArrowLeft, Check, Shield, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatRiyadhDateTime } from "@/lib/locale/format";
+import { useTranslation } from "@/lib/i18n";
 import { LabOrderStatusBadge, LabOrderPriorityBadge, LabSourceBadge } from "./lab-order-status-badge";
 
 /**
@@ -148,6 +149,8 @@ export function PrintableRequisition({
   data: PrintableRequisitionData;
   onClose?: () => void;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const requisitionRef = useRef<HTMLDivElement>(null);
 
   const handlePrint = () => {
@@ -164,19 +167,25 @@ export function PrintableRequisition({
       <div className="flex items-center justify-between border-b pb-3 print:hidden">
         <div className="flex items-center gap-2">
           {onClose && (
-            <Button variant="ghost" size="sm" onClick={onClose} className="gap-1">
-              <ArrowLeft className="h-4 w-4" />
-              <span>Back</span>
+            <Button type="button" variant="ghost" size="sm" onClick={onClose} className="gap-1">
+              <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
+              <span>{isAr ? "رجوع" : "Back"}</span>
             </Button>
           )}
           <h2 className="text-sm font-semibold text-foreground">
-            Printable Requisition · {data.accessionNumber}
+            {isAr ? "نموذج طلب التحليل للطباعة" : "Printable Requisition"} ·{" "}
+            <span className="font-mono" dir="ltr">{data.accessionNumber}</span>
           </h2>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={handlePrint} size="sm" className="gap-2 bg-slate-900 text-white hover:bg-slate-800">
-            <Printer className="h-4 w-4" />
-            <span>Print Requisition · طباعة</span>
+          <Button
+            type="button"
+            onClick={handlePrint}
+            size="sm"
+            className="gap-2 bg-slate-900 text-white hover:bg-slate-800"
+          >
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            <span>{isAr ? "طباعة النموذج" : "Print Requisition"}</span>
           </Button>
         </div>
       </div>
@@ -324,6 +333,15 @@ export function PrintableRequisition({
             </div>
           ) : null}
 
+          {isHerd && data.herd && (
+            <div className="mt-2 pt-1 border-t border-slate-200 text-[11px]">
+              <span className="text-slate-500 font-medium">Ordering Practitioner: </span>
+              <span className="font-semibold text-slate-900">
+                {data.orderedByName || "Licensed Veterinarian"}
+              </span>
+            </div>
+          )}
+
           {/* Clinical notes and instructions */}
           {(data.clinicalNotes || data.specialInstructions) && (
             <div className="mt-2 pt-2 border-t border-slate-200 text-[11px] grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -379,7 +397,12 @@ export function PrintableRequisition({
                     {item.quantity}
                   </td>
                   <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">
-                    {item.unitPrice ? formatCurrency(item.unitPrice, "sar", "SA") : "Included"}
+                    {/* unitPrice may arrive as a numeric string ("0.00"), which is
+                        truthy; compare the number. The sheet is LTR with Latin
+                        digits, so format with an English locale. */}
+                    {Number(item.unitPrice) > 0
+                      ? formatCurrency(Number(item.unitPrice), "sar", "GB")
+                      : "Included"}
                   </td>
                 </tr>
               ))}
@@ -410,7 +433,8 @@ export function PrintableRequisition({
                       {specimen.specimenNumber}
                     </span>
                     <span className="block font-semibold text-slate-800">
-                      {specimen.specimenType} ({specimen.sampleCount} count)
+                      {specimen.specimenType} ({specimen.sampleCount}{" "}
+                      {specimen.sampleCount === 1 ? "sample" : "samples"})
                     </span>
                   </div>
                   <div className="text-right">

@@ -8,7 +8,8 @@ import { useTranslation } from "@/lib/i18n";
 interface AmendmentDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmAmend: (reason: string, notesDelta?: string) => void;
+  /** May return a promise; the dialog stays open (keeping the text) if it rejects. */
+  onConfirmAmend: (reason: string, notesDelta?: string) => void | Promise<unknown>;
   visitId: string;
 }
 
@@ -32,15 +33,15 @@ export function AmendmentDialog({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !isSubmitting) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isSubmitting]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
       setError(
@@ -50,14 +51,27 @@ export function AmendmentDialog({
       );
       return;
     }
+    // The server rejects amendment reasons shorter than 3 characters.
+    if (reason.trim().length < 3) {
+      setError(
+        isAr
+          ? "يرجى كتابة سبب أوضح (3 أحرف على الأقل)."
+          : "Please give a clearer reason (at least 3 characters)."
+      );
+      return;
+    }
 
     setError("");
     setIsSubmitting(true);
     try {
-      onConfirmAmend(reason.trim(), notesDelta.trim());
+      // Wait for the server so a failed amendment does not discard the
+      // reason and addendum the vet just typed.
+      await onConfirmAmend(reason.trim(), notesDelta.trim());
       setReason("");
       setNotesDelta("");
       onClose();
+    } catch {
+      // Failure toasted by the caller; keep the dialog open.
     } finally {
       setIsSubmitting(false);
     }
@@ -121,6 +135,7 @@ export function AmendmentDialog({
             </label>
             <textarea
               id={reasonId}
+              autoFocus
               rows={3}
               required
               value={reason}

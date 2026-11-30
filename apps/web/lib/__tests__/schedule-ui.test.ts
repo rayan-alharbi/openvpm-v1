@@ -23,8 +23,10 @@ describe("schedule appointment form UX", () => {
     const source = readFileSync("app/(dashboard)/schedule/page.tsx", "utf8");
 
     expect(source).toContain("onSuccess: (appointment) => {");
-    expect(source).toContain('toast.success("Appointment created", {');
-    expect(source).toContain('label: "Open visit"');
+    expect(source).toContain(
+      'toast.success(isAr ? "تم إنشاء الموعد" : "Appointment created", {',
+    );
+    expect(source).toContain('label: isAr ? "فتح الزيارة" : "Open visit"');
     expect(source).toContain(
       "window.location.assign(`/encounters/${appointment.id}`)",
     );
@@ -156,9 +158,8 @@ describe("schedule appointment form UX", () => {
     expect(source).toContain("if (scheduleError || scheduleMissing)");
     expect(source).toContain("setShowBookingForm(false)");
     expect(source).toContain("{scheduleError || scheduleMissing ? (");
-    expect(source).toContain(
-      '{scheduleError?.message ?? "Unable to load schedule. Please retry."}'
-    );
+    expect(source).toContain("scheduleError?.message ??");
+    expect(source).toContain('"Unable to load schedule. Please retry."');
     expect(source).toContain(") : isScheduleLoading ? (");
     expect(source).toContain("disabled={!canUseScheduleInteractions}");
     expect(source).toMatch(
@@ -355,7 +356,7 @@ describe("schedule appointment form UX", () => {
     expect(source).toContain("id={rescheduleDoctorFieldId}");
     expect(source).toContain("htmlFor={rescheduleLocationFieldId}");
     expect(source).toContain("id={rescheduleLocationFieldId}");
-    expect(source).toContain('aria-label="Filter schedule by clinic location"');
+    expect(source).toContain('"Filter schedule by clinic location"');
     expect(source).toContain("htmlFor={rescheduleRoomFieldId}");
     expect(source).toContain("id={rescheduleRoomFieldId}");
     expect(source).toContain('label: "Reopen", status: "scheduled"');

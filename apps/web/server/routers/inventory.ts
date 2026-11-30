@@ -3,6 +3,7 @@ import { z } from "zod";
 import { eq, and, isNull, ilike, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { containsLikePattern } from "../lib/sql-like";
 import { randomUUID } from "node:crypto";
 import {
   inventoryStockAdjustments,
@@ -255,7 +256,7 @@ export const inventoryRouter = createRouter({
 
       if (input.search) {
         baseConditions.push(
-          sql`(${ilike(products.name, `%${input.search}%`)} OR ${ilike(products.sku, `%${input.search}%`)})`
+          sql`(${ilike(products.name, containsLikePattern(input.search))} OR ${ilike(products.sku, containsLikePattern(input.search))})`
         );
       }
 

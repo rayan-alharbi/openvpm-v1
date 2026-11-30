@@ -29,6 +29,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/common/empty-state";
 import { ActionConfirmationDialog } from "@/components/common/action-confirmation-dialog";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { CalendarSubscribe } from "@/components/schedule/calendar-subscribe";
 import { cn } from "@/lib/utils";
 import { providerDisplayName } from "@/lib/provider-display-name";
@@ -134,6 +135,16 @@ const STATUS_LABELS: Record<AppointmentStatus, string> = {
   cancelled: "Cancelled",
 };
 
+const STATUS_LABELS_AR: Record<AppointmentStatus, string> = {
+  scheduled: "مجدول",
+  confirmed: "مؤكد",
+  checked_in: "تم تسجيل الوصول",
+  in_exam: "في الفحص",
+  checked_out: "تم تسجيل الخروج",
+  no_show: "لم يحضر",
+  cancelled: "ملغى",
+};
+
 function canCreateAppointmentsRole(role?: string | null): boolean {
   return role === "admin" || role === "veterinarian" || role === "front_desk";
 }
@@ -233,17 +244,49 @@ function getAppointmentColor(appointment: Appointment): string {
   return appointment.typeColor || DEFAULT_APPOINTMENT_COLOR;
 }
 
-function appointmentStatusLabel(appointment: Appointment): string {
+function appointmentStatusLabel(appointment: Appointment, isAr = false): string {
   if (
     appointment.status === "scheduled" &&
     (appointment.notes?.startsWith("[Online request]") ||
       appointment.notes?.startsWith("[Portal request]"))
   ) {
-    return "Needs confirmation";
+    return isAr ? "بانتظار التأكيد" : "Needs confirmation";
   }
   return (
-    STATUS_LABELS[appointment.status as AppointmentStatus] || appointment.status
+    (isAr ? STATUS_LABELS_AR : STATUS_LABELS)[
+      appointment.status as AppointmentStatus
+    ] || appointment.status
   );
+}
+
+/** "14:30" -> "2:30 PM" / "2:30 م" without any timezone shift. */
+function formatClockLabel(value: string, locale?: string): string {
+  const [hour = 0, minute = 0] = value.split(":").map(Number);
+  return new Date(Date.UTC(2000, 0, 1, hour, minute)).toLocaleTimeString(
+    intlLocale(locale),
+    { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC" }
+  );
+}
+
+/**
+ * Today's calendar day at the clinic, as a browser-local midnight Date so it
+ * lines up with the calendar grid. A browser in another timezone (or a laptop
+ * left on UTC) would otherwise open "Today" on the wrong day near midnight.
+ */
+function clinicToday(timeZone?: string | null): Date {
+  const [year, month, day] = toISODate(new Date(), timeZone)
+    .split("-")
+    .map(Number);
+  return new Date(year!, (month ?? 1) - 1, day ?? 1);
+}
+
+function appointmentCountLabel(count: number, isAr = false): string {
+  if (!isAr) return `${count} appointment${count !== 1 ? "s" : ""}`;
+  if (count === 0) return "لا توجد مواعيد";
+  if (count === 1) return "موعد واحد";
+  if (count === 2) return "موعدان";
+  if (count <= 10) return `${count} مواعيد`;
+  return `${count} موعدًا`;
 }
 
 function sortAppointments(appointments: Appointment[]): Appointment[] {
@@ -272,7 +315,8 @@ function buildOverlapLayout(
  * Unassigned appointments (tech work like nail trims) share a Team lane.
  */
 function buildDayLanes(
-  appointments: Appointment[]
+  appointments: Appointment[],
+  isAr = false
 ): { key: string; label: string; appointments: Appointment[] }[] {
   const byDoctor = new Map<string, { label: string; appointments: Appointment[] }>();
   for (const appt of appointments) {
@@ -282,7 +326,11 @@ function buildDayLanes(
       existing.appointments.push(appt);
     } else {
       byDoctor.set(key, {
-        label: appt.doctorId ? appt.doctorName ?? "Doctor" : "Team",
+        label: appt.doctorId
+          ? appt.doctorName ?? (isAr ? "طبيب" : "Doctor")
+          : isAr
+            ? "الفريق"
+            : "Team",
         appointments: [appt],
       });
     }
@@ -323,6 +371,16 @@ function formatToolbarDate(
       start.getFullYear() === end.getFullYear();
 
     if (sameMonth) {
+      // Let Intl order day/month/year: the hand-built "Mar 2-8, 2026"
+      // read backwards in Arabic.
+      const rangeFormatter = new Intl.DateTimeFormat(loc, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+      if (typeof rangeFormatter.formatRange === "function") {
+        return rangeFormatter.formatRange(start, end);
+      }
       return `${start.toLocaleDateString(loc, {
         month: "short",
       })} ${start.getDate()}-${end.getDate()}, ${end.getFullYear()}`;
@@ -428,23 +486,20 @@ function StatusDot({ status }: { status: string }) {
 }
 
 function TimeSlots() {
+  const { locale } = useTranslation();
   const slots = [];
   for (let hour = START_HOUR; hour <= END_HOUR; hour++) {
-    const label =
-      hour === 0
-        ? "12 AM"
-        : hour < 12
-          ? `${hour} AM`
-          : hour === 12
-            ? "12 PM"
-            : `${hour - 12} PM`;
+    const label = new Date(Date.UTC(2000, 0, 1, hour)).toLocaleTimeString(
+      intlLocale(locale),
+      { hour: "numeric", hour12: true, timeZone: "UTC" }
+    );
     slots.push(
       <div
         key={hour}
         className="relative"
         style={{ height: hour < END_HOUR ? HOUR_HEIGHT : 0 }}
       >
-        <span className="absolute -top-3 right-3 text-xs text-muted-foreground select-none">
+        <span className="absolute -top-3 end-3 text-xs text-muted-foreground select-none">
           {label}
         </span>
       </div>
@@ -490,6 +545,7 @@ function AppointmentBlock({
   position,
   canDrag,
   onDragStart,
+  isDragging,
 }: {
   appointment: Appointment;
   timeZone?: string | null;
@@ -497,8 +553,10 @@ function AppointmentBlock({
   position?: OverlapPosition;
   canDrag?: boolean;
   onDragStart?: (e: React.PointerEvent, appointment: Appointment, cardTop: number) => void;
+  isDragging?: boolean;
 }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const start = new Date(appointment.startTime);
   const end = new Date(appointment.endTime);
   const { top, height } = getAppointmentLayout(start, end, timeZone);
@@ -512,7 +570,10 @@ function AppointmentBlock({
     <button
       type="button"
       onClick={onClick}
-      className="absolute rounded-md px-2 py-1 text-start text-xs overflow-hidden cursor-pointer transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1"
+      className={cn(
+        "absolute rounded-md px-2 py-1 text-start text-xs overflow-hidden cursor-pointer transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1",
+        isDragging && "opacity-40"
+      )}
       style={{
         top,
         height,
@@ -526,7 +587,7 @@ function AppointmentBlock({
         {canDrag && onDragStart && (
           <span
             role="button"
-            aria-label="Drag to reschedule"
+            aria-label={isAr ? "اسحب لتغيير الموعد" : "Drag to reschedule"}
             className="drag-handle shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground/60 hover:text-muted-foreground touch-none select-none"
             style={{ touchAction: "none" }}
             onPointerDown={(e) => {
@@ -546,11 +607,13 @@ function AppointmentBlock({
           </span>
         )}
         <StatusDot status={appointment.status} />
-        <span className="truncate">{appointment.patientName || "Unknown Patient"}</span>
+        <span className="truncate">
+          {appointment.patientName || (isAr ? "مريض غير معروف" : "Unknown Patient")}
+        </span>
       </div>
       {height >= 36 && (
         <div className="text-muted-foreground truncate mt-0.5">
-          {appointment.typeName || "Appointment"} &middot;{" "}
+          {appointment.typeName || (isAr ? "موعد" : "Appointment")} &middot;{" "}
           {formatTime(start, timeZone, locale)} - {formatTime(end, timeZone, locale)}
           {appointment.locationName ? ` · ${appointment.locationName}` : ""}
         </div>
@@ -585,10 +648,12 @@ function DayCalendar({
   calendarDate?: Date;
   canRescheduleAppointment?: (appointment: Appointment) => boolean;
 }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   // A real clinic day: one lane per doctor (plus a Team lane for
   // unassigned/tech work). With one provider or none it stays the single
   // clean column it always was.
-  const lanes = buildDayLanes(appointments);
+  const lanes = buildDayLanes(appointments, isAr);
   const showLanes = lanes.length > 1;
 
   // Drag state
@@ -822,7 +887,7 @@ function DayCalendar({
         key={key}
         ref={key === "all" || (!showLanes && key) ? columnRef : undefined}
         className={cn(
-          "relative flex-1 border-l border-border",
+          "relative flex-1 border-s border-border",
           onSlotClick && !dragState && "cursor-pointer"
         )}
         style={{ height: CALENDAR_HEIGHT, minWidth: showLanes ? 160 : undefined }}
@@ -841,7 +906,7 @@ function DayCalendar({
             className="absolute left-0 right-0 z-10 flex items-center"
             style={{ top: nowTop }}
           >
-            <div className="h-2.5 w-2.5 rounded-full bg-red-500 -ml-1" />
+            <div className="h-2.5 w-2.5 rounded-full bg-red-500 -ms-1" />
             <div className="flex-1 border-t-2 border-red-500" />
           </div>
         )}
@@ -861,7 +926,11 @@ function DayCalendar({
               height: dragState.ghostHeight,
             }}
           >
-            {dragState.isValidDrop ? dragState.previewTime : "Cancel"}
+            {dragState.isValidDrop
+              ? formatClockLabel(dragState.previewTime, locale)
+              : isAr
+                ? "إلغاء"
+                : "Cancel"}
           </div>
         )}
 
@@ -883,9 +952,9 @@ function DayCalendar({
               position={layout.get(appt.id)}
               canDrag={canDrag}
               onDragStart={canDrag ? handleDragStart : undefined}
+              isDragging={isDragging}
             />
           );
-          void isDragging; // used for opacity below via CSS
         })}
       </div>
     );
@@ -905,13 +974,12 @@ function DayCalendar({
               {lanes.map((lane) => (
                 <div
                   key={lane.key}
-                  className="flex-1 border-l border-border px-3 py-2"
+                  className="flex-1 border-s border-border px-3 py-2"
                   style={{ minWidth: 160 }}
                 >
                   <p className="truncate text-sm font-medium">{lane.label}</p>
                   <p className="text-xs text-muted-foreground">
-                    {lane.appointments.length} appointment
-                    {lane.appointments.length !== 1 ? "s" : ""}
+                    {appointmentCountLabel(lane.appointments.length, isAr)}
                   </p>
                 </div>
               ))}
@@ -940,7 +1008,7 @@ function DayCalendar({
             ) : (
               <div
                 className={cn(
-                  "relative flex-1 border-l border-border",
+                  "relative flex-1 border-s border-border",
                   onSlotClick && "cursor-pointer"
                 )}
                 style={{ height: CALENDAR_HEIGHT }}
@@ -955,7 +1023,7 @@ function DayCalendar({
                   <div className="text-center">
                     <Calendar className="mx-auto h-8 w-8 text-muted-foreground/40" />
                     <p className="mt-2 text-sm text-muted-foreground">
-                      No appointments for this day
+                      {isAr ? "لا توجد مواعيد في هذا اليوم" : "No appointments for this day"}
                     </p>
                   </div>
                 </div>
@@ -967,8 +1035,9 @@ function DayCalendar({
 
       {appointments.length > 0 && (
         <div className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-          {appointments.length} appointment{appointments.length !== 1 ? "s" : ""}
-          {showLanes && ` · ${lanes.length} lanes`}
+          {appointmentCountLabel(appointments.length, isAr)}
+          {showLanes &&
+            (isAr ? ` · ${lanes.length} مسارات` : ` · ${lanes.length} lanes`)}
         </div>
       )}
     </div>
@@ -987,6 +1056,7 @@ function PhoneAgenda({
   onAppointmentClick: (appointment: Appointment) => void;
 }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const appointmentsByDay = new Map<string, Appointment[]>();
 
   for (const appointment of appointments) {
@@ -999,28 +1069,39 @@ function PhoneAgenda({
     }
   }
 
-  const rangeLabel =
-    view === "day" ? "Day" : view === "week" ? "Week" : "Month";
+  const rangeLabel = isAr
+    ? view === "day"
+      ? "اليوم"
+      : view === "week"
+        ? "الأسبوع"
+        : "الشهر"
+    : view === "day"
+      ? "Day"
+      : view === "week"
+        ? "Week"
+        : "Month";
+  const agendaTitle = isAr ? `مواعيد ${rangeLabel}` : `${rangeLabel} agenda`;
 
   return (
     <section
-      aria-label={`${rangeLabel} appointment agenda`}
+      aria-label={isAr ? agendaTitle : `${rangeLabel} appointment agenda`}
       className="mt-4 max-w-full space-y-4 overflow-hidden sm:hidden"
     >
       <div className="flex items-center justify-between gap-3">
-        <h4 className="text-sm font-semibold">{rangeLabel} agenda</h4>
+        <h4 className="text-sm font-semibold">{agendaTitle}</h4>
         <span className="text-xs text-muted-foreground">
-          {appointments.length} appointment
-          {appointments.length !== 1 ? "s" : ""}
+          {appointmentCountLabel(appointments.length, isAr)}
         </span>
       </div>
 
       {appointments.length === 0 ? (
         <div className="rounded-lg border border-border bg-card px-4 py-8 text-center">
           <Calendar className="mx-auto h-8 w-8 text-muted-foreground/40" />
-          <p className="mt-2 text-sm font-medium">No appointments</p>
+          <p className="mt-2 text-sm font-medium">
+            {isAr ? "لا توجد مواعيد" : "No appointments"}
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            The selected {view} is clear.
+            {isAr ? `لا مواعيد في ${rangeLabel} المحدد.` : `The selected ${view} is clear.`}
           </p>
         </div>
       ) : (
@@ -1043,7 +1124,8 @@ function PhoneAgenda({
                 const start = new Date(appointment.startTime);
                 const end = new Date(appointment.endTime);
                 const patientName =
-                  appointment.patientName || "Unknown Patient";
+                  appointment.patientName ||
+                  (isAr ? "مريض غير معروف" : "Unknown Patient");
                 const clientName = [
                   appointment.clientFirstName,
                   appointment.clientLastName,
@@ -1052,7 +1134,7 @@ function PhoneAgenda({
                   .join(" ");
                 const careTeam = providerDisplayName(
                   appointment.doctorName,
-                  "Team",
+                  isAr ? "الفريق" : "Team",
                 );
                 const place = [
                   appointment.locationName,
@@ -1066,7 +1148,11 @@ function PhoneAgenda({
                     key={appointment.id}
                     type="button"
                     onClick={() => onAppointmentClick(appointment)}
-                    aria-label={`Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`}
+                    aria-label={
+                      isAr
+                        ? `فتح موعد ${patientName} الساعة ${formatTime(start, timeZone, locale)}`
+                        : `Open ${patientName} appointment at ${formatTime(start, timeZone, locale)}`
+                    }
                     className="min-h-11 w-full overflow-hidden rounded-lg border border-border bg-card p-3 text-start transition-colors hover:bg-muted/30 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
                     style={{
                       borderInlineStartColor: getAppointmentColor(appointment),
@@ -1085,14 +1171,14 @@ function PhoneAgenda({
                       </span>
                       <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">
                         <StatusDot status={appointment.status} />
-                        {appointmentStatusLabel(appointment)}
+                        {appointmentStatusLabel(appointment, isAr)}
                       </span>
                     </span>
                     <span className="mt-2 block min-w-0 space-y-1 text-xs text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <User className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">
-                          {clientName || "Client not listed"}
+                          {clientName || (isAr ? "لا يوجد عميل مسجّل" : "Client not listed")}
                           {appointment.patientSpecies
                             ? ` · ${appointment.patientSpecies}`
                             : ""}
@@ -1106,7 +1192,7 @@ function PhoneAgenda({
                         </span>
                       </span>
                       <span className="block truncate font-medium text-foreground">
-                        {appointment.typeName || "Appointment"}
+                        {appointment.typeName || (isAr ? "موعد" : "Appointment")}
                       </span>
                     </span>
                   </button>
@@ -1156,7 +1242,7 @@ function WeekCalendar({
                   <div
                     key={key}
                     className={cn(
-                      "border-l border-border px-3 py-2",
+                      "border-s border-border px-3 py-2",
                       isToday && "bg-primary/5"
                     )}
                   >
@@ -1197,7 +1283,7 @@ function WeekCalendar({
                   <div
                     key={key}
                     className={cn(
-                      "relative border-l border-border",
+                      "relative border-s border-border",
                       onSlotClick && "cursor-pointer",
                       isToday && "bg-primary/5"
                     )}
@@ -1214,7 +1300,7 @@ function WeekCalendar({
                         className="absolute left-0 right-0 z-10 flex items-center"
                         style={{ top: nowTop }}
                       >
-                        <div className="h-2.5 w-2.5 rounded-full bg-red-500 -ml-1" />
+                        <div className="h-2.5 w-2.5 rounded-full bg-red-500 -ms-1" />
                         <div className="flex-1 border-t-2 border-red-500" />
                       </div>
                     )}
@@ -1266,7 +1352,8 @@ function AppointmentChip({
         style={{ backgroundColor: color }}
       />
       <span className="min-w-0 flex-1 truncate">
-        {formatTime(start, timeZone, locale)} {appointment.patientName || "Unknown"}
+        {formatTime(start, timeZone, locale)}{" "}
+        {appointment.patientName || (locale === "ar" ? "غير معروف" : "Unknown")}
         {appointment.locationName ? ` · ${appointment.locationName}` : ""}
       </span>
     </button>
@@ -1305,7 +1392,7 @@ function MonthCalendar({
         {weekLabels.map((label) => (
           <div
             key={label}
-            className="border-l border-border px-3 py-2 first:border-l-0"
+            className="border-s border-border px-3 py-2 first:border-s-0"
           >
             <p className="text-xs font-medium uppercase text-muted-foreground">
               {label}
@@ -1326,7 +1413,7 @@ function MonthCalendar({
             <div
               key={day.dateKey}
               className={cn(
-                "min-h-[8.5rem] border-l border-t border-border p-2 first:border-l-0",
+                "min-h-[8.5rem] border-s border-t border-border p-2 first:border-s-0",
                 !day.isCurrentMonth && "bg-muted/20 text-muted-foreground",
                 isToday && "bg-primary/5"
               )}
@@ -1339,6 +1426,12 @@ function MonthCalendar({
                     isToday && "bg-primary text-primary-foreground hover:bg-primary/90"
                   )}
                   onClick={() => onDayOpen(day.date)}
+                  aria-label={
+                    locale === "ar"
+                      ? `فتح يوم ${day.date.toLocaleDateString(intlLocale(locale), { weekday: "long", day: "numeric", month: "long" })}`
+                      : `Open ${day.date.toLocaleDateString(intlLocale(locale), { weekday: "long", day: "numeric", month: "long" })}`
+                  }
+                  aria-current={isToday ? "date" : undefined}
                 >
                   {day.date.getDate()}
                 </button>
@@ -1370,10 +1463,10 @@ function MonthCalendar({
                 {hiddenCount > 0 && (
                   <button
                     type="button"
-                    className="w-full rounded-md px-2 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full rounded-md px-2 py-1 text-start text-[11px] font-medium text-muted-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
                     onClick={() => onDayOpen(day.date)}
                   >
-                    +{hiddenCount} more
+                    {locale === "ar" ? `+${hiddenCount} أخرى` : `+${hiddenCount} more`}
                   </button>
                 )}
               </div>
@@ -1428,8 +1521,12 @@ function AppointmentDetailPopover({
   isCancellingSeries: boolean;
 }) {
   const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const [deleteReason, setDeleteReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<AppointmentStatus | null>(
+    null
+  );
   const popoverRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const restoreFocusRef = useRef(true);
@@ -1496,12 +1593,24 @@ function AppointmentDetailPopover({
       popoverRef.current?.focus();
     });
 
+    // A confirmation dialog opened from this popover (cancel, no-show,
+    // series cancel) renders outside it; clicks, Escape and Tab there
+    // belong to that dialog, not to this popover.
+    function isInOtherDialog(target: EventTarget | null): boolean {
+      return (
+        target instanceof Element &&
+        !popoverRef.current?.contains(target) &&
+        Boolean(target.closest('[role="dialog"], [role="alertdialog"]'))
+      );
+    }
     function handleClickOutside(e: MouseEvent) {
+      if (isInOtherDialog(e.target)) return;
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onCloseRef.current();
       }
     }
     function handleKeyDown(e: KeyboardEvent) {
+      if (isInOtherDialog(document.activeElement)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onCloseRef.current();
@@ -1576,10 +1685,11 @@ function AppointmentDetailPopover({
 
   const clientName = [appointment.clientFirstName, appointment.clientLastName]
     .filter(Boolean)
-    .join(" ") || "Unknown Client";
+    .join(" ") || (isAr ? "عميل غير معروف" : "Unknown Client");
 
   const statusActions: {
     label: string;
+    labelAr?: string;
     status: AppointmentStatus;
     variant: "default" | "outline" | "destructive";
     disabled?: boolean;
@@ -1601,43 +1711,52 @@ function AppointmentDetailPopover({
   if (current === "scheduled") {
     statusActions.push({
       label: "Confirm",
+      labelAr: "تأكيد",
       status: "confirmed",
       variant: "default",
       disabled: doctorRequiredForAdvance,
       disabledReason: doctorRequiredForAdvance
-        ? "Assign a doctor before confirming this appointment."
+        ? isAr
+          ? "عيّن طبيبًا قبل تأكيد هذا الموعد."
+          : "Assign a doctor before confirming this appointment."
         : undefined,
     });
     statusActions.push({
       label: "Check In",
+      labelAr: "تسجيل الوصول",
       status: "checked_in",
       variant: "outline",
       disabled: doctorRequiredForAdvance,
       disabledReason: doctorRequiredForAdvance
-        ? "Assign a doctor before checking in this appointment."
+        ? isAr
+          ? "عيّن طبيبًا قبل تسجيل وصول هذا الموعد."
+          : "Assign a doctor before checking in this appointment."
         : undefined,
     });
-    statusActions.push({ label: "No Show", status: "no_show", variant: "outline" });
-    statusActions.push({ label: "Cancel", status: "cancelled", variant: "destructive" });
+    statusActions.push({ label: "No Show", labelAr: "لم يحضر", status: "no_show", variant: "outline" });
+    statusActions.push({ label: "Cancel", labelAr: "إلغاء الموعد", status: "cancelled", variant: "destructive" });
   } else if (current === "confirmed") {
-    statusActions.push({ label: "Check In", status: "checked_in", variant: "default" });
-    statusActions.push({ label: "No Show", status: "no_show", variant: "outline" });
-    statusActions.push({ label: "Cancel", status: "cancelled", variant: "destructive" });
+    statusActions.push({ label: "Check In", labelAr: "تسجيل الوصول", status: "checked_in", variant: "default" });
+    statusActions.push({ label: "No Show", labelAr: "لم يحضر", status: "no_show", variant: "outline" });
+    statusActions.push({ label: "Cancel", labelAr: "إلغاء الموعد", status: "cancelled", variant: "destructive" });
   } else if (current === "checked_in") {
     const missingClinicalTarget =
       !appointment.patientId || !appointment.clientId;
     statusActions.push({
       label: "In Exam",
+      labelAr: "بدء الفحص",
       status: "in_exam",
       variant: "default",
       disabled: missingClinicalTarget,
       disabledReason: missingClinicalTarget
-        ? "Open the visit and attach a patient before starting the exam."
+        ? isAr
+          ? "افتح الزيارة واربط مريضًا قبل بدء الفحص."
+          : "Open the visit and attach a patient before starting the exam."
         : undefined,
     });
-    statusActions.push({ label: "No Show", status: "no_show", variant: "outline" });
+    statusActions.push({ label: "No Show", labelAr: "لم يحضر", status: "no_show", variant: "outline" });
   } else if (current === "no_show" || current === "cancelled") {
-    statusActions.push({ label: "Reopen", status: "scheduled", variant: "outline" });
+    statusActions.push({ label: "Reopen", status: "scheduled", variant: "outline", labelAr: "إعادة فتح" });
   }
   const visibleStatusActions = canUpdateStatus ? statusActions : [];
   const canSubmitReschedule =
@@ -1679,12 +1798,12 @@ function AppointmentDetailPopover({
           <div className="flex items-center gap-2">
             <StatusDot status={appointment.status} />
             <span className="text-sm font-medium">
-              {appointmentStatusLabel(appointment)}
+              {appointmentStatusLabel(appointment, isAr)}
             </span>
           </div>
           <button
             type="button"
-            aria-label="Close appointment details"
+            aria-label={isAr ? "إغلاق تفاصيل الموعد" : "Close appointment details"}
             onClick={onClose}
             className="rounded-md p-1 hover:bg-muted transition-colors"
           >
@@ -1696,7 +1815,7 @@ function AppointmentDetailPopover({
         <div className="px-4 py-3 space-y-3">
           <div>
             <h3 id={dialogTitleId} className="font-semibold text-base">
-              {appointment.patientName || "Unknown Patient"}
+              {appointment.patientName || (isAr ? "مريض غير معروف" : "Unknown Patient")}
             </h3>
             {appointment.patientSpecies && (
               <p className="text-xs text-muted-foreground">{appointment.patientSpecies}</p>
@@ -1706,7 +1825,9 @@ function AppointmentDetailPopover({
           <div className="space-y-2 text-sm">
             <div className="flex items-center gap-2 text-muted-foreground">
               <User className="h-3.5 w-3.5" />
-              <span>Client: {clientName}</span>
+              <span>
+                {isAr ? "العميل:" : "Client:"} {clientName}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-muted-foreground">
               <Clock className="h-3.5 w-3.5" />
@@ -1735,12 +1856,12 @@ function AppointmentDetailPopover({
             {appointment.recurringSeriesId && (
               <div className="flex items-center gap-2 text-muted-foreground">
                 <Repeat2 className="h-3.5 w-3.5" />
-                <span>Recurring series</span>
+                <span>{isAr ? "سلسلة مواعيد متكررة" : "Recurring series"}</span>
               </div>
             )}
             {appointment.roomName && (
               <div className="flex items-center gap-2 text-muted-foreground">
-                <span className="ml-0.5 h-3.5 w-3.5 text-center text-xs font-bold">#</span>
+                <span className="ms-0.5 h-3.5 w-3.5 text-center text-xs font-bold">#</span>
                 <span>{appointment.roomName}</span>
               </div>
             )}
@@ -1751,8 +1872,9 @@ function AppointmentDetailPopover({
             )}
             {doctorRequiredForAdvance && (
               <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                Assign a doctor before confirming or checking in this appointment
-                request.
+                {isAr
+                  ? "عيّن طبيبًا قبل تأكيد طلب الموعد هذا أو تسجيل وصوله."
+                  : "Assign a doctor before confirming or checking in this appointment request."}
               </p>
             )}
           </div>
@@ -1766,7 +1888,7 @@ function AppointmentDetailPopover({
                   htmlFor={rescheduleDateId}
                   className="text-xs font-medium text-muted-foreground"
                 >
-                  Date
+                  {isAr ? "التاريخ" : "Date"}
                 </label>
                 <Input
                   id={rescheduleDateId}
@@ -1782,7 +1904,7 @@ function AppointmentDetailPopover({
                   htmlFor={rescheduleTimeId}
                   className="text-xs font-medium text-muted-foreground"
                 >
-                  Time
+                  {isAr ? "الوقت" : "Time"}
                 </label>
                 <select
                   id={rescheduleTimeId}
@@ -1790,9 +1912,12 @@ function AppointmentDetailPopover({
                   onChange={(e) => setRescheduleTime(e.target.value)}
                   className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                 >
-                  {TIME_SLOTS.map((slot) => (
-                    <option key={slot.value} value={slot.value}>
-                      {slot.label}
+                  {/* A drag-snapped 09:15 or an after-hours start is not one of
+                      the half-hour slots; without its own option the select
+                      showed 8:00 AM while saving the real time. */}
+                  {timeSlotValuesWith(rescheduleTime).map((value) => (
+                    <option key={value} value={value}>
+                      {formatClockLabel(value, locale)}
                     </option>
                   ))}
                 </select>
@@ -1802,7 +1927,7 @@ function AppointmentDetailPopover({
                   htmlFor={rescheduleDurationId}
                   className="text-xs font-medium text-muted-foreground"
                 >
-                  Duration
+                  {isAr ? "المدة (دقيقة)" : "Duration (min)"}
                 </label>
                 <Input
                   id={rescheduleDurationId}
@@ -1819,9 +1944,9 @@ function AppointmentDetailPopover({
             </div>
             {current === "confirmed" ? (
               <p className="mt-2 rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                Changing the date, time, duration, or clinic location returns
-                this appointment to requested status. Contact the client and
-                record confirmation again before reminders can be sent.
+                {isAr
+                  ? "تغيير التاريخ أو الوقت أو المدة أو الفرع يعيد هذا الموعد إلى حالة الطلب. تواصل مع العميل وسجّل التأكيد مجددًا قبل إرسال التذكيرات."
+                  : "Changing the date, time, duration, or clinic location returns this appointment to requested status. Contact the client and record confirmation again before reminders can be sent."}
               </p>
             ) : null}
             <div className="mt-3">
@@ -1829,7 +1954,7 @@ function AppointmentDetailPopover({
                 htmlFor={rescheduleLocationFieldId}
                 className="text-xs font-medium text-muted-foreground"
               >
-                Clinic Location
+                {isAr ? "فرع العيادة" : "Clinic Location"}
               </label>
               <select
                 id={rescheduleLocationFieldId}
@@ -1841,7 +1966,7 @@ function AppointmentDetailPopover({
                 disabled={locationsQuery.isLoading || Boolean(locationsQuery.error)}
                 className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
               >
-                <option value="">Select location...</option>
+                <option value="">{isAr ? "اختر الفرع..." : "Select location..."}</option>
                 {(locationsQuery.data ?? []).map((location) => (
                   <option key={location.id} value={location.id}>
                     {location.name}
@@ -1855,7 +1980,7 @@ function AppointmentDetailPopover({
                   htmlFor={rescheduleDoctorFieldId}
                   className="text-xs font-medium text-muted-foreground"
                 >
-                  Doctor
+                  {isAr ? "الطبيب" : "Doctor"}
                 </label>
                 <select
                   id={rescheduleDoctorFieldId}
@@ -1864,7 +1989,7 @@ function AppointmentDetailPopover({
                   disabled={resourceOptionsUnavailable}
                   className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">{isAr ? "غير محدد" : "Unassigned"}</option>
                   {eligibleRescheduleDoctors.map((doctor) => (
                     <option key={doctor.id} value={doctor.id}>
                       {providerDisplayName(doctor.name)}
@@ -1877,7 +2002,7 @@ function AppointmentDetailPopover({
                   htmlFor={rescheduleRoomFieldId}
                   className="text-xs font-medium text-muted-foreground"
                 >
-                  Room
+                  {isAr ? "الغرفة" : "Room"}
                 </label>
                 <select
                   id={rescheduleRoomFieldId}
@@ -1886,7 +2011,7 @@ function AppointmentDetailPopover({
                   disabled={resourceOptionsUnavailable}
                   className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">{isAr ? "غير محددة" : "Unassigned"}</option>
                   {(roomsQuery.data ?? []).map((room) => (
                     <option key={room.id} value={room.id}>
                       {room.name}
@@ -1898,8 +2023,9 @@ function AppointmentDetailPopover({
             {(locationsQuery.error || doctorsQuery.error || roomsQuery.error) && (
               <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-destructive/10 px-2.5 py-2">
                 <p className="text-xs text-destructive">
-                  Location, doctor, or room options could not be loaded. Retry before
-                  changing this appointment.
+                  {isAr
+                    ? "تعذّر تحميل خيارات الفرع أو الطبيب أو الغرفة. أعد المحاولة قبل تعديل هذا الموعد."
+                    : "Location, doctor, or room options could not be loaded. Retry before changing this appointment."}
                 </p>
                 <Button
                   type="button"
@@ -1913,7 +2039,7 @@ function AppointmentDetailPopover({
                     ]);
                   }}
                 >
-                  Retry options
+                  {isAr ? "إعادة تحميل الخيارات" : "Retry options"}
                 </Button>
               </div>
             )}
@@ -1923,7 +2049,7 @@ function AppointmentDetailPopover({
                 variant="outline"
                 onClick={() => setShowRescheduleForm(false)}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 size="sm"
@@ -1931,9 +2057,9 @@ function AppointmentDetailPopover({
                 onClick={handleReschedule}
               >
                 {isRescheduling && (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                  <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 )}
-                Save changes
+                {isAr ? "حفظ التغييرات" : "Save changes"}
               </Button>
             </div>
           </div>
@@ -1943,11 +2069,12 @@ function AppointmentDetailPopover({
           <div className="border-t border-border px-4 py-3">
             <fieldset>
               <legend className="text-sm font-semibold">
-                Record client confirmation
+                {isAr ? "تسجيل تأكيد العميل" : "Record client confirmation"}
               </legend>
               <p className="mt-1 text-xs text-muted-foreground">
-                Contact the client first. This records how they agreed to the
-                appointment; it does not send a message.
+                {isAr
+                  ? "تواصل مع العميل أولًا. هذا يسجّل طريقة موافقته على الموعد؛ ولا يرسل أي رسالة."
+                  : "Contact the client first. This records how they agreed to the appointment; it does not send a message."}
               </p>
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label
@@ -1965,10 +2092,10 @@ function AppointmentDetailPopover({
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>
-                    Phone
+                    {isAr ? "الهاتف" : "Phone"}
                     {!appointment.clientPhone ? (
                       <span className="block text-xs text-muted-foreground">
-                        No phone on file
+                        {isAr ? "لا يوجد رقم هاتف مسجّل" : "No phone on file"}
                       </span>
                     ) : null}
                   </span>
@@ -1988,10 +2115,10 @@ function AppointmentDetailPopover({
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>
-                    Email
+                    {isAr ? "البريد الإلكتروني" : "Email"}
                     {!appointment.clientEmail ? (
                       <span className="block text-xs text-muted-foreground">
-                        No email on file
+                        {isAr ? "لا يوجد بريد إلكتروني مسجّل" : "No email on file"}
                       </span>
                     ) : null}
                   </span>
@@ -2008,7 +2135,7 @@ function AppointmentDetailPopover({
                   setConfirmationContactMethod("");
                 }}
               >
-                Cancel
+                {isAr ? "إلغاء" : "Cancel"}
               </Button>
               <Button
                 type="button"
@@ -2024,9 +2151,9 @@ function AppointmentDetailPopover({
                 }}
               >
                 {isUpdating ? (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                  <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 ) : null}
-                Record confirmation
+                {isAr ? "تسجيل التأكيد" : "Record confirmation"}
               </Button>
             </div>
           </div>
@@ -2055,10 +2182,14 @@ function AppointmentDetailPopover({
                   }
                 }}
               >
-                <Stethoscope className="mr-1.5 h-3 w-3" />
+                <Stethoscope className="me-1.5 h-3 w-3" />
                 {current === "in_exam"
-                  ? "Review closeout"
-                  : "Open visit"}
+                  ? isAr
+                    ? "مراجعة إغلاق الزيارة"
+                    : "Review closeout"
+                  : isAr
+                    ? "فتح الزيارة"
+                    : "Open visit"}
               </Link>
             </Button>
             {appointment.patientId && (
@@ -2069,7 +2200,7 @@ function AppointmentDetailPopover({
                     restoreFocusRef.current = false;
                   }}
                 >
-                  View chart
+                  {isAr ? "عرض الملف الطبي" : "View chart"}
                 </Link>
               </Button>
             )}
@@ -2080,8 +2211,8 @@ function AppointmentDetailPopover({
                 disabled={isRescheduling}
                 onClick={() => setShowRescheduleForm((show) => !show)}
               >
-                <Clock className="mr-1.5 h-3 w-3" />
-                Edit appointment
+                <Clock className="me-1.5 h-3 w-3" />
+                {isAr ? "تعديل الموعد" : "Edit appointment"}
               </Button>
             )}
             {canSendReminders && current === "confirmed" && (
@@ -2095,21 +2226,21 @@ function AppointmentDetailPopover({
                 onClick={() => onCancelRecurringSeries(appointment.recurringSeriesId!)}
               >
                 {isCancellingSeries ? (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                  <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 ) : (
-                  <Repeat2 className="mr-1.5 h-3 w-3" />
+                  <Repeat2 className="me-1.5 h-3 w-3" />
                 )}
-                Cancel Future Series
+                {isAr ? "إلغاء المواعيد القادمة في السلسلة" : "Cancel Future Series"}
               </Button>
             )}
             {canManageSchedule && ["scheduled", "confirmed", "cancelled", "no_show"].includes(current) && (
               <div className="w-full space-y-2">
-                <Button size="sm" variant="destructive" disabled={isDeleting} onClick={() => setConfirmDelete(true)}>Delete appointment</Button>
+                <Button size="sm" variant="destructive" disabled={isDeleting} onClick={() => setConfirmDelete(true)}>{isAr ? "حذف الموعد" : "Delete appointment"}</Button>
                 {confirmDelete && <div className="space-y-2 rounded-md border p-3">
-                  <p className="text-sm">Remove this appointment from the schedule? Appointments with clinical or billing records must be corrected in the visit workspace.</p>
-                  <Input aria-label="Reason for deleting appointment" placeholder="Reason for deleting (required)" value={deleteReason} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} />
-                  <Button size="sm" variant="destructive" disabled={isDeleting || deleteReason.trim().length < 3} onClick={() => onDelete(appointment.id, deleteReason.trim())}>Confirm deletion</Button>
-                  <Button size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>Keep appointment</Button>
+                  <p className="text-sm">{isAr ? "إزالة هذا الموعد من الجدول؟ المواعيد المرتبطة بسجلات طبية أو فواتير يجب تصحيحها من مساحة عمل الزيارة." : "Remove this appointment from the schedule? Appointments with clinical or billing records must be corrected in the visit workspace."}</p>
+                  <Input aria-label={isAr ? "سبب حذف الموعد" : "Reason for deleting appointment"} placeholder={isAr ? "سبب الحذف (مطلوب)" : "Reason for deleting (required)"} value={deleteReason} maxLength={500} onChange={(event) => setDeleteReason(event.target.value)} />
+                  <Button size="sm" variant="destructive" disabled={isDeleting || deleteReason.trim().length < 3} onClick={() => onDelete(appointment.id, deleteReason.trim())}>{isDeleting ? <Loader2 className="me-1.5 h-3 w-3 animate-spin" /> : null}{isAr ? "تأكيد الحذف" : "Confirm deletion"}</Button>
+                  <Button size="sm" variant="outline" onClick={() => { setConfirmDelete(false); setDeleteReason(""); }}>{isAr ? "الإبقاء على الموعد" : "Keep appointment"}</Button>
                 </div>}
               </div>
             )}
@@ -2129,13 +2260,14 @@ function AppointmentDetailPopover({
                     setShowConfirmationForm(true);
                     return;
                   }
+                  setPendingStatus(action.status);
                   onStatusChange(appointment.id, action.status);
                 }}
               >
-                {isUpdating ? (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                {isUpdating && pendingStatus === action.status ? (
+                  <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
                 ) : null}
-                {action.label}
+                {isAr && action.labelAr ? action.labelAr : action.label}
               </Button>
             ))}
           </div>
@@ -2146,9 +2278,11 @@ function AppointmentDetailPopover({
 }
 
 function SendReminderButton({ appointmentId }: { appointmentId: string }) {
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const sendReminder = trpc.notifications.sendAppointmentReminder.useMutation({
     onSuccess: () => {
-      toast.success("Reminder sent");
+      toast.success(isAr ? "تم إرسال التذكير" : "Reminder sent");
     },
     onError: (err) => {
       toast.error(err.message);
@@ -2163,11 +2297,11 @@ function SendReminderButton({ appointmentId }: { appointmentId: string }) {
       onClick={() => sendReminder.mutate({ appointmentId })}
     >
       {sendReminder.isPending ? (
-        <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+        <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
       ) : (
-        <Mail className="mr-1.5 h-3 w-3" />
+        <Mail className="me-1.5 h-3 w-3" />
       )}
-      Send Reminder
+      {isAr ? "إرسال تذكير" : "Send Reminder"}
     </Button>
   );
 }
@@ -2190,6 +2324,13 @@ function generateTimeSlots(): { label: string; value: string }[] {
 }
 
 const TIME_SLOTS = generateTimeSlots();
+
+/** The half-hour slots plus `current` when it falls between them. */
+function timeSlotValuesWith(current: string): string[] {
+  const values = TIME_SLOTS.map((slot) => slot.value);
+  if (!current || values.includes(current)) return values;
+  return [...values, current].sort();
+}
 
 function useDebounce(value: string, delay: number): string {
   const [debounced, setDebounced] = useState(value);
@@ -2217,6 +2358,10 @@ function BookingForm({
 }) {
   const modalRef = useRef<HTMLDivElement>(null);
   const utils = trpc.useUtils();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
+  const bookingFormId = useId();
+  const fieldId = (name: string) => `${bookingFormId}-${name}`;
 
   // Form state
   const [patientSearch, setPatientSearch] = useState(defaultPatientSearch ?? "");
@@ -2315,9 +2460,9 @@ function BookingForm({
 
   const createAppointment = trpc.appointments.create.useMutation({
     onSuccess: (appointment) => {
-      toast.success("Appointment created", {
+      toast.success(isAr ? "تم إنشاء الموعد" : "Appointment created", {
         action: {
-          label: "Open visit",
+          label: isAr ? "فتح الزيارة" : "Open visit",
           onClick: () =>
             window.location.assign(`/encounters/${appointment.id}`),
         },
@@ -2332,11 +2477,23 @@ function BookingForm({
 
   const createRecurringAppointment = trpc.appointments.createRecurring.useMutation({
     onSuccess: (result) => {
-      const skippedMessage =
-        result.skipped > 0 ? `; skipped ${result.skipped} conflicts` : "";
-      toast.success(
-        `Created ${result.created} recurring appointments${skippedMessage}`
-      );
+      if (isAr) {
+        toast.success(
+          `تم إنشاء ${result.created} من المواعيد المتكررة${
+            result.skipped > 0 ? `؛ وتم تخطي ${result.skipped} بسبب التعارض` : ""
+          }`
+        );
+      } else {
+        const skippedMessage =
+          result.skipped > 0
+            ? `; skipped ${result.skipped} conflict${result.skipped === 1 ? "" : "s"}`
+            : "";
+        toast.success(
+          result.created === 1
+            ? `Created 1 recurring appointment${skippedMessage}`
+            : `Created ${result.created} recurring appointments${skippedMessage}`
+        );
+      }
       utils.appointments.list.invalidate();
       onClose();
     },
@@ -2436,17 +2593,23 @@ function BookingForm({
     : "";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-3 sm:p-4">
       <div
         ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={fieldId("title")}
         className="w-full max-w-md rounded-lg border border-border bg-card shadow-lg max-h-[90vh] overflow-y-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h3 className="text-sm font-semibold">New Appointment</h3>
+          <h3 id={fieldId("title")} className="text-sm font-semibold">
+            {isAr ? "موعد جديد" : "New Appointment"}
+          </h3>
           <button
             type="button"
             onClick={onClose}
+            aria-label={isAr ? "إغلاق نموذج الموعد" : "Close new appointment form"}
             className="rounded-md p-1 hover:bg-muted transition-colors"
           >
             <X className="h-4 w-4 text-muted-foreground" />
@@ -2460,7 +2623,7 @@ function BookingForm({
               htmlFor="new-appointment-location"
               className="text-xs font-medium text-muted-foreground"
             >
-              Clinic Location
+              {isAr ? "فرع العيادة" : "Clinic Location"}
             </label>
             <select
               id="new-appointment-location"
@@ -2475,8 +2638,12 @@ function BookingForm({
             >
               <option value="">
                 {locationsUnavailable
-                  ? "Locations unavailable"
-                  : "Select location..."}
+                  ? isAr
+                    ? "الفروع غير متاحة"
+                    : "Locations unavailable"
+                  : isAr
+                    ? "اختر الفرع..."
+                    : "Select location..."}
               </option>
               {locations?.map((location) => (
                 <option key={location.id} value={location.id}>
@@ -2487,14 +2654,21 @@ function BookingForm({
             {locationsQuery.error || locationsMissing ? (
               <p className="mt-1 text-xs text-destructive">
                 {locationsQuery.error?.message ??
-                  "Unable to load clinic locations. Please retry."}
+                  (isAr
+                    ? "تعذّر تحميل فروع العيادة. يرجى إعادة المحاولة."
+                    : "Unable to load clinic locations. Please retry.")}
               </p>
             ) : null}
           </div>
 
           {/* Patient search */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Patient</label>
+            <label
+              htmlFor={fieldId("patient")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "المريض" : "Patient"}
+            </label>
             {selectedPatient ? (
               <div className="mt-1 flex items-center gap-2 rounded-md border border-input bg-muted/50 px-3 py-2 text-sm">
                 <span className="flex-1">
@@ -2509,6 +2683,7 @@ function BookingForm({
                     setSelectedPatient(null);
                     setPatientSearch("");
                   }}
+                  aria-label={isAr ? "إزالة المريض المحدد" : "Clear selected patient"}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -2517,7 +2692,8 @@ function BookingForm({
             ) : (
               <div className="relative mt-1">
                 <Input
-                  placeholder="Search patients or owners..."
+                  id={fieldId("patient")}
+                  placeholder={isAr ? "ابحث عن مريض أو مالك..." : "Search patients or owners..."}
                   value={patientSearch}
                   maxLength={APPOINTMENT_PATIENT_SEARCH_MAX_LENGTH}
                   aria-invalid={!canSearchPatients}
@@ -2539,18 +2715,20 @@ function BookingForm({
                     {patientSearchError || patientSearchMissing ? (
                       <div className="px-3 py-2 text-sm text-destructive">
                         {patientSearchError?.message ??
-                          "Unable to search patients. Please retry."}
+                          (isAr
+                            ? "تعذّر البحث عن المرضى. يرجى إعادة المحاولة."
+                            : "Unable to search patients. Please retry.")}
                       </div>
                     ) : isSearchingPatients ? (
                       <div className="px-3 py-2 text-sm text-muted-foreground">
-                        Searching patients...
+                        {isAr ? "جارٍ البحث عن المرضى..." : "Searching patients..."}
                       </div>
                     ) : searchResults && searchResults.length > 0 ? (
                       searchResults.map((p) => (
                         <button
                           key={p.id}
                           type="button"
-                          className="w-full px-3 py-2 text-left text-sm hover:bg-muted transition-colors"
+                          className="w-full px-3 py-2 text-start text-sm hover:bg-muted transition-colors"
                           onClick={() => {
                             setSelectedPatient(p);
                             setShowPatientDropdown(false);
@@ -2561,14 +2739,14 @@ function BookingForm({
                           <div className="text-xs text-muted-foreground">
                             {p.species}
                             {(p.clientFirstName || p.clientLastName) && (
-                              <> &middot; Owner: {[p.clientFirstName, p.clientLastName].filter(Boolean).join(" ")}</>
+                              <> &middot; {isAr ? "المالك:" : "Owner:"} {[p.clientFirstName, p.clientLastName].filter(Boolean).join(" ")}</>
                             )}
                           </div>
                         </button>
                       ))
                     ) : (
                       <div className="px-3 py-2 text-sm text-muted-foreground">
-                        No patients found
+                        {isAr ? "لم يتم العثور على مرضى" : "No patients found"}
                       </div>
                     )}
                   </div>
@@ -2576,14 +2754,22 @@ function BookingForm({
               </div>
             )}
             {clientName && (
-              <p className="mt-1 text-xs text-muted-foreground">Client: {clientName}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {isAr ? "العميل:" : "Client:"} {clientName}
+              </p>
             )}
           </div>
 
           {/* Appointment Type */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Appointment Type</label>
+            <label
+              htmlFor={fieldId("type")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "نوع الموعد" : "Appointment Type"}
+            </label>
             <select
+              id={fieldId("type")}
               value={typeId}
               onChange={(e) => setTypeId(e.target.value)}
               disabled={appointmentTypesUnavailable}
@@ -2591,38 +2777,56 @@ function BookingForm({
             >
               <option value="">
                 {appointmentTypesUnavailable
-                  ? "Appointment types unavailable"
-                  : "Select type..."}
+                  ? isAr
+                    ? "أنواع المواعيد غير متاحة"
+                    : "Appointment types unavailable"
+                  : isAr
+                    ? "اختر النوع..."
+                    : "Select type..."}
               </option>
               {appointmentTypes?.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name} ({t.durationMinutes} min)
+                  {t.name} ({t.durationMinutes} {isAr ? "دقيقة" : "min"})
                 </option>
               ))}
             </select>
             {appointmentTypesQuery.error || appointmentTypesMissing ? (
               <p className="mt-1 text-xs text-destructive">
                 {appointmentTypesQuery.error?.message ??
-                  "Unable to load appointment types. Please retry."}
+                  (isAr
+                    ? "تعذّر تحميل أنواع المواعيد. يرجى إعادة المحاولة."
+                    : "Unable to load appointment types. Please retry.")}
               </p>
             ) : appointmentTypesQuery.isLoading ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                Loading appointment types...
+                {isAr ? "جارٍ تحميل أنواع المواعيد..." : "Loading appointment types..."}
               </p>
             ) : null}
           </div>
 
           {/* Doctor */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Doctor</label>
+            <label
+              htmlFor={fieldId("doctor")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "الطبيب" : "Doctor"}
+            </label>
             <select
+              id={fieldId("doctor")}
               value={doctorId}
               onChange={(e) => setDoctorId(e.target.value)}
               disabled={doctorsUnavailable}
               className="mt-1 h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="">
-                {doctorsUnavailable ? "Doctors unavailable" : "Select doctor..."}
+                {doctorsUnavailable
+                  ? isAr
+                    ? "الأطباء غير متاحين"
+                    : "Doctors unavailable"
+                  : isAr
+                    ? "اختر الطبيب..."
+                    : "Select doctor..."}
               </option>
               {eligibleDoctors?.map((doc) => (
                 <option key={doc.id} value={doc.id}>
@@ -2633,26 +2837,40 @@ function BookingForm({
             {doctorsQuery.error || doctorsMissing ? (
               <p className="mt-1 text-xs text-destructive">
                 {doctorsQuery.error?.message ??
-                  "Unable to load doctors. Please retry."}
+                  (isAr
+                    ? "تعذّر تحميل الأطباء. يرجى إعادة المحاولة."
+                    : "Unable to load doctors. Please retry.")}
               </p>
             ) : doctorsQuery.isLoading ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                Loading doctors...
+                {isAr ? "جارٍ تحميل الأطباء..." : "Loading doctors..."}
               </p>
             ) : null}
           </div>
 
           {/* Room */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Room</label>
+            <label
+              htmlFor={fieldId("room")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "الغرفة" : "Room"}
+            </label>
             <select
+              id={fieldId("room")}
               value={roomId}
               onChange={(e) => setRoomId(e.target.value)}
               disabled={roomsUnavailable}
               className="mt-1 h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="">
-                {roomsUnavailable ? "Rooms unavailable" : "Select room..."}
+                {roomsUnavailable
+                  ? isAr
+                    ? "الغرف غير متاحة"
+                    : "Rooms unavailable"
+                  : isAr
+                    ? "اختر الغرفة..."
+                    : "Select room..."}
               </option>
               {roomsList?.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -2663,19 +2881,27 @@ function BookingForm({
             {roomsQuery.error || roomsMissing ? (
               <p className="mt-1 text-xs text-destructive">
                 {roomsQuery.error?.message ??
-                  "Unable to load rooms. Please retry."}
+                  (isAr
+                    ? "تعذّر تحميل الغرف. يرجى إعادة المحاولة."
+                    : "Unable to load rooms. Please retry.")}
               </p>
             ) : roomsQuery.isLoading ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                Loading rooms...
+                {isAr ? "جارٍ تحميل الغرف..." : "Loading rooms..."}
               </p>
             ) : null}
           </div>
 
           {/* Date */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Date</label>
+            <label
+              htmlFor={fieldId("date")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "التاريخ" : "Date"}
+            </label>
             <Input
+              id={fieldId("date")}
               type="date"
               value={date}
               aria-invalid={!hasValidDate}
@@ -2686,15 +2912,21 @@ function BookingForm({
 
           {/* Start Time */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Start Time</label>
+            <label
+              htmlFor={fieldId("start")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "وقت البدء" : "Start Time"}
+            </label>
             <select
+              id={fieldId("start")}
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
               className="mt-1 h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              {TIME_SLOTS.map((slot) => (
-                <option key={slot.value} value={slot.value}>
-                  {slot.label}
+              {timeSlotValuesWith(startTime).map((value) => (
+                <option key={value} value={value}>
+                  {formatClockLabel(value, locale)}
                 </option>
               ))}
             </select>
@@ -2702,8 +2934,14 @@ function BookingForm({
 
           {/* Duration */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Duration (minutes)</label>
+            <label
+              htmlFor={fieldId("duration")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "المدة (بالدقائق)" : "Duration (minutes)"}
+            </label>
             <Input
+              id={fieldId("duration")}
               type="number"
               min={APPOINTMENT_DURATION_MIN_MINUTES}
               max={APPOINTMENT_DURATION_MAX_MINUTES}
@@ -2723,31 +2961,39 @@ function BookingForm({
                 onChange={(e) => setIsRecurring(e.target.checked)}
               />
               <Repeat2 className="h-3.5 w-3.5 text-muted-foreground" />
-              Repeat appointment
+              {isAr ? "تكرار الموعد" : "Repeat appointment"}
             </label>
             {isRecurring && (
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground">
-                    Frequency
+                  <label
+                    htmlFor={fieldId("frequency")}
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    {isAr ? "التكرار" : "Frequency"}
                   </label>
                   <select
+                    id={fieldId("frequency")}
                     value={recurrenceFrequency}
                     onChange={(e) =>
                       setRecurrenceFrequency(e.target.value as RecurrenceFrequency)
                     }
                     className="mt-1 h-9 w-full appearance-none rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                   >
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="annual">Annual</option>
+                    <option value="weekly">{isAr ? "أسبوعي" : "Weekly"}</option>
+                    <option value="monthly">{isAr ? "شهري" : "Monthly"}</option>
+                    <option value="annual">{isAr ? "سنوي" : "Annual"}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground">
-                    Every
+                  <label
+                    htmlFor={fieldId("interval")}
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    {isAr ? "كل" : "Every"}
                   </label>
                   <Input
+                    id={fieldId("interval")}
                     type="number"
                     min={APPOINTMENT_RECURRENCE_INTERVAL_MIN}
                     max={APPOINTMENT_RECURRENCE_INTERVAL_MAX}
@@ -2759,10 +3005,14 @@ function BookingForm({
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground">
-                    Occurrences
+                  <label
+                    htmlFor={fieldId("occurrences")}
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    {isAr ? "عدد المرات" : "Occurrences"}
                   </label>
                   <Input
+                    id={fieldId("occurrences")}
                     type="number"
                     min={APPOINTMENT_RECURRENCE_OCCURRENCES_MIN}
                     max={APPOINTMENT_RECURRENCE_OCCURRENCES_MAX}
@@ -2777,7 +3027,9 @@ function BookingForm({
                 </div>
                 {!hasRecurringPatient && (
                   <p className="sm:col-span-3 text-xs text-destructive">
-                    Select a patient for recurring appointments.
+                    {isAr
+                      ? "اختر مريضًا للمواعيد المتكررة."
+                      : "Select a patient for recurring appointments."}
                   </p>
                 )}
               </div>
@@ -2786,15 +3038,21 @@ function BookingForm({
 
           {/* Notes */}
           <div>
-            <label className="text-xs font-medium text-muted-foreground">Notes</label>
+            <label
+              htmlFor={fieldId("notes")}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              {isAr ? "ملاحظات" : "Notes"}
+            </label>
             <textarea
+              id={fieldId("notes")}
               value={notes}
               maxLength={APPOINTMENT_NOTES_MAX_LENGTH}
               aria-invalid={!hasValidNotes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none"
-              placeholder="Optional notes..."
+              placeholder={isAr ? "ملاحظات اختيارية..." : "Optional notes..."}
             />
           </div>
         </div>
@@ -2802,7 +3060,7 @@ function BookingForm({
         {/* Footer */}
         <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
           <Button variant="outline" size="sm" onClick={onClose}>
-            Cancel
+            {isAr ? "إلغاء" : "Cancel"}
           </Button>
           <Button
             size="sm"
@@ -2811,9 +3069,9 @@ function BookingForm({
           >
             {(createAppointment.isPending ||
               createRecurringAppointment.isPending) && (
-              <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+              <Loader2 className="me-1.5 h-3 w-3 animate-spin" />
             )}
-            Save
+            {isAr ? "حفظ" : "Save"}
           </Button>
         </div>
       </div>
@@ -2824,12 +3082,13 @@ function BookingForm({
 // --- Main Page ---
 
 export default function SchedulePage() {
+  const { locale } = useTranslation();
   return (
     <Suspense
       fallback={
         <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-card p-8 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading schedule...
+          {locale === "ar" ? "جارٍ تحميل الجدول..." : "Loading schedule..."}
         </div>
       }
     >
@@ -2842,6 +3101,8 @@ function SchedulePageContent() {
   const searchParams = useSearchParams();
   const { data: session } = useSession();
   const { t, locale, isRtl } = useTranslation();
+  const isAr = locale === "ar";
+  const confirm = useConfirm();
   const userRole = session?.user?.role;
   const canCreateAppointments = canCreateAppointmentsRole(userRole);
   const canUpdateAppointmentStatus = canUpdateAppointmentStatusRole(userRole);
@@ -2884,6 +3145,27 @@ function SchedulePageContent() {
   const calendarTimeZone = verifiedCalendarSettings
     ? verifiedCalendarSettings.timezone
     : null;
+
+  // The first render only knows the browser's day. Once the clinic timezone
+  // loads, move an untouched "today" to the clinic's today so a browser on
+  // another timezone does not open on yesterday's or tomorrow's schedule.
+  const syncedTodayToClinic = useRef(false);
+  useEffect(() => {
+    if (syncedTodayToClinic.current || !calendarTimeZone) return;
+    syncedTodayToClinic.current = true;
+    const browserToday = toISODate(startOfCalendarDay(new Date()));
+    const clinicTodayDate = clinicToday(calendarTimeZone);
+    setCurrentDate((date) =>
+      toISODate(date) === browserToday ? clinicTodayDate : date
+    );
+  }, [calendarTimeZone]);
+
+  // Re-render every minute so the "now" line keeps moving down the grid.
+  const [, setNowTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick((tick) => tick + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const queryRangeInput = useMemo(() => {
     if (view === "week") {
       return {
@@ -2978,7 +3260,7 @@ function SchedulePageContent() {
 
   const updateStatus = trpc.appointments.updateStatus.useMutation({
     onSuccess: () => {
-      toast.success("Appointment status updated");
+      toast.success(isAr ? "تم تحديث حالة الموعد" : "Appointment status updated");
       setSelectedAppointment(null);
     },
     onError: (err) => {
@@ -2990,7 +3272,9 @@ function SchedulePageContent() {
 
   const deleteAppointment = trpc.appointments.delete.useMutation({
     onSuccess: () => {
-      toast.success("Appointment deleted from the schedule");
+      toast.success(
+        isAr ? "تم حذف الموعد من الجدول" : "Appointment deleted from the schedule"
+      );
       setSelectedAppointment(null);
       utils.appointments.list.invalidate();
       utils.dashboard.invalidate();
@@ -3002,8 +3286,12 @@ function SchedulePageContent() {
     onSuccess: (result) => {
       toast.success(
         result.confirmationRequired
-          ? "Appointment moved; contact the client and confirm the new time"
-          : "Appointment updated"
+          ? isAr
+            ? "تم نقل الموعد؛ تواصل مع العميل لتأكيد الوقت الجديد"
+            : "Appointment moved; contact the client and confirm the new time"
+          : isAr
+            ? "تم تحديث الموعد"
+            : "Appointment updated"
       );
       setSelectedAppointment(null);
       utils.appointments.list.invalidate();
@@ -3015,8 +3303,11 @@ function SchedulePageContent() {
 
   const cancelRecurringSeries = trpc.appointments.cancelRecurringSeries.useMutation({
     onSuccess: (result) => {
-      const message =
-        result.cancelledCount === 0
+      const message = isAr
+        ? result.cancelledCount === 0
+          ? "انتهت السلسلة المتكررة؛ لا توجد مواعيد قادمة تحتاج إلى إلغاء"
+          : `تم إلغاء ${appointmentCountLabel(result.cancelledCount, true)} قادمة في السلسلة المتكررة`
+        : result.cancelledCount === 0
           ? "Recurring series ended; no future appointments needed cancellation"
           : result.cancelledCount === 1
             ? "Cancelled 1 future appointment in the recurring series"
@@ -3030,11 +3321,43 @@ function SchedulePageContent() {
     },
   });
 
-  const handleStatusChange = (
+  const handleStatusChange = async (
     id: string,
     status: AppointmentStatus,
     confirmationContactMethod?: ConfirmationContactMethod
   ) => {
+    if (updateStatus.isPending) return;
+    // Cancelling or marking a no-show was a single mis-click away and drops
+    // the visit off the day; ask first.
+    if (status === "cancelled" || status === "no_show") {
+      const cancelling = status === "cancelled";
+      const ok = await confirm({
+        title: cancelling
+          ? isAr
+            ? "إلغاء هذا الموعد؟"
+            : "Cancel this appointment?"
+          : isAr
+            ? "تسجيل عدم الحضور؟"
+            : "Mark as no-show?",
+        description: cancelling
+          ? isAr
+            ? "سيُزال الموعد من مواعيد اليوم النشطة. يمكنك إعادة فتحه لاحقًا عند الحاجة."
+            : "The appointment leaves today's active schedule. You can reopen it later if needed."
+          : isAr
+            ? "سيُسجَّل أن العميل لم يحضر هذا الموعد. يمكنك إعادة فتحه لاحقًا عند الحاجة."
+            : "This records that the client did not attend. You can reopen it later if needed.",
+        confirmLabel: cancelling
+          ? isAr
+            ? "إلغاء الموعد"
+            : "Cancel appointment"
+          : isAr
+            ? "تسجيل عدم الحضور"
+            : "Mark no-show",
+        cancelLabel: isAr ? "تراجع" : "Go back",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
     updateStatus.mutate(
       { id, status, confirmationContactMethod },
       {
@@ -3091,21 +3414,18 @@ function SchedulePageContent() {
         ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
       },
       {
-        onSuccess: (result) => {
+        // The mutation's own onSuccess/onError already toast; repeating it
+        // here showed every drag result twice.
+        onSuccess: () => {
           // Clear optimistic override — refetch will update state
           setOptimisticOverrides((prev) => {
             const next = new Map(prev);
             next.delete(id);
             return next;
           });
-          toast.success(
-            result.confirmationRequired
-              ? "Appointment moved; contact the client and confirm the new time"
-              : "Appointment updated"
-          );
           utils.appointments.list.invalidate();
         },
-        onError: (err) => {
+        onError: () => {
           // Roll back optimistic update
           setOptimisticOverrides((prev) => {
             const next = new Map(prev);
@@ -3118,7 +3438,6 @@ function SchedulePageContent() {
             next.set(id, { startTime: rollbackStart, endTime: rollbackEnd });
             return next;
           });
-          toast.error(err.message);
           // Clear rollback override after a short delay so UI stays at original
           setTimeout(() => {
             setOptimisticOverrides((prev) => {
@@ -3154,12 +3473,12 @@ function SchedulePageContent() {
       return;
     }
     setupBookingOpened.current = true;
-    setBookingDefaultDate(startOfCalendarDay(new Date()));
+    setBookingDefaultDate(clinicToday(calendarTimeZone));
     setBookingDefaultTime(undefined);
     setShowBookingForm(true);
-  }, [canUseScheduleInteractions, firstClinicDay]);
+  }, [calendarTimeZone, canUseScheduleInteractions, firstClinicDay]);
 
-  const goToday = () => setCurrentDate(startOfCalendarDay(new Date()));
+  const goToday = () => setCurrentDate(clinicToday(calendarTimeZone));
   const goPrev = () =>
     setCurrentDate((d) =>
       view === "month"
@@ -3215,14 +3534,17 @@ function SchedulePageContent() {
       {firstClinicDay ? (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
-            First clinic day · Step 3 of 3
+            {isAr ? "أول يوم في العيادة · الخطوة 3 من 3" : "First clinic day · Step 3 of 3"}
           </p>
           <p className="mt-1 text-sm font-semibold text-foreground">
-            Book the pet&apos;s first real appointment.
+            {isAr
+              ? "احجز أول موعد حقيقي للحيوان."
+              : "Book the pet’s first real appointment."}
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            Choose the pet, time, location, and visit type. Your current PIMS
-            can stay in place while the team validates this visit end to end.
+            {isAr
+              ? "اختر الحيوان والوقت والفرع ونوع الزيارة. يمكن أن يبقى نظامك الحالي كما هو بينما يتحقق الفريق من هذه الزيارة من البداية إلى النهاية."
+              : "Choose the pet, time, location, and visit type. Your current PIMS can stay in place while the team validates this visit end to end."}
           </p>
         </div>
       ) : null}
@@ -3245,7 +3567,7 @@ function SchedulePageContent() {
               size="icon"
               onClick={goPrev}
               className="h-11 w-11 sm:h-9 sm:w-9"
-              aria-label="Previous date range"
+              aria-label={isAr ? "الفترة السابقة" : "Previous date range"}
             >
               {isRtl ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </Button>
@@ -3262,13 +3584,16 @@ function SchedulePageContent() {
               size="icon"
               onClick={goNext}
               className="h-11 w-11 sm:h-9 sm:w-9"
-              aria-label="Next date range"
+              aria-label={isAr ? "الفترة التالية" : "Next date range"}
             >
               {isRtl ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
             </Button>
           </div>
 
-          <h3 className="min-w-0 truncate text-start text-sm font-medium">
+          <h3
+            className="min-w-0 truncate text-start text-sm font-medium"
+            aria-live="polite"
+          >
             {formatToolbarDate(currentDate, view, locale)}
           </h3>
         </div>
@@ -3280,6 +3605,7 @@ function SchedulePageContent() {
               <button
                 key={option.id}
                 type="button"
+                aria-pressed={view === option.id}
                 onClick={() => setView(option.id)}
                 className={cn(
                   "min-h-11 px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0",
@@ -3301,7 +3627,7 @@ function SchedulePageContent() {
             <div className="relative min-w-0 flex-1 sm:flex-none">
               <MapPin className="absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
               <select
-                aria-label="Filter schedule by clinic location"
+                aria-label={isAr ? "تصفية الجدول حسب الفرع" : "Filter schedule by clinic location"}
                 value={locationFilter}
                 onChange={(event) => {
                   setLocationFilter(event.target.value);
@@ -3322,9 +3648,12 @@ function SchedulePageContent() {
           <div className="relative min-w-0 flex-1 sm:flex-none">
             <Filter className="absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             <select
-              aria-label="Filter schedule by doctor"
+              aria-label={isAr ? "تصفية الجدول حسب الطبيب" : "Filter schedule by doctor"}
               value={doctorFilter}
-              onChange={(e) => setDoctorFilter(e.target.value)}
+              onChange={(e) => {
+                setDoctorFilter(e.target.value);
+                setSelectedAppointment(null);
+              }}
               className="h-11 w-full min-w-0 appearance-none rounded-md border border-input bg-background ps-8 pe-8 text-xs focus:outline-none focus:ring-2 focus:ring-ring sm:h-9 sm:w-auto"
             >
               <option value="all">{locale === "ar" ? "جميع الأطباء" : "All Doctors"}</option>
@@ -3357,7 +3686,12 @@ function SchedulePageContent() {
       <div data-tour="schedule-calendar">
       {scheduleError || scheduleMissing ? (
         <div className="mt-4 flex flex-col gap-3 rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground sm:flex-row sm:items-center sm:justify-between">
-          <span>{scheduleError?.message ?? "Unable to load schedule. Please retry."}</span>
+          <span>
+            {scheduleError?.message ??
+              (isAr
+                ? "تعذّر تحميل الجدول. يرجى إعادة المحاولة."
+                : "Unable to load schedule. Please retry.")}
+          </span>
           <Button
             type="button"
             variant="outline"
@@ -3370,11 +3704,15 @@ function SchedulePageContent() {
               ]);
             }}
           >
-            Retry
+            {isAr ? "إعادة المحاولة" : "Retry"}
           </Button>
         </div>
       ) : isScheduleLoading ? (
-        <div className="mt-4 space-y-3 animate-pulse" aria-label="Loading schedule">
+        <div
+          className="mt-4 space-y-3 animate-pulse"
+          role="status"
+          aria-label={isAr ? "جارٍ تحميل الجدول" : "Loading schedule"}
+        >
           <div className="h-10 rounded-lg border border-border bg-muted/40" />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-7">
             {Array.from({ length: 7 }).map((_, i) => (
@@ -3411,8 +3749,12 @@ function SchedulePageContent() {
           <>
             <EmptyState
               icon={Calendar}
-              title="No appointments this week"
-              description="The selected schedule is clear for this week."
+              title={isAr ? "لا توجد مواعيد هذا الأسبوع" : "No appointments this week"}
+              description={
+                isAr
+                  ? "الجدول المحدد خالٍ لهذا الأسبوع."
+                  : "The selected schedule is clear for this week."
+              }
               className="mt-4"
             />
             <WeekCalendar
@@ -3451,8 +3793,12 @@ function SchedulePageContent() {
           <>
             <EmptyState
               icon={Calendar}
-              title="No appointments in this month"
-              description="The selected schedule is clear for this month."
+              title={isAr ? "لا توجد مواعيد في هذا الشهر" : "No appointments in this month"}
+              description={
+                isAr
+                  ? "الجدول المحدد خالٍ لهذا الشهر."
+                  : "The selected schedule is clear for this month."
+              }
               className="mt-4"
             />
             <MonthCalendar
@@ -3540,9 +3886,13 @@ function SchedulePageContent() {
 
       <ActionConfirmationDialog
         open={Boolean(pendingCancelSeriesId)}
-        title="Cancel recurring appointment series"
-        description="Cancel future appointments in this recurring series? Past, completed, and in-progress appointments will stay unchanged."
-        confirmLabel="Cancel future appointments"
+        title={isAr ? "إلغاء سلسلة المواعيد المتكررة" : "Cancel recurring appointment series"}
+        description={
+          isAr
+            ? "إلغاء المواعيد القادمة في هذه السلسلة المتكررة؟ ستبقى المواعيد السابقة والمكتملة والجارية دون تغيير."
+            : "Cancel future appointments in this recurring series? Past, completed, and in-progress appointments will stay unchanged."
+        }
+        confirmLabel={isAr ? "إلغاء المواعيد القادمة" : "Cancel future appointments"}
         confirmVariant="destructive"
         isPending={cancelRecurringSeries.isPending}
         onCancel={() => setPendingCancelSeriesId(null)}

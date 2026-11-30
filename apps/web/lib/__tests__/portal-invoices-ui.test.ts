@@ -50,14 +50,14 @@ describe("portal invoices UI", () => {
 
   it("formats portal invoice dates through the portal date helper", () => {
     expect(source).toContain(
-      'import { formatPortalDate } from "@/lib/portal/date"',
+      'import { formatPortalDate, portalIntlLocale } from "@/lib/portal/date"',
     );
-    expect(source).toContain("return formatPortalDate(d, country, timeZone)");
+    expect(source).toContain("return formatPortalDate(d, country, timeZone, locale)");
     expect(source).toContain(
-      "formatDate(inv.createdAt, inv.country, inv.timezone)",
+      "formatDate(inv.createdAt, inv.country, inv.timezone, locale)",
     );
     expect(source).toContain(
-      "formatDate(inv.dueDate, inv.country, inv.timezone)",
+      "formatDate(inv.dueDate, inv.country, inv.timezone, locale)",
     );
     expect(source).not.toContain("new Date(d).toLocaleDateString");
   });

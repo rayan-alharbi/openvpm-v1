@@ -68,11 +68,11 @@ describe("dashboard list empty/error states", () => {
 
     expect(page).toContain('import { EmptyState } from "@/components/common/empty-state"');
     expect(page).toContain(
-      "const { data, isLoading, error } = trpc.controlledSubstances.summary.useQuery({});"
+      "const { data, isLoading, error, refetch } = trpc.controlledSubstances.summary.useQuery({});"
     );
     expect(page).toContain(") : isLoading ? (");
     expect(page).toContain("<EmptyState");
-    expect(page).toContain('title={\n            search\n              ? "No entries match your filter"');
+    expect(page).toContain('title={\n            searchFilter\n              ? isAr ? "لا توجد قيود مطابقة للتصفية" : "No entries match your filter"');
     expect(page).toContain("function InlineLookupError");
     expect(page).toContain("patientLookupUnavailable");
     expect(page).toContain("witnessLookupUnavailable");
@@ -85,7 +85,7 @@ describe("dashboard list empty/error states", () => {
     );
     expect(page).toContain("Unable to load patients");
     expect(page).toContain("Unable to load witnesses");
-    expect(page).toContain('title="No balance data yet"');
+    expect(page).toContain('title={isAr ? "لا توجد أرصدة بعد" : "No balance data yet"}');
   });
 
   it("keeps Inventory product and supplier errors exclusive from empty states", () => {
@@ -123,7 +123,8 @@ describe("dashboard list empty/error states", () => {
       page.indexOf("No invoices yet")
     );
     expect(page).toContain("<EmptyState");
-    expect(page).toContain('label: tab.isEstimate ? "Create estimate" : "Create invoice"');
+    expect(page).toContain('isArabic ? "إنشاء عرض سعر" : "Create estimate"');
+    expect(page).toContain('isArabic ? "إنشاء فاتورة" : "Create invoice"');
     expect(page).not.toContain("{error && (");
   });
 

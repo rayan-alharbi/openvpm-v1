@@ -102,8 +102,11 @@ export function parseIssueMessage(
   for (const { pattern, label, keepWholeMessage } of DOMAIN_FIELDS) {
     if (!pattern.test(cleaned)) continue;
     if (keepWholeMessage) return { field: pickLabel(label, isAr), reason: cleaned };
-    const parts = cleaned.split(/[:\-]/);
-    const reason = parts.length > 1 ? parts.slice(1).join(":").trim() : cleaned;
+    // Split on the first "Field:" or "Field - " separator only, so reasons
+    // that contain dates (2024-01-31), phone numbers or times keep their
+    // own dashes and colons intact.
+    const separator = /^([^:]+?):\s*(.+)$/s.exec(cleaned) ?? /^(.+?)\s+-\s+(.+)$/s.exec(cleaned);
+    const reason = separator?.[2]?.trim() || cleaned;
     return { field: pickLabel(label, isAr), reason };
   }
 
@@ -220,6 +223,9 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
   const { locale } = useTranslation();
   const isAr = locale === "ar";
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
+  // Kept separate from selectedRow so the dialog keeps showing the row number
+  // while it animates closed instead of flashing "Row null".
+  const [inspectOpen, setInspectOpen] = useState(false);
 
   // Parse CSV client-side to allow row column inspection
   const parsed = useMemo(() => {
@@ -310,7 +316,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
         {fileIssues.length ? (
           <div className="mt-3 rounded-lg border border-red-200 bg-red-50/80 p-3 dark:border-red-900/50 dark:bg-red-950/20">
             <p className="text-xs font-semibold text-red-900 dark:text-red-200 mb-1 flex items-center gap-1.5">
-              <Info className="h-3.5 w-3.5 text-red-600" />{" "}
+              <Info className="h-3.5 w-3.5 text-red-600" aria-hidden="true" />{" "}
               {isAr ? "تحذيرات ومشكلات على مستوى الملف:" : "File-Level Warnings / Issues:"}
             </p>
             <ul className="list-inside list-disc space-y-1 text-xs text-red-800 dark:text-red-300">
@@ -357,7 +363,10 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
                     <button
                       key={rowNum}
                       type="button"
-                      onClick={() => setSelectedRow(rowNum)}
+                      onClick={() => {
+                        setSelectedRow(rowNum);
+                        setInspectOpen(true);
+                      }}
                       title={isAr ? `عرض تفاصيل الصف ${rowNum}` : `Inspect row ${rowNum} details`}
                       className={cn(
                         "inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50/70 px-2 py-0.5 text-xs font-mono font-medium text-amber-900 transition-colors",
@@ -390,7 +399,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
       </section>
 
       {/* Row Detail Inspection Dialog */}
-      <Dialog open={selectedRow !== null} onOpenChange={(open) => !open && setSelectedRow(null)}>
+      <Dialog open={inspectOpen && selectedRow !== null} onOpenChange={setInspectOpen}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto text-start">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
@@ -468,7 +477,7 @@ export function ImportRowIssues({ errors, csv }: ImportRowIssuesProps) {
                 ? "نصيحة: أصلح المشكلات في ملف CSV ثم أعد الفحص."
                 : "Tip: Fix issues directly in your CSV and dry-run again."}
             </span>
-            <Button size="sm" variant="outline" onClick={() => setSelectedRow(null)}>
+            <Button size="sm" variant="outline" onClick={() => setInspectOpen(false)}>
               {isAr ? "إغلاق" : "Close"}
             </Button>
           </DialogFooter>

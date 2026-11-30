@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
 import { db } from "@openpims/db/client";
-import { invoices, saudiPaymentLedger } from "@openpims/db";
+import { saudiPaymentLedger } from "@openpims/db";
 import { verifyApiKey } from "@/lib/api-auth";
 import { withTenant } from "@/lib/tenant-db";
 import {
@@ -16,7 +16,7 @@ import { parsePagination, paginated } from "@/lib/compat/shared/pagination";
 import { isUuid } from "@/lib/compat/shared/validation";
 import { readJsonRequestBody } from "@/lib/request-json";
 import { assertActivePractice } from "@/lib/compat/shared/active-practice";
-import { sarToHalalas, halalasToSar } from "@/lib/billing/saudi-tax";
+import { recordSaudiPayment } from "@/lib/billing/saudi-payments";
 import {
   authBillingRead,
   authBillingWrite,
@@ -120,168 +120,24 @@ export async function POST(req: Request) {
 
     const input = parsed.data;
 
+    // Errors leave the transaction before they are mapped, so it rolls back.
     return await withTenant(db, practiceId, async (tx) => {
       const active = await assertActivePractice(tx as any, practiceId);
       if (!active.ok) return active.response;
 
-      // 1. Idempotency Check
-      const [existing] = await tx
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.idempotencyKey, input.idempotencyKey),
-          ),
-        )
-        .limit(1);
-
-      if (existing) {
-        const requestedHalalas = sarToHalalas(input.amount);
-        if (
-          existing.invoiceId === input.invoiceId &&
-          existing.amountHalalas === requestedHalalas &&
-          existing.method === input.paymentMethod
-        ) {
-          return NextResponse.json(
-            {
-              payment: existing,
-              idempotent: true,
-              invoiceId: existing.invoiceId,
-              amount: existing.amount,
-              status: existing.status,
-            },
-            { status: 200 },
-          );
-        }
-        return apiError(
-          "Idempotency key has already been used with different payment parameters.",
-          409,
-        );
+      const result = await recordSaudiPayment(tx, {
+        ...input,
+        practiceId,
+        receivedBy: userId ?? null,
+      });
+      return NextResponse.json(result, { status: result.idempotent ? 200 : 201 });
+    }).catch((error: unknown) => {
+      if (error instanceof TRPCError) {
+        if (error.code === "NOT_FOUND") return notFound("Invoice");
+        if (error.code === "BAD_REQUEST") return apiError(error.message, 400);
+        if (error.code === "CONFLICT") return apiError(error.message, 409);
       }
-
-      // 2. Fetch Invoice
-      const [invoice] = await tx
-        .select()
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.id, input.invoiceId),
-            eq(invoices.practiceId, practiceId),
-            isNull(invoices.deletedAt),
-          ),
-        )
-        .limit(1);
-
-      if (!invoice) {
-        return notFound("Invoice");
-      }
-
-      if (invoice.status === "draft") {
-        return apiError(
-          "Payments cannot be recorded against draft invoices. Issue the invoice first.",
-          400,
-        );
-      }
-
-      if (invoice.status === "void") {
-        return apiError("Cannot record payment on a void invoice.", 400);
-      }
-
-      const paymentHalalas = sarToHalalas(input.amount);
-      if (paymentHalalas <= 0) {
-        return apiError("Payment amount must be greater than zero.", 400);
-      }
-
-      // 3. Balance verification
-      const existingPayments = await tx
-        .select()
-        .from(saudiPaymentLedger)
-        .where(
-          and(
-            eq(saudiPaymentLedger.invoiceId, invoice.id),
-            eq(saudiPaymentLedger.practiceId, practiceId),
-            eq(saudiPaymentLedger.status, "succeeded"),
-            isNull(saudiPaymentLedger.deletedAt),
-          ),
-        );
-
-      let currentPaidHalalas = 0;
-      for (const p of existingPayments) {
-        if (p.isRefund) {
-          currentPaidHalalas -= p.amountHalalas;
-        } else {
-          currentPaidHalalas += p.amountHalalas;
-        }
-      }
-
-      const totalInvoiceHalalas = sarToHalalas(invoice.total);
-      const remainingHalalas = Math.max(0, totalInvoiceHalalas - currentPaidHalalas);
-
-      if (paymentHalalas > remainingHalalas) {
-        return apiError(
-          `Payment amount (${halalasToSar(paymentHalalas)} SAR) exceeds remaining invoice balance (${halalasToSar(remainingHalalas)} SAR).`,
-          400,
-        );
-      }
-
-      // 4. Insert into immutable ledger
-      const paymentId = randomUUID();
-      const now = new Date();
-      const [newPayment] = await tx
-        .insert(saudiPaymentLedger)
-        .values({
-          id: paymentId,
-          practiceId,
-          invoiceId: invoice.id,
-          idempotencyKey: input.idempotencyKey,
-          amountHalalas: paymentHalalas,
-          amount: halalasToSar(paymentHalalas),
-          currency: invoice.currency ?? "SAR",
-          method: input.paymentMethod,
-          status: "succeeded",
-          transactionRef: input.transactionRef ?? null,
-          receivedBy: userId ?? null,
-          receivedAt: now,
-          notes: input.notes ?? null,
-          isRefund: false,
-        })
-        .returning();
-
-      // 5. Update invoice paid amount and status
-      const updatedPaidHalalas = currentPaidHalalas + paymentHalalas;
-      const updatedPaidAmountSar = halalasToSar(updatedPaidHalalas);
-      const updatedStatus =
-        updatedPaidHalalas >= totalInvoiceHalalas ? "paid" : "partially_paid";
-
-      await tx
-        .update(invoices)
-        .set({
-          paidAmount: updatedPaidAmountSar,
-          status: updatedStatus,
-          version: invoice.version + 1,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(invoices.id, invoice.id),
-            eq(invoices.practiceId, practiceId),
-          ),
-        );
-
-      return NextResponse.json(
-        {
-          payment: newPayment,
-          idempotent: false,
-          invoiceId: invoice.id,
-          newStatus: updatedStatus,
-          paidAmountSar: updatedPaidAmountSar,
-          remainingBalanceSar: halalasToSar(
-            Math.max(0, totalInvoiceHalalas - updatedPaidHalalas),
-          ),
-        },
-        { status: 201 },
-      );
+      throw error;
     });
   });
 }

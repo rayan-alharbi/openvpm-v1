@@ -17,6 +17,7 @@ import {
   type SaudiLineItemInput,
   type SaudiTaxCategory,
 } from "@/lib/billing/saudi-tax";
+import { adjustedHalalasForInvoice } from "@/lib/billing/saudi-payments";
 import {
   createSaudiInvoiceSnapshot,
   decodeZatcaTlv,
@@ -44,6 +45,15 @@ export function parseLineDiscountInput(
 }
 
 /**
+ * Calendar year in Saudi Arabia (Asia/Riyadh, UTC+3, no DST). Servers run in
+ * UTC, so documents issued between 00:00 and 03:00 Riyadh on 1 January used
+ * to be numbered with the previous year.
+ */
+export function riyadhYear(date: Date): number {
+  return new Date(date.getTime() + 3 * 60 * 60 * 1000).getUTCFullYear();
+}
+
+/**
  * Generate sequential invoice number: INV-YYYY-XXXXX
  */
 export async function generateSequentialInvoiceNumber(
@@ -51,7 +61,7 @@ export async function generateSequentialInvoiceNumber(
   practiceId: string,
   date: Date = new Date(),
 ): Promise<string> {
-  const year = date.getFullYear();
+  const year = riyadhYear(date);
   const prefix = `INV-${year}-`;
 
   try {
@@ -97,7 +107,7 @@ export async function generateSequentialCreditNoteNumber(
   practiceId: string,
   date: Date = new Date(),
 ): Promise<string> {
-  const year = date.getFullYear();
+  const year = riyadhYear(date);
   const prefix = `CN-${year}-`;
 
   try {
@@ -265,18 +275,20 @@ export async function loadFullSaudiInvoice(
     }
   }
 
-  // Calculate remaining balance in halalas
+  // Remaining balance in halalas. The stored paid amount covers payments from
+  // both ledgers. Adjustments include standalone credit notes; credit notes
+  // issued with a POS refund do not change what is owed.
   const totalHalalas = sarToHalalas(invoice.total);
-  let paidHalalas = 0;
+  let ledgerPaidHalalas = 0;
   for (const p of payments) {
     if (p.status === "succeeded") {
-      if (p.isRefund) {
-        paidHalalas -= p.amountHalalas;
-      } else {
-        paidHalalas += p.amountHalalas;
-      }
+      ledgerPaidHalalas += p.isRefund ? -p.amountHalalas : p.amountHalalas;
     }
   }
+  const paidHalalas = Math.max(
+    ledgerPaidHalalas,
+    sarToHalalas(invoice.paidAmount ?? "0"),
+  );
 
   let creditedHalalas = 0;
   for (const cn of creditNotes) {
@@ -287,7 +299,7 @@ export async function loadFullSaudiInvoice(
 
   const remainingBalanceHalalas = Math.max(
     0,
-    totalHalalas - paidHalalas - creditedHalalas,
+    totalHalalas - paidHalalas - (await adjustedHalalasForInvoice(db, invoiceId)),
   );
 
   // Generate immutable snapshot and ZATCA QR

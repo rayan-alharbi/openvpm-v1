@@ -14,7 +14,7 @@ describe("Schedule DayCalendar drag-and-drop rescheduling", () => {
   describe("DayCalendar drag-and-drop affordances and properties", () => {
     it("renders dedicated drag handles with grabbing cursor affordance", () => {
       expect(source).toContain('role="button"');
-      expect(source).toContain('aria-label="Drag to reschedule"');
+      expect(source).toContain('"Drag to reschedule"');
       expect(source).toContain("drag-handle");
       expect(source).toContain("cursor-grab");
       expect(source).toContain("active:cursor-grabbing");

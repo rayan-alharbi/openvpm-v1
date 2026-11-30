@@ -116,6 +116,7 @@ export interface FieldVisit {
   findings?: string | null;
   // Concurrency & Offline
   version: number;
+  revision?: number;
   offlineBatchId?: string | null;
   clientDraftId?: string | null;
   isOfflineDraft?: boolean;

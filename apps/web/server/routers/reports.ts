@@ -26,7 +26,13 @@ import {
   type ResolvedReportDateRange,
 } from "@/lib/reports/date-range";
 import { addDaysYmd } from "@/lib/inventory/alerts";
-import { formatDateInputForTimeZone } from "@/lib/date-input";
+import {
+  dateInputDayUtcRange,
+  formatDateInputForTimeZone,
+} from "@/lib/date-input";
+import { isValidClinicalDateInput } from "@/lib/records/date-input";
+
+const REFUND_AUDIT_TIME_ZONE = "Asia/Riyadh";
 import { getComprehensiveInventoryReport } from "@/lib/reports/inventory-reports";
 import {
   generateFinancialReport,
@@ -116,12 +122,25 @@ function sqlStringLiteral(value: string) {
   return sql.raw(`'${value}'`);
 }
 
+/** YYYY-MM-DD (a Riyadh calendar day) or a full ISO timestamp. */
+const refundAuditDateInput = z
+  .string()
+  .trim()
+  .max(40)
+  .refine(
+    (value) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(value)
+        ? isValidClinicalDateInput(value)
+        : value.includes("T") && !Number.isNaN(Date.parse(value)),
+    { message: "Date must be YYYY-MM-DD or an ISO timestamp." }
+  );
+
 export const refundAuditTrailInputSchema = z
   .object({
-    startDate: z.string().optional(),
-    endDate: z.string().optional(),
-    invoiceId: z.string().optional(),
-    userId: z.string().optional(),
+    startDate: refundAuditDateInput.optional(),
+    endDate: refundAuditDateInput.optional(),
+    invoiceId: z.string().guid().optional(),
+    userId: z.string().guid().optional(),
     limit: z.number().min(1).max(1000).default(100).optional(),
     offset: z.number().min(0).default(0).optional(),
   })
@@ -159,19 +178,27 @@ async function handleRefundAuditTrailQuery(
     sql`(${auditLog.action} ilike '%refund%' or ${auditLog.action} in ('payment_refunded', 'refund', 'refundPayment'))`,
   ];
 
+  // The report is presented in Riyadh time, so a date-only bound is a whole
+  // Riyadh calendar day (previously UTC midnight, which dropped refunds made
+  // 00:00-03:00 Riyadh time and included the next day's early refunds).
   if (input?.startDate) {
-    conds.push(gte(auditLog.createdAt, new Date(input.startDate)));
+    conds.push(
+      gte(
+        auditLog.createdAt,
+        input.startDate.includes("T")
+          ? new Date(input.startDate)
+          : dateInputDayUtcRange(input.startDate, REFUND_AUDIT_TIME_ZONE).start
+      )
+    );
   }
   if (input?.endDate) {
     conds.push(
-      lte(
-        auditLog.createdAt,
-        new Date(
-          input.endDate.includes("T")
-            ? input.endDate
-            : `${input.endDate}T23:59:59.999Z`
-        )
-      )
+      input.endDate.includes("T")
+        ? lte(auditLog.createdAt, new Date(input.endDate))
+        : lt(
+            auditLog.createdAt,
+            dateInputDayUtcRange(input.endDate, REFUND_AUDIT_TIME_ZONE).end
+          )
     );
   }
   if (input?.invoiceId) {

@@ -37,10 +37,10 @@ const sections: Section[] = [
         description: "Register a new practice with an admin user account.",
         input: `{
   practiceName: string,
-  country: "US" | "CA" | "GB" | "IE" | "AU" | "JP" | "MX",
+  country: "US" | "CA" | "GB" | "IE" | "AU" | "JP" | "MX" | "SA",
   name?: string,
   email: string,
-  password: string   // min 8 characters
+  password: string   // 8-128 characters
 }`,
         response: `{ success: true }`,
         auth: "None (public)",
@@ -53,7 +53,9 @@ const sections: Section[] = [
   id: string,
   email: string,
   name: string,
-  role: "admin" | "veterinarian" | "technician" | "front_desk",
+  role: "admin" | "veterinarian" | "technician" | "front_desk" | "viewer"
+    | "manager" | "lab_tech" | "inventory_clerk" | "cashier" | "accountant"
+    | "api_service",
   practiceId: string,
   practiceName: string
 }`,
@@ -1387,7 +1389,7 @@ function EndpointCard({ endpoint }: { endpoint: Endpoint }) {
           {endpoint.name}
         </code>
         {endpoint.auth && endpoint.auth !== "Session cookie" && (
-          <span className="ml-auto rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+          <span className="ms-auto rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
             {endpoint.auth}
           </span>
         )}
@@ -1425,9 +1427,14 @@ function EndpointCard({ endpoint }: { endpoint: Endpoint }) {
 
 export default function ApiDocsPage() {
   return (
-    <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950">
+    // English developer reference with code samples: keep it left-to-right
+    // even when the app UI is in Arabic.
+    <div dir="ltr" lang="en" className="flex min-h-screen bg-slate-50 dark:bg-slate-950">
       {/* Sidebar */}
-      <nav className="sticky top-0 hidden h-screen w-64 shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 lg:block">
+      <nav
+        aria-label="API sections"
+        className="sticky top-0 hidden h-screen w-64 shrink-0 overflow-y-auto border-e border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 lg:block"
+      >
         <div className="mb-6">
           <h2 className="text-lg font-bold text-teal-600 dark:text-teal-400">
             OpenVPM API
@@ -1442,7 +1449,7 @@ export default function ApiDocsPage() {
                 className="block rounded px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 {s.title}
-                <span className="ml-1 text-xs text-slate-400">
+                <span className="ms-1 text-xs text-slate-400">
                   ({s.endpoints.length})
                 </span>
               </a>
@@ -1519,6 +1526,35 @@ export default function ApiDocsPage() {
             </div>
           </div>
 
+          {/* The sidebar is desktop-only; give phones a way to jump too. */}
+          <details className="mb-10 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800 lg:hidden">
+            <summary className="cursor-pointer text-sm font-medium text-slate-900 dark:text-slate-100">
+              Jump to a section
+            </summary>
+            <nav aria-label="API sections" className="mt-3">
+              <ul className="grid gap-1 sm:grid-cols-2">
+                {sections.map((s) => (
+                  <li key={s.id}>
+                    <a
+                      href={`#${s.id}`}
+                      className="block rounded px-2 py-1 text-sm text-teal-700 hover:bg-slate-100 dark:text-teal-400 dark:hover:bg-slate-700"
+                    >
+                      {s.title}
+                    </a>
+                  </li>
+                ))}
+                <li>
+                  <a
+                    href="#webhook-events"
+                    className="block rounded px-2 py-1 text-sm text-teal-700 hover:bg-slate-100 dark:text-teal-400 dark:hover:bg-slate-700"
+                  >
+                    Webhook Events
+                  </a>
+                </li>
+              </ul>
+            </nav>
+          </details>
+
           {/* Sections */}
           {sections.map((section) => (
             <section key={section.id} id={section.id} className="mb-12">
@@ -1553,10 +1589,10 @@ export default function ApiDocsPage() {
               <table className="w-full">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800">
-                    <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <th scope="col" className="px-4 py-2 text-start text-xs font-medium uppercase tracking-wide text-slate-500">
                       Event
                     </th>
-                    <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <th scope="col" className="px-4 py-2 text-start text-xs font-medium uppercase tracking-wide text-slate-500">
                       Description
                     </th>
                   </tr>
@@ -1587,9 +1623,14 @@ export default function ApiDocsPage() {
                 {`POST https://your-server.com/webhook
 Content-Type: application/json
 X-Webhook-Event: appointment.created
-X-Webhook-Signature: <hmac-sha256-hex>
+X-Webhook-Event-Id: <uuid>
+X-Webhook-Idempotency-Key: <key>
+X-Webhook-Timestamp: <unix-seconds>
+X-Webhook-Signature: <hmac-sha256-hex of raw body>
+X-Webhook-Signature-V2: v2=<hmac-sha256-hex of "<timestamp>.<raw body>">
 
 {
+  "id": "uuid",
   "event": "appointment.created",
   "timestamp": "2026-03-17T14:30:00Z",
   "data": {
@@ -1612,17 +1653,28 @@ X-Webhook-Signature: <hmac-sha256-hex>
               <pre className="overflow-x-auto rounded bg-slate-50 p-3 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-300">
                 {`import crypto from "crypto";
 
+// Verify X-Webhook-Signature-V2 against the raw request body. The timestamp
+// is signed too, so reject old deliveries to block replays.
 function verifySignature(
-  payload: string,
-  signature: string,
-  secret: string
+  rawBody: string,
+  signatureHeader: string, // X-Webhook-Signature-V2, e.g. "v2=ab12..."
+  timestampHeader: string, // X-Webhook-Timestamp (unix seconds)
+  secret: string,
+  toleranceSeconds = 300
 ): boolean {
+  const timestamp = Number(timestampHeader);
+  if (!Number.isFinite(timestamp)) return false;
+  if (Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
+
   const expected = crypto
     .createHmac("sha256", secret)
-    .update(payload)
+    .update(\`\${timestamp}.\${rawBody}\`)
     .digest("hex");
+  const received = signatureHeader.replace(/^v2=/, "");
+  // timingSafeEqual throws on unequal lengths; check first.
+  if (received.length !== expected.length) return false;
   return crypto.timingSafeEqual(
-    Buffer.from(signature),
+    Buffer.from(received),
     Buffer.from(expected)
   );
 }`}

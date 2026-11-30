@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { BreederSummary } from "@/lib/farms/types";
-import { useTranslation, Bdi } from "@/lib/i18n";
+import { useTranslation, Bdi, formatNumber } from "@/lib/i18n";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,12 +23,15 @@ import {
 interface BreedersListProps {
   breeders: BreederSummary[];
   onSelectBreeder: (breeder: BreederSummary) => void;
+  /** The livestock import is admin-only on the server. */
+  canMigrate: boolean;
   onOpenMigration: () => void;
 }
 
 export function BreedersList({
   breeders,
   onSelectBreeder,
+  canMigrate,
   onOpenMigration,
 }: BreedersListProps) {
   const { t, dir, locale } = useTranslation();
@@ -41,16 +44,19 @@ export function BreedersList({
     ...Array.from(new Set(breeders.map((b) => b.region).filter(Boolean))),
   ];
 
+  // Trim once and compare case-insensitively on every field: a trailing
+  // space (common when pasting an id) used to hide every phone / id match.
+  const query = search.trim().toLowerCase();
   const filteredBreeders = breeders.filter((b) => {
     const matchesSearch =
-      !search.trim() ||
-      b.name.toLowerCase().includes(search.toLowerCase()) ||
-      b.phone.includes(search) ||
-      (b.nationalId && b.nationalId.includes(search)) ||
-      (b.agriculturalRegistryNumber &&
-        b.agriculturalRegistryNumber.toLowerCase().includes(search.toLowerCase())) ||
-      (b.commercialRegistration &&
-        b.commercialRegistration.includes(search));
+      !query ||
+      [
+        b.name,
+        b.phone,
+        b.nationalId,
+        b.agriculturalRegistryNumber,
+        b.commercialRegistration,
+      ].some((value) => (value ?? "").toLowerCase().includes(query));
 
     const matchesRegion =
       selectedRegion === "all" || b.region === selectedRegion;
@@ -64,6 +70,9 @@ export function BreedersList({
   );
 
   const ChevronIcon = dir === "rtl" ? ChevronLeft : ChevronRight;
+  const hasFilters = Boolean(query) || selectedRegion !== "all";
+  const locationOf = (b: BreederSummary, sep: string) =>
+    [b.city, b.region].filter(Boolean).join(sep) || "—";
 
   return (
     <div className="space-y-6">
@@ -80,14 +89,22 @@ export function BreedersList({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          <Button
-            onClick={onOpenMigration}
-            variant="outline"
-            className="border-primary/40 hover:bg-primary/5 text-foreground gap-2"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-primary" />
-            {t.farms.actions.previewMigration}
-          </Button>
+          {canMigrate ? (
+            <Button
+              onClick={onOpenMigration}
+              variant="outline"
+              className="border-primary/40 hover:bg-primary/5 text-foreground gap-2"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-primary" />
+              {t.farms.actions.previewMigration}
+            </Button>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {isAr
+                ? "استيراد بيانات الماشية متاح لمسؤول النظام فقط."
+                : "Importing livestock data is available to administrators only."}
+            </p>
+          )}
         </div>
       </div>
 
@@ -98,7 +115,7 @@ export function BreedersList({
             {isAr ? "إجمالي المربين المسجلين" : "Registered Breeders"}
           </span>
           <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
-            {breeders.length}
+            {formatNumber(breeders.length, locale)}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
@@ -106,7 +123,7 @@ export function BreedersList({
             {isAr ? "الحيازات الزراعية النشطة" : "Active Holdings"}
           </span>
           <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
-            {breeders.reduce((acc, b) => acc + b.holdingsCount, 0)}
+            {formatNumber(breeders.reduce((acc, b) => acc + b.holdingsCount, 0), locale)}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
@@ -114,7 +131,7 @@ export function BreedersList({
             {isAr ? "القطعان والمجموعات" : "Herds & Flocks"}
           </span>
           <span className="text-2xl font-bold text-foreground mt-1 block tabular-data">
-            {breeders.reduce((acc, b) => acc + b.herdsCount, 0)}
+            {formatNumber(breeders.reduce((acc, b) => acc + b.herdsCount, 0), locale)}
           </span>
         </div>
         <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
@@ -122,7 +139,7 @@ export function BreedersList({
             {isAr ? "إجمالي رؤوس الماشية" : "Total Livestock Heads"}
           </span>
           <span className="text-2xl font-bold text-primary mt-1 block tabular-data">
-            {totalHeadsAcrossAll} {t.farms.badges.headCount}
+            {formatNumber(totalHeadsAcrossAll, locale)} {t.farms.badges.headCount}
           </span>
         </div>
       </div>
@@ -130,8 +147,13 @@ export function BreedersList({
       {/* Search & Region Filter Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
-          <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
+            type="search"
+            aria-label={t.farms.searchPlaceholder}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t.farms.searchPlaceholder}
@@ -140,10 +162,15 @@ export function BreedersList({
         </div>
 
         <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-muted-foreground shrink-0 hidden sm:inline">
+          <label
+            htmlFor="breeders-region-filter"
+            className="text-xs font-semibold text-muted-foreground shrink-0 hidden sm:inline"
+          >
             {t.farms.regionFilter}:
           </label>
           <select
+            id="breeders-region-filter"
+            aria-label={t.farms.regionFilter}
             value={selectedRegion}
             onChange={(e) => setSelectedRegion(e.target.value)}
             className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -161,16 +188,39 @@ export function BreedersList({
       </div>
 
       {/* Breeders List Content */}
-      {filteredBreeders.length === 0 ? (
+      {filteredBreeders.length === 0 && hasFilters && breeders.length > 0 ? (
+        // Filters hid every breeder: offering a data migration here implied
+        // the clinic had no breeders at all.
+        <EmptyState
+          icon={Search}
+          title={isAr ? "لا يوجد مربون يطابقون البحث" : "No breeders match your search"}
+          description={
+            isAr
+              ? "جرّب كلمة بحث أخرى أو اختر منطقة مختلفة."
+              : "Try a different search term or region."
+          }
+          action={{
+            label: isAr ? "مسح عوامل التصفية" : "Clear filters",
+            onClick: () => {
+              setSearch("");
+              setSelectedRegion("all");
+            },
+          }}
+        />
+      ) : filteredBreeders.length === 0 ? (
         <EmptyState
           icon={Users}
           title={t.farms.emptyStates.breedersTitle}
           description={t.farms.emptyStates.breedersDesc}
-          action={{
-            label: t.farms.actions.previewMigration,
-            onClick: onOpenMigration,
-            icon: FileSpreadsheet,
-          }}
+          action={
+            canMigrate
+              ? {
+                  label: t.farms.actions.previewMigration,
+                  onClick: onOpenMigration,
+                  icon: FileSpreadsheet,
+                }
+              : undefined
+          }
         />
       ) : (
         <>
@@ -190,9 +240,7 @@ export function BreedersList({
                     </div>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
                       <MapPin className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        {breeder.city}، {breeder.region}
-                      </span>
+                      <span>{locationOf(breeder, "، ")}</span>
                     </div>
                   </div>
                   <Badge
@@ -223,7 +271,7 @@ export function BreedersList({
                       {t.farms.holdings}
                     </span>
                     <span className="font-bold text-foreground">
-                      {breeder.holdingsCount}
+                      {formatNumber(breeder.holdingsCount, locale)}
                     </span>
                   </div>
                   <div>
@@ -231,7 +279,7 @@ export function BreedersList({
                       {t.farms.herds}
                     </span>
                     <span className="font-bold text-foreground">
-                      {breeder.herdsCount}
+                      {formatNumber(breeder.herdsCount, locale)}
                     </span>
                   </div>
                   <div>
@@ -239,7 +287,7 @@ export function BreedersList({
                       {t.farms.fields.currentCount}
                     </span>
                     <span className="font-bold text-primary">
-                      {breeder.totalHeads}
+                      {formatNumber(breeder.totalHeads, locale)}
                     </span>
                   </div>
                 </div>
@@ -271,7 +319,9 @@ export function BreedersList({
                   <th className="px-4 py-3.5 text-center font-semibold text-muted-foreground">
                     {isAr ? "إجمالي الرؤوس" : "Total Heads"}
                   </th>
-                  <th className="px-4 py-3.5 text-end font-semibold text-muted-foreground"></th>
+                  <th className="px-4 py-3.5 text-end font-semibold text-muted-foreground">
+                    <span className="sr-only">{isAr ? "فتح" : "Open"}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -334,9 +384,7 @@ export function BreedersList({
                     <td className="px-4 py-3.5 text-muted-foreground">
                       <div className="flex items-center gap-1.5">
                         <MapPin className="h-3.5 w-3.5 text-muted-foreground/70" />
-                        <span>
-                          {breeder.region} - {breeder.city}
-                        </span>
+                        <span>{locationOf(breeder, " - ")}</span>
                       </div>
                     </td>
 
@@ -354,14 +402,26 @@ export function BreedersList({
 
                     <td className="px-4 py-3.5 text-center">
                       <span className="inline-flex items-center font-bold text-primary">
-                        {breeder.totalHeads} {t.farms.badges.headCount}
+                        {formatNumber(breeder.totalHeads, locale)} {t.farms.badges.headCount}
                       </span>
                     </td>
 
                     <td className="px-4 py-3.5 text-end text-muted-foreground">
-                      <div className="inline-flex items-center justify-center h-8 w-8 rounded-full group-hover:bg-primary/10 group-hover:text-primary transition-colors">
-                        <ChevronIcon className="h-4 w-4" />
-                      </div>
+                      {/* Rows were mouse-only; this button gives keyboard and
+                          screen-reader users a way into each breeder. */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectBreeder(breeder);
+                        }}
+                        aria-label={
+                          isAr ? `فتح ملف المربي ${breeder.name}` : `Open breeder ${breeder.name}`
+                        }
+                        className="inline-flex items-center justify-center h-8 w-8 rounded-full group-hover:bg-primary/10 group-hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <ChevronIcon className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     </td>
                   </tr>
                 ))}
