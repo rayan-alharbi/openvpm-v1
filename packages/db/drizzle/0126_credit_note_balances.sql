@@ -23,8 +23,10 @@ WHERE cn."status" = 'issued'
 ON CONFLICT ("operation_key") DO NOTHING;--> statement-breakpoint
 -- Invoices whose remainder was credited have nothing left to collect. Without
 -- this they would stay open forever, since every payment is now refused.
+-- Compared as text: 0123 adds two of these values to the enum, and PostgreSQL
+-- refuses a new enum value in the transaction that added it.
 UPDATE "invoices" i SET "status" = 'paid', "updated_at" = now()
-WHERE i."status" IN ('sent', 'overdue', 'issued', 'partially_paid')
+WHERE i."status"::text IN ('sent', 'overdue', 'issued', 'partially_paid')
 	AND i."deleted_at" IS NULL
 	AND EXISTS (
 		SELECT 1 FROM "invoice_adjustments" a
