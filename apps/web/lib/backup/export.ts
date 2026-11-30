@@ -12,6 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "@openpims/db/client";
 import { withSystem } from "@/lib/tenant-db";
 import { redactSecrets } from "@/lib/audit";
+import { REDACTED_ZATCA_KEY } from "@/lib/billing/zatca-secrets";
 import { normalizeE164 } from "@/lib/messaging/phone";
 import { rowsFromExecute } from "@/lib/db/execute-rows";
 import { consentSignaturePngDecodes } from "@/lib/consult/consent-pdf";
@@ -500,7 +501,7 @@ export function sanitizePracticeExportRows(
       case "zatcaEgsUnits":
         return {
           ...row,
-          privateKeyEncrypted: "[REDACTED]",
+          privateKeyEncrypted: REDACTED_ZATCA_KEY,
           complianceSecret: null,
           productionSecret: null,
           complianceCsid: null,
@@ -3488,12 +3489,19 @@ async function restoreRows(
   table: any,
   section: PracticeExportSection,
   rows: Row[],
-  opts: { practiceId?: string; requireAllRows?: boolean } = {},
+  opts: {
+    practiceId?: string;
+    requireAllRows?: boolean;
+    externalIds?: ReadonlyMap<unknown, string>;
+  } = {},
 ): Promise<number> {
   if (rows.length === 0) return 0;
   const sanitizedRows = coerceRowDates(
     table,
-    sanitizePracticeExportRows(section, rows),
+    sanitizePracticeExportRows(section, rows).map((row) => {
+      const externalId = opts.externalIds?.get(row.id);
+      return externalId === undefined ? row : { ...row, externalId };
+    }),
   );
   const values = opts.practiceId
     ? withPracticeId(sanitizedRows, opts.practiceId)
@@ -3514,6 +3522,56 @@ async function restoreRows(
 }
 
 const halalas = (value: unknown) => Math.round(Number(value ?? 0) * 100);
+
+const PAYMENT_REFUND_KEY =
+  /^refund:payment:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/;
+
+/**
+ * Restore drops payment references, so a restored clinic can never act on a
+ * card processor's payment. Two links inside the clinic's own books must
+ * survive, or its balances and refund checks change: the mark that a payment
+ * was already refunded, and the match between a payment recorded in both
+ * ledgers, kept through the ledger's own operation key.
+ */
+export function prepareRestoredPaymentLinks(data: unknown): Map<unknown, string> {
+  const links = new Map<unknown, string>();
+  const rows = rowsFor(data, "payments");
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const practiceId = isRecord(data) ? String(data.practiceId) : "";
+
+  const ledgerByInvoice = new Map<unknown, Row[]>();
+  for (const entry of rowsFor(data, "saudiPaymentLedger")) {
+    if (entry.isRefund === true || typeof entry.idempotencyKey !== "string") continue;
+    const entries = ledgerByInvoice.get(entry.invoiceId) ?? [];
+    entries.push(entry);
+    ledgerByInvoice.set(entry.invoiceId, entries);
+  }
+
+  const used = new Set<unknown>();
+  for (const row of rows) {
+    if (typeof row.externalId !== "string") continue;
+    const refunded = byId.get(PAYMENT_REFUND_KEY.exec(row.externalId)?.[1]);
+    if (refunded) {
+      if (refunded.invoiceId === row.invoiceId && halalas(row.amount) < 0) {
+        links.set(row.id, row.externalId);
+      }
+      continue;
+    }
+    const match = (ledgerByInvoice.get(row.invoiceId) ?? []).find(
+      (entry) =>
+        !used.has(entry.id) &&
+        (row.externalId === entry.idempotencyKey ||
+          row.externalId === `dashboard-payment:${practiceId}:${String(entry.idempotencyKey)}` ||
+          (row.externalId === entry.transactionRef &&
+            halalas(row.amount) === entry.amountHalalas)),
+    );
+    // A key that reads as a processor reference could reach a real charge.
+    if (!match || /^stripe:/i.test(String(match.idempotencyKey))) continue;
+    used.add(match.id);
+    links.set(row.id, String(match.idempotencyKey));
+  }
+  return links;
+}
 
 /**
  * Backups made before migration 0126 carry standalone Saudi credit notes
@@ -4448,7 +4506,8 @@ export async function exportPracticeData(
     saudiCreditNotes: saudiCreditNoteRows,
     saudiCreditNoteLines: saudiCreditNoteLineRows,
     saudiPaymentLedger: saudiPaymentLedgerRows,
-    zatcaEgsUnits: zatcaEgsUnitRows,
+    // Redacted here, not only on restore: the file itself is stored and shared.
+    zatcaEgsUnits: sanitizePracticeExportRows("zatcaEgsUnits", zatcaEgsUnitRows),
     zatcaEgsCounters: zatcaEgsCounterRows,
     zatcaInvoices: zatcaInvoiceRows,
     zatcaOutbox: zatcaOutboxRows,
@@ -4809,7 +4868,7 @@ async function restorePracticeDataRows(
     payments,
     "payments",
     rowsFor(data, "payments"),
-    { requireAllRows: true },
+    { requireAllRows: true, externalIds: prepareRestoredPaymentLinks(data) },
   );
   restored.invoiceAdjustments = await restoreRows(
     db,

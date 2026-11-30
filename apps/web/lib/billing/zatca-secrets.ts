@@ -7,6 +7,9 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
  */
 const PREFIX = "zatca-v1";
 
+/** Stands in for a device's private key in backups. */
+export const REDACTED_ZATCA_KEY = "[REDACTED]";
+
 export class ZatcaEncryptionError extends Error {
   constructor(message: string) {
     super(message);

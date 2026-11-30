@@ -19,6 +19,7 @@ import {
   RESTORE_REFERENCE_RULES,
   PRACTICE_EXPORT_SECTION_TABLES,
   prepareCreditNoteAdjustmentRestore,
+  prepareRestoredPaymentLinks,
   sanitizePracticeExportRows,
   summarizePracticeExport,
   validatePracticeFileRestoreTarget,
@@ -4222,6 +4223,42 @@ describe("restorePracticeData", () => {
       const rows = inserted.flatMap((entry) => entry.rows);
       expect(rows.find((row) => row.id === "paid")).toMatchObject({ status: "draft", lockedAt: null });
       expect(rows.find((row) => row.id === "sent")).toMatchObject({ status: "sent", lockedAt: null });
+    });
+
+    it("keeps only the payment links the clinic's own books depend on", () => {
+      const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+      const pay = (n: number, externalId: string | null, amount = "10.00", invoiceId = "inv-1") =>
+        ({ id: id(n), invoiceId, amount, externalId });
+      const entry = (entryId: string, extra = {}) => ({
+        id: entryId, invoiceId: "inv-1", idempotencyKey: `key-${entryId}`, amountHalalas: 1000, isRefund: false, ...extra,
+      });
+      const links = (payments: unknown[], saudiPaymentLedger: unknown[] = []) =>
+        Object.fromEntries(prepareRestoredPaymentLinks({ practiceId: "source", payments, saudiPaymentLedger }));
+
+      // Refunds: only a negative row on the same invoice as the payment it names.
+      expect(links([
+        pay(1, "stripe:checkout:cs_live"),
+        pay(2, `refund:payment:${id(1)}`, "-10.00"),
+        pay(3, `refund:payment:${id(1)}`, "10.00"),
+        pay(4, `refund:payment:${id(1)}`, "-10.00", "inv-2"),
+        pay(5, `refund:payment:${id(9)}`, "-10.00"),
+      ])).toEqual({ [id(2)]: `refund:payment:${id(1)}` });
+
+      // Both ledgers: by key, dashboard key, or provider reference and amount.
+      // The reference itself is never kept.
+      expect(links(
+        [pay(1, "key-a"), pay(2, "dashboard-payment:source:key-b"), pay(3, "stripe:checkout:cs_1"), pay(4, "other")],
+        [entry("a"), entry("b"), entry("c", { transactionRef: "stripe:checkout:cs_1" })],
+      )).toEqual({ [id(1)]: "key-a", [id(2)]: "key-b", [id(3)]: "key-c" });
+
+      // No link: wrong invoice, wrong amount, a refund entry, another clinic's
+      // key, an entry already matched, or a key that looks like a processor's.
+      expect(links([pay(1, "key-a", "10.00", "inv-2")], [entry("a")])).toEqual({});
+      expect(links([pay(1, "ref", "9.99")], [entry("a", { transactionRef: "ref" })])).toEqual({});
+      expect(links([pay(1, "key-a")], [entry("a", { isRefund: true })])).toEqual({});
+      expect(links([pay(1, "dashboard-payment:other:key-a")], [entry("a")])).toEqual({});
+      expect(links([pay(1, "key-a"), pay(2, "key-a")], [entry("a")])).toEqual({ [id(1)]: "key-a" });
+      expect(links([pay(1, "x")], [entry("a", { idempotencyKey: "stripe:checkout:cs_2", transactionRef: "x" })])).toEqual({});
     });
 
     it("builds only missing standalone credit note adjustments", () => {

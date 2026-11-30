@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "../../../../packages/db/schema/index";
 import {
   exportPracticeData,
+  prepareRestoredPaymentLinks,
   PRACTICE_EXPORT_SECTIONS,
   restorePracticeData,
   sanitizePracticeExportRows,
@@ -18,6 +19,7 @@ import {
 import { executePosCheckout } from "@/lib/pos/checkout-engine";
 import { InMemoryIdempotencyStore } from "@/lib/pos/idempotency";
 import { processRefund } from "@/lib/pos/refund-engine";
+import { issueAndEnqueueZatcaInvoice, onboardEgsDevice } from "@/lib/billing/zatca-outbox";
 import { closeShift, openShift } from "@/lib/pos/shift-engine";
 import { isApprovedRehearsalDatabase } from "../../../../test-support/rehearsal-database";
 
@@ -459,5 +461,122 @@ suite("backup of a clinic using POS, Saudi billing, and ZATCA", () => {
           .where(inArray(schema.invoices.id, [seeded.saleId, seeded.partialId]));
       },
     );
+  }, 60_000);
+
+  /** What the payment route would still let the clinic collect. */
+  async function collectable(tx: Tx, practiceId: string, invoiceId: string) {
+    return tx.transaction(async (attempt) => {
+      await recordSaudiPayment(attempt, {
+        practiceId, invoiceId, amount: "9999.00", paymentMethod: "cash",
+        idempotencyKey: randomUUID(), receivedBy: null,
+      });
+    }).then(
+      () => "accepted",
+      (error: Error) => /balance \(([\d.]+)/.exec(error.message)?.[1],
+    );
+  }
+
+  it.each(["idempotency key", "dashboard key", "provider reference"])(
+    "counts a payment in both ledgers once after restore (%s)",
+    async (link) => {
+      const externalId = randomUUID();
+      await withClinicBackup(async ({ tx, practiceId, backup, seeded, restore }) => {
+        await restore(backup);
+        expect(await collectable(tx, practiceId, seeded.partialId)).toBe("80.00");
+        const kept = await tx.select().from(schema.payments)
+          .where(eq(schema.payments.invoiceId, seeded.partialId));
+        if (link === "provider reference") {
+          expect(JSON.stringify(kept)).not.toContain(externalId);
+        }
+        // A backup of the restored clinic restores to the same balance again.
+        const again = JSON.parse(JSON.stringify(await exportPracticeData(
+          tx as never, practiceId, new Date().toISOString(),
+        )));
+        expect(prepareRestoredPaymentLinks(again).size).toBe(1);
+      }, async (tx, practiceId, seeded) => {
+        const idempotencyKey = `both-${randomUUID()}`;
+        await recordSaudiPayment(tx, {
+          practiceId, invoiceId: seeded.partialId, amount: "20.00", paymentMethod: "cash", idempotencyKey,
+          transactionRef: link === "provider reference" ? externalId : null, receivedBy: null,
+        });
+        await tx.insert(schema.payments).values({
+          invoiceId: seeded.partialId, amount: "20.00", method: "cash",
+          externalId: link === "idempotency key" ? idempotencyKey
+            : link === "dashboard key" ? `dashboard-payment:${practiceId}:${idempotencyKey}` : externalId,
+        });
+        expect(await collectable(tx, practiceId, seeded.partialId)).toBe("80.00");
+      });
+    }, 60_000);
+
+  it("refuses to refund a payment again after restore", async () => {
+    let paymentId = "";
+    await withClinicBackup(async ({ tx, practiceId, backup, restore }) => {
+      await restore(backup);
+      // The hold that follows a restore would also refuse; it ends eventually.
+      await tx.update(schema.practices).set({ recoveryHold: false })
+        .where(eq(schema.practices.id, practiceId));
+      const [user] = await tx.select().from(schema.users)
+        .where(eq(schema.users.practiceId, practiceId));
+      const { billingRouter } = await import("../routers/billing");
+      const actor = { id: user!.id, email: user!.email, name: "A", role: "admin" as const, practiceId };
+      await expect(billingRouter.createCaller({
+        db: tx, user: actor, practiceId, session: { user: actor, expires: "2099-01-01T00:00:00.000Z" },
+      } as never).refundPayment({ paymentId, reason: "Second refund attempt", dueDate: "2099-01-01" }))
+        .rejects.toThrow(/already been refunded/);
+    }, async (tx, _practiceId, seeded) => {
+      const insert = async (amount: string, externalId: string) => (await tx.insert(schema.payments)
+        .values({ invoiceId: seeded.lockedId, amount, method: "cash", externalId }).returning())[0]!;
+      paymentId = (await insert("10.00", randomUUID())).id;
+      await insert("-10.00", `refund:payment:${paymentId}`);
+      // Another payment, so the paid amount alone would allow a second refund.
+      await insert("30.00", randomUUID());
+      await tx.update(schema.invoices).set({ paidAmount: "30.00", status: "partially_paid" })
+        .where(eq(schema.invoices.id, seeded.lockedId));
+    });
+  }, 60_000);
+
+  it("keeps device keys and credentials out of the exported file", async () => {
+    const secrets = ["PLAIN-KEY", "C-SECRET", "P-SECRET", "C-CSID", "P-CSID"].map((x) => `${x}-${randomUUID()}`);
+    await withClinicBackup(async ({ tx, backup, restore }) => {
+      for (const secret of secrets) expect(JSON.stringify(backup)).not.toContain(secret);
+      await restore(backup);
+      expect(await tx.select().from(schema.zatcaEgsUnits)).not.toEqual([]);
+    }, async (tx, practiceId) => {
+      const [privateKeyEncrypted, complianceSecret, productionSecret, complianceCsid, productionCsid] = secrets;
+      await tx.update(schema.zatcaEgsUnits)
+        .set({ privateKeyEncrypted, complianceSecret, productionSecret, complianceCsid, productionCsid })
+        .where(eq(schema.zatcaEgsUnits.practiceId, practiceId));
+    });
+  }, 60_000);
+
+  it("never issues from, or re-keys, a restored device; a new name starts a new chain", async () => {
+    await withClinicBackup(async ({ tx, practiceId, backup, seeded, restore }) => {
+      await restore(backup);
+      await tx.update(schema.practices).set({ vatNumber: "310987654300003", recoveryHold: false })
+        .where(eq(schema.practices.id, practiceId));
+      const [old] = await tx.select().from(schema.zatcaEgsUnits)
+        .where(eq(schema.zatcaEgsUnits.practiceId, practiceId));
+      const issue = (egsUnitId: string) => tx.transaction((attempt) => issueAndEnqueueZatcaInvoice(
+        { practiceId, egsUnitId, invoiceId: seeded.saleId, documentType: "simplified" }, { db: attempt },
+      ));
+      await tx.update(schema.zatcaEgsUnits).set({ environment: "local" })
+        .where(eq(schema.zatcaEgsUnits.id, old!.id));
+      await expect(issue(old!.id)).rejects.toThrow(/restored from a backup/);
+
+      const issueComplianceCsid = vi.fn(async () => ({ binarySecurityToken: null, secret: null }));
+      const register = (unitIdentifier: string) => onboardEgsDevice({
+        practiceId, unitIdentifier, otp: "123456", environment: "local", db: tx,
+        zatcaClient: { issueComplianceCsid } as never,
+      });
+      await expect(register("EGS-1")).rejects.toThrow(/restored from a backup.*new name/);
+      expect(issueComplianceCsid).not.toHaveBeenCalled();
+      const fresh = await register("EGS-1-NEW");
+      await expect(register("EGS-1-NEW")).rejects.toThrow(/already registered/);
+      expect(issueComplianceCsid).toHaveBeenCalledTimes(1);
+      expect((await issue(fresh.id)).icv).toBe(1);
+      const [counter] = await tx.select().from(schema.zatcaEgsCounters)
+        .where(eq(schema.zatcaEgsCounters.egsUnitId, old!.id));
+      expect(counter).toMatchObject({ currentIcv: 2, lastInvoiceHash: "hash-2" });
+    });
   }, 60_000);
 });

@@ -63,6 +63,7 @@ import {
 } from "./zatca-client";
 import { isValidSaudiVatNumber } from "./zatca-qr";
 import {
+  REDACTED_ZATCA_KEY,
   decryptZatcaSecret,
   encryptZatcaSecret,
   isEncryptedZatcaSecret,
@@ -458,6 +459,11 @@ export async function issueAndEnqueueZatcaInvoice(
     const hashResult = computeInvoiceHash(originalXml);
     const invoiceHash = hashResult.hashBase64;
 
+    if (egsUnit.privateKeyEncrypted === REDACTED_ZATCA_KEY) {
+      throw new Error(
+        "This ZATCA device was restored from a backup, which does not hold its key. Register a new device."
+      );
+    }
     const privateKey = decryptZatcaSecret(egsUnit.privateKeyEncrypted, params.practiceId);
     await encryptLegacyZatcaSecrets(tx, egsUnit);
     let certificate = egsUnit.productionCsid || egsUnit.complianceCsid;
@@ -1233,6 +1239,28 @@ export async function onboardEgsDevice(params: OnboardEgsParams) {
   }
   const seal = (value: string) =>
     encrypt ? encryptZatcaSecret(value, params.practiceId) : value;
+
+  // Checked before contacting ZATCA: the one-time code cannot be used again.
+  // A restored device is never re-keyed in place. Its counter may be older than
+  // documents already sent to ZATCA, so it would reuse numbers and fork the
+  // hash chain.
+  const [taken] = await targetDb
+    .select({ key: zatcaEgsUnits.privateKeyEncrypted })
+    .from(zatcaEgsUnits)
+    .where(
+      and(
+        eq(zatcaEgsUnits.practiceId, params.practiceId),
+        eq(zatcaEgsUnits.unitIdentifier, params.unitIdentifier)
+      )
+    )
+    .limit(1);
+  if (taken) {
+    throw new Error(
+      taken.key === REDACTED_ZATCA_KEY
+        ? `Device "${params.unitIdentifier}" was restored from a backup and cannot be reused. Register it under a new name.`
+        : `A ZATCA device named "${params.unitIdentifier}" is already registered.`
+    );
+  }
 
   // 1. Generate ECDSA secp256k1 key pair
   const keyPair = generateZatcaKeyPair();
