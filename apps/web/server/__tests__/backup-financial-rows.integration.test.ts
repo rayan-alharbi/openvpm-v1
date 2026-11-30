@@ -314,7 +314,16 @@ suite("backup financial row completeness", () => {
       }
       let foreignRows: Awaited<ReturnType<typeof seedLegacyRows>> | undefined;
       if (scope === "backup") {
+        const replaced = rows[1]![field];
         rows[1]![field] = rows[0]![field];
+        if (section === "legacyFinancialDocuments" && field === "id") {
+          // Keep every reference intact so the duplicate itself is what fails.
+          for (const child of ["legacyFinancialLineItems", "legacyFinancialAllocations"] as const) {
+            for (const row of backup[child] as Record<string, unknown>[]) {
+              if (row.documentId === replaced) row.documentId = rows[0]!.id;
+            }
+          }
+        }
       } else {
         const [foreign] = await tx.insert(schema.practices).values({
           name: "Unrelated synthetic imported ledger",
