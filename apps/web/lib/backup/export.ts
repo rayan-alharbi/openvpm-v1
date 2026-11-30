@@ -7,6 +7,7 @@ import {
   sql,
   getTableColumns,
 } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "@openpims/db/client";
 import { withSystem } from "@/lib/tenant-db";
@@ -572,7 +573,7 @@ function optionalRef(
   return { section, field, parentSection };
 }
 
-const RESTORE_REFERENCE_RULES: RestoreReferenceRule[] = [
+export const RESTORE_REFERENCE_RULES: readonly RestoreReferenceRule[] = [
   requiredRef("locationMessaging", "locationId", "locations"),
   optionalRef("smsSuppressions", "locationId", "locations"),
   optionalRef("smsConsentEvents", "clientId", "clients"),
@@ -803,91 +804,88 @@ const RESTORE_REFERENCE_RULES: RestoreReferenceRule[] = [
   optionalRef("communications", "clientId", "clients"),
   optionalRef("communications", "assignedTo", "users"),
   optionalRef("auditLog", "userId", "users"),
-  optionalRef("posRegisters", "locationId", "locations"),
-  optionalRef("posShifts", "locationId", "locations"),
+  optionalRef("posRegisters", "branchId", "locations"),
   requiredRef("posShifts", "registerId", "posRegisters"),
-  requiredRef("posShifts", "openedByUserId", "users"),
-  optionalRef("posShifts", "closedByUserId", "users"),
+  requiredRef("posShifts", "cashierId", "users"),
+  optionalRef("posShifts", "supervisorId", "users"),
   requiredRef("posShiftSummaries", "shiftId", "posShifts"),
-  requiredRef("posShiftSummaries", "generatedBy", "users"),
   requiredRef("posCashDrawerLogs", "shiftId", "posShifts"),
   requiredRef("posCashDrawerLogs", "registerId", "posRegisters"),
-  requiredRef("posCashDrawerLogs", "performedBy", "users"),
+  optionalRef("posCashDrawerLogs", "performedBy", "users"),
   requiredRef("posOfflineSyncQueue", "registerId", "posRegisters"),
   optionalRef("posOfflineSyncQueue", "shiftId", "posShifts"),
-  requiredRef("posOfflineSyncQueue", "createdBy", "users"),
   requiredRef("holdings", "clientId", "clients"),
   requiredRef("breederProfiles", "clientId", "clients"),
   requiredRef("herds", "clientId", "clients"),
   optionalRef("herds", "holdingId", "holdings"),
-  optionalRef("herds", "breederProfileId", "breederProfiles"),
   requiredRef("herdIdentifiers", "herdId", "herds"),
   requiredRef("herdHeadCountLedger", "herdId", "herds"),
   optionalRef("herdHeadCountLedger", "recordedBy", "users"),
   requiredRef("herdPatientLinks", "herdId", "herds"),
   requiredRef("herdPatientLinks", "patientId", "patients"),
-  optionalRef("catalogItems", "productId", "products"),
-  optionalRef("catalogItems", "serviceId", "services"),
+  optionalRef("catalogItems", "locationId", "locations"),
   requiredRef("catalogPackageComponents", "packageId", "catalogItems"),
   requiredRef("catalogPackageComponents", "componentItemId", "catalogItems"),
   requiredRef("catalogPriceHistory", "catalogItemId", "catalogItems"),
   optionalRef("catalogPriceHistory", "changedBy", "users"),
-  requiredRef("inventoryLocations", "locationId", "locations"),
   requiredRef("inventoryBatches", "productId", "products"),
+  optionalRef("inventoryBatches", "locationId", "inventoryLocations"),
   optionalRef("inventoryBatches", "supplierId", "suppliers"),
   requiredRef("inventoryMovements", "productId", "products"),
   optionalRef("inventoryMovements", "batchId", "inventoryBatches"),
   optionalRef("inventoryMovements", "locationId", "inventoryLocations"),
-  optionalRef("inventoryMovements", "performedBy", "users"),
-  optionalRef("inventoryMovements", "invoiceId", "invoices"),
+  optionalRef("inventoryMovements", "createdBy", "users"),
   requiredRef("inventoryCycleCounts", "locationId", "inventoryLocations"),
-  requiredRef("inventoryCycleCounts", "initiatedBy", "users"),
+  optionalRef("inventoryCycleCounts", "counterId", "users"),
   optionalRef("inventoryCycleCounts", "approvedBy", "users"),
   requiredRef("inventoryCycleCountItems", "cycleCountId", "inventoryCycleCounts"),
   requiredRef("inventoryCycleCountItems", "productId", "products"),
   optionalRef("inventoryCycleCountItems", "batchId", "inventoryBatches"),
-  requiredRef("inventoryTransfers", "sourceLocationId", "inventoryLocations"),
-  requiredRef("inventoryTransfers", "destinationLocationId", "inventoryLocations"),
-  requiredRef("inventoryTransfers", "requestedBy", "users"),
+  requiredRef("inventoryTransfers", "fromLocationId", "inventoryLocations"),
+  requiredRef("inventoryTransfers", "toLocationId", "inventoryLocations"),
+  optionalRef("inventoryTransfers", "createdBy", "users"),
   optionalRef("inventoryTransfers", "approvedBy", "users"),
   requiredRef("inventoryTransferItems", "transferId", "inventoryTransfers"),
   requiredRef("inventoryTransferItems", "productId", "products"),
   optionalRef("inventoryTransferItems", "batchId", "inventoryBatches"),
-  requiredRef("saudiCreditNotes", "invoiceId", "invoices"),
-  requiredRef("saudiCreditNotes", "createdBy", "users"),
+  requiredRef("saudiCreditNotes", "clientId", "clients"),
+  requiredRef("saudiCreditNotes", "originalInvoiceId", "invoices"),
+  optionalRef("saudiCreditNotes", "createdBy", "users"),
   requiredRef("saudiCreditNoteLines", "creditNoteId", "saudiCreditNotes"),
-  requiredRef("saudiCreditNoteLines", "invoiceItemId", "invoiceItems"),
+  optionalRef("saudiCreditNoteLines", "originalInvoiceItemId", "invoiceItems"),
   requiredRef("saudiPaymentLedger", "invoiceId", "invoices"),
-  optionalRef("saudiPaymentLedger", "paymentId", "payments"),
-  optionalRef("saudiPaymentLedger", "recordedBy", "users"),
-  requiredRef("zatcaEgsUnits", "locationId", "locations"),
-  requiredRef("zatcaEgsUnits", "registeredBy", "users"),
+  optionalRef("saudiPaymentLedger", "creditNoteId", "saudiCreditNotes"),
+  optionalRef("saudiPaymentLedger", "receivedBy", "users"),
+  optionalRef("zatcaEgsUnits", "branchId", "locations"),
   requiredRef("zatcaEgsCounters", "egsUnitId", "zatcaEgsUnits"),
   optionalRef("zatcaEgsCounters", "lastInvoiceId", "invoices"),
   requiredRef("zatcaInvoices", "invoiceId", "invoices"),
   requiredRef("zatcaInvoices", "egsUnitId", "zatcaEgsUnits"),
-  optionalRef("zatcaInvoices", "creditNoteId", "saudiCreditNotes"),
-  optionalRef("zatcaInvoices", "reportedBy", "users"),
-  requiredRef("zatcaOutbox", "zatcaInvoiceId", "zatcaInvoices"),
+  requiredRef("zatcaOutbox", "egsUnitId", "zatcaEgsUnits"),
+  requiredRef("zatcaOutbox", "invoiceId", "invoices"),
   optionalRef("fieldVisits", "appointmentId", "appointments"),
-  optionalRef("fieldVisits", "clientId", "clients"),
+  requiredRef("fieldVisits", "clientId", "clients"),
+  optionalRef("fieldVisits", "patientId", "patients"),
+  optionalRef("fieldVisits", "locationId", "locations"),
+  optionalRef("fieldVisits", "invoiceId", "invoices"),
   optionalRef("fieldVisits", "holdingId", "holdings"),
   optionalRef("fieldVisits", "herdId", "herds"),
   optionalRef("fieldVisits", "offlineBatchId", "offlineFieldBatches"),
-  optionalRef("fieldVisits", "veterinarianId", "users"),
+  optionalRef("fieldVisits", "doctorId", "users"),
+  optionalRef("fieldVisits", "clinicalFinalizedBy", "users"),
+  optionalRef("fieldVisits", "billingClosedBy", "users"),
   requiredRef("fieldVisitItems", "fieldVisitId", "fieldVisits"),
   optionalRef("fieldVisitItems", "catalogItemId", "catalogItems"),
   optionalRef("fieldVisitItems", "serviceId", "services"),
   optionalRef("fieldVisitItems", "productId", "products"),
-  optionalRef("fieldVisitItems", "batchId", "inventoryBatches"),
+  optionalRef("fieldVisitItems", "invoiceItemId", "invoiceItems"),
   requiredRef("fieldVisitCorrections", "fieldVisitId", "fieldVisits"),
-  requiredRef("fieldVisitCorrections", "requestedBy", "users"),
-  optionalRef("fieldVisitCorrections", "reviewedBy", "users"),
+  requiredRef("fieldVisitCorrections", "correctedBy", "users"),
   requiredRef("fieldVisitAttachments", "fieldVisitId", "fieldVisits"),
-  requiredRef("fieldVisitAttachments", "fileId", "files"),
-  requiredRef("fieldVisitAttachments", "uploadedBy", "users"),
+  optionalRef("fieldVisitAttachments", "uploadedBy", "users"),
   optionalRef("labOrders", "patientId", "patients"),
-  optionalRef("labOrders", "clientId", "clients"),
+  optionalRef("labOrders", "holdingId", "holdings"),
+  optionalRef("labOrders", "invoiceItemId", "invoiceItems"),
   optionalRef("labOrders", "fieldVisitId", "fieldVisits"),
   optionalRef("labOrders", "herdId", "herds"),
   optionalRef("labOrders", "appointmentId", "appointments"),
@@ -898,14 +896,314 @@ const RESTORE_REFERENCE_RULES: RestoreReferenceRule[] = [
   optionalRef("labOrderItems", "serviceId", "services"),
   optionalRef("labOrderItems", "catalogItemId", "catalogItems"),
   requiredRef("labOrderResults", "labOrderId", "labOrders"),
-  requiredRef("labOrderResults", "labOrderItemId", "labOrderItems"),
-  optionalRef("labOrderResults", "verifiedBy", "users"),
+  optionalRef("labOrderResults", "labOrderItemId", "labOrderItems"),
+  optionalRef("labOrderResults", "specimenId", "labOrderSpecimens"),
+  optionalRef("labOrderResults", "recordedBy", "users"),
+  optionalRef("labOrderResults", "reviewedBy", "users"),
+  optionalRef("labOrderResults", "releasedBy", "users"),
+  requiredRef("labOrderResultCorrections", "labOrderId", "labOrders"),
   requiredRef("labOrderResultCorrections", "labResultId", "labOrderResults"),
   requiredRef("labOrderResultCorrections", "correctedBy", "users"),
   requiredRef("labOrderAttachments", "labOrderId", "labOrders"),
   requiredRef("labOrderAttachments", "fileId", "files"),
-  requiredRef("labOrderAttachments", "uploadedBy", "users"),
+  requiredRef("labOrderAttachments", "importerId", "users"),
+  optionalRef("labOrderAttachments", "approvedById", "users"),
+  optionalRef("clientContacts", "clientId", "clients"),
+  requiredRef("externalLabObservations", "reportId", "externalLabReports"),
+  optionalRef("externalLabReports", "patientId", "patients"),
+  optionalRef("externalLabReports", "reviewedBy", "users"),
+  requiredRef(
+    "externalPrescriptionFills",
+    "prescriptionId",
+    "externalPrescriptions",
+  ),
+  requiredRef("externalPrescriptions", "patientId", "patients"),
+  optionalRef("externalPrescriptions", "reviewedBy", "users"),
+  requiredRef("historicalAppointments", "clientId", "clients"),
+  requiredRef("historicalAppointments", "patientId", "patients"),
+  requiredRef("historicalDocuments", "fileId", "files"),
+  optionalRef(
+    "historicalDocuments",
+    "financialDocumentId",
+    "legacyFinancialDocuments",
+  ),
+  optionalRef(
+    "historicalDocuments",
+    "historicalAppointmentId",
+    "historicalAppointments",
+  ),
+  optionalRef("historicalDocuments", "labReportId", "externalLabReports"),
+  optionalRef("historicalDocuments", "patientId", "patients"),
+  optionalRef("historicalDocuments", "prescriptionId", "externalPrescriptions"),
+  requiredRef(
+    "legacyFinancialAllocations",
+    "documentId",
+    "legacyFinancialDocuments",
+  ),
+  requiredRef(
+    "legacyFinancialAllocations",
+    "paymentId",
+    "legacyFinancialPayments",
+  ),
+  requiredRef("legacyFinancialDocuments", "clientId", "clients"),
+  optionalRef("legacyFinancialDocuments", "patientId", "patients"),
+  requiredRef(
+    "legacyFinancialLineItems",
+    "documentId",
+    "legacyFinancialDocuments",
+  ),
+  optionalRef("legacyFinancialLineItems", "patientId", "patients"),
+  optionalRef("legacyFinancialPayments", "clientId", "clients"),
+  optionalRef("visitCloseouts", "followUpAssignedTo", "users"),
+  optionalRef(
+    "visitCloseouts",
+    "followUpResolutionAppointmentId",
+    "appointments",
+  ),
+  optionalRef("visitCloseouts", "followUpResolvedBy", "users"),
 ];
+
+/** The table behind each section, so reference rules can be checked against
+ * the schema and referenced archived rows can be looked up. */
+export const PRACTICE_EXPORT_SECTION_TABLES: Record<
+  PracticeExportSection,
+  PgTable
+> = {
+  catalogItems,
+  catalogPackageComponents,
+  catalogPriceHistory,
+  holdings,
+  breederProfiles,
+  herds,
+  herdIdentifiers,
+  herdHeadCountLedger,
+  herdPatientLinks,
+  inventoryLocations,
+  inventoryBatches,
+  inventoryMovements,
+  inventoryCycleCounts,
+  inventoryCycleCountItems,
+  inventoryTransfers,
+  inventoryTransferItems,
+  fieldVisits,
+  fieldVisitItems,
+  fieldVisitCorrections,
+  fieldVisitAttachments,
+  labOrders,
+  labOrderSpecimens,
+  labOrderItems,
+  labOrderResults,
+  labOrderResultCorrections,
+  labOrderAttachments,
+  posRegisters,
+  posShifts,
+  posShiftSummaries,
+  posCashDrawerLogs,
+  posOfflineSyncQueue,
+  saudiCreditNotes,
+  saudiCreditNoteLines,
+  saudiPaymentLedger,
+  zatcaEgsUnits,
+  zatcaEgsCounters,
+  zatcaInvoices,
+  zatcaOutbox,
+  locations,
+  locationMessaging,
+  smsSuppressions,
+  smsConsentEvents,
+  smsDeliveryEvents,
+  smsDeliveryEventHistory,
+  smsSendAttempts,
+  smsSendAttemptEvents,
+  emailSuppressions,
+  webhooks,
+  apiKeys,
+  users,
+  auditLog,
+  appointmentTypes,
+  rooms,
+  recurringSeries,
+  clients,
+  clientContacts,
+  patients,
+  patientMergeEvents,
+  insurancePolicies,
+  wellnessPlans,
+  wellnessEnrollments,
+  patientWeights,
+  patientAllergies,
+  careReminders,
+  appointments,
+  historicalAppointments,
+  appointmentWaitlist,
+  staffSchedules,
+  services,
+  products,
+  treatmentTemplates,
+  treatmentTemplateItems,
+  suppliers,
+  purchaseOrders,
+  invoices,
+  invoiceItems,
+  payments,
+  invoiceAdjustments,
+  insuranceClaims,
+  soapNotes,
+  soapNoteAddenda,
+  soapNoteReplacements,
+  vaccinationRecords,
+  labResults,
+  labResultEvents,
+  offlineFieldBatches,
+  labReportReceipts,
+  labReportDecisions,
+  externalLabReports,
+  externalLabObservations,
+  procedures,
+  clinicalNotes,
+  problemList,
+  vitalSigns,
+  clinicalRecordCorrections,
+  labResultReplacements,
+  cases,
+  caseEntries,
+  treatmentPlans,
+  treatmentPlanItems,
+  prescriptions,
+  prescriptionEvents,
+  externalPrescriptions,
+  externalPrescriptionFills,
+  legacyFinancialDocuments,
+  legacyFinancialLineItems,
+  legacyFinancialPayments,
+  legacyFinancialAllocations,
+  dispenseChargeQueue,
+  visitCloseouts,
+  consentForms,
+  files,
+  signedConsentEvidence: consentRequests,
+  visitTreatmentPlans,
+  visitTreatmentPlanRevisions,
+  visitTreatmentPlanRevisionLines,
+  visitTreatmentPlanResponses,
+  visitTreatmentPlanResponseLines,
+  historicalDocuments,
+  controlledSubstanceLog,
+  communications,
+};
+
+// Parents that exports read without their archived rows. An archived row that
+// a kept row still points to must travel with the backup, or the foreign key
+// cannot be restored. Files, signed consents, and SMS evidence have their own
+// export paths and are deliberately absent.
+const ARCHIVABLE_PARENT_SECTIONS = new Set<PracticeExportSection>([
+  "locations",
+  "clients",
+  "patients",
+  "services",
+  "products",
+  "suppliers",
+  "appointments",
+  "appointmentTypes",
+  "rooms",
+  "recurringSeries",
+  "communications",
+  "invoices",
+  "invoiceItems",
+  "insurancePolicies",
+  "wellnessPlans",
+  "problemList",
+]);
+
+async function includeReferencedArchivedRows(
+  db: Database,
+  practiceId: string,
+  sections: Record<PracticeExportSection, unknown[]>,
+): Promise<void> {
+  // An added row can reference further archived rows (a patient's owner).
+  for (let added = true; added; ) {
+    added = false;
+    const missing = new Map<PracticeExportSection, Set<string>>();
+    const present = new Map<PracticeExportSection, Set<unknown>>();
+    for (const rule of RESTORE_REFERENCE_RULES) {
+      const { parentSection } = rule;
+      if (!ARCHIVABLE_PARENT_SECTIONS.has(parentSection)) continue;
+      let ids = present.get(parentSection);
+      if (!ids) {
+        ids = new Set((sections[parentSection] as Row[]).map((row) => row.id));
+        present.set(parentSection, ids);
+      }
+      for (const row of sections[rule.section] as Row[]) {
+        const id = row[rule.field];
+        if (typeof id !== "string" || id === "" || ids.has(id)) continue;
+        const wanted = missing.get(parentSection) ?? new Set<string>();
+        missing.set(parentSection, wanted.add(id));
+      }
+    }
+    for (const [section, ids] of missing) {
+      const table = PRACTICE_EXPORT_SECTION_TABLES[section] as any;
+      const rows: Row[] = await db
+        .select()
+        .from(table)
+        .where(
+          and(
+            inArray(table.id, [...ids]),
+            section === "invoiceItems"
+              ? sql`exists (
+                  select 1 from ${invoices}
+                  where ${invoices.id} = ${invoiceItems.invoiceId}
+                    and ${invoices.practiceId} = ${practiceId}
+                )`
+              : eq(table.practiceId, practiceId),
+          ),
+        );
+      // An invoice added earlier in this pass may have brought its lines along.
+      const current = new Set((sections[section] as Row[]).map((row) => row.id));
+      const newRows = rows.filter((row) => !current.has(row.id));
+      if (newRows.length === 0) continue;
+      sections[section] = [
+        ...sections[section],
+        ...sanitizePracticeExportRows(section, newRows),
+      ];
+      added = true;
+      if (section === "invoices") {
+        await includeInvoiceChildren(
+          db,
+          sections,
+          newRows.map((row) => String(row.id)),
+        );
+      }
+    }
+  }
+}
+
+/** An archived invoice is only useful with the rows that make up its balance.
+ * Dispense-sourced lines stay out: the database cannot reattach one to an
+ * archived invoice. */
+async function includeInvoiceChildren(
+  db: Database,
+  sections: Record<PracticeExportSection, unknown[]>,
+  invoiceIds: string[],
+): Promise<void> {
+  for (const section of [
+    "invoiceItems",
+    "payments",
+    "invoiceAdjustments",
+  ] as const) {
+    const table = PRACTICE_EXPORT_SECTION_TABLES[section] as any;
+    const rows: Row[] = await db
+      .select()
+      .from(table)
+      .where(and(inArray(table.invoiceId, invoiceIds), isNull(table.deletedAt)));
+    const present = new Set((sections[section] as Row[]).map((row) => row.id));
+    sections[section] = [
+      ...sections[section],
+      ...rows.filter(
+        (row) => !present.has(row.id) && row.sourceDispenseChargeId == null,
+      ),
+    ];
+  }
+}
 
 function withPracticeId(rows: Row[], practiceId: string): Row[] {
   return rows.map((row) => ({ ...row, practiceId }));
@@ -3215,6 +3513,157 @@ async function restoreRows(
   return count;
 }
 
+const halalas = (value: unknown) => Math.round(Number(value ?? 0) * 100);
+
+/**
+ * Backups made before migration 0126 carry standalone Saudi credit notes
+ * without the invoice adjustment that lowers what the client owes. Build the
+ * missing adjustments with the same rules as that migration: issued notes
+ * only, never one that came with a refund, and one per credit note. Also
+ * returns the open invoices whose whole remainder is now credited.
+ */
+export function prepareCreditNoteAdjustmentRestore(data: unknown): {
+  adjustments: Row[];
+  settledInvoiceIds: Set<string>;
+} {
+  const recorded = rowsFor(data, "invoiceAdjustments");
+  const recordedKeys = new Set(recorded.map((row) => row.operationKey));
+  const refundedNoteIds = new Set(
+    rowsFor(data, "saudiPaymentLedger")
+      .filter((row) => row.isRefund === true)
+      .map((row) => row.creditNoteId),
+  );
+  const creditedByInvoice = new Map<unknown, number>();
+  const addCredit = (invoiceId: unknown, amount: number) => {
+    const credited = (creditedByInvoice.get(invoiceId) ?? 0) + amount;
+    creditedByInvoice.set(invoiceId, credited);
+    return credited;
+  };
+  for (const row of recorded) {
+    if (row.deletedAt == null) addCredit(row.invoiceId, halalas(row.amount));
+  }
+
+  const invoicesById = new Map(
+    rowsFor(data, "invoices").map((row) => [row.id, row]),
+  );
+  const missing = rowsFor(data, "saudiCreditNotes")
+    .filter(
+      (note) =>
+        note.status === "issued" &&
+        note.deletedAt == null &&
+        !refundedNoteIds.has(note.id) &&
+        !recordedKeys.has(`saudi-credit-note:${String(note.id)}`) &&
+        invoicesById.has(note.originalInvoiceId),
+    )
+    .sort(
+      (a, b) =>
+        (restoredTimestampMillis(a.createdAt) ?? 0) -
+          (restoredTimestampMillis(b.createdAt) ?? 0) ||
+        String(a.id).localeCompare(String(b.id)),
+    );
+
+  const settledInvoiceIds = new Set<string>();
+  const adjustments = missing.map((note): Row => {
+    const invoice = invoicesById.get(note.originalInvoiceId)!;
+    const credited = addCredit(invoice.id, halalas(note.total));
+    const balance =
+      halalas(invoice.total) - halalas(invoice.paidAmount) - credited;
+    if (
+      balance <= 0 &&
+      invoice.deletedAt == null &&
+      ["sent", "overdue", "issued", "partially_paid"].includes(
+        String(invoice.status),
+      )
+    ) {
+      settledInvoiceIds.add(String(invoice.id));
+    }
+    return {
+      id: randomUUID(),
+      invoiceId: invoice.id,
+      type: "credit",
+      amount: note.total,
+      reason: `Credit note ${String(note.creditNoteNumber)}`,
+      createdBy: note.createdBy ?? null,
+      operationKey: `saudi-credit-note:${String(note.id)}`,
+      balanceAfter: (Math.max(0, balance) / 100).toFixed(2),
+    };
+  });
+  return { adjustments, settledInvoiceIds };
+}
+
+const SEALED_INVOICE_STATUSES = new Set<unknown>([
+  "issued",
+  "partially_paid",
+  "paid",
+  "credited",
+]);
+
+/** Whether the database refuses line changes on this invoice. */
+function isSealedInvoice(row: Row): boolean {
+  return row.lockedAt != null || SEALED_INVOICE_STATUSES.has(row.status);
+}
+
+/** The state a sealed invoice is restored in until its lines are in place.
+ * Void invoices stay void: as drafts they would occupy their visit's single
+ * active-invoice slot. */
+function unsealedInvoice(row: Row): Row {
+  if (!isSealedInvoice(row)) return row;
+  return {
+    ...row,
+    status: row.status === "void" ? "void" : "draft",
+    lockedAt: null,
+  };
+}
+
+const SEAL_INVOICE_BATCH_SIZE = 200;
+
+async function sealRestoredInvoices(
+  db: Database,
+  practiceId: string,
+  rows: Row[],
+): Promise<void> {
+  const sealed = rows.filter(isSealedInvoice);
+  for (let i = 0; i < sealed.length; i += SEAL_INVOICE_BATCH_SIZE) {
+    const batch = sealed.slice(i, i + SEAL_INVOICE_BATCH_SIZE);
+    const states = JSON.stringify(
+      Object.fromEntries(
+        batch.map((row) => [
+          row.id,
+          {
+            status: row.status,
+            lockedAt: row.lockedAt ?? null,
+            updatedAt: row.updatedAt ?? null,
+          },
+        ]),
+      ),
+    );
+    const field = (name: string) =>
+      sql`(${states}::jsonb -> ${invoices.id}::text ->> ${name}::text)`;
+    const updated = await db
+      .update(invoices)
+      .set({
+        status: sql`${field("status")}::invoice_status`,
+        lockedAt: sql`${field("lockedAt")}::timestamptz`,
+        updatedAt: sql`coalesce(${field("updatedAt")}::timestamptz, ${invoices.updatedAt})`,
+      })
+      .where(
+        and(
+          inArray(
+            invoices.id,
+            batch.map((row) => String(row.id)),
+          ),
+          eq(invoices.practiceId, practiceId),
+        ),
+      )
+      .returning({ id: invoices.id });
+    if (updated.length !== batch.length) {
+      throw new Error(
+        "Invoice restore could not finalize every expected invoice.",
+      );
+    }
+  }
+}
+
 async function restoreSignedConsentEvidence(
   db: Database,
   practiceId: string,
@@ -3532,6 +3981,7 @@ export async function exportPracticeData(
       (response) => response.signedFileId as string,
     ),
     ...signedConsentEvidenceRows.map((consent) => consent.fileId as string),
+    ...labOrderAttachmentRows.map((attachment) => attachment.fileId as string),
   ];
   const fileRows = await activeFileRows(
     db,
@@ -3652,7 +4102,6 @@ export async function exportPracticeData(
       ...prescriptionEventRows.map((event) => event.productId),
       ...prescriptionRows.map((prescription) => prescription.productId),
       ...visitTreatmentPlanRevisionLineRows.map((line) => line.productId),
-      ...catalogItemRows.map((item) => item.productId),
       ...inventoryBatchRows.map((batch) => batch.productId),
       ...inventoryMovementRows.map((mov) => mov.productId),
       ...inventoryCycleCountItemRows.map((item) => item.productId),
@@ -3686,7 +4135,6 @@ export async function exportPracticeData(
       ...breederProfileRows.map((b) => b.clientId),
       ...herdRows.map((h) => h.clientId),
       ...fieldVisitRows.map((v) => v.clientId),
-      ...labOrderRows.map((o) => o.clientId),
     ].filter((id): id is string => typeof id === "string"),
   );
   const clientRows = allClientRows.filter(
@@ -3695,7 +4143,6 @@ export async function exportPracticeData(
   const referencedServiceIds = new Set(
     [
       ...visitTreatmentPlanRevisionLineRows.map((line) => line.serviceId),
-      ...catalogItemRows.map((c) => c.serviceId),
       ...fieldVisitItemRows.map((f) => f.serviceId),
       ...labOrderItemRows.map((l) => l.serviceId),
     ].filter((id): id is string => typeof id === "string"),
@@ -3716,10 +4163,8 @@ export async function exportPracticeData(
           ? room.locationId
           : null,
       ),
-      ...posRegisterRows.map((r) => r.locationId),
-      ...posShiftRows.map((s) => s.locationId),
-      ...inventoryLocationRows.map((l) => l.locationId),
-      ...zatcaEgsUnitRows.map((u) => u.locationId),
+      ...posRegisterRows.map((r) => r.branchId),
+      ...zatcaEgsUnitRows.map((u) => u.branchId),
     ].filter((id): id is string => typeof id === "string"),
   );
   const locationRows = allLocationRows.filter(
@@ -4009,6 +4454,8 @@ export async function exportPracticeData(
     zatcaOutbox: zatcaOutboxRows,
   };
 
+  await includeReferencedArchivedRows(db, practiceId, sections);
+
   const exported = {
     formatVersion: PRACTICE_EXPORT_FORMAT_VERSION,
     practiceId,
@@ -4046,7 +4493,15 @@ async function restorePracticeDataRows(
     invoiceItems,
     rowsFor(data, "invoiceItems"),
   );
-  const invoiceRestoreRows = coerceRowDates(invoices, rowsFor(data, "invoices"));
+  const creditNoteRestore = prepareCreditNoteAdjustmentRestore(data);
+  const invoiceRestoreRows = coerceRowDates(
+    invoices,
+    rowsFor(data, "invoices").map((row) =>
+      creditNoteRestore.settledInvoiceIds.has(String(row.id))
+        ? { ...row, status: "paid" }
+        : row,
+    ),
+  );
   const sourcedItemsByInvoice = new Map<string, Row[]>();
   for (const row of invoiceItemRestoreRows) {
     if (
@@ -4206,15 +4661,14 @@ async function restorePracticeDataRows(
   const restorePracticeRows = async (
     section: PracticeExportSection,
     table: any,
+    requireAllRows = false,
   ) => {
     restored[section] = await restoreRows(
       db,
       table,
       section,
       rowsFor(data, section),
-      {
-        practiceId,
-      },
+      { practiceId, requireAllRows },
     );
   };
   const restoreChildRows = async (
@@ -4307,11 +4761,13 @@ async function restorePracticeDataRows(
   await restorePracticeRows("historicalAppointments", historicalAppointments);
   await restorePracticeRows("appointmentWaitlist", appointmentWaitlist);
   await restorePracticeRows("staffSchedules", staffSchedules);
-  await restorePracticeRows("posRegisters", posRegisters);
-  await restorePracticeRows("posShifts", posShifts);
-  await restorePracticeRows("posShiftSummaries", posShiftSummaries);
-  await restorePracticeRows("posCashDrawerLogs", posCashDrawerLogs);
-  await restorePracticeRows("posOfflineSyncQueue", posOfflineSyncQueue);
+  // A dropped till, billing, or ZATCA record would silently change balances,
+  // so a uniqueness conflict fails the restore instead.
+  await restorePracticeRows("posRegisters", posRegisters, true);
+  await restorePracticeRows("posShifts", posShifts, true);
+  await restorePracticeRows("posShiftSummaries", posShiftSummaries, true);
+  await restorePracticeRows("posCashDrawerLogs", posCashDrawerLogs, true);
+  await restorePracticeRows("posOfflineSyncQueue", posOfflineSyncQueue, true);
   await restorePracticeRows("services", services);
   await restorePracticeRows("products", products);
   await restorePracticeRows("catalogItems", catalogItems);
@@ -4323,13 +4779,17 @@ async function restorePracticeDataRows(
   await restorePracticeRows("purchaseOrders", purchaseOrders);
   // Historical invoices retain their original state initially. Defer current
   // visit invoices until all historical links for that visit are reconstructed.
+  // Issued, paid, and locked invoices go in as drafts: the database accepts
+  // their lines only then. They are sealed once every line is in place.
   restored.invoices = await restoreRows(
     db,
     invoices,
     "invoices",
-    invoiceRestoreRows.map((row) =>
-      deferredInvoiceIds.has(row.id) ? { ...row, isEstimate: true } : row,
-    ),
+    invoiceRestoreRows
+      .map(unsealedInvoice)
+      .map((row) =>
+        deferredInvoiceIds.has(row.id) ? { ...row, isEstimate: true } : row,
+      ),
     { practiceId, requireAllRows: true },
   );
   restored.invoiceItems = await restoreRows(
@@ -4358,6 +4818,13 @@ async function restorePracticeDataRows(
     rowsFor(data, "invoiceAdjustments"),
     { requireAllRows: true },
   );
+  restored.invoiceAdjustments += await restoreRows(
+    db,
+    invoiceAdjustments,
+    "invoiceAdjustments",
+    creditNoteRestore.adjustments,
+    { requireAllRows: true },
+  );
   await restorePracticeRows("inventoryLocations", inventoryLocations);
   await restorePracticeRows("inventoryBatches", inventoryBatches);
   await restorePracticeRows("inventoryMovements", inventoryMovements);
@@ -4365,13 +4832,13 @@ async function restorePracticeDataRows(
   await restorePracticeRows("inventoryCycleCountItems", inventoryCycleCountItems);
   await restorePracticeRows("inventoryTransfers", inventoryTransfers);
   await restorePracticeRows("inventoryTransferItems", inventoryTransferItems);
-  await restorePracticeRows("saudiCreditNotes", saudiCreditNotes);
-  await restorePracticeRows("saudiCreditNoteLines", saudiCreditNoteLines);
-  await restorePracticeRows("saudiPaymentLedger", saudiPaymentLedger);
-  await restorePracticeRows("zatcaEgsUnits", zatcaEgsUnits);
+  await restorePracticeRows("saudiCreditNotes", saudiCreditNotes, true);
+  await restorePracticeRows("saudiCreditNoteLines", saudiCreditNoteLines, true);
+  await restorePracticeRows("saudiPaymentLedger", saudiPaymentLedger, true);
+  await restorePracticeRows("zatcaEgsUnits", zatcaEgsUnits, true);
   await restoreChildRows("zatcaEgsCounters", zatcaEgsCounters);
-  await restorePracticeRows("zatcaInvoices", zatcaInvoices);
-  await restorePracticeRows("zatcaOutbox", zatcaOutbox);
+  await restorePracticeRows("zatcaInvoices", zatcaInvoices, true);
+  await restorePracticeRows("zatcaOutbox", zatcaOutbox, true);
   await restorePracticeRows("insuranceClaims", insuranceClaims);
   await restorePracticeRows("problemList", problemList);
   restored.soapNotes = await restoreRows(
@@ -4541,7 +5008,9 @@ async function restorePracticeDataRows(
   if (hasDispenseChargeQueue) {
     const restoreInvoiceState = async (row: Row, rebuildingHistory = false) => {
       const status =
-        rebuildingHistory && row.status === "void" ? "draft" : row.status;
+        rebuildingHistory && row.status === "void"
+          ? "draft"
+          : unsealedInvoice(row).status;
       const updated = await db
         .update(invoices)
         .set({
@@ -4640,6 +5109,7 @@ async function restorePracticeDataRows(
       }
     }
   }
+  await sealRestoredInvoices(db, practiceId, invoiceRestoreRows);
   await restorePracticeRows("visitCloseouts", visitCloseouts);
   await restorePracticeRows("offlineFieldBatches", offlineFieldBatches);
   await restorePracticeRows("consentForms", consentForms);
