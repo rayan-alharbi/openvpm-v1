@@ -52,6 +52,14 @@ module.exports = (phase) => {
           "with cp .env.example .env, set DATABASE_URL, and restart pnpm dev."
       );
     }
+
+    // Each dashboard page takes 5-20s to compile the first time. By default
+    // `next dev` drops pages unused for a minute, so moving around the sidebar
+    // kept recompiling and links looked dead. Keep compiled pages for an hour.
+    return {
+      ...nextConfig,
+      onDemandEntries: { maxInactiveAge: 60 * 60 * 1000, pagesBufferLength: 100 },
+    };
   }
 
   return nextConfig;
