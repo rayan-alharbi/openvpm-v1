@@ -1192,7 +1192,8 @@ function InvoiceRow({
       const clientName = [d.clientFirstName, d.clientLastName]
         .filter(Boolean)
         .join(" ");
-      const { generateInvoicePdf } = await import("@/lib/pdf");
+      const { generateInvoicePdf, ensurePdfFonts } = await import("@/lib/pdf");
+      await ensurePdfFonts();
       generateInvoicePdf({
         practiceName,
         clientName,

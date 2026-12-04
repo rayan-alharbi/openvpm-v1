@@ -54,6 +54,8 @@ import {
   type SaudiInvoiceStatus,
   type SaudiInvoiceLineItem,
 } from "@/lib/pdf/saudi-invoice-pdf";
+import { ensurePdfFonts } from "@/lib/pdf/fonts";
+import { printElement } from "@/lib/print/print-element";
 import {
   generateZatcaTlv,
   isValidSaudiVatNumber,
@@ -338,6 +340,16 @@ export function SaudiInvoiceView({
       ratePercent: 0,
     };
 
+  // The rate this invoice charged (seed and imported invoices may not be at
+  // 15%); none when its lines carry different rates.
+  const vatRateSuffix = useMemo(() => {
+    const rates = new Set<number>();
+    for (const line of figuresById.values()) {
+      if (line.ratePercent > 0) rates.add(line.ratePercent);
+    }
+    return rates.size === 1 ? ` (${[...rates][0]}%)` : "";
+  }, [figuresById]);
+
   const statusMeta = STATUS_CONFIG[currentStatus] ?? STATUS_CONFIG.draft;
   const StatusIcon = statusMeta.icon;
 
@@ -575,7 +587,9 @@ export function SaudiInvoiceView({
         },
       };
 
-      const doc = generateSaudiInvoicePdf(pdfData);
+      // Arabic needs the embedded font; Helvetica printed it as garbage.
+      const fonts = await ensurePdfFonts();
+      const doc = generateSaudiInvoicePdf(pdfData, { fonts });
       doc.save(`ZATCA-Invoice-${pdfData.invoiceNumber}.pdf`);
       toast.success(isAr ? "تم تنزيل الفاتورة الضريبية بصيغة PDF" : "Tax invoice PDF downloaded");
     } catch (err: any) {
@@ -587,7 +601,7 @@ export function SaudiInvoiceView({
   };
 
   // Action: Download Credit Note PDF
-  const handleDownloadCreditNotePdf = (adj: {
+  const handleDownloadCreditNotePdf = async (adj: {
     id: string;
     amount: string | number;
     reason?: string | null;
@@ -645,6 +659,7 @@ export function SaudiInvoiceView({
         },
       };
 
+      await ensurePdfFonts();
       const doc = generateSaudiCreditNotePdf(creditPdfData);
       doc.save(`ZATCA-CreditNote-${creditPdfData.invoiceNumber}.pdf`);
       toast.success(isAr ? "تم تنزيل الإشعار الدائن بصيغة PDF" : "Credit note PDF downloaded");
@@ -654,10 +669,21 @@ export function SaudiInvoiceView({
     }
   };
 
+  // Prints the invoice alone. window.print() printed the billing list and
+  // buttons around it, cut the invoice off on the right and stopped after
+  // the first screen.
   const handlePrintA4 = () => {
     setDynamicPrintedAt(new Date());
     setTimeout(() => {
-      window.print();
+      const el = document.getElementById("saudi-invoice-a4-view");
+      if (!el) return;
+      printElement(el, {
+        pageCss: "@page { size: A4 portrait; margin: 10mm; } body > * { border: none !important; padding: 0 !important; width: 100% !important; }",
+        title: invoice.invoiceNumber || undefined,
+      }).catch((err) => {
+        console.error("Failed to print invoice:", err);
+        toast.error(isAr ? "تعذرت طباعة الفاتورة" : "Couldn't print the invoice");
+      });
     }, 100);
   };
 
@@ -1054,12 +1080,12 @@ export function SaudiInvoiceView({
         {/* Financial Calculation Summary (Right) */}
         <div className="rounded-lg border border-border bg-muted/30 p-4 space-y-2 font-mono text-xs">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span>المجموع الفرعي الخاضع للضريبة (15%):</span>
+            <span>المجموع الفرعي الخاضع للضريبة{vatRateSuffix}:</span>
             <span className="tabular-nums font-semibold">{formatSar(subtotalNumber)}</span>
           </div>
 
           <div className="flex items-center justify-between text-muted-foreground">
-            <span>إجمالي ضريبة القيمة المضافة 15% (VAT):</span>
+            <span>إجمالي ضريبة القيمة المضافة{vatRateSuffix}:</span>
             <span className="tabular-nums font-semibold">{formatSar(taxNumber)}</span>
           </div>
 

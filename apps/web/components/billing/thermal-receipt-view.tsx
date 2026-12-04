@@ -136,6 +136,14 @@ export function ThermalReceiptView({
     }
   }, [receipt.documentType]);
 
+  // The rate the receipt's lines were charged at, not a fixed 15%.
+  const chargedRates = new Set(
+    receipt.items
+      .map((item) => Number(item.vatRatePercent))
+      .filter((rate) => Number.isFinite(rate) && rate > 0)
+  );
+  const vatRateSuffix = chargedRates.size === 1 ? ` ${[...chargedRates][0]}%` : "";
+
   const handlePrint = () => {
     if (onPrint) {
       onPrint();
@@ -323,7 +331,7 @@ export function ThermalReceiptView({
           ) : null}
 
           <div className="flex justify-between">
-            <span>ضريبة القيمة المضافة 15% (VAT):</span>
+            <span>ضريبة القيمة المضافة{vatRateSuffix} (VAT):</span>
             <span className="font-semibold">{formatSarAmount(receipt.summary.taxAmountSar)}</span>
           </div>
 

@@ -44,6 +44,9 @@ const PUBLIC_PATH_PREFIXES = [
   "/clinic-fit",
   "/email-preferences",
   "/feedback",
+  // Open-licensed fonts embedded in generated PDFs, including on the
+  // signed-out client portal.
+  "/fonts",
   "/forgot-password",
   "/legal",
   "/login",
