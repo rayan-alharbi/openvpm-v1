@@ -23,6 +23,8 @@ import {
   procedures,
   invoices,
   invoiceItems,
+  catalogItems,
+  inventoryBatches,
   products,
   services,
   payments,
@@ -1184,18 +1186,33 @@ async function seed() {
     });
   }
 
-  const insertedInvoices = await db
+  // The database refuses line changes on an invoice once it is issued or
+  // paid, so write each one as a draft, add its lines, then set its status.
+  const draftInvoices = await db
     .insert(invoices)
-    .values(invoiceValues)
+    .values(invoiceValues.map((inv) => ({ ...inv, status: "draft" as const, paidAmount: "0.00" })))
     .returning();
-  console.log(`Invoices: ${insertedInvoices.length} created`);
 
-  // Invoice items
-  const invoiceItemValues = insertedInvoices.flatMap((inv, i) =>
+  const invoiceItemValues = draftInvoices.flatMap((inv, i) =>
     itemsByInvoice[i]!.map((item) => ({ ...item, invoiceId: inv.id }))
   );
-
   await db.insert(invoiceItems).values(invoiceItemValues);
+
+  const insertedInvoices: typeof draftInvoices = [];
+  for (const [i, inv] of draftInvoices.entries()) {
+    const { status, paidAmount } = invoiceValues[i]!;
+    if (status === "draft") {
+      insertedInvoices.push(inv);
+      continue;
+    }
+    const [sealed] = await db
+      .update(invoices)
+      .set({ status, paidAmount })
+      .where(eq(invoices.id, inv.id))
+      .returning();
+    insertedInvoices.push(sealed!);
+  }
+  console.log(`Invoices: ${insertedInvoices.length} created`);
   console.log(`Invoice items: ${invoiceItemValues.length} created`);
 
   // =========================================================================
@@ -1277,6 +1294,55 @@ async function seed() {
     )
     .returning();
   console.log(`Products: ${insertedProducts.length} created`);
+
+  // Point of sale and the service catalog read catalog_items, not products
+  // and services, so the same items go there too. Checkout takes stock from
+  // inventory batches keyed by product id, so each catalog product shares its
+  // product's id and gets one batch holding its starting stock. Brand names
+  // have no Arabic form, so the Arabic name repeats the name.
+  const insertedCatalogItems = await db
+    .insert(catalogItems)
+    .values([
+      ...productsData.map((p, i) => ({
+        id: insertedProducts[i]!.id,
+        practiceId,
+        locationId,
+        itemType: "product" as const,
+        name: p.name,
+        nameAr: p.name,
+        sku: p.sku,
+        category: p.category,
+        salePrice: p.unitPrice,
+        costPrice: p.costPrice,
+        inventoryTracked: true,
+        stockQuantity: p.stockQuantity,
+        reorderPoint: p.reorderPoint,
+      })),
+      ...servicesData.map((s) => ({
+        practiceId,
+        itemType: "service" as const,
+        name: s.name,
+        nameAr: s.name,
+        sku: s.code,
+        category: s.category,
+        salePrice: s.defaultPrice,
+      })),
+    ])
+    .returning();
+  console.log(`Catalog items: ${insertedCatalogItems.length} created`);
+
+  await db.insert(inventoryBatches).values(
+    productsData.map((p, i) => ({
+      practiceId,
+      productId: insertedProducts[i]!.id,
+      batchNumber: `${p.sku}-OPENING`,
+      expirationDate: dateStr(daysFromNow(365)),
+      costPrice: p.costPrice,
+      initialQuantity: p.stockQuantity,
+      stockQuantity: p.stockQuantity,
+    }))
+  );
+  console.log(`Inventory batches: ${productsData.length} created`);
 
   // =========================================================================
   // 16. Payments — one per paid invoice
