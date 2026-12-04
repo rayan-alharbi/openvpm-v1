@@ -78,6 +78,12 @@ jobs:
           LAB_REPORT_DB_INTEGRATION: "1"
         run: pnpm --filter @openpims/web exec vitest run server/__tests__/lab-report-intake.integration.test.ts
 
+      - name: Verify catalog products can be stocked and sold
+        if: matrix.test == 'golden-clinic'
+        env:
+          CATALOG_POS_STOCK_DB_INTEGRATION: "1"
+        run: pnpm --filter @openpims/web exec vitest run server/__tests__/catalog-product-pos-stock.integration.test.ts
+
   build:
     runs-on: ubuntu-latest
 
