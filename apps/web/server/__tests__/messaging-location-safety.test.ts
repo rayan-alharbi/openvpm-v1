@@ -1256,7 +1256,9 @@ describe("messaging location target safety", () => {
       }),
     );
     expect(request.insertValues).not.toHaveBeenCalled();
-    expect(requestOutcome).toBeDefined();
+    // The failed request's tenant transaction rolls back; the recovery record
+    // above was committed separately and survives it.
+    expect(requestOutcome).toBe("rolled_back");
   });
 
   it("releases the durable gate after a definitive profile-create rejection", async () => {
