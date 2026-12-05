@@ -5,6 +5,11 @@ import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { eq, inArray } from "drizzle-orm";
 import * as schema from "@openpims/db";
+import { hashSupervisorPin } from "@/lib/pos/security-guards";
+import {
+  SUPERVISOR_APPROVAL_REJECTED,
+  SUPERVISOR_APPROVAL_REQUIRED,
+} from "@/lib/pos/supervisor-approval-errors";
 
 vi.mock("@/lib/audit", () => ({ recordAuditLog: vi.fn(async () => undefined) }));
 vi.mock("@/lib/tenant-db", () => ({
@@ -41,12 +46,12 @@ describe("saudiBilling integrity against Postgres", () => {
   const SAME_PRACTICE_OTHER_OWNER_PATIENT_ID = randomUUID();
   const SECOND_CLIENT_ID = randomUUID();
 
-  function caller() {
+  function caller(id: string = USER_ID, role: string = "admin") {
     const user = {
-      id: USER_ID,
-      email: `billing-${USER_ID.slice(0, 8)}@integrity-test.local`,
+      id,
+      email: `billing-${id.slice(0, 8)}@integrity-test.local`,
       name: "Billing",
-      role: "admin" as const,
+      role,
       practiceId: PRACTICE_ID,
     };
     return saudiBillingRouter.createCaller({
@@ -107,6 +112,7 @@ describe("saudiBilling integrity against Postgres", () => {
           .where(inArray(schema.invoiceItems.invoiceId, invs.map((i) => i.id)));
       }
       await db.delete(schema.invoices).where(eq(schema.invoices.practiceId, PRACTICE_ID));
+      await db.delete(schema.auditLog).where(eq(schema.auditLog.practiceId, PRACTICE_ID));
       await db
         .delete(schema.patients)
         .where(inArray(schema.patients.practiceId, [PRACTICE_ID, OTHER_PRACTICE_ID]));
@@ -166,5 +172,68 @@ describe("saudiBilling integrity against Postgres", () => {
     await expect(
       c.createDraftInvoice({ clientId: CLIENT_ID, discountPercent: 150, lines: [line] }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("lets a manager's PIN approve a front-desk discount over the limit and records who approved", async () => {
+    const managerId = randomUUID();
+    const frontDeskId = randomUUID();
+    const pin = "482913";
+    await db.insert(schema.users).values([
+      {
+        id: managerId,
+        practiceId: PRACTICE_ID,
+        name: "Manager",
+        email: `manager-${managerId.slice(0, 8)}@integrity-test.local`,
+        passwordHash: "x",
+        role: "manager",
+      },
+      {
+        id: frontDeskId,
+        practiceId: PRACTICE_ID,
+        name: "Front desk",
+        email: `desk-${frontDeskId.slice(0, 8)}@integrity-test.local`,
+        passwordHash: "x",
+        role: "front_desk",
+      },
+    ]);
+    await db
+      .update(schema.practices)
+      .set({ settings: { supervisorPins: { [managerId]: await hashSupervisorPin(pin) } } })
+      .where(eq(schema.practices.id, PRACTICE_ID));
+
+    const desk = caller(frontDeskId, "front_desk");
+    const overLimit = {
+      clientId: CLIENT_ID,
+      discountPercent: 20,
+      lines: [{ ...line, unitPrice: "1000.00" }],
+    };
+    await expect(desk.createDraftInvoice(overLimit)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      cause: { reason: SUPERVISOR_APPROVAL_REQUIRED },
+    });
+    await expect(
+      desk.createDraftInvoice({
+        ...overLimit,
+        supervisorOverride: { supervisorId: managerId, supervisorPin: "000000" },
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", cause: { reason: SUPERVISOR_APPROVAL_REJECTED } });
+
+    const draft = await desk.createDraftInvoice({
+      ...overLimit,
+      supervisorOverride: { supervisorId: managerId, supervisorPin: pin },
+    });
+    const audits = await db
+      .select()
+      .from(schema.auditLog)
+      .where(eq(schema.auditLog.entityId, draft.id));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      practiceId: PRACTICE_ID,
+      userId: frontDeskId,
+      action: "supervisor_approved",
+      entityType: "invoice",
+      changes: { supervisorId: managerId, supervisorRole: "manager", requestedBy: frontDeskId },
+    });
+    expect(JSON.stringify(audits[0])).not.toContain(pin);
   });
 });

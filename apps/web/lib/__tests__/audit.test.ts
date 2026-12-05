@@ -45,6 +45,24 @@ describe("redactSecrets", () => {
       note: "ok",
     });
   });
+  it("redacts supervisor PINs anywhere in the input, keeps the approver id", () => {
+    const out = redactSecrets({
+      invoiceId: "inv-1",
+      supervisorOverride: { supervisorId: "mgr-1", supervisorPin: "482913" },
+      supervisorPin: "482913",
+      pin: "1234",
+      newPin: "5678",
+      shippingAddress: "Riyadh",
+    })!;
+    expect(out).toEqual({
+      invoiceId: "inv-1",
+      supervisorOverride: { supervisorId: "mgr-1", supervisorPin: "[redacted]" },
+      supervisorPin: "[redacted]",
+      pin: "[redacted]",
+      newPin: "[redacted]",
+      shippingAddress: "Riyadh",
+    });
+  });
   it("redacts keyHash/secret/token variants", () => {
     const out = redactSecrets({ keyHash: "a", secret: "b", authToken: "c" })!;
     expect(out.keyHash).toBe("[redacted]");

@@ -315,6 +315,27 @@ export interface BillingTranslations {
     void: string;
   };
   pluralCount: PluralForms;
+  /** Supervisor-PIN prompt for over-limit credit notes and discounts. */
+  supervisorApproval: {
+    title: string;
+    creditNoteOverLimit: string;
+    supervisorLabel: string;
+    choosePlaceholder: string;
+    roleAdmin: string;
+    roleManager: string;
+    pinLabel: string;
+    pinHint: string;
+    approve: string;
+    approving: string;
+    cancel: string;
+    loading: string;
+    loadError: string;
+    noApprovers: string;
+    chooseSupervisorError: string;
+    pinFormatError: string;
+    rejected: string;
+    rateLimited: string;
+  };
 }
 
 export interface SettingsTranslations {

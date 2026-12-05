@@ -73,6 +73,7 @@ import { ZATCA_INITIAL_PREVIOUS_HASH } from "@openpims/db";
 import { generateZatcaKeyPair, generateTestZatcaCertificate } from "@/lib/billing/zatca-crypto";
 import { ZatcaClient } from "@/lib/billing/zatca-client";
 import { GET as getZatcaStatusRest, POST as postZatcaRest } from "@/app/api/v1/billing/zatca/route";
+import { withTenant } from "@/lib/tenant-db";
 
 /**
  * Creates a high-fidelity concurrent in-memory database with true row-level mutex locking
@@ -718,6 +719,96 @@ describe("ZATCA Concurrency & EGS Sequence Locking Engine", () => {
       expect(json.ok).toBe(true);
       expect(json.data.processed).toBe(1);
       expect(json.data.succeeded).toBe(1);
+    });
+
+    it("runs every REST ZATCA read and write inside the clinic's tenant transaction", async () => {
+      const invoiceId = randomUUID();
+      await issueAndEnqueueZatcaInvoice(
+        { practiceId: PRACTICE_ID, egsUnitId: UNIT_A_ID, invoiceId, documentType: "standard" },
+        { db: activeMockDb },
+      );
+      const headers = { "x-api-key": "test-key", "x-practice-id": PRACTICE_ID };
+      const tenantCalls = () =>
+        vi.mocked(withTenant).mock.calls.filter((call) => call[1] === PRACTICE_ID).length;
+
+      const requests: Array<() => Promise<Response>> = [
+        () => getZatcaStatusRest(new Request("http://localhost/api/v1/billing/zatca?action=egs-units", { headers })),
+        () => getZatcaStatusRest(new Request(`http://localhost/api/v1/billing/zatca?invoiceId=${invoiceId}`, { headers })),
+        () =>
+          postZatcaRest(
+            new Request("http://localhost/api/v1/billing/zatca/process-outbox", {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify({ batchSize: 5 }),
+            }),
+          ),
+        () =>
+          postZatcaRest(
+            new Request("http://localhost/api/v1/billing/zatca", {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "reconcile", invoiceId }),
+            }),
+          ),
+      ];
+      for (const send of requests) {
+        vi.mocked(withTenant).mockClear();
+        const res = await send();
+        expect(res.status).toBe(200);
+        expect(tenantCalls()).toBeGreaterThanOrEqual(1);
+      }
+    });
+
+    it("does not return internal error text from REST ZATCA failures", async () => {
+      const res = await postZatcaRest(
+        new Request("http://localhost/api/v1/billing/zatca", {
+          method: "POST",
+          headers: {
+            "x-api-key": "test-key",
+            "x-practice-id": PRACTICE_ID,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ action: "reconcile", invoiceId: randomUUID() }),
+        }),
+      );
+      expect(res.status).toBe(500);
+      const json = await res.json();
+      expect(json.error.message).toMatch(/^ZATCA request failed\. Reference: [0-9a-f-]{36}/);
+      expect(json.error.message).toContain("المرجع");
+      expect(json.error.message).not.toContain("not found for invoiceId");
+    });
+  });
+
+  describe("4. tRPC ZATCA errors", () => {
+    it("returns a fixed message with a reference instead of the internal error", async () => {
+      const caller = appRouter.createCaller({
+        practiceId: PRACTICE_ID,
+        session: { user: { practiceId: PRACTICE_ID, role: "admin", id: "user-123" } },
+        db: activeMockDb,
+      } as any);
+      const err = await caller.zatca
+        .reconcileInvoice({ invoiceId: randomUUID() })
+        .catch((e: unknown) => e as { code: string; message: string });
+      expect(err).toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+      expect(err.message).toMatch(/^ZATCA request failed\. Reference: /);
+      expect(err.message).not.toContain("not found for invoiceId");
+    });
+
+    it("maps known ZATCA failures to fixed, safe messages", async () => {
+      const { publicZatcaError } = await import("../lib/zatca-errors");
+      const { ZatcaNetworkError, ZatcaAuthError, ZatcaRejectionError } = await import(
+        "@/lib/billing/zatca-client"
+      );
+      const network = publicZatcaError(new ZatcaNetworkError("socket hang up at 10.0.0.5"));
+      expect(network.status).toBe(503);
+      expect(network.message).not.toContain("10.0.0.5");
+      const auth = publicZatcaError(new ZatcaAuthError("CSID abc expired"));
+      expect(auth.message).not.toContain("abc");
+      const rejected = publicZatcaError(
+        new ZatcaRejectionError("BR-KSA-01 buyer name Ahmed", { errorMessages: [] } as any),
+      );
+      expect(rejected.status).toBe(422);
+      expect(rejected.message).not.toContain("Ahmed");
     });
   });
 });

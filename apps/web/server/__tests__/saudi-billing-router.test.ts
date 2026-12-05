@@ -10,6 +10,20 @@ vi.mock("@/lib/audit", () => ({
   recordAuditLog: vi.fn(async () => undefined),
 }));
 
+// Supervisor PIN attempts: allowed unless a test makes the limiter refuse.
+const rateLimitState = vi.hoisted(() => ({ refuse: false }));
+vi.mock("@/lib/rate-limit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/rate-limit")>();
+  return {
+    ...actual,
+    rateLimit: vi.fn(async (opts: { key: string; limit: number }) =>
+      rateLimitState.refuse
+        ? { success: false, remaining: 0, resetAt: new Date() }
+        : { success: true, remaining: opts.limit, resetAt: new Date() },
+    ),
+  };
+});
+
 vi.mock("@/lib/webhook-dispatcher", () => ({
   dispatchWebhookEvent: vi.fn(async () => undefined),
 }));
@@ -48,6 +62,12 @@ vi.mock("@/lib/compat/shared/active-practice", () => ({
 }));
 
 import { appRouter } from "../routers/_app";
+import { hashSupervisorPin } from "@/lib/pos/security-guards";
+import {
+  SUPERVISOR_APPROVAL_RATE_LIMITED,
+  SUPERVISOR_APPROVAL_REJECTED,
+  SUPERVISOR_APPROVAL_REQUIRED,
+} from "@/lib/pos/supervisor-approval-errors";
 import { saudiBillingRouter } from "../routers/saudi-billing";
 import {
   GET as getInvoicesRest,
@@ -68,6 +88,11 @@ const USER_ID = "aaaaaaaa-aaaa-4000-8000-aaaaaaaaaaaa";
 const CLIENT_ID = "33333333-3333-4000-8000-333333333333";
 const OTHER_CLIENT_ID = "44444444-4444-4000-8000-444444444444";
 const UNREGISTERED_CLIENT_ID = "66666666-6666-4000-8000-666666666666";
+const MANAGER_ID = "bbbbbbbb-bbbb-4000-8000-bbbbbbbbbbbb";
+const ADMIN_ID = "cccccccc-cccc-4000-8000-cccccccccccc";
+const SUSPENDED_MANAGER_ID = "dddddddd-dddd-4000-8000-dddddddddddd";
+const FRONT_DESK_ID = "eeeeeeee-eeee-4000-8000-eeeeeeeeeeee";
+const MANAGER_PIN = "482913";
 
 /**
  * High-fidelity in-memory Mock DB representing Drizzle tables
@@ -102,6 +127,13 @@ function createMockBillingDb() {
     payments: [] as any[],
     invoiceAdjustments: [] as any[],
     patients: [] as any[],
+    users: [
+      { id: MANAGER_ID, practiceId: PRACTICE_ID, name: "Manager Noura", role: "manager", isSuspended: false, deletedAt: null },
+      { id: ADMIN_ID, practiceId: PRACTICE_ID, name: "Admin Fahad", role: "admin", isSuspended: false, deletedAt: null },
+      { id: SUSPENDED_MANAGER_ID, practiceId: PRACTICE_ID, name: "Former Manager", role: "manager", isSuspended: true, deletedAt: null },
+      { id: FRONT_DESK_ID, practiceId: PRACTICE_ID, name: "Front Desk Sara", role: "front_desk", isSuspended: false, deletedAt: null },
+    ] as any[],
+    auditLog: [] as any[],
     practices: [
       {
         id: PRACTICE_ID,
@@ -151,6 +183,8 @@ function createMockBillingDb() {
     if (name === "invoice_adjustments") return "invoiceAdjustments";
     if (name === "patients") return "patients";
     if (name === "practices") return "practices";
+    if (name === "users") return "users";
+    if (name === "audit_log") return "auditLog";
     return "invoices";
   }
 
@@ -304,13 +338,18 @@ function createMockBillingDb() {
   return mockDb;
 }
 
-function createCaller(db: any, practiceId = PRACTICE_ID, userId = USER_ID) {
+function createCaller(
+  db: any,
+  practiceId = PRACTICE_ID,
+  userId = USER_ID,
+  role: string = "veterinarian",
+) {
   const session = {
     user: {
       id: userId,
       email: "dr.saud@example.com",
       name: "Dr. Saud",
-      role: "veterinarian" as const,
+      role,
       practiceId,
     },
     expires: "2099-01-01T00:00:00.000Z",
@@ -350,7 +389,8 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
       expect(procedures["saudiBilling.getThermalReceiptPayload"]).toBeDefined();
     });
 
-    it("has all 10 procedures exposed directly on saudiBillingRouter", () => {
+    it("has all 11 procedures exposed directly on saudiBillingRouter", () => {
+      expect(caller.listApprovers).toBeDefined();
       expect(caller.createDraftInvoice).toBeDefined();
       expect(caller.issueInvoice).toBeDefined();
       expect(caller.recordPayment).toBeDefined();
@@ -797,6 +837,26 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
 
       const invoiceAfterCredit = await caller.getInvoice({ id: issued.id });
       expect(invoiceAfterCredit.status).toBe("credited");
+    });
+
+    it("holds non-approver roles to the 500 SAR credit-note limit", async () => {
+      const draft = await caller.createDraftInvoice({
+        clientId: CLIENT_ID,
+        lines: [{ description: "Surgery", quantity: 1, unitPrice: "1000.00" }],
+      });
+      const issued = await caller.issueInvoice({ invoiceId: draft.id });
+
+      // The default caller is a veterinarian: allowed to raise credit notes,
+      // but not to approve a large one alone.
+      await expect(
+        caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "cancellation",
+          reasonText: "Procedure cancelled",
+          amount: "1150.00",
+          isTaxInclusive: true,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 
     async function issueSimpleInvoice() {
@@ -1378,5 +1438,248 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
       expect(res.htmlPreview).toContain("منشأة غير مسجلة في ضريبة القيمة المضافة");
       expect(res.htmlPreview).not.toContain("<svg");
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Supervisor approval for over-limit discounts and credit notes
+// ---------------------------------------------------------------------------
+describe("saudiBilling supervisor approval", () => {
+  let db: ReturnType<typeof createMockBillingDb>;
+  let frontDesk: ReturnType<typeof createCaller>;
+
+  beforeEach(async () => {
+    rateLimitState.refuse = false;
+    db = createMockBillingDb();
+    activeMockDb = db;
+    const practice = db._tables.practices.find((p: any) => p.id === PRACTICE_ID);
+    practice.settings = {
+      ...practice.settings,
+      supervisorPins: {
+        [MANAGER_ID]: await hashSupervisorPin(MANAGER_PIN),
+        [SUSPENDED_MANAGER_ID]: await hashSupervisorPin(MANAGER_PIN),
+        // A front-desk user should never hold a PIN, but if one is stored it
+        // must still not approve anything.
+        [FRONT_DESK_ID]: await hashSupervisorPin(MANAGER_PIN),
+      },
+    };
+    frontDesk = createCaller(db, PRACTICE_ID, USER_ID, "front_desk");
+  });
+
+  async function issuedInvoice(unitPrice = "1000.00") {
+    const admin = createCaller(db, PRACTICE_ID, ADMIN_ID, "admin");
+    const draft = await admin.createDraftInvoice({
+      clientId: CLIENT_ID,
+      lines: [{ description: "Surgery", quantity: 1, unitPrice }],
+    });
+    return admin.issueInvoice({ invoiceId: draft.id });
+  }
+
+  const overLimitCredit = (invoiceId: string, extra: Record<string, unknown> = {}) => ({
+    invoiceId,
+    reasonCode: "cancellation" as const,
+    reasonText: "Procedure cancelled",
+    amount: "1150.00",
+    isTaxInclusive: true,
+    idempotencyKey: "cn-approval-test",
+    ...extra,
+  });
+
+  const overLimitDraft = (extra: Record<string, unknown> = {}) => ({
+    clientId: CLIENT_ID,
+    lines: [{ description: "Dental cleaning", quantity: 1, unitPrice: "1000.00" }],
+    discountPercent: 20,
+    ...extra,
+  });
+
+  const approvalAudits = () =>
+    db._tables.auditLog.filter((row: any) => row.action === "supervisor_approved");
+
+  describe("createCreditNote", () => {
+    it("refuses an over-limit credit note without approval, with the approval-required reason", async () => {
+      const invoice = await issuedInvoice();
+      await expect(frontDesk.createCreditNote(overLimitCredit(invoice.id))).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        cause: { reason: SUPERVISOR_APPROVAL_REQUIRED },
+      });
+      expect(db._tables.saudiCreditNotes).toHaveLength(0);
+    });
+
+    it("issues the credit note with a valid manager PIN and records the approver", async () => {
+      const invoice = await issuedInvoice();
+      const res = await frontDesk.createCreditNote(
+        overLimitCredit(invoice.id, {
+          supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: MANAGER_PIN },
+        }),
+      );
+      expect(res.creditNote.total).toBe("1150.00");
+
+      const audits = approvalAudits();
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        practiceId: PRACTICE_ID,
+        userId: USER_ID,
+        entityType: "saudi_credit_note",
+        entityId: res.creditNote.id,
+        changes: {
+          supervisorId: MANAGER_ID,
+          supervisorRole: "manager",
+          requestedBy: USER_ID,
+          totalHalalas: 115_000,
+        },
+      });
+      expect(JSON.stringify(audits[0])).not.toContain(MANAGER_PIN);
+    });
+
+    it("refuses a wrong PIN with the rejected reason and issues nothing", async () => {
+      const invoice = await issuedInvoice();
+      await expect(
+        frontDesk.createCreditNote(
+          overLimitCredit(invoice.id, {
+            supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "000000" },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        cause: { reason: SUPERVISOR_APPROVAL_REJECTED },
+      });
+      expect(db._tables.saudiCreditNotes).toHaveLength(0);
+      expect(approvalAudits()).toHaveLength(0);
+    });
+
+    it("refuses a non-approver named as the supervisor, even with a matching PIN", async () => {
+      const invoice = await issuedInvoice();
+      await expect(
+        frontDesk.createCreditNote(
+          overLimitCredit(invoice.id, {
+            supervisorOverride: { supervisorId: FRONT_DESK_ID, supervisorPin: MANAGER_PIN },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        cause: { reason: SUPERVISOR_APPROVAL_REJECTED },
+      });
+      expect(db._tables.saudiCreditNotes).toHaveLength(0);
+    });
+
+    it("refuses a suspended manager", async () => {
+      const invoice = await issuedInvoice();
+      await expect(
+        frontDesk.createCreditNote(
+          overLimitCredit(invoice.id, {
+            supervisorOverride: { supervisorId: SUSPENDED_MANAGER_ID, supervisorPin: MANAGER_PIN },
+          }),
+        ),
+      ).rejects.toMatchObject({ cause: { reason: SUPERVISOR_APPROVAL_REJECTED } });
+    });
+
+    it("reports the PIN attempt limit with its own reason", async () => {
+      const invoice = await issuedInvoice();
+      rateLimitState.refuse = true;
+      await expect(
+        frontDesk.createCreditNote(
+          overLimitCredit(invoice.id, {
+            supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: MANAGER_PIN },
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        cause: { reason: SUPERVISOR_APPROVAL_RATE_LIMITED },
+      });
+    });
+
+    it("needs no approval and records none under the limit", async () => {
+      const invoice = await issuedInvoice("100.00");
+      await frontDesk.createCreditNote({
+        invoiceId: invoice.id,
+        reasonCode: "discount",
+        reasonText: "Loyalty discount",
+        amount: "50.00",
+        isTaxInclusive: true,
+      });
+      expect(approvalAudits()).toHaveLength(0);
+    });
+  });
+
+  describe("createDraftInvoice discounts", () => {
+    it("refuses an over-limit discount without approval, with the approval-required reason", async () => {
+      await expect(frontDesk.createDraftInvoice(overLimitDraft())).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        cause: { reason: SUPERVISOR_APPROVAL_REQUIRED },
+      });
+      expect(db._tables.invoices).toHaveLength(0);
+    });
+
+    it("creates the draft with a valid manager PIN and records the approver", async () => {
+      const draft = await frontDesk.createDraftInvoice(
+        overLimitDraft({
+          supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: MANAGER_PIN },
+        }),
+      );
+      const audits = approvalAudits();
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        entityType: "invoice",
+        entityId: draft.id,
+        changes: { supervisorId: MANAGER_ID, supervisorRole: "manager", requestedBy: USER_ID },
+      });
+      expect(JSON.stringify(audits[0])).not.toContain(MANAGER_PIN);
+    });
+
+    it("refuses a wrong PIN with the rejected reason", async () => {
+      await expect(
+        frontDesk.createDraftInvoice(
+          overLimitDraft({
+            supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "111111" },
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN", cause: { reason: SUPERVISOR_APPROVAL_REJECTED } });
+      expect(db._tables.invoices).toHaveLength(0);
+    });
+
+    it("refuses a non-approver named as the supervisor", async () => {
+      await expect(
+        frontDesk.createDraftInvoice(
+          overLimitDraft({
+            supervisorOverride: { supervisorId: FRONT_DESK_ID, supervisorPin: MANAGER_PIN },
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN", cause: { reason: SUPERVISOR_APPROVAL_REJECTED } });
+    });
+  });
+
+  describe("listApprovers", () => {
+    it("lists active admins and managers with whether they have a PIN, never the hashes", async () => {
+      const approvers = await frontDesk.listApprovers();
+      expect(approvers).toEqual([
+        { id: ADMIN_ID, name: "Admin Fahad", role: "admin", hasPin: false },
+        { id: MANAGER_ID, name: "Manager Noura", role: "manager", hasPin: true },
+      ]);
+      expect(JSON.stringify(approvers)).not.toContain("scrypt");
+    });
+
+    it("is open to every billing role, including veterinarians", async () => {
+      await expect(createCaller(db).listApprovers()).resolves.toHaveLength(2);
+      await expect(
+        createCaller(db, PRACTICE_ID, USER_ID, "technician").listApprovers(),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+  });
+
+  it("exposes the approval reason to clients through the error formatter", async () => {
+    const invoice = await issuedInvoice();
+    const error = await frontDesk
+      .createCreditNote(overLimitCredit(invoice.id))
+      .catch((e: unknown) => e);
+    const formatter = (appRouter as any)._def._config.errorFormatter;
+    const shape = formatter({
+      shape: { message: "x", code: -32003, data: { code: "FORBIDDEN", httpStatus: 403 } },
+      error,
+      type: "mutation",
+      path: "saudiBilling.createCreditNote",
+      input: undefined,
+      ctx: undefined,
+    });
+    expect(shape.data.reason).toBe(SUPERVISOR_APPROVAL_REQUIRED);
   });
 });

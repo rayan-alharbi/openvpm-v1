@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   hashSupervisorPin,
+  legacyHashSupervisorPin,
+  isLegacySupervisorPinHash,
   verifySupervisorPin,
+  withoutSupervisorPins,
   assertDiscountAuthority,
   assertCanOpenShift,
   assertCanCloseShift,
@@ -35,21 +38,48 @@ describe("POS Security Guards & Data Integrity Engine", () => {
   describe("Supervisor PIN & Discount Authority Verification", () => {
     const salt = "test_salt_openvpm_123";
     const managerPin = "1234";
-    const managerHash = hashSupervisorPin(managerPin, salt);
+    const managerHash = legacyHashSupervisorPin(managerPin, salt);
 
-    it("computes deterministic cryptographic HMAC-SHA256 hashes for supervisor PINs", () => {
-      const hash1 = hashSupervisorPin("5678", salt);
-      const hash2 = hashSupervisorPin("5678", salt);
-      expect(hash1).toBe(hash2);
-      expect(hash1).toHaveLength(64); // SHA-256 hex string
-      expect(hash1).not.toBe("5678");
+    it("hashes PINs with salted scrypt so equal PINs never share a hash", async () => {
+      const hash1 = await hashSupervisorPin("5678");
+      const hash2 = await hashSupervisorPin("5678");
+      expect(hash1).not.toBe(hash2);
+      expect(hash1).toMatch(/^scrypt\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/);
+      expect(hash1).not.toContain("5678");
+      expect(isLegacySupervisorPinHash(hash1)).toBe(false);
     });
 
-    it("verifies supervisor PIN with timing-safe comparison", () => {
-      expect(verifySupervisorPin("1234", managerHash, salt)).toBe(true);
-      expect(verifySupervisorPin("0000", managerHash, salt)).toBe(false);
-      expect(verifySupervisorPin("12345", managerHash, salt)).toBe(false);
-      expect(verifySupervisorPin("", managerHash, salt)).toBe(false);
+    it("verifies the scrypt format with timing-safe comparison", async () => {
+      const stored = await hashSupervisorPin("4826");
+      expect(await verifySupervisorPin("4826", stored)).toBe(true);
+      expect(await verifySupervisorPin(" 4826 ", stored)).toBe(true);
+      expect(await verifySupervisorPin("4827", stored)).toBe(false);
+      expect(await verifySupervisorPin("", stored)).toBe(false);
+    });
+
+    it("rejects malformed or out-of-range scrypt hashes instead of trusting them", async () => {
+      const stored = await hashSupervisorPin("4826");
+      const [, , saltB64, keyB64] = stored.split("$");
+      expect(await verifySupervisorPin("4826", ["scrypt", String(2 ** 30), saltB64, keyB64].join("$"))).toBe(false);
+      expect(await verifySupervisorPin("4826", ["scrypt", "1000", saltB64, keyB64].join("$"))).toBe(false);
+      expect(await verifySupervisorPin("4826", ["scrypt", "16384", saltB64].join("$"))).toBe(false);
+      expect(await verifySupervisorPin("4826", "not-a-hash")).toBe(false);
+    });
+
+    it("still verifies legacy HMAC hashes so enrolled PINs keep working", async () => {
+      expect(isLegacySupervisorPinHash(managerHash)).toBe(true);
+      expect(await verifySupervisorPin("1234", managerHash, salt)).toBe(true);
+      expect(await verifySupervisorPin("0000", managerHash, salt)).toBe(false);
+      expect(await verifySupervisorPin("12345", managerHash, salt)).toBe(false);
+      expect(await verifySupervisorPin("", managerHash, salt)).toBe(false);
+      expect(await verifySupervisorPin("4826", legacyHashSupervisorPin("4826"))).toBe(true);
+    });
+
+    it("removes supervisor PIN hashes from practice settings", () => {
+      expect(
+        withoutSupervisorPins({ brandColor: "#123456", supervisorPins: { a: "x" } }),
+      ).toEqual({ brandColor: "#123456" });
+      expect(withoutSupervisorPins(null)).toBeNull();
     });
 
     it("allows cashier discounts within threshold (<= 15%) without supervisor override", async () => {
@@ -807,7 +837,7 @@ describe("POS Security Guards & Data Integrity Engine", () => {
         totalNetHalalas: 0,
       });
 
-      const pinHash = hashSupervisorPin("8888");
+      const pinHash = await hashSupervisorPin("8888");
 
       const result = await executePosCheckout(
         {

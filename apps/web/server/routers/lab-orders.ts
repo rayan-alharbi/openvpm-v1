@@ -36,8 +36,9 @@ import {
 } from "@openpims/db";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { containsLikePattern } from "../lib/sql-like";
+import { BILLING_ROLES } from "../lib/billing-roles";
 
-/** Entering or correcting a lab result is clinical work. */
+/** Ordering tests, attaching reports, and entering or correcting results is clinical work. */
 const LAB_RESULT_ROLES = [
   "admin",
   "manager",
@@ -579,6 +580,7 @@ export const labOrdersRouter = createRouter({
    * 3. Create lab order for individual patient or herd/flock, with specimens and tests.
    */
   create: protectedProcedure
+    .use(requireRole(...LAB_RESULT_ROLES))
     .input(
       z.object({
         patientId: z.string().guid().nullable().optional(),
@@ -840,6 +842,7 @@ export const labOrdersRouter = createRouter({
    * 7. Scoped PDF attachment.
    */
   attachPdf: protectedProcedure
+    .use(requireRole(...LAB_RESULT_ROLES))
     .input(
       z.object({
         labOrderId: z.string().guid(),
@@ -877,6 +880,7 @@ export const labOrdersRouter = createRouter({
    * 8. Executes single billing event idempotently.
    */
   bill: protectedProcedure
+    .use(requireRole(...BILLING_ROLES))
     .input(
       z.object({
         labOrderId: z.string().guid(),

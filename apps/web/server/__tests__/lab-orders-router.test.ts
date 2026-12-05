@@ -127,4 +127,45 @@ describe("labOrdersRouter & REST API v1", () => {
       ).rejects.toThrow("Requires one of: veterinarian, admin");
     });
   });
+
+  describe("ordering, attaching and billing role gates", () => {
+    it.each(["front_desk", "cashier", "accountant", "inventory_clerk", "viewer"])(
+      "refuses %s creating a lab order or attaching a report",
+      async (role) => {
+        const caller = createMockCaller({} as any, role, DESK_USER_ID);
+        await expect(
+          caller.create({ patientId: PATIENT_ID, items: [{ testName: "CBC" }] }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(
+          caller.attachPdf({ labOrderId: ORDER_ID, fileId: FILE_ID }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      },
+    );
+
+    it.each(["technician", "lab_tech", "inventory_clerk", "viewer"])(
+      "refuses %s billing a lab order",
+      async (role) => {
+        const caller = createMockCaller({} as any, role, TECH_USER_ID);
+        await expect(caller.bill({ labOrderId: ORDER_ID })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      },
+    );
+
+    it("still lets a lab technician create an order (reaches the patient check)", async () => {
+      const mockDb = {
+        select: vi.fn().mockReturnValue({
+          from: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue([]),
+            }),
+          }),
+        }),
+      };
+      const caller = createMockCaller(mockDb as any, "lab_tech", TECH_USER_ID);
+      await expect(
+        caller.create({ patientId: PATIENT_ID, priority: "urgent" }),
+      ).rejects.toThrow("Patient not found in this practice");
+    });
+  });
 });

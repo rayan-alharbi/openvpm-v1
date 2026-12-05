@@ -10,8 +10,10 @@ import { auditLog } from "@openpims/db";
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// `pin(hash)?$` covers supervisor PINs (`supervisorPin`, `pin`, `newPin`) sent
+// with POS and billing approvals, so they never reach the audit trail.
 const SECRET_KEY_RE =
-  /pass(word)?|secret|token|keyhash|^key$|apikey|tax.?id|tax_?number|\bein\b|ssn|vat.?number|\btin\b|national.?id|iqama/i;
+  /pass(word)?|secret|token|keyhash|^key$|apikey|tax.?id|tax_?number|\bein\b|ssn|vat.?number|\btin\b|national.?id|iqama|pin(hash)?$/i;
 
 // Sensitive raw clinical narratives that must never leak into generic audit logs
 const CLINICAL_NARRATIVE_KEY_RE =

@@ -746,4 +746,92 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
       expect(["draft", "issued"]).toContain(result.status);
     });
   });
+
+  describe("4. Who may issue tax invoices and take payments (saudiBilling)", () => {
+    const NOT_BILLING_ROLES = ["technician", "lab_tech", "inventory_clerk", "viewer"];
+
+    it.each(NOT_BILLING_ROLES)("refuses %s recording a payment", async (role) => {
+      await expect(
+        createCaller(role).saudiBilling.recordPayment({
+          invoiceId: INVOICE_ID,
+          paymentMethod: "cash",
+          amount: "10.00",
+          idempotencyKey: `forbidden-${role}`,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it.each(NOT_BILLING_ROLES)("refuses %s issuing a tax invoice", async (role) => {
+      await expect(
+        createCaller(role).saudiBilling.issueInvoice({ invoiceId: INVOICE_ID }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it.each(["admin", "manager", "front_desk", "cashier", "accountant", "veterinarian"])(
+      "lets %s record a payment",
+      async (role) => {
+        const result = await createCaller(role).saudiBilling.recordPayment({
+          invoiceId: INVOICE_ID,
+          paymentMethod: "cash",
+          amount: "10.00",
+          idempotencyKey: `allowed-${role}`,
+        });
+        expect(result).toBeDefined();
+      },
+    );
+
+    it("holds front desk staff to the same discount limit as a cashier", async () => {
+      await expect(
+        createCaller("front_desk").saudiBilling.createDraftInvoice({
+          clientId: CLIENT_ID,
+          discountPercent: 20,
+          lines: [
+            {
+              description: "Veterinary Grooming Service",
+              quantity: 1,
+              unitPrice: "200.00",
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("holds a veterinarian to the discount limit unless a supervisor approves", async () => {
+      const vet = createCaller("veterinarian");
+      const draft = {
+        clientId: CLIENT_ID,
+        discountPercent: 20,
+        lines: [
+          {
+            description: "Veterinary Grooming Service",
+            quantity: 1,
+            unitPrice: "200.00",
+          },
+        ],
+      };
+      await expect(vet.saudiBilling.createDraftInvoice(draft)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      const approved = await vet.saudiBilling.createDraftInvoice({
+        ...draft,
+        supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "2468" },
+      });
+      expect(approved.id).toBeDefined();
+    });
+
+    it("lets a manager apply a large discount without a separate approval", async () => {
+      const result = await createCaller("manager").saudiBilling.createDraftInvoice({
+        clientId: CLIENT_ID,
+        discountPercent: 20,
+        lines: [
+          {
+            description: "Veterinary Grooming Service",
+            quantity: 1,
+            unitPrice: "200.00",
+          },
+        ],
+      });
+      expect(result.id).toBeDefined();
+    });
+  });
 });

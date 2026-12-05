@@ -492,6 +492,30 @@ describe("settings admin stale target safety", () => {
     });
   });
 
+  it("never returns supervisor PIN hashes in practice settings", async () => {
+    const practiceRow = {
+      id: PRACTICE_ID,
+      name: "Neighborhood Veterinary",
+      country: "SA",
+      settings: {
+        brandColor: "#123456",
+        supervisorPins: { [STAFF_ID]: "scrypt$16384$c2FsdA==$aGFzaA==" },
+      },
+    };
+    const read = createDb({ selectResults: [[practiceRow]] });
+    const practice = await callerWithDb(read.db).getPractice();
+    expect(practice.settings).toMatchObject({ brandColor: "#123456" });
+    expect(practice.settings).not.toHaveProperty("supervisorPins");
+    expect(JSON.stringify(practice)).not.toContain("scrypt$");
+
+    const write = createDb({ updatedRows: [practiceRow] });
+    const updated = await callerWithDb(write.db).updatePractice({
+      name: "Neighborhood Veterinary",
+    });
+    expect(updated.settings).not.toHaveProperty("supervisorPins");
+    expect(JSON.stringify(updated)).not.toContain("scrypt$");
+  });
+
   it("rejects missing or deleted practice metadata reads", async () => {
     const { db } = createDb({ selectResults: [[], [], []] });
 

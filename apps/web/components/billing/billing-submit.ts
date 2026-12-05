@@ -7,6 +7,11 @@
  * here can reach the core ledger, so an error cannot record money twice.
  */
 
+import {
+  supervisorApprovalReason,
+  type SupervisorApprovalReason,
+} from "@/lib/pos/supervisor-approval-errors";
+
 export type SubmitFailure = "rejected" | "conflict" | "unknown";
 
 export class InvoiceSubmitError extends Error {
@@ -14,6 +19,10 @@ export class InvoiceSubmitError extends Error {
     readonly kind: SubmitFailure,
     message: string,
     readonly legIndex: number,
+    /** Set when the server asked for, or refused, a supervisor approval. */
+    readonly approvalReason: SupervisorApprovalReason | null = null,
+    /** The tRPC error code, when the server answered. */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = "InvoiceSubmitError";
@@ -28,6 +37,9 @@ export class InvoiceSubmitError extends Error {
 export function classifySubmitError(error: unknown, priorUnknown: boolean): SubmitFailure {
   const code = (error as { data?: { code?: string } } | null)?.data?.code;
   if (code === "CONFLICT") return "conflict";
+  // The supervisor check runs after the idempotency-key lookup, so a request
+  // that reached it was not recorded before, whatever happened to earlier sends.
+  if (supervisorApprovalReason(error)) return "rejected";
   if (code === "BAD_REQUEST") return "rejected";
   if (code === "UNAUTHORIZED" || code === "FORBIDDEN" || code === "TOO_MANY_REQUESTS") {
     return priorUnknown ? "unknown" : "rejected";
@@ -59,7 +71,13 @@ export async function submitLegs<P>(args: {
       await args.send(leg.payload);
     } catch (error) {
       const kind = classifySubmitError(error, priorUnknown);
-      throw new InvoiceSubmitError(kind, (error as Error)?.message ?? "", i);
+      throw new InvoiceSubmitError(
+        kind,
+        (error as Error)?.message ?? "",
+        i,
+        supervisorApprovalReason(error),
+        (error as { data?: { code?: string } } | null)?.data?.code ?? null,
+      );
     }
     // Only the first leg still pending can be the one with an unknown outcome.
     priorUnknown = false;

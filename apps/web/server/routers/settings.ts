@@ -96,6 +96,7 @@ import { isValidMigrationSource } from "@/lib/import/sources";
 import { parseBookingPageConfig } from "@/lib/booking/page-config";
 import { takeAppointmentSchedulingLock } from "@/lib/scheduling/location";
 import { billingContactEmail } from "@/lib/billing/contact";
+import { withoutSupervisorPins } from "@/lib/pos/security-guards";
 import {
   marketingEmailEnabledForRecipient,
   PlatformEmailPreferenceBlockedError,
@@ -642,6 +643,8 @@ export const settingsRouter = createRouter({
     }
     return {
       ...practice,
+      // Supervisor PIN hashes stay on the server, even for admins.
+      settings: withoutSupervisorPins(practice.settings),
       ambulatoryWorkspaceRolloutEnabled: ambulatoryWorkspaceRolloutEnabled(),
       jurisdictionConfirmed: hasExplicitPracticeJurisdiction(
         practice.settings,
@@ -918,7 +921,7 @@ export const settingsRouter = createRouter({
         if (!updated) {
           throw practiceNotFound();
         }
-        return updated!;
+        return { ...updated, settings: withoutSupervisorPins(updated.settings) };
       }),
     ),
 

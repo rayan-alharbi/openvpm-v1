@@ -127,7 +127,8 @@ export interface ProcessOutboxResult {
 
 export interface ReconcileInvoiceParams {
   invoiceId: string;
-  practiceId?: string;
+  /** Required: an invoice is only ever looked up inside its own clinic. */
+  practiceId: string;
   db?: any;
   zatcaClient?: ZatcaClient;
 }
@@ -1006,7 +1007,7 @@ export async function reconcileZatcaInvoice(
     .where(
       and(
         eq(zatcaInvoices.invoiceId, params.invoiceId),
-        ...(params.practiceId ? [eq(zatcaInvoices.practiceId, params.practiceId)] : [])
+        eq(zatcaInvoices.practiceId, params.practiceId)
       )
     );
 
@@ -1085,15 +1086,16 @@ export async function reconcileZatcaInvoice(
  */
 export async function getInvoiceZatcaStatus(params: {
   invoiceId: string;
-  practiceId?: string;
+  /** Required: an invoice is only ever looked up inside its own clinic. */
+  practiceId: string;
   db?: any;
 }) {
   const targetDb = params.db || defaultDb;
 
-  const conditions = [eq(zatcaInvoices.invoiceId, params.invoiceId)];
-  if (params.practiceId) {
-    conditions.push(eq(zatcaInvoices.practiceId, params.practiceId));
-  }
+  const conditions = [
+    eq(zatcaInvoices.invoiceId, params.invoiceId),
+    eq(zatcaInvoices.practiceId, params.practiceId),
+  ];
 
   const [invoice] = await targetDb
     .select()

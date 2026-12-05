@@ -5,7 +5,7 @@
  * point-of-sale checkout, shift closing, and cash drawer management:
  *
  * 1. Supervisor PIN & Discount Authority Verification:
- *    - Cryptographic hash comparison with timing-safe equality (`crypto.timingSafeEqual`).
+ *    - Salted scrypt PIN hashes compared with timing-safe equality (`crypto.timingSafeEqual`).
  *    - Strict enforcement when cashier discounts exceed threshold (default > 15%).
  *    - Prevents unauthorized price tampering and unauthorized margin erosion.
  *
@@ -33,7 +33,13 @@
  *    - Injection prevention: rejects SQL injection, XSS/HTML, shell metacharacters, and control bytes.
  */
 
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  scrypt,
+  timingSafeEqual,
+} from "node:crypto";
 
 // ============================================================================
 // CONSTANTS & DEFAULTS
@@ -142,36 +148,129 @@ export class BarcodeValidationError extends PosSecurityError {
 // ============================================================================
 
 /**
- * Computes a secure HMAC-SHA256 hash of a supervisor PIN.
+ * scrypt cost for supervisor PIN hashes. PINs are only 4–8 digits, so the
+ * hash has to be slow and salted per PIN to resist offline guessing. 2^14
+ * keeps one verify around 100 ms on modest hardware; the cost is stored in
+ * each hash, so it can be raised later without breaking existing PINs.
  */
-export function hashSupervisorPin(
+export const SUPERVISOR_PIN_SCRYPT_N = 2 ** 14;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_KEY_LENGTH = 32;
+const SCRYPT_SALT_BYTES = 16;
+const SCRYPT_MIN_LOG_N = 10;
+const SCRYPT_MAX_LOG_N = 20;
+const SCRYPT_PREFIX = "scrypt";
+
+function scryptAsync(
   pin: string,
-  salt: string = DEFAULT_PIN_SALT
-): string {
-  const normalizedPin = pin.trim();
-  return createHmac("sha256", salt).update(normalizedPin, "utf8").digest("hex");
+  salt: Buffer,
+  N: number,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(
+      pin,
+      salt,
+      SCRYPT_KEY_LENGTH,
+      // maxmem must exceed 128 * N * r; leave headroom for the largest N we accept.
+      { N, r: SCRYPT_R, p: SCRYPT_P, maxmem: 256 * N * SCRYPT_R + 1024 * 1024 },
+      (err, key) => (err ? reject(err) : resolve(key)),
+    );
+  });
 }
 
 /**
- * Constant-time verification of a provided supervisor PIN against a stored hash.
- * Timing-safe to prevent side-channel timing attacks.
+ * Hashes a supervisor PIN as `scrypt$<N>$<saltBase64>$<hashBase64>` with a
+ * fresh random salt, so equal PINs never share a hash.
  */
-export function verifySupervisorPin(
+export async function hashSupervisorPin(
+  pin: string,
+  N: number = SUPERVISOR_PIN_SCRYPT_N,
+): Promise<string> {
+  const salt = randomBytes(SCRYPT_SALT_BYTES);
+  const key = await scryptAsync(pin.trim(), salt, N);
+  return [
+    SCRYPT_PREFIX,
+    String(N),
+    salt.toString("base64"),
+    key.toString("base64"),
+  ].join("$");
+}
+
+/**
+ * The previous format: HMAC-SHA256 hex under one shared salt. Kept only so
+ * PINs enrolled before the scrypt format still verify (and get upgraded).
+ */
+export function legacyHashSupervisorPin(
+  pin: string,
+  salt: string = DEFAULT_PIN_SALT,
+): string {
+  return createHmac("sha256", salt).update(pin.trim(), "utf8").digest("hex");
+}
+
+/** True when a stored hash is in the old HMAC format and should be upgraded. */
+export function isLegacySupervisorPinHash(storedHash: string): boolean {
+  return /^[0-9a-f]{64}$/i.test(storedHash);
+}
+
+function parseScryptHash(
+  storedHash: string,
+): { N: number; salt: Buffer; key: Buffer } | null {
+  const parts = storedHash.split("$");
+  if (parts.length !== 4 || parts[0] !== SCRYPT_PREFIX) return null;
+  const N = Number(parts[1]);
+  const logN = Math.log2(N);
+  if (
+    !Number.isInteger(logN) ||
+    logN < SCRYPT_MIN_LOG_N ||
+    logN > SCRYPT_MAX_LOG_N
+  ) {
+    return null;
+  }
+  const salt = Buffer.from(parts[2], "base64");
+  const key = Buffer.from(parts[3], "base64");
+  if (salt.length < 8 || key.length !== SCRYPT_KEY_LENGTH) return null;
+  return { N, salt, key };
+}
+
+/**
+ * Constant-time verification of a supervisor PIN against a stored hash in
+ * either the scrypt format or the legacy HMAC format.
+ */
+export async function verifySupervisorPin(
   providedPin: string,
   storedHash: string,
-  salt: string = DEFAULT_PIN_SALT
-): boolean {
+  legacySalt: string = DEFAULT_PIN_SALT,
+): Promise<boolean> {
   if (!providedPin || !storedHash) return false;
   try {
-    const computedHash = hashSupervisorPin(providedPin, salt);
-    const bufA = Buffer.from(computedHash, "hex");
+    const parsed = parseScryptHash(storedHash);
+    if (parsed) {
+      const computed = await scryptAsync(
+        providedPin.trim(),
+        parsed.salt,
+        parsed.N,
+      );
+      return timingSafeEqual(computed, parsed.key);
+    }
+    if (!isLegacySupervisorPinHash(storedHash)) return false;
+    const bufA = Buffer.from(legacyHashSupervisorPin(providedPin, legacySalt), "hex");
     const bufB = Buffer.from(storedHash, "hex");
-
     if (bufA.length !== bufB.length) return false;
     return timingSafeEqual(bufA, bufB);
   } catch {
     return false;
   }
+}
+
+/** Practice settings with supervisor PIN hashes removed, for API responses. */
+export function withoutSupervisorPins<T>(settings: T): T {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return settings;
+  }
+  if (!("supervisorPins" in (settings as Record<string, unknown>))) return settings;
+  const { supervisorPins: _hidden, ...rest } = settings as Record<string, unknown>;
+  return rest as T;
 }
 
 export interface SupervisorOverrideCredentials {
@@ -356,7 +455,7 @@ export async function assertDiscountAuthority(
     }
 
     if (storedHash) {
-      pinValid = verifySupervisorPin(
+      pinValid = await verifySupervisorPin(
         override.supervisorPin,
         storedHash,
         input.pinSalt || DEFAULT_PIN_SALT

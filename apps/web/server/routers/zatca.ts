@@ -11,6 +11,7 @@ import {
 } from "@/lib/billing/zatca-outbox";
 import { isValidSaudiVatNumber } from "@/lib/billing/saudi-invoice-snapshot";
 import { redactEgsUnit } from "../lib/zatca-redact";
+import { zatcaTrpcError } from "../lib/zatca-errors";
 
 /** Registering a device binds the clinic's tax identity: owners/managers only. */
 const zatcaAdminProcedure = protectedProcedure.use(requireRole("admin", "manager"));
@@ -77,12 +78,8 @@ export const zatcaRouter = createRouter({
           db: ctx.db,
         });
         return redactEgsUnit(unit as Record<string, unknown>) as typeof unit;
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: err.message || "Failed to onboard EGS device",
-          cause: err,
-        });
+      } catch (err) {
+        throw zatcaTrpcError(err, "onboardEgs");
       }
     }),
 
@@ -132,12 +129,8 @@ export const zatcaRouter = createRouter({
           practiceId: ctx.practiceId,
           db: ctx.db,
         });
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: err.message || "Failed to process ZATCA outbox queue",
-          cause: err,
-        });
+      } catch (err) {
+        throw zatcaTrpcError(err, "processOutbox");
       }
     }),
 
@@ -157,12 +150,8 @@ export const zatcaRouter = createRouter({
           practiceId: ctx.practiceId,
           db: ctx.db,
         });
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: err.message || "Failed to reconcile invoice",
-          cause: err,
-        });
+      } catch (err) {
+        throw zatcaTrpcError(err, "reconcileInvoice");
       }
     }),
 
@@ -191,12 +180,8 @@ export const zatcaRouter = createRouter({
           },
           { db: ctx.db }
         );
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: err.message || "Failed to issue ZATCA invoice",
-          cause: err,
-        });
+      } catch (err) {
+        throw zatcaTrpcError(err, "issueInvoice");
       }
     }),
 });
