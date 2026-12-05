@@ -69,6 +69,10 @@ vi.mock("@/app/api/v1/pos/auth", () => ({
         ),
       };
     }
+    if (authHeader === "Bearer keyonly-key") {
+      // An API key with no acting user behind it.
+      return { ok: true, ctx: { practiceId: PRACTICE_ID } };
+    }
     return {
       ok: true,
       ctx: { practiceId: PRACTICE_ID, userId: USER_ID, userRole: "front_desk" },
@@ -215,8 +219,6 @@ function createMockPosDb() {
     return "invoices";
   };
 
-  let ledgerQueryCount = 0;
-
   const mockDb: any = {
     _tables: tables,
     execute: vi.fn(async () => [
@@ -239,11 +241,9 @@ function createMockPosDb() {
         from: (table: any) => {
           currentTable = getTableName(table);
           if (currentTable === "saudiPaymentLedger") {
-            ledgerQueryCount++;
-            // The first query fetches the original payment, subsequent queries check prior refunds
-            if (ledgerQueryCount > 1) {
-              filterFn = () => false;
-            }
+            // Single-row lookups fetch the original payment; list queries
+            // (prior refunds, idempotency replays) only ever see refunds.
+            filterFn = (row: any) => row.isRefund === true;
           }
           return queryBuilder;
         },
@@ -252,7 +252,12 @@ function createMockPosDb() {
         limit: (n: number) => ({
           ...queryBuilder,
           then: (resolve: any) =>
-            resolve(tables[currentTable].filter(filterFn).slice(0, n)),
+            resolve(
+              (currentTable === "saudiPaymentLedger"
+                ? tables[currentTable]
+                : tables[currentTable].filter(filterFn)
+              ).slice(0, n)
+            ),
         }),
         offset: () => queryBuilder,
         then: (resolve: any) => resolve(tables[currentTable].filter(filterFn)),
@@ -263,13 +268,11 @@ function createMockPosDb() {
       const tableName = getTableName(table);
       return {
         values: (val: any) => {
-          const items = Array.isArray(val) ? val : [val];
-          for (const it of items) {
-            tables[tableName].push({
-              id: it.id || `id-${Date.now()}-${Math.random()}`,
-              ...it,
-            });
-          }
+          const items = (Array.isArray(val) ? val : [val]).map((it: any) => ({
+            id: it.id || `id-${Date.now()}-${Math.random()}`,
+            ...it,
+          }));
+          tables[tableName].push(...items);
           return {
             returning: async () => items,
             then: (resolve: any) => resolve(items),
@@ -502,12 +505,16 @@ describe("POS REST API Endpoints (/api/v1/pos/*)", () => {
       expect(res.status).toBe(400);
     });
 
-    it("processes valid refund and returns credit note", async () => {
-      const req = new Request("http://localhost/api/v1/pos/refund", {
+    const refundRequest = (
+      headers: Record<string, string> = {},
+      body: Record<string, unknown> = {}
+    ) =>
+      new Request("http://localhost/api/v1/pos/refund", {
         method: "POST",
         headers: {
           authorization: "Bearer valid-key",
           "content-type": "application/json",
+          ...headers,
         },
         body: JSON.stringify({
           originalInvoiceId: INVOICE_ID,
@@ -521,15 +528,89 @@ describe("POS REST API Endpoints (/api/v1/pos/*)", () => {
               restock: false,
             },
           ],
+          ...body,
         }),
       });
 
-      const res = await postRefundRest(req);
+    it("processes valid refund and returns credit note", async () => {
+      const res = await postRefundRest(
+        refundRequest({ "idempotency-key": "refund-rest-1" })
+      );
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.refund).toBeDefined();
       expect(json.refund.creditNote).toBeDefined();
       expect(json.refund.creditNote.originalInvoiceId).toBe(INVOICE_ID);
+      expect(json.refund.isReplay).toBe(false);
+      expect(json.refund.paymentLedgerEntry.idempotencyKey).toBe("refund-rest-1");
+    });
+
+    it("refuses a refund without an idempotency key", async () => {
+      const res = await postRefundRest(refundRequest());
+      expect(res.status).toBe(400);
+      expect(activeMockDb._tables.saudiCreditNotes).toHaveLength(0);
+    });
+
+    it("refuses a refund with no acting user behind the API key", async () => {
+      const res = await postRefundRest(
+        refundRequest({
+          authorization: "Bearer keyonly-key",
+          "idempotency-key": "refund-rest-anon",
+        })
+      );
+      expect(res.status).toBe(401);
+      expect(activeMockDb._tables.saudiCreditNotes).toHaveLength(0);
+    });
+
+    it("answers a retried request with the stored refund instead of a second credit note", async () => {
+      const first = await postRefundRest(
+        refundRequest({ "idempotency-key": "refund-rest-retry" })
+      );
+      expect(first.status).toBe(200);
+      const second = await postRefundRest(
+        refundRequest({ "idempotency-key": "refund-rest-retry" })
+      );
+      expect(second.status).toBe(200);
+      const a = await first.json();
+      const b = await second.json();
+      expect(b.refund.isReplay).toBe(true);
+      expect(b.refund.creditNote.id).toBe(a.refund.creditNote.id);
+      expect(activeMockDb._tables.saudiCreditNotes).toHaveLength(1);
+      expect(
+        activeMockDb._tables.saudiPaymentLedger.filter((r: any) => r.isRefund)
+      ).toHaveLength(1);
+    });
+
+    it("refuses an idempotency key reused for a different refund with 409", async () => {
+      await postRefundRest(
+        refundRequest({ "idempotency-key": "refund-rest-reuse" })
+      );
+      const res = await postRefundRest(
+        refundRequest(
+          { "idempotency-key": "refund-rest-reuse" },
+          {
+            lines: [
+              { originalInvoiceItemId: ITEM_ID, quantityCredited: 0.5, restock: false },
+            ],
+          }
+        )
+      );
+      expect(res.status).toBe(409);
+      expect(activeMockDb._tables.saudiCreditNotes).toHaveLength(1);
+    });
+
+    it("holds a refund over 500 SAR for supervisor approval", async () => {
+      activeMockDb._tables.invoices[0].total = "1150.00";
+      activeMockDb._tables.invoiceItems[0].total = "1150.00";
+      activeMockDb._tables.invoiceItems[0].taxAmount = "150.00";
+      activeMockDb._tables.invoiceItems[0].unitPrice = "1000.00";
+      activeMockDb._tables.saudiPaymentLedger[0].amount = "1150.00";
+      activeMockDb._tables.saudiPaymentLedger[0].amountHalalas = 115000;
+      const res = await postRefundRest(
+        refundRequest({ "idempotency-key": "refund-rest-big" })
+      );
+      expect(res.status).toBe(403);
+      expect(activeMockDb._tables.saudiCreditNotes).toHaveLength(0);
     });
   });
 

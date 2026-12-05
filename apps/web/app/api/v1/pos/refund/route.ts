@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
 import { db } from "@openpims/db/client";
 import { withTenant } from "@/lib/tenant-db";
 import { authPosWrite } from "../auth";
@@ -15,6 +15,13 @@ import {
   processRefund,
   RefundOperationError,
 } from "@/lib/pos/refund-engine";
+import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
+
+/** Refunds above 500 SAR need a supervisor; same limit as the POS screen. */
+const MAX_UNAPPROVED_REFUND_HALALAS = 50_000;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +62,13 @@ const refundSchema = z.object({
     )
     .min(1),
   notes: z.string().optional().nullable(),
+  // A supervisor enters their own PIN; verified server-side.
+  supervisorOverride: z
+    .object({
+      supervisorId: z.string().guid(),
+      supervisorPin: z.string().min(4).max(32),
+    })
+    .optional(),
 });
 
 /**
@@ -84,24 +98,52 @@ export async function POST(req: Request) {
       return validationError(parsed.error);
     }
 
-    const input = parsed.data;
+    const { supervisorOverride, ...input } = parsed.data;
 
+    // Money must be traced to a person: no anonymous or placeholder actor.
+    if (!userId || !UUID_REGEX.test(userId)) {
+      return apiError("A signed-in user is required to issue refunds.", 401);
+    }
+
+    // A retry must be recognised as the same refund, so the client supplies
+    // the key; the server never invents one.
     const headerKey =
       req.headers.get("idempotency-key") ||
       req.headers.get("x-idempotency-key");
-    const idempotencyKey =
-      headerKey?.trim() || input.idempotencyKey?.trim() || randomUUID();
+    const idempotencyKey = headerKey?.trim() || input.idempotencyKey?.trim();
+    if (!idempotencyKey) {
+      return apiError(
+        "An Idempotency-Key header (or idempotencyKey in the body) is required for refunds.",
+        400
+      );
+    }
 
     return await withTenant(db, practiceId, async (tx) => {
       const active = await assertActivePractice(tx as any, practiceId);
       if (!active.ok) return active.response;
+
+      // API keys carry no approval scope, so the limit always applies unless
+      // a supervisor approves with their PIN, as on the POS screen.
+      const approved = supervisorOverride
+        ? Boolean(
+            await verifySupervisorApproval(tx as any, {
+              practiceId,
+              actorId: userId,
+              supervisorId: supervisorOverride.supervisorId,
+              supervisorPin: supervisorOverride.supervisorPin,
+            })
+          )
+        : false;
 
       const result = await processRefund(
         {
           ...input,
           idempotencyKey,
           practiceId,
-          performedBy: userId || "00000000-0000-0000-0000-000000000000",
+          performedBy: userId,
+          maxUnapprovedRefundHalalas: approved
+            ? null
+            : MAX_UNAPPROVED_REFUND_HALALAS,
         },
         tx as any
       );
@@ -120,7 +162,18 @@ export async function POST(req: Request) {
         if (err.code === "SHIFT_CLOSED") {
           return apiError(err.message, 412);
         }
+        if (err.code === "APPROVAL_REQUIRED") {
+          return apiError(err.message, 403);
+        }
+        if (err.code === "IDEMPOTENCY_CONFLICT") {
+          return apiError(err.message, 409);
+        }
         return apiError(err.message, 400);
+      }
+      if (err instanceof TRPCError) {
+        // Supervisor PIN rejected or rate limited.
+        if (err.code === "TOO_MANY_REQUESTS") return apiError(err.message, 429);
+        if (err.code === "FORBIDDEN") return apiError(err.message, 403);
       }
       throw err;
     });

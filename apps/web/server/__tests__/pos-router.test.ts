@@ -190,8 +190,6 @@ function createMockPosDb() {
     return "invoices";
   };
 
-  let ledgerQueryCount = 0;
-
   const mockDb: any = {
     _tables: tables,
     execute: vi.fn(async () => [
@@ -214,10 +212,9 @@ function createMockPosDb() {
         from: (table: any) => {
           currentTable = getTableName(table);
           if (currentTable === "saudiPaymentLedger") {
-            ledgerQueryCount++;
-            if (ledgerQueryCount > 1) {
-              filterFn = () => false;
-            }
+            // Single-row lookups fetch the original payment; list queries
+            // (prior refunds, idempotency replays) only ever see refunds.
+            filterFn = (row: any) => row.isRefund === true;
           }
           return queryBuilder;
         },
@@ -226,7 +223,11 @@ function createMockPosDb() {
         },
         orderBy: () => queryBuilder,
         limit: (n: number) => {
-          const rows = tables[currentTable].filter(filterFn).slice(0, n);
+          const rows = (
+            currentTable === "saudiPaymentLedger"
+              ? tables[currentTable]
+              : tables[currentTable].filter(filterFn)
+          ).slice(0, n);
           return {
             ...queryBuilder,
             then: (resolve: any) => resolve(rows),
@@ -499,6 +500,7 @@ describe("posRouter tRPC procedures", () => {
       shiftId: SHIFT_ID,
       reasonCode: "return",
       reasonText: "Client returned medicine",
+      idempotencyKey: "pos-router-refund-1",
       lines: [
         {
           originalInvoiceItemId: ITEM_ID,
@@ -511,6 +513,18 @@ describe("posRouter tRPC procedures", () => {
     expect(res.creditNote).toBeDefined();
     expect(res.creditNote.originalInvoiceId).toBe(INVOICE_ID);
     expect(res.totals.totalHalalas).toBe(10000);
+  });
+
+  it("issueRefund requires an idempotency key", async () => {
+    const caller = createCaller(activeMockDb);
+    await expect(
+      caller.issueRefund({
+        originalInvoiceId: INVOICE_ID,
+        originalPaymentId: PAYMENT_ID,
+        reasonCode: "return",
+        lines: [{ originalInvoiceItemId: ITEM_ID, quantityCredited: 1, restock: false }],
+      } as any)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("blocks read-only viewer role from POS mutating procedures", async () => {
