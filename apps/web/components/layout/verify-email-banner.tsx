@@ -54,9 +54,14 @@ export function VerifyEmailBanner() {
   if (dismissed) return null;
 
   if (isLoading) {
+    // Neutral, not amber: nothing needs doing yet, and most clinics never
+    // see the warning state at all.
     return (
-      <div className="flex items-center gap-3 border-b border-warning/25 bg-warning-subtle px-6 py-2.5 text-sm text-warning-subtle-foreground">
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+      <div
+        role="status"
+        className="flex items-center gap-3 border-b border-border bg-background px-4 py-1.5 text-xs text-muted-foreground sm:px-6"
+      >
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
         <p className="flex-1">
           {isAr
             ? "جارٍ التحقق من حالة توثيق البريد الإلكتروني..."
@@ -66,9 +71,9 @@ export function VerifyEmailBanner() {
           type="button"
           onClick={dismiss}
           aria-label={dismissLabel}
-          className="rounded p-1 hover:bg-black/5"
+          className="rounded p-1 hover:bg-accent hover:text-foreground"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
     );

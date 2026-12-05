@@ -31,7 +31,8 @@ export function formatPlural(
   const pattern = forms[category] ?? forms.other;
 
   const formattedCount = options?.formatNumber
-    ? new Intl.NumberFormat(locale === "ar" ? "ar-SA" : "en-US").format(count)
+    ? // Latin digits, like formatNumber in ./format.ts.
+      new Intl.NumberFormat(locale === "ar" ? "ar-SA-u-nu-latn" : "en-US").format(count)
     : String(count);
 
   return pattern
