@@ -1,5 +1,6 @@
 "use client";
 
+import { printElement } from "@/lib/print/print-element";
 import React, { useState } from "react";
 import {
   Printer,
@@ -68,9 +69,17 @@ export function InvoicePrintActions({
     setLastPrintedAt(new Date());
     if (onPrintThermal) {
       onPrintThermal();
-    } else {
-      window.print();
+      return;
     }
+    // Print the receipt alone at 80mm: window.print() printed the page
+    // behind the dialog, clipped to the dialog's scroll box.
+    const el = document.getElementById("thermal-receipt-printable");
+    if (!el) return;
+    printElement(el, {
+      pageCss:
+        "@page { size: 80mm auto; margin: 0; } html, body { width: 80mm !important; } body > * { width: 80mm !important; max-width: 80mm !important; margin: 0 !important; padding: 3mm !important; border: none !important; }",
+      title: invoiceNumber || undefined,
+    }).catch((err) => console.error("Failed to print receipt:", err));
   };
 
   return (

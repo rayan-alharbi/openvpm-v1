@@ -121,7 +121,8 @@ export default function PetDetailPage() {
           },
           { staleTime: 0 }
         );
-      const { generateVaccinationCertificatePdf } = await import("@/lib/pdf");
+      const { generateVaccinationCertificatePdf, ensurePdfFonts } = await import("@/lib/pdf");
+      await ensurePdfFonts();
       const certificateTimeZone = certificate.practice.timezone;
       generateVaccinationCertificatePdf({
         practiceName: certificate.practice.name,

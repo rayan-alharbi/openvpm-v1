@@ -88,6 +88,7 @@ vi.mock("@/lib/pdf/saudi-invoice-pdf", () => ({
   generateSaudiCreditNotePdf: h.creditPdf,
   formatSaudiDateTime: () => "",
 }));
+vi.mock("@/lib/pdf/fonts", () => ({ ensurePdfFonts: async () => null }));
 
 import { PaymentDialog } from "../payment-dialog";
 import { CreditNoteDialog } from "../credit-note-dialog";
@@ -256,10 +257,11 @@ describe("D/E: SaudiInvoiceView", () => {
     expect(render({ invoice, practiceVatNumber: "300000000000003" })).toContain("TLV Base64");
   });
 
-  it("the credit-note PDF reverses the VAT charged even with no VAT number", () => {
+  it("the credit-note PDF reverses the VAT charged even with no VAT number", async () => {
     h.adjustments = [{ id: "22222222", amount: "23.00", reason: "r", createdAt: null }];
     render({ invoice });
-    h.buttons.find((b) => /PDF/.test(text(b.children)))!.onClick();
+    // The handler loads the PDF font before generating.
+    await h.buttons.find((b) => /PDF/.test(text(b.children)))!.onClick();
     expect((h.creditPdf.mock.calls as any[])[0][0]).toMatchObject({
       vatNumber: undefined,
       summary: { taxableSubtotal: 20, totalVat: 3, totalAmountDue: 23 },

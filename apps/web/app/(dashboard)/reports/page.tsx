@@ -198,7 +198,8 @@ async function downloadReportPdf({
     rows,
     emptyMessage,
   });
-  const { generateReportPdf } = await import("@/lib/pdf");
+  const { generateReportPdf, ensurePdfFonts } = await import("@/lib/pdf");
+  await ensurePdfFonts();
   generateReportPdf(sanitized).save(filename);
 }
 

@@ -2771,8 +2771,9 @@ function RecordsPageContent() {
                                   ]
                                     .filter(Boolean)
                                     .join(" ");
-                                  const { generatePrescriptionLabelPdf } =
+                                  const { generatePrescriptionLabelPdf, ensurePdfFonts } =
                                     await import("@/lib/pdf");
+                                  await ensurePdfFonts();
                                   generatePrescriptionLabelPdf({
                                     practiceName: recordsPracticeName,
                                     practicePhone:

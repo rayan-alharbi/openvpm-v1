@@ -26,10 +26,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { generateZatcaTlv } from "@/lib/pdf";
+import { printElement } from "@/lib/print/print-element";
 import { isValidSaudiVatNumber } from "@/lib/billing/zatca-qr";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { intlLocale, useTranslation } from "@/lib/i18n";
+
+// Page setup for the print frame, one per receipt format.
+const A4_PAGE_CSS = "@page { size: A4; margin: 12mm; } body > * { width: 100% !important; max-width: none !important; border: none !important; }";
+const THERMAL_PAGE_CSS =
+  "@page { size: 80mm auto; margin: 0; } html, body { width: 80mm !important; } body > * { width: 80mm !important; max-width: 80mm !important; margin: 0 !important; padding: 2mm !important; border: none !important; }";
 
 export interface ReceiptItem {
   id?: string;
@@ -165,14 +171,37 @@ export function ReceiptPreviewDialog({
     }
   }, [receipt]);
 
-  // Direct Print Handler: Dispatches to station-assigned thermal printer
+  // Print the receipt document on its own. window.print() printed the app
+  // around the dialog, and the receipt was clipped to the dialog's scroll box:
+  // the 80mm receipt stopped after its first item and the totals never printed.
+  const printReceiptDocument = async (which: "80mm" | "a4") => {
+    const el = document.getElementById(which === "a4" ? "pos-a4-invoice" : "pos-thermal-receipt");
+    if (!el) throw new Error(isAr ? "تعذر العثور على الإيصال للطباعة" : "Couldn't find the receipt to print");
+    await printElement(el, {
+      pageCss: which === "a4" ? A4_PAGE_CSS : THERMAL_PAGE_CSS,
+      title: receipt?.invoiceNumber,
+    });
+  };
+
+  // Show the 80mm receipt, then wait for it to render before printing.
+  const showThermal = async () => {
+    if (format === "80mm") return;
+    setFormat("80mm");
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  };
+
+  // Direct print: the station's receipt printer, 80mm. There is no print
+  // agent at the station, so the receipt goes through the browser's print
+  // dialog (the station printer is chosen there, or skipped with kiosk
+  // printing). The server call records the job and any reprint for audit;
+  // it can't see the printer, so its answer is not shown as "printed".
   const handleDirectPrint = async (forceReprint?: boolean) => {
     if (isPrintingRef.current || !receipt) return;
     isPrintingRef.current = true;
     setIsPrinting(true);
     setPrintStatus("sending");
     setPrintStatusMessage(
-      isAr ? "جارِ الإرسال إلى طابعة المحطة الحرارية..." : "Sending to the station thermal printer..."
+      isAr ? "جارِ تجهيز الإيصال الحراري للطباعة..." : "Preparing the 80mm receipt for printing..."
     );
 
     try {
@@ -187,42 +216,23 @@ export function ReceiptPreviewDialog({
           ? "إعادة طباعة إيصال من شاشة نقطة البيع"
           : undefined,
       });
-
-      if (result.status === "PRINTED") {
-        setPrintStatus("printed");
-        setPrintStatusMessage(
-          "تم تأكيد الطباعة بنجاح: استلم برنامج التشغيل الأمر وتم تفريغ طابور الطباعة."
-        );
-        setDriverConfirmation(result.driverConfirmation);
-        toast.success(
-          isAr
-            ? `تمت الطباعة بنجاح على طابعة المحطة: ${result.printerName}`
-            : `Printed on station printer: ${result.printerName}`
-        );
-        if (onPrintCompleted) onPrintCompleted();
-      } else if (result.status === "SENT_TO_SPOOLER") {
-        setPrintStatus("sent_to_spooler");
-        setPrintStatusMessage("أُرسل لطابور الطباعة بنجاح، بانتظار استجابة برنامج التشغيل.");
-        setDriverConfirmation(result.driverConfirmation);
-      } else if (result.status === "UNCONFIRMED") {
-        setPrintStatus("unconfirmed");
-        setPrintStatusMessage(
-          "أُرسل للطابعة لكن النتيجة غير مؤكدة (انقطع الرد من برنامج التشغيل). يرجى التحقق من خروج الورق."
-        );
-        setDriverConfirmation(result.driverConfirmation);
-        toast.warning(
-          isAr
-            ? "حالة الطباعة غير مؤكدة: انقطع الرد بعد الإرسال للطابعة."
-            : "Print status unconfirmed: the printer stopped responding after the job was sent."
-        );
-      } else {
-        setPrintStatus("failed");
-        setPrintStatusMessage(result.error || "فشل إرسال الإيصال إلى طابعة المحطة.");
-        toast.error(result.error || (isAr ? "فشل إرسال أمر الطباعة." : "Couldn't send the print job."));
+      if (!result.success && result.status === "FAILED") {
+        throw new Error(result.error || (isAr ? "فشل إرسال أمر الطباعة." : "Couldn't send the print job."));
       }
+
+      await showThermal();
+      await printReceiptDocument("80mm");
+      setPrintStatus("sent_to_spooler");
+      setDriverConfirmation(null);
+      setPrintStatusMessage(
+        isAr
+          ? "أُرسل الإيصال إلى نافذة الطباعة. تأكد من خروج الورق من طابعة المحطة."
+          : "The receipt went to the print dialog. Check that it came out of the station printer."
+      );
+      if (onPrintCompleted) onPrintCompleted();
     } catch (err: any) {
       setPrintStatus("failed");
-      setPrintStatusMessage(err.message || "حدث خطأ أثناء الاتصال بطابعة المحطة.");
+      setPrintStatusMessage(err.message || "حدث خطأ أثناء الطباعة.");
       toast.error(
         err.message || (isAr ? "حدث خطأ غير متوقع أثناء الطباعة المباشرة." : "Direct printing failed unexpectedly.")
       );
@@ -234,17 +244,23 @@ export function ReceiptPreviewDialog({
     }
   };
 
-  // Browser Fallback Print Handler
-  const handleBrowserPrint = () => {
+  // Browser print: whichever format is on screen (80mm receipt or A4 invoice).
+  const handleBrowserPrint = async () => {
     if (isPrintingRef.current) return;
     isPrintingRef.current = true;
     setIsPrinting(true);
     setPrintStatus("sending");
     try {
-      window.print();
+      await printReceiptDocument(format);
       setPrintStatus("sent_to_spooler");
-      setPrintStatusMessage("تم استدعاء أمر طباعة المتصفح.");
+      setPrintStatusMessage(
+        isAr ? "تم فتح نافذة طباعة المتصفح." : "The browser print dialog was opened."
+      );
       if (onPrintCompleted) onPrintCompleted();
+    } catch (err: any) {
+      setPrintStatus("failed");
+      setPrintStatusMessage(err.message || null);
+      toast.error(err.message || (isAr ? "تعذرت الطباعة" : "Couldn't print"));
     } finally {
       setTimeout(() => {
         isPrintingRef.current = false;
@@ -252,6 +268,21 @@ export function ReceiptPreviewDialog({
       }, 1500);
     }
   };
+
+  // Ctrl+P (Cmd+P) while the preview is open prints the receipt, not the app.
+  const browserPrintRef = useRef(handleBrowserPrint);
+  browserPrintRef.current = handleBrowserPrint;
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        void browserPrintRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open]);
 
   const handleCopyInvoiceNumber = async () => {
     if (!receipt) return;
@@ -300,49 +331,6 @@ export function ReceiptPreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* The dialog follows the UI language; the printed receipt itself stays Arabic RTL. */}
       <DialogContent className="sm:max-w-xl max-h-[95vh] overflow-y-auto" dir={dir}>
-        {/* Global Print Isolation Styles */}
-        <style jsx global>{`
-          @media print {
-            body * {
-              visibility: hidden !important;
-            }
-            #pos-thermal-receipt,
-            #pos-thermal-receipt *,
-            #pos-a4-invoice,
-            #pos-a4-invoice * {
-              visibility: visible !important;
-            }
-            #pos-a4-invoice {
-              position: fixed !important;
-              left: 0 !important;
-              top: 0 !important;
-              width: 100% !important;
-              max-width: none !important;
-              box-shadow: none !important;
-              border: none !important;
-            }
-            #pos-thermal-receipt {
-              position: fixed !important;
-              left: 0 !important;
-              top: 0 !important;
-              width: 80mm !important;
-              max-width: 80mm !important;
-              margin: 0 !important;
-              padding: 2mm !important;
-              box-shadow: none !important;
-              border: none !important;
-              background: #ffffff !important;
-              color: #000000 !important;
-            }
-          }
-        `}</style>
-        {/* Page size follows the selected format; a fixed 80mm page cut A4 invoices off. */}
-        <style>
-          {format === "a4"
-            ? "@media print { @page { size: A4; margin: 12mm; } }"
-            : "@media print { @page { size: 80mm auto; margin: 0; } }"}
-        </style>
-
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -706,7 +694,9 @@ export function ReceiptPreviewDialog({
                   <div className="text-base font-extrabold text-emerald-800">
                     {receipt.seller.arabicName}
                   </div>
-                  <div className="text-xs text-gray-600">{receipt.seller.name}</div>
+                  {receipt.seller.name !== receipt.seller.arabicName && (
+                    <div className="text-xs text-gray-600">{receipt.seller.name}</div>
+                  )}
                   {receipt.seller.vatNumber ? (
                   <div className="text-[11px] font-mono mt-1">
                     الرقم الضريبي: {receipt.seller.vatNumber}
@@ -714,8 +704,9 @@ export function ReceiptPreviewDialog({
                   ) : null}
                 </div>
                 <div className="text-end">
+                  {/* A sale to a buyer without a VAT number is a simplified (B2C) invoice. */}
                   <Badge className="bg-emerald-700 text-white font-bold">
-                    فاتورة ضريبية رسمية
+                    {receipt.buyer?.vatNumber ? "فاتورة ضريبية" : "فاتورة ضريبية مبسطة"}
                   </Badge>
                   <div className="text-[10px] font-mono text-gray-600 mt-1">
                     رقم الفاتورة: {receipt.invoiceNumber}

@@ -2112,7 +2112,8 @@ function VisitCloseout({
   async function downloadDischarge() {
     if (!data || !signedClinical) return;
     try {
-      const { generateDischargeInstructions } = await import("@/lib/pdf");
+      const { generateDischargeInstructions, ensurePdfFonts } = await import("@/lib/pdf");
+      await ensurePdfFonts();
       const followUpDate = closeout?.followUpScheduledAt
         ? new Date(closeout.followUpScheduledAt).toLocaleDateString("en-US", {
             year: "numeric",
@@ -2174,7 +2175,8 @@ function VisitCloseout({
   async function downloadHistoricalDischarge(amendment: HistoricalCloseout) {
     if (!data) return;
     try {
-      const { generateDischargeInstructions } = await import("@/lib/pdf");
+      const { generateDischargeInstructions, ensurePdfFonts } = await import("@/lib/pdf");
+      await ensurePdfFonts();
       const followUpDate = amendment.followUpScheduledAt
         ? new Date(amendment.followUpScheduledAt).toLocaleDateString("en-US", {
             year: "numeric",

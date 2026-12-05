@@ -5,6 +5,7 @@ import {
   generateZatcaTlv,
   drawQrCode,
 } from "./arabic";
+import { embedPdfFonts, getLoadedPdfFonts, type PdfFontSet } from "./fonts";
 
 export {
   containsArabic,
@@ -229,11 +230,33 @@ function renderText(
   text: string,
   x: number,
   y: number,
-  options?: Parameters<jsPDF["text"]>[3]
+  options?: Parameters<jsPDF["text"]>[3],
+  fit?: { maxWidth: number; fontSize: number; minFontSize?: number }
 ) {
   if (!text) return;
+  if (fit) {
+    // Shrink to fit, then cut with an ellipsis, so long names stay inside
+    // their space instead of running over neighbouring text.
+    const min = fit.minFontSize ?? Math.min(fit.fontSize, 9);
+    let size = fit.fontSize;
+    doc.setFontSize(size);
+    while (size > min && doc.getTextWidth(text) > fit.maxWidth) {
+      size -= 0.5;
+      doc.setFontSize(size);
+    }
+    text = truncateToWidth(doc, text, fit.maxWidth);
+  }
   const processed = containsArabic(text) ? formatArabicPdfText(text) : text;
   doc.text(processed, x, y, options);
+}
+
+function truncateToWidth(doc: jsPDF, text: string, maxWidth: number): string {
+  if (doc.getTextWidth(text) <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && doc.getTextWidth(`${cut}…`) > maxWidth) {
+    cut = cut.slice(0, -1);
+  }
+  return `${cut.trimEnd()}…`;
 }
 
 /**
@@ -253,42 +276,63 @@ function drawPawLogo(doc: jsPDF, x: number, y: number, size = 10) {
   doc.circle(cx + 3.3 * s, y + 4.7 * s, 1.15 * s, "F");
 }
 
-function normalizeVatCategoryLabel(category?: string, locale: "ar" | "en" | "bilingual" = "bilingual"): string {
+/**
+ * Short VAT column label. A standard-rated line shows the rate it was
+ * charged at: the label used to say 15% whatever the invoice charged.
+ */
+function normalizeVatCategoryLabel(
+  category?: string,
+  locale: "ar" | "en" | "bilingual" = "bilingual",
+  rate?: number | string
+): string {
   const cat = (category ?? "standard").toLowerCase().trim();
-  if (cat.includes("zero") || cat === "0%") {
-    return locale === "ar" ? "نسبة الصفر (0%)" : locale === "en" ? "Zero-rated (0%)" : "0% (نسبة الصفر)";
-  }
+  if (cat.includes("zero") || cat === "0%") return "0%";
   if (cat.includes("exempt") || cat.includes("معفى")) {
-    return locale === "ar" ? "معفى" : locale === "en" ? "Exempt" : "Exempt / معفى";
+    return locale === "ar" ? "معفى" : "Exempt";
   }
   if (cat.includes("oos") || cat.includes("scope") || cat.includes("خارج")) {
-    return locale === "ar" ? "خارج النطاق" : locale === "en" ? "Out of scope" : "OOS / خارج النطاق";
+    return locale === "ar" ? "خارج النطاق" : "OOS";
   }
-  return locale === "ar" ? "قياسي (15%)" : locale === "en" ? "Standard (15%)" : "15% (قياسي)";
+  const pct = Number(rate);
+  return Number.isFinite(pct) && rate !== undefined && rate !== "" ? `${formatRate(pct)}%` : "15%";
+}
+
+function formatRate(pct: number): string {
+  return Number.isInteger(pct) ? String(pct) : pct.toFixed(2).replace(/0+$/, "");
+}
+
+/** The single VAT rate an invoice charged, or null for none or a mix. */
+export function invoiceVatRate(items: SaudiInvoiceLineItem[]): number | null {
+  const rates = new Set<number>();
+  for (const item of items) {
+    const pct = Number(item.vatRate);
+    if (Number.isFinite(pct) && pct > 0) rates.add(pct);
+  }
+  return rates.size === 1 ? [...rates][0]! : null;
 }
 
 function getDocumentTitle(docType: SaudiInvoiceDocumentType, locale: "ar" | "en" | "bilingual" = "bilingual") {
   switch (docType) {
     case "credit_note":
       return {
-        main: locale === "ar" ? "إشعار دائن" : locale === "en" ? "CREDIT NOTE" : "إشعار دائن / CREDIT NOTE",
-        sub: locale === "bilingual" ? "إشعار دائن ضريبي معتمد" : "Tax Credit Note",
+        main: locale === "en" ? "CREDIT NOTE" : "إشعار دائن",
+        sub: locale === "ar" ? "إشعار دائن ضريبي" : "Tax Credit Note",
       };
     case "debit_note":
       return {
-        main: locale === "ar" ? "إشعار مدين" : locale === "en" ? "DEBIT NOTE" : "إشعار مدين / DEBIT NOTE",
-        sub: locale === "bilingual" ? "إشعار مدين ضريبي معتمد" : "Tax Debit Note",
+        main: locale === "en" ? "DEBIT NOTE" : "إشعار مدين",
+        sub: locale === "ar" ? "إشعار مدين ضريبي" : "Tax Debit Note",
       };
     case "simplified_tax_invoice":
       return {
-        main: locale === "ar" ? "فاتورة ضريبية مبسطة" : locale === "en" ? "SIMPLIFIED TAX INVOICE" : "فاتورة ضريبية مبسطة / SIMPLIFIED TAX INVOICE",
-        sub: locale === "bilingual" ? "فاتورة ضريبية مبسطة للأفراد (B2C)" : "Simplified Tax Invoice",
+        main: locale === "en" ? "SIMPLIFIED TAX INVOICE" : "فاتورة ضريبية مبسطة",
+        sub: locale === "ar" ? "للأفراد (B2C)" : "Simplified Tax Invoice (B2C)",
       };
     case "tax_invoice":
     default:
       return {
-        main: locale === "ar" ? "فاتورة ضريبية" : locale === "en" ? "TAX INVOICE" : "فاتورة ضريبية / TAX INVOICE",
-        sub: locale === "bilingual" ? "فاتورة ضريبية قياسية (B2B)" : "Standard Tax Invoice",
+        main: locale === "en" ? "TAX INVOICE" : "فاتورة ضريبية",
+        sub: locale === "ar" ? "فاتورة ضريبية قياسية (B2B)" : "Standard Tax Invoice (B2B)",
       };
   }
 }
@@ -297,19 +341,19 @@ function getStatusBadge(status: string) {
   const norm = status.toLowerCase();
   switch (norm) {
     case "paid":
-      return { label: "مدفوعة / PAID", color: COLOR_EMERALD };
+      return { label: "PAID / مدفوعة", color: COLOR_EMERALD };
     case "partially_paid":
-      return { label: "مدفوع جزئياً / PARTIAL", color: COLOR_AMBER };
+      return { label: "PARTIAL / مدفوع جزئياً", color: COLOR_AMBER };
     case "issued":
-      return { label: "صادرة / ISSUED", color: COLOR_TEAL };
+      return { label: "ISSUED / صادرة", color: COLOR_TEAL };
     case "draft":
-      return { label: "مسودة / DRAFT", color: COLOR_GRAY };
+      return { label: "DRAFT / مسودة", color: COLOR_GRAY };
     case "credited":
-      return { label: "إشعار دائن / CREDITED", color: COLOR_PURPLE };
+      return { label: "CREDITED / إشعار دائن", color: COLOR_PURPLE };
     case "overdue":
-      return { label: "متأخرة / OVERDUE", color: COLOR_RED };
+      return { label: "OVERDUE / متأخرة", color: COLOR_RED };
     case "void":
-      return { label: "ملغاة / VOID", color: COLOR_GRAY };
+      return { label: "VOID / ملغاة", color: COLOR_GRAY };
     default:
       return { label: status.toUpperCase(), color: COLOR_TEAL };
   }
@@ -319,12 +363,24 @@ function getStatusBadge(status: string) {
 // Main PDF Generator
 // ---------------------------------------------------------------------------
 
-export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
+export interface SaudiInvoicePdfOptions {
+  /**
+   * Arabic-capable font to embed. Defaults to the fonts loaded with
+   * loadPdfFonts(); without them Arabic text cannot be drawn.
+   */
+  fonts?: PdfFontSet | null;
+}
+
+export function generateSaudiInvoicePdf(
+  data: SaudiInvoicePdfData,
+  options: SaudiInvoicePdfOptions = {}
+): jsPDF {
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
     format: "a4",
   });
+  embedPdfFonts(doc, options.fonts !== undefined ? options.fonts : getLoadedPdfFonts());
 
   const locale = data.locale ?? "bilingual";
   const docType = data.documentType ?? "tax_invoice";
@@ -343,25 +399,16 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
     return y;
   };
 
-  // --- Header: Logo & Practice Info ------------------------------------------
-  drawPawLogo(doc, PAGE_MARGIN, y, 12);
-
-  doc.setFont(FONT, "bold");
-  doc.setFontSize(15);
-  setColor(doc, COLOR_TEAL);
-  renderText(doc, data.practiceName, PAGE_MARGIN + 16, y + 6);
-
-  if (data.practiceArabicName && data.practiceArabicName !== data.practiceName) {
-    doc.setFontSize(11);
-    setColor(doc, COLOR_DARK);
-    renderText(doc, data.practiceArabicName, PAGE_MARGIN + 16, y + 11);
-    y += 12;
-  } else {
-    y += 8;
-  }
-
-  // --- Document Title & Status Badge (Top Right) -----------------------------
+  // --- Document Title (Top Right) ---------------------------------------------
+  // Measured first so the practice name on the left never runs into it.
   const titles = getDocumentTitle(docType, locale);
+  doc.setFont(FONT, "normal");
+  doc.setFontSize(8);
+  const subWidth = doc.getTextWidth(titles.sub);
+  doc.setFont(FONT, "bold");
+  doc.setFontSize(13);
+  const titleWidth = Math.max(doc.getTextWidth(titles.main), subWidth);
+
   doc.setFont(FONT, "bold");
   doc.setFontSize(13);
   setColor(doc, COLOR_DARK);
@@ -371,6 +418,29 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
   doc.setFontSize(8);
   setColor(doc, COLOR_GRAY);
   renderText(doc, titles.sub, PAGE_WIDTH - PAGE_MARGIN, PAGE_MARGIN + 9, { align: "right" });
+
+  // --- Header: Logo & Practice Info ------------------------------------------
+  drawPawLogo(doc, PAGE_MARGIN, y, 12);
+
+  const nameX = PAGE_MARGIN + 16;
+  const nameMaxWidth = PAGE_WIDTH - PAGE_MARGIN - titleWidth - 6 - nameX;
+  doc.setFont(FONT, "bold");
+  setColor(doc, COLOR_TEAL);
+  renderText(doc, data.practiceName, nameX, y + 6, undefined, {
+    maxWidth: nameMaxWidth,
+    fontSize: 15,
+  });
+
+  if (data.practiceArabicName && data.practiceArabicName !== data.practiceName) {
+    setColor(doc, COLOR_DARK);
+    renderText(doc, data.practiceArabicName, nameX, y + 11, undefined, {
+      maxWidth: nameMaxWidth,
+      fontSize: 11,
+    });
+    y += 12;
+  } else {
+    y += 8;
+  }
 
   // Status Badge
   const badge = getStatusBadge(data.status);
@@ -402,12 +472,12 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
         ? `الرقم الضريبي (TIN): ${data.vatNumber}`
         : locale === "en"
         ? `VAT Reg No (TIN): ${data.vatNumber}`
-        : `الرقم الضريبي / Tax ID (VAT): ${data.vatNumber}`)
+        : `VAT No / الرقم الضريبي: ${data.vatNumber}`)
     : (locale === "ar"
         ? "منشأة غير مسجلة في ضريبة القيمة المضافة"
         : locale === "en"
         ? "Non-VAT Registered Facility"
-        : "منشأة غير مسجلة في ضريبة القيمة المضافة / Non-VAT Registered Facility");
+        : "Non-VAT Registered Facility / منشأة غير مسجلة في ضريبة القيمة المضافة");
   
   doc.setFont(FONT, "bold");
   setColor(doc, COLOR_DARK);
@@ -446,7 +516,26 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
   const halfWidth = (CONTENT_WIDTH - 6) / 2;
   const leftCardX = PAGE_MARGIN;
   const rightCardX = PAGE_MARGIN + halfWidth + 6;
-  const cardHeight = data.printedAt ? 40 : 34;
+  // Credit note reasons wrap under their label (two lines at most) instead
+  // of running into the value column.
+  const isCreditWithInfo = docType === "credit_note" && Boolean(data.creditNoteInfo);
+  const reasonText = isCreditWithInfo
+    ? data.creditNoteInfo!.reasonText ?? data.creditNoteInfo!.reasonCode ?? ""
+    : "";
+  doc.setFont(FONT, "normal");
+  doc.setFontSize(8);
+  const reasonLines: string[] = reasonText
+    ? doc.splitTextToSize(reasonText, halfWidth - 8)
+    : [];
+  if (reasonLines.length > 2) {
+    reasonLines.length = 2;
+    reasonLines[1] = truncateToWidth(doc, `${reasonLines[1]} …`, halfWidth - 8);
+  }
+  const metaRows =
+    (data.printedAt ? 1 : 0) +
+    (data.dueDate ? 1 : 0) +
+    (isCreditWithInfo ? 2 + (reasonLines.length ? 1 + reasonLines.length * 0.8 : 0) : 1);
+  const cardHeight = Math.max(34, 17 + metaRows * 5 + 2);
 
   // Left Box: Bill To / Client Details
   setFill(doc, COLOR_LIGHT_GRAY);
@@ -456,13 +545,16 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
   doc.setFont(FONT, "bold");
   doc.setFontSize(9);
   setColor(doc, COLOR_DARK);
-  const billToLabel = locale === "ar" ? "بيانات العميل / المشتري" : locale === "en" ? "CUSTOMER / BILL TO" : "بيانات العميل / Customer Details";
+  const billToLabel = locale === "ar" ? "بيانات العميل / المشتري" : locale === "en" ? "CUSTOMER / BILL TO" : "Customer Details / بيانات العميل";
   renderText(doc, billToLabel, leftCardX + 4, cardY + 5);
 
   doc.setFont(FONT, "normal");
   doc.setFontSize(8.5);
   setColor(doc, COLOR_DARK);
-  renderText(doc, data.clientName, leftCardX + 4, cardY + 11);
+  renderText(doc, data.clientName, leftCardX + 4, cardY + 11, undefined, {
+    maxWidth: halfWidth - 8,
+    fontSize: 8.5,
+  });
 
   setColor(doc, COLOR_GRAY);
   let clientY = cardY + 16;
@@ -471,13 +563,21 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
     clientY += 4;
   }
   if (data.clientAddress) {
-    renderText(doc, data.clientAddress, leftCardX + 4, clientY);
+    renderText(doc, data.clientAddress, leftCardX + 4, clientY, undefined, {
+      maxWidth: halfWidth - 8,
+      fontSize: 8.5,
+    });
     clientY += 4;
   }
   if (data.patientName) {
     doc.setFont(FONT, "italic");
     setColor(doc, COLOR_TEAL);
-    renderText(doc, `المريض / Patient: ${data.patientName}`, leftCardX + 4, clientY);
+    renderText(
+      doc,
+      locale === "ar" ? `المريض: ${data.patientName}` : `Patient / المريض: ${data.patientName}`,
+      leftCardX + 4,
+      clientY
+    );
   }
 
   // Right Box: Document Metadata & Date
@@ -519,7 +619,7 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
 
   if (data.dueDate) {
     const formattedDueDate = formatSaudiDateTime(data.dueDate);
-    renderText(doc, "Due Date / الاستحقاق:", rightCardX + 4, metaY);
+    renderText(doc, locale === "ar" ? "تاريخ الاستحقاق:" : "Due Date / الاستحقاق:", rightCardX + 4, metaY);
     renderText(doc, formattedDueDate, metaRightValX, metaY, { align: "right" });
     metaY += 5;
   }
@@ -535,70 +635,101 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
     doc.setFont(FONT, "normal");
     setColor(doc, COLOR_GRAY);
     const origDate = formatSaudiDateTime(data.creditNoteInfo.originalInvoiceDate);
-    renderText(doc, "Original Date / تاريخ الفاتورة الأصلية:", rightCardX + 4, metaY);
+    renderText(doc, "Original Date / التاريخ:", rightCardX + 4, metaY);
     renderText(doc, origDate, metaRightValX, metaY, { align: "right" });
     metaY += 5;
 
-    if (data.creditNoteInfo.reasonText || data.creditNoteInfo.reasonCode) {
-      const reason = data.creditNoteInfo.reasonText ?? data.creditNoteInfo.reasonCode ?? "";
-      renderText(doc, "Reason / سبب الإشعار:", rightCardX + 4, metaY);
-      renderText(doc, reason, metaRightValX, metaY, { align: "right" });
+    if (reasonLines.length) {
+      renderText(doc, locale === "ar" ? "سبب الإشعار:" : "Reason / سبب الإشعار:", rightCardX + 4, metaY);
+      setColor(doc, COLOR_DARK);
+      reasonLines.forEach((line, i) => {
+        renderText(doc, line, rightCardX + 4, metaY + 4 + i * 4);
+      });
     }
   } else {
-    renderText(doc, "العملة / Currency:", rightCardX + 4, metaY);
+    renderText(doc, locale === "ar" ? "العملة:" : "Currency / العملة:", rightCardX + 4, metaY);
     renderText(doc, currencyLabel, metaRightValX, metaY, { align: "right" });
   }
 
   y = cardY + cardHeight + 4;
 
   // --- Line Items Table ------------------------------------------------------
-  // Column definitions (Total width = 182mm)
+  // Column definitions (Total width = 182mm). Bilingual headers take two
+  // lines (English over Arabic): on one line they overflowed every column.
+  const colTitle = (en: string, ar: string): [string, string?] =>
+    locale === "ar" ? [ar] : locale === "en" ? [en] : [en, ar];
   const cols = {
-    desc: { x: PAGE_MARGIN, w: 56, align: "left" as const, title: "البند / Description" },
-    qty: { x: PAGE_MARGIN + 56, w: 16, align: "center" as const, title: "الكمية / Qty" },
-    price: { x: PAGE_MARGIN + 72, w: 24, align: "right" as const, title: "سعر الوحدة / Unit" },
-    discount: { x: PAGE_MARGIN + 96, w: 20, align: "right" as const, title: "الخصم / Disc" },
-    vatCat: { x: PAGE_MARGIN + 116, w: 20, align: "center" as const, title: "الضريبة / VAT" },
-    vatAmt: { x: PAGE_MARGIN + 136, w: 22, align: "right" as const, title: "مبلغ الضريبة / VAT" },
-    total: { x: PAGE_MARGIN + 158, w: 24, align: "right" as const, title: "الإجمالي / Total" },
+    desc: { x: PAGE_MARGIN, w: 70, title: colTitle("Description", "البند") },
+    qty: { x: PAGE_MARGIN + 70, w: 14, title: colTitle("Qty", "الكمية") },
+    price: { x: PAGE_MARGIN + 84, w: 22, title: colTitle("Unit Price", "سعر الوحدة") },
+    discount: { x: PAGE_MARGIN + 106, w: 18, title: colTitle("Discount", "الخصم") },
+    vatCat: { x: PAGE_MARGIN + 124, w: 16, title: colTitle("VAT %", "النسبة") },
+    vatAmt: { x: PAGE_MARGIN + 140, w: 20, title: colTitle("VAT", "الضريبة") },
+    total: { x: PAGE_MARGIN + 160, w: 22, title: colTitle("Total", "الإجمالي") },
   };
 
-  // Table Header
-  setFill(doc, COLOR_DARK);
-  doc.rect(PAGE_MARGIN, y, CONTENT_WIDTH, 7, "F");
-  doc.setFont(FONT, "bold");
-  doc.setFontSize(7.5);
-  doc.setTextColor(255, 255, 255);
+  const drawTableHeader = () => {
+    const headerHeight = locale === "bilingual" ? 9.5 : 7;
+    setFill(doc, COLOR_DARK);
+    doc.rect(PAGE_MARGIN, y, CONTENT_WIDTH, headerHeight, "F");
+    doc.setFont(FONT, "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(255, 255, 255);
+    const titleAt = (
+      col: { x: number; w: number; title: [string, string?] },
+      align: "left" | "center" | "right"
+    ) => {
+      const x =
+        align === "left" ? col.x + 2 : align === "center" ? col.x + col.w / 2 : col.x + col.w - 2;
+      const opts = align === "left" ? undefined : { align };
+      renderText(doc, col.title[0], x, y + 4.2, opts);
+      if (col.title[1]) renderText(doc, col.title[1], x, y + 8, opts);
+    };
+    titleAt(cols.desc, "left");
+    titleAt(cols.qty, "center");
+    titleAt(cols.price, "right");
+    titleAt(cols.discount, "right");
+    titleAt(cols.vatCat, "center");
+    titleAt(cols.vatAmt, "right");
+    titleAt(cols.total, "right");
+    y += headerHeight;
+  };
 
-  renderText(doc, cols.desc.title, cols.desc.x + 2, y + 4.8);
-  renderText(doc, cols.qty.title, cols.qty.x + cols.qty.w / 2, y + 4.8, { align: "center" });
-  renderText(doc, cols.price.title, cols.price.x + cols.price.w - 2, y + 4.8, { align: "right" });
-  renderText(doc, cols.discount.title, cols.discount.x + cols.discount.w - 2, y + 4.8, { align: "right" });
-  renderText(doc, cols.vatCat.title, cols.vatCat.x + cols.vatCat.w / 2, y + 4.8, { align: "center" });
-  renderText(doc, cols.vatAmt.title, cols.vatAmt.x + cols.vatAmt.w - 2, y + 4.8, { align: "right" });
-  renderText(doc, cols.total.title, cols.total.x + cols.total.w - 2, y + 4.8, { align: "right" });
-
-  y += 7;
+  drawTableHeader();
 
   // Table Body Rows
-  doc.setFont(FONT, "normal");
-  doc.setFontSize(8);
-
   for (let idx = 0; idx < data.items.length; idx++) {
     const item = data.items[idx]!;
-    y = checkSpace(8);
+    doc.setFont(FONT, "normal");
+    doc.setFontSize(8);
+
+    // Code & description wrap inside their column instead of running over
+    // the quantity and price columns.
+    const descText = item.code ? `[${item.code}] ${item.description}` : item.description;
+    const descLines: string[] = doc.splitTextToSize(descText, cols.desc.w - 4).slice(0, 3);
+    if (item.arabicDescription && item.arabicDescription !== item.description) {
+      descLines.push(...doc.splitTextToSize(item.arabicDescription, cols.desc.w - 4).slice(0, 2));
+    }
+    const rowHeight = Math.max(6.5, 2.5 + descLines.length * 3.6);
+
+    if (y + rowHeight > PAGE_HEIGHT - PAGE_MARGIN - 15) {
+      doc.addPage();
+      y = PAGE_MARGIN;
+      drawTableHeader();
+      doc.setFont(FONT, "normal");
+      doc.setFontSize(8);
+    }
 
     // Row alternating background
     if (idx % 2 === 1) {
       setFill(doc, "#f8fafc");
-      doc.rect(PAGE_MARGIN, y, CONTENT_WIDTH, 6.5, "F");
+      doc.rect(PAGE_MARGIN, y, CONTENT_WIDTH, rowHeight, "F");
     }
 
     setColor(doc, COLOR_DARK);
-
-    // Code & Description
-    const descText = item.code ? `[${item.code}] ${item.description}` : item.description;
-    renderText(doc, descText, cols.desc.x + 2, y + 4.5);
+    descLines.forEach((line, i) => {
+      renderText(doc, line, cols.desc.x + 2, y + 4.5 + i * 3.6);
+    });
 
     // Quantity (fractional support, e.g. 2.50)
     const qtyStr = typeof item.quantity === "number" ? String(item.quantity) : item.quantity;
@@ -610,8 +741,8 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
     // Discount
     renderText(doc, formatNumber2(item.discount ?? 0), cols.discount.x + cols.discount.w - 2, y + 4.5, { align: "right" });
 
-    // VAT Category (15%, 0%, Exempt, OOS)
-    const catLabel = normalizeVatCategoryLabel(item.vatCategory, "en");
+    // VAT rate charged (8%, 15%, 0%, Exempt, OOS)
+    const catLabel = normalizeVatCategoryLabel(item.vatCategory, locale, item.vatRate);
     renderText(doc, catLabel, cols.vatCat.x + cols.vatCat.w / 2, y + 4.5, { align: "center" });
 
     // VAT Amount in SAR
@@ -623,9 +754,9 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
     // Light row separator
     setDraw(doc, "#e2e8f0");
     doc.setLineWidth(0.2);
-    doc.line(PAGE_MARGIN, y + 6.5, PAGE_WIDTH - PAGE_MARGIN, y + 6.5);
+    doc.line(PAGE_MARGIN, y + rowHeight, PAGE_WIDTH - PAGE_MARGIN, y + rowHeight);
 
-    y += 6.5;
+    y += rowHeight;
   }
 
   y += 4;
@@ -746,51 +877,81 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
   const labelX = totalsBoxX + 4;
   const valX = totalsBoxX + totalsBoxWidth - 4;
 
-  const drawSummaryLine = (label: string, value: string, isBold = false, colorHex = COLOR_DARK, size = 8) => {
+  // Bilingual rows put the Arabic label under the English one; on a single
+  // line the pair ran into the amount column.
+  const drawSummaryLine = (
+    en: string,
+    ar: string,
+    value: string,
+    isBold = false,
+    colorHex = COLOR_DARK,
+    size = 8
+  ) => {
     doc.setFont(FONT, isBold ? "bold" : "normal");
     doc.setFontSize(size);
     setColor(doc, colorHex);
-    renderText(doc, label, labelX, sumY);
+    renderText(doc, locale === "ar" ? ar : en, labelX, sumY);
     renderText(doc, `${value} ${currency}`, valX, sumY, { align: "right" });
-    sumY += 5.2;
+    if (locale === "bilingual") {
+      doc.setFont(FONT, "normal");
+      doc.setFontSize(6.5);
+      setColor(doc, COLOR_GRAY);
+      renderText(doc, ar, labelX, sumY + 3.3);
+      sumY += 3.3;
+    }
+    sumY += 5;
   };
 
-  // Taxable Subtotal (15%)
-  drawSummaryLine("المجموع الخاضع للضريبة (15%) / Taxable Subtotal:", formatNumber2(data.summary.taxableSubtotal));
+  // The rate printed is the one the invoice charged (or none when lines
+  // carry different rates), not a fixed 15%.
+  const vatRate = invoiceVatRate(data.items);
+  const rateSuffix = vatRate !== null ? ` (${formatRate(vatRate)}%)` : "";
 
-  // Zero-rated Subtotal (0%)
-  if (data.summary.zeroRatedSubtotal !== undefined) {
-    drawSummaryLine("المجموع بنسبة الصفر (0%) / Zero-rated:", formatNumber2(data.summary.zeroRatedSubtotal));
+  drawSummaryLine(
+    `Taxable Subtotal${rateSuffix}`,
+    `المجموع الخاضع للضريبة${rateSuffix}`,
+    formatNumber2(data.summary.taxableSubtotal)
+  );
+
+  if (data.summary.zeroRatedSubtotal !== undefined && Number(data.summary.zeroRatedSubtotal) !== 0) {
+    drawSummaryLine("Zero-rated (0%)", "المجموع بنسبة الصفر (0%)", formatNumber2(data.summary.zeroRatedSubtotal));
   }
 
-  // Exempt Subtotal
-  if (data.summary.exemptSubtotal !== undefined) {
-    drawSummaryLine("المجموع المعفى / Exempt Subtotal:", formatNumber2(data.summary.exemptSubtotal));
+  if (data.summary.exemptSubtotal !== undefined && Number(data.summary.exemptSubtotal) !== 0) {
+    drawSummaryLine("Exempt Subtotal", "المجموع المعفى", formatNumber2(data.summary.exemptSubtotal));
   }
 
-  // Total VAT (15%)
-  drawSummaryLine("ضريبة القيمة المضافة (15%) / Total VAT:", formatNumber2(data.summary.totalVat), true, COLOR_TEAL);
+  drawSummaryLine(
+    `Total VAT${rateSuffix}`,
+    `ضريبة القيمة المضافة${rateSuffix}`,
+    formatNumber2(data.summary.totalVat),
+    true,
+    COLOR_TEAL
+  );
 
   // Separator line
   setDraw(doc, COLOR_BORDER);
-  doc.line(labelX, sumY - 1, valX, sumY - 1);
-  sumY += 2;
+  doc.line(labelX, sumY - 2.5, valX, sumY - 2.5);
+  sumY += 1.5;
 
   // Total Amount Due (Grand Total)
-  const dueTitle = docType === "credit_note"
-    ? "إجمالي الإشعار الدائن / Credit Total:"
-    : "المجموع الإجمالي المستحق / Total Due:";
-  drawSummaryLine(dueTitle, formatNumber2(data.summary.totalAmountDue), true, COLOR_DARK, 9.5);
+  const isCredit = docType === "credit_note";
+  drawSummaryLine(
+    isCredit ? "Credit Total" : "Total Due",
+    isCredit ? "إجمالي الإشعار الدائن" : "المجموع الإجمالي المستحق",
+    formatNumber2(data.summary.totalAmountDue),
+    true,
+    COLOR_DARK,
+    9.5
+  );
 
-  // Paid Amount
   if (data.summary.paidAmount !== undefined) {
-    drawSummaryLine("المبلغ المدفوع / Paid Amount:", formatNumber2(data.summary.paidAmount), false, COLOR_EMERALD);
+    drawSummaryLine("Paid Amount", "المبلغ المدفوع", formatNumber2(data.summary.paidAmount), false, COLOR_EMERALD);
   }
 
-  // Remaining Balance
   if (data.summary.remainingBalance !== undefined) {
     const balanceColor = parseFloat(formatNumber2(data.summary.remainingBalance)) > 0 ? COLOR_RED : COLOR_DARK;
-    drawSummaryLine("المبلغ المتبقي / Remaining Balance:", formatNumber2(data.summary.remainingBalance), true, balanceColor, 8.5);
+    drawSummaryLine("Remaining Balance", "المبلغ المتبقي", formatNumber2(data.summary.remainingBalance), true, balanceColor, 8.5);
   }
 
   // --- Footer / Terms & Conditions -------------------------------------------
@@ -800,10 +961,16 @@ export function generateSaudiInvoicePdf(data: SaudiInvoicePdfData): jsPDF {
   doc.setFontSize(7.5);
   setColor(doc, COLOR_GRAY);
 
-  const footerText = locale === "ar"
-    ? "هذه وثيقة تم إنشاؤها إلكترونياً وتعتبر صالحة ومطابقة لاشتراطات الفوترة الإلكترونية بالمملكة العربية السعودية."
-    : "This document was generated electronically and complies with Saudi ZATCA e-invoicing standards.";
-  renderText(doc, footerText, PAGE_WIDTH / 2, footerY, { align: "center" });
+  const footerAr =
+    "هذه وثيقة تم إنشاؤها إلكترونياً وفق اشتراطات الفوترة الإلكترونية في المملكة العربية السعودية.";
+  const footerEn =
+    "This document was generated electronically and complies with Saudi ZATCA e-invoicing standards.";
+  if (locale === "bilingual") {
+    renderText(doc, footerEn, PAGE_WIDTH / 2, footerY - 1.5, { align: "center" });
+    renderText(doc, footerAr, PAGE_WIDTH / 2, footerY + 2, { align: "center" });
+  } else {
+    renderText(doc, locale === "ar" ? footerAr : footerEn, PAGE_WIDTH / 2, footerY, { align: "center" });
+  }
 
   return doc;
 }

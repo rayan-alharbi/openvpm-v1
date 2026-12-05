@@ -839,7 +839,8 @@ export default function PatientDetailPage() {
       const vaccinations = vaccinationsResult.data;
       const soapNotes = soapNotesResult.data;
       const prescriptions = prescriptionsResult.data;
-      const { generateMedicalSummaryPdf } = await import("@/lib/pdf");
+      const { generateMedicalSummaryPdf, ensurePdfFonts } = await import("@/lib/pdf");
+      await ensurePdfFonts();
 
       generateMedicalSummaryPdf({
         practiceName: recordsPracticeName,
@@ -2603,6 +2604,7 @@ function VaccinationsTab({
         return;
       }
       const pdf = await import("@/lib/pdf");
+      await pdf.ensurePdfFonts();
       const generatedDate = formatClinicalDate(
         certificate.generatedAt,
         certificate.practice.timezone,

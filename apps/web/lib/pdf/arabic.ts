@@ -207,6 +207,8 @@ export function shapeArabic(text: string): string {
   return String.fromCharCode(...result);
 }
 
+const BRACKETS = new Set(["(", ")", "[", "]", "{", "}"]);
+
 function mirrorBracket(ch: string): string {
   switch (ch) {
     case "(":
@@ -278,12 +280,17 @@ export function reorderBidi(text: string): string {
         }
       }
       tokens.push({ type: "LTR", str: ltr });
+    } else if (BRACKETS.has(ch)) {
+      // Brackets are their own tokens so a pair can be resolved together.
+      tokens.push({ type: "NEUTRAL", str: ch });
+      i++;
     } else {
       let neutral = "";
       while (
         i < text.length &&
         !isArabicChar(text.charCodeAt(i)) &&
-        !/[0-9a-zA-Z]/.test(text[i]!)
+        !/[0-9a-zA-Z]/.test(text[i]!) &&
+        !BRACKETS.has(text[i]!)
       ) {
         neutral += text[i]!;
         i++;
@@ -292,17 +299,83 @@ export function reorderBidi(text: string): string {
     }
   }
 
-  // In RTL visual order:
-  // Reorder tokens from right to left
-  const visualTokens = tokens.reverse().map((token) => {
-    if (token.type === "RTL" || token.type === "NEUTRAL") {
-      return Array.from(token.str).map(mirrorBracket).reverse().join("");
+  // Paragraph direction follows the first strong character, so a label that
+  // starts in English ("Invoice No / رقم الفاتورة") reads left to right and
+  // one that starts in Arabic reads right to left.
+  const firstStrong = tokens.find((t) => t.type !== "NEUTRAL");
+  const base: "RTL" | "LTR" = firstStrong?.type === "LTR" ? "LTR" : "RTL";
+
+  // A bracket pair takes one direction for both halves (the Unicode BiDi
+  // bracket rule, simplified): the paragraph direction when the content holds
+  // text of that direction, otherwise the content's direction when the text
+  // before the opening bracket has it too. "الرقم الضريبي (TIN)" then keeps
+  // its brackets around TIN instead of scattering them.
+  const strongBefore = (idx: number): Token["type"] => {
+    for (let p = idx - 1; p >= 0; p--) {
+      if (tokens[p]!.type !== "NEUTRAL") return tokens[p]!.type;
     }
-    // LTR segments (numbers, decimals, Latin text) retain their internal left-to-right reading order
-    return token.str;
+    return base;
+  };
+  const openers: number[] = [];
+  for (let idx = 0; idx < tokens.length; idx++) {
+    const str = tokens[idx]!.str;
+    if (tokens[idx]!.type !== "NEUTRAL") continue;
+    if (str === "(" || str === "[" || str === "{") {
+      openers.push(idx);
+    } else if ((str === ")" || str === "]" || str === "}") && openers.length) {
+      const open = openers.pop()!;
+      const inner = tokens.slice(open + 1, idx).map((t) => t.type);
+      if (!inner.some((t) => t !== "NEUTRAL")) continue;
+      const opposite = base === "RTL" ? "LTR" : "RTL";
+      const dir = inner.includes(base)
+        ? base
+        : strongBefore(open) === opposite
+          ? opposite
+          : base;
+      tokens[open] = { type: dir, str: tokens[open]!.str };
+      tokens[idx] = { type: dir, str: str };
+    }
+  }
+
+  // Neutrals (spaces, slashes, colons) between two runs of the same direction
+  // take that direction; otherwise they take the paragraph direction. Without
+  // this, "Invoice No" printed as "No Invoice" inside a bilingual label.
+  const resolved = tokens.map((token, idx) => {
+    if (token.type !== "NEUTRAL") return token;
+    let prev: Token["type"] = base;
+    for (let p = idx - 1; p >= 0; p--) {
+      if (tokens[p]!.type !== "NEUTRAL") {
+        prev = tokens[p]!.type;
+        break;
+      }
+    }
+    let next: Token["type"] = base;
+    for (let n = idx + 1; n < tokens.length; n++) {
+      if (tokens[n]!.type !== "NEUTRAL") {
+        next = tokens[n]!.type;
+        break;
+      }
+    }
+    return { type: prev === next ? prev : base, str: token.str };
   });
 
-  return visualTokens.join("");
+  // Merge into directional runs.
+  const runs: Token[] = [];
+  for (const token of resolved) {
+    const last = runs[runs.length - 1];
+    if (last && last.type === token.type) last.str += token.str;
+    else runs.push({ type: token.type, str: token.str });
+  }
+
+  // RTL runs are drawn reversed, with brackets mirrored; LTR runs (Latin
+  // words, numbers, dates) keep their reading order.
+  const visualRun = (run: Token) =>
+    run.type === "RTL"
+      ? Array.from(run.str).map(mirrorBracket).reverse().join("")
+      : run.str;
+
+  const ordered = base === "RTL" ? runs.reverse() : runs;
+  return ordered.map(visualRun).join("");
 }
 
 /**
