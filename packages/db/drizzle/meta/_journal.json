@@ -892,6 +892,13 @@
       "breakpoints": true
     },
     {
+      "idx": 127,
+      "version": "7",
+      "when": 1795466823514,
+      "tag": "0127_catalog_inventory_products",
+      "breakpoints": true
+    },
+    {
       "idx": 128,
       "version": "7",
       "when": 1796429974645,
