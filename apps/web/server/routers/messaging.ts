@@ -11,7 +11,9 @@ import {
   smsSuppressions,
   practices,
 } from "@openpims/db";
+import { db as rootDb } from "@openpims/db/client";
 import type { Database } from "@openpims/db/client";
+import { withSystem } from "@/lib/tenant-db";
 import { usageForPractice, currentPeriodMonth } from "@/lib/billing/usage";
 import { billingEnforced, getPlan } from "@/lib/billing/plans";
 import { normalizeE164 } from "@/lib/messaging";
@@ -1462,7 +1464,12 @@ export const messagingRouter = createRouter({
         if (failureRecordAllowed && e164) {
           const failureE164 = e164;
           try {
-            await ctx.db.transaction(async (tx) => {
+            // The recovery record must outlive this failed request, whose
+            // tenant transaction does not commit once the error below is
+            // thrown. Commit it through the root pool, like the attempt gate.
+            // The failed savepoint above already released its advisory lock
+            // and row locks, so this separate transaction cannot wait on it.
+            await withSystem(rootDb, async (tx) => {
               // Serialize compensation with a retry. If the retry won the lock
               // and completed first, its durable sender owns the resources and
               // must never be deleted or overwritten by this older attempt.
