@@ -171,6 +171,9 @@ describe("Saudi Unified Catalog Acceptance Criteria (Against Real PostgreSQL)", 
         .delete(schema.catalogItems)
         .where(eq(schema.catalogItems.practiceId, PRACTICE_ID));
       await db
+        .delete(schema.products)
+        .where(eq(schema.products.practiceId, PRACTICE_ID));
+      await db
         .delete(schema.clients)
         .where(eq(schema.clients.practiceId, PRACTICE_ID));
       await db
