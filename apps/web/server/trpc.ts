@@ -7,6 +7,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { authOptions } from "@/lib/auth";
 import { nextAuthSecretRejected } from "@/lib/auth-secret";
 import { recordAuditLog } from "@/lib/audit";
+import { supervisorApprovalReason } from "@/lib/pos/supervisor-approval-errors";
 import { db } from "@openpims/db/client";
 import type { Database } from "@openpims/db/client";
 import { withTenant, withSystem } from "@/lib/tenant-db";
@@ -242,6 +243,8 @@ const t = initTRPC.context<TRPCContext>().create({
         ...shape.data,
         zodError:
           error.cause instanceof ZodError ? error.cause.flatten() : null,
+        // Lets a screen tell "ask a supervisor" apart from other refusals.
+        reason: supervisorApprovalReason(error),
       },
     };
   },

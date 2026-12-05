@@ -26,10 +26,14 @@ import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { BILLING_ROLES } from "../lib/billing-roles";
 import {
   POS_APPROVER_ROLES,
+  listSupervisorApprovers,
+  recordSupervisorApproval,
+  supervisorApprovalRequiredError,
   verifySupervisorApproval,
+  type VerifiedSupervisorApproval,
 } from "@/lib/pos/supervisor-approval";
 
-/** Cashier credit notes above 500 SAR need a supervisor. */
+/** Credit notes above 500 SAR need a supervisor unless an approver issues them. */
 const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
 
 /** A keyless credit note identical to one issued this recently is a double-submit. */
@@ -308,6 +312,10 @@ export const saudiBillingRouter = createRouter({
       // Segregation of Duties: anyone who cannot approve discounts themselves
       // needs manager/admin authorization above the limit.
       const role = (user as any).role;
+      let discountApproval: {
+        approval: VerifiedSupervisorApproval;
+        details: Record<string, unknown>;
+      } | null = null;
       if (!POS_APPROVER_ROLES.has(role)) {
         let totalGrossSar = 0;
         let totalDiscountSar = 0;
@@ -336,23 +344,25 @@ export const saudiBillingRouter = createRouter({
         const exceedsPercent = discountPercent > 10;
         const exceedsAmount = totalDiscountSar > 100;
 
-        const approved =
-          (exceedsPercent || exceedsAmount) && input.supervisorOverride
-            ? Boolean(
-                await verifySupervisorApproval(ctx.db, {
-                  practiceId: user.practiceId,
-                  actorId: user.id,
-                  supervisorId: input.supervisorOverride.supervisorId,
-                  supervisorPin: input.supervisorOverride.supervisorPin,
-                }),
-              )
-            : false;
-        if ((exceedsPercent || exceedsAmount) && !approved) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
+        if (exceedsPercent || exceedsAmount) {
+          if (!input.supervisorOverride) {
+            throw supervisorApprovalRequiredError(
               "Discounts exceeding cashier limit (10% or 100 SAR) require manager or admin authorization.",
+            );
+          }
+          const approval = await verifySupervisorApproval(ctx.db, {
+            practiceId: user.practiceId,
+            actorId: user.id,
+            supervisorId: input.supervisorOverride.supervisorId,
+            supervisorPin: input.supervisorOverride.supervisorPin,
           });
+          discountApproval = {
+            approval,
+            details: {
+              discountSar: totalDiscountSar.toFixed(2),
+              discountPercent: Number(discountPercent.toFixed(2)),
+            },
+          };
         }
       }
 
@@ -437,6 +447,17 @@ export const saudiBillingRouter = createRouter({
           taxRate: (calcLine.rateBasisPoints / 10000).toFixed(4),
           taxAmount: calcLine.taxSar,
           grossAmount: calcLine.grossLineAmountSar,
+        });
+      }
+
+      if (discountApproval) {
+        await recordSupervisorApproval(ctx.db, {
+          practiceId,
+          actorId: user.id,
+          approval: discountApproval.approval,
+          entityType: "invoice",
+          entityId: invoiceId,
+          details: discountApproval.details,
         });
       }
 
@@ -922,27 +943,22 @@ export const saudiBillingRouter = createRouter({
       // The limit is checked on the computed total, so it applies no matter
       // whether the amount came from `amount` or from credit lines. It binds
       // every role that cannot approve credit notes itself.
+      let creditApproval: VerifiedSupervisorApproval | null = null;
       if (
         !POS_APPROVER_ROLES.has(role) &&
         creditTotals.creditedTotalHalalas > MAX_CASHIER_CREDIT_NOTE_HALALAS
       ) {
-        const approved = input.supervisorOverride
-          ? Boolean(
-              await verifySupervisorApproval(ctx.db, {
-                practiceId,
-                actorId: user.id,
-                supervisorId: input.supervisorOverride.supervisorId,
-                supervisorPin: input.supervisorOverride.supervisorPin,
-              }),
-            )
-          : false;
-        if (!approved) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "Credit notes over 500 SAR need supervisor approval.",
-          });
+        if (!input.supervisorOverride) {
+          throw supervisorApprovalRequiredError(
+            "Credit notes over 500 SAR need supervisor approval.",
+          );
         }
+        creditApproval = await verifySupervisorApproval(ctx.db, {
+          practiceId,
+          actorId: user.id,
+          supervisorId: input.supervisorOverride.supervisorId,
+          supervisorPin: input.supervisorOverride.supervisorPin,
+        });
       }
 
       // 4. Validate cumulative credit totals do not exceed invoice
@@ -1041,6 +1057,20 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
+      if (creditApproval) {
+        await recordSupervisorApproval(ctx.db, {
+          practiceId,
+          actorId: user.id,
+          approval: creditApproval,
+          entityType: "saudi_credit_note",
+          entityId: creditNoteId,
+          details: {
+            invoiceId: invoice.id,
+            totalHalalas: creditTotals.creditedTotalHalalas,
+          },
+        });
+      }
+
       const { balanceHalalas } = await applyCreditNoteToBalance(ctx.db, {
         creditNoteId,
         creditNoteNumber: creditNote.creditNoteNumber,
@@ -1097,6 +1127,20 @@ export const saudiBillingRouter = createRouter({
    * 5. getInvoice
    * Returns invoice with all lines, payment ledger entries, credit notes, and tax category breakdown.
    */
+  /**
+   * Admins and managers who can approve an over-limit discount or credit
+   * note, for the supervisor-PIN prompt. Never returns PIN hashes.
+   */
+  listApprovers: protectedProcedure
+    .use(requireRole(...BILLING_ROLES))
+    .query(async ({ ctx }) => {
+      const user = ctx.session?.user;
+      if (!user) {
+        throw new TRPCError({ code: "UNAUTHORIZED" });
+      }
+      return listSupervisorApprovers(ctx.db, user.practiceId);
+    }),
+
   getInvoice: protectedProcedure
     .input(
       z.object({

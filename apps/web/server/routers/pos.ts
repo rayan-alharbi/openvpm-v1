@@ -70,6 +70,7 @@ import { generateSimplifiedInvoiceTlvQr } from "@/lib/pos/zatca-compliance";
 import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
 import {
   POS_APPROVER_ROLES,
+  listSupervisorApprovers,
   verifySupervisorApproval,
 } from "@/lib/pos/supervisor-approval";
 import { rateLimit } from "@/lib/rate-limit";
@@ -134,33 +135,9 @@ export const posRouter = createRouter({
    * Supervisors who can approve over-limit discounts and refunds, with
    * whether they have enrolled a PIN. Never returns PIN hashes.
    */
-  listApprovers: posRefundProcedure.query(async ({ ctx }) => {
-    const [practice] = await ctx.db
-      .select({ settings: practices.settings })
-      .from(practices)
-      .where(eq(practices.id, ctx.practiceId))
-      .limit(1);
-    const pins = ((practice?.settings as Record<string, unknown> | null)
-      ?.supervisorPins ?? {}) as Record<string, unknown>;
-    const rows = await ctx.db
-      .select({
-        id: users.id,
-        name: users.name,
-        role: users.role,
-        isSuspended: users.isSuspended,
-      })
-      .from(users)
-      .where(eq(users.practiceId, ctx.practiceId));
-    return rows
-      .filter((u) => !u.isSuspended && SUPERVISOR_ROLES.has(u.role))
-      .map((u) => ({
-        id: u.id,
-        name: u.name,
-        role: u.role,
-        hasPin: typeof pins[u.id] === "string",
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }),
+  listApprovers: posRefundProcedure.query(({ ctx }) =>
+    listSupervisorApprovers(ctx.db, ctx.practiceId)
+  ),
 
   /**
    * Checks a supervisor's PIN at the counter so the cashier gets an answer
