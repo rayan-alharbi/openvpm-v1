@@ -799,6 +799,26 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
       expect(invoiceAfterCredit.status).toBe("credited");
     });
 
+    it("holds non-approver roles to the 500 SAR credit-note limit", async () => {
+      const draft = await caller.createDraftInvoice({
+        clientId: CLIENT_ID,
+        lines: [{ description: "Surgery", quantity: 1, unitPrice: "1000.00" }],
+      });
+      const issued = await caller.issueInvoice({ invoiceId: draft.id });
+
+      // The default caller is a veterinarian: allowed to raise credit notes,
+      // but not to approve a large one alone.
+      await expect(
+        caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "cancellation",
+          reasonText: "Procedure cancelled",
+          amount: "1150.00",
+          isTaxInclusive: true,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
     async function issueSimpleInvoice() {
       const draft = await caller.createDraftInvoice({
         clientId: CLIENT_ID,

@@ -779,5 +779,59 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
         expect(result).toBeDefined();
       },
     );
+
+    it("holds front desk staff to the same discount limit as a cashier", async () => {
+      await expect(
+        createCaller("front_desk").saudiBilling.createDraftInvoice({
+          clientId: CLIENT_ID,
+          discountPercent: 20,
+          lines: [
+            {
+              description: "Veterinary Grooming Service",
+              quantity: 1,
+              unitPrice: "200.00",
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("holds a veterinarian to the discount limit unless a supervisor approves", async () => {
+      const vet = createCaller("veterinarian");
+      const draft = {
+        clientId: CLIENT_ID,
+        discountPercent: 20,
+        lines: [
+          {
+            description: "Veterinary Grooming Service",
+            quantity: 1,
+            unitPrice: "200.00",
+          },
+        ],
+      };
+      await expect(vet.saudiBilling.createDraftInvoice(draft)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      const approved = await vet.saudiBilling.createDraftInvoice({
+        ...draft,
+        supervisorOverride: { supervisorId: MANAGER_ID, supervisorPin: "2468" },
+      });
+      expect(approved.id).toBeDefined();
+    });
+
+    it("lets a manager apply a large discount without a separate approval", async () => {
+      const result = await createCaller("manager").saudiBilling.createDraftInvoice({
+        clientId: CLIENT_ID,
+        discountPercent: 20,
+        lines: [
+          {
+            description: "Veterinary Grooming Service",
+            quantity: 1,
+            unitPrice: "200.00",
+          },
+        ],
+      });
+      expect(result.id).toBeDefined();
+    });
   });
 });

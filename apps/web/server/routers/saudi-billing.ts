@@ -24,7 +24,10 @@ import {
 import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { BILLING_ROLES } from "../lib/billing-roles";
-import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
+import {
+  POS_APPROVER_ROLES,
+  verifySupervisorApproval,
+} from "@/lib/pos/supervisor-approval";
 
 /** Cashier credit notes above 500 SAR need a supervisor. */
 const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
@@ -302,9 +305,10 @@ export const saudiBillingRouter = createRouter({
         }
       }
 
-      // Segregation of Duties: Cashier discount limits require manager/admin authorization
+      // Segregation of Duties: anyone who cannot approve discounts themselves
+      // needs manager/admin authorization above the limit.
       const role = (user as any).role;
-      if (role === "cashier") {
+      if (!POS_APPROVER_ROLES.has(role)) {
         let totalGrossSar = 0;
         let totalDiscountSar = 0;
 
@@ -915,10 +919,11 @@ export const saudiBillingRouter = createRouter({
         }
       }
 
-      // Cashier limit is checked on the computed total, so it applies no
-      // matter whether the amount came from `amount` or from credit lines.
+      // The limit is checked on the computed total, so it applies no matter
+      // whether the amount came from `amount` or from credit lines. It binds
+      // every role that cannot approve credit notes itself.
       if (
-        role === "cashier" &&
+        !POS_APPROVER_ROLES.has(role) &&
         creditTotals.creditedTotalHalalas > MAX_CASHIER_CREDIT_NOTE_HALALAS
       ) {
         const approved = input.supervisorOverride
