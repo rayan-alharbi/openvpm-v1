@@ -24,7 +24,6 @@ import {
 import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
-import { getCreditedSoFar } from "@/lib/billing/credit-notes";
 
 /** Cashier credit notes above 500 SAR need a supervisor. */
 const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
@@ -121,6 +120,7 @@ import {
   recordSaudiPayment,
   uniqueViolationConstraint,
 } from "@/lib/billing/saudi-payments";
+import { getCreditedSoFar } from "@/lib/billing/credit-notes";
 
 export {
   parseLineDiscountInput,
