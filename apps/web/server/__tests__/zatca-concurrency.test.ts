@@ -72,6 +72,7 @@ import {
 import { ZATCA_INITIAL_PREVIOUS_HASH } from "@openpims/db";
 import { generateZatcaKeyPair, generateTestZatcaCertificate } from "@/lib/billing/zatca-crypto";
 import { ZatcaClient } from "@/lib/billing/zatca-client";
+import { simulateOutboxClaim } from "@/lib/billing/__tests__/helpers/zatca-outbox-claim-mock";
 import { GET as getZatcaStatusRest, POST as postZatcaRest } from "@/app/api/v1/billing/zatca/route";
 
 /**
@@ -266,7 +267,7 @@ function createConcurrentZatcaDb() {
   function createTxDb(activeLocks: (() => void)[]) {
     const txDb: any = {
       _tables: tables,
-      execute: vi.fn(async () => []),
+      execute: vi.fn(async (query: any) => simulateOutboxClaim(tables.zatcaOutbox, query)),
       transaction: async (fn: any) => fn(txDb),
       select: () => {
         let currentTable: keyof typeof tables = "zatcaInvoices";
@@ -350,8 +351,8 @@ function createConcurrentZatcaDb() {
         const currentTable = getTableName(table);
         return {
           set: (patch: any) => ({
-            where: (condition: any) => ({
-              then: (onfulfilled: any) => {
+            where: (condition: any) => {
+              const apply = () => {
                 const conds = extractConditions(condition);
                 const rows = tables[currentTable].filter((r: any) =>
                   matchesConditions(r, conds, currentTable)
@@ -359,9 +360,13 @@ function createConcurrentZatcaDb() {
                 for (const r of rows) {
                   Object.assign(r, patch);
                 }
-                return Promise.resolve(rows).then(onfulfilled);
-              },
-            }),
+                return rows;
+              };
+              return {
+                returning: async () => apply(),
+                then: (onfulfilled: any) => Promise.resolve(apply()).then(onfulfilled),
+              };
+            },
           }),
         };
       },
@@ -371,7 +376,7 @@ function createConcurrentZatcaDb() {
 
   const rootDb: any = {
     _tables: tables,
-    execute: vi.fn(async () => []),
+    execute: vi.fn(async (query: any) => simulateOutboxClaim(tables.zatcaOutbox, query)),
     transaction: async (fn: any) => {
       const activeLocks: (() => void)[] = [];
       const tx = createTxDb(activeLocks);

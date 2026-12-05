@@ -1,6 +1,6 @@
 {
   "id": "9a8308d1-0125-480f-beb8-44572f0d02cf",
-  "prevId": "027675ff-5dd0-40a9-b57e-8afe7b6e83a9",
+  "prevId": "0240a24d-c667-4589-90a9-532533d2685c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -42845,6 +42845,24 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "zatca_invoice_id": {
+          "name": "zatca_invoice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "locked_by": {
+          "name": "locked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -42859,6 +42877,48 @@
             },
             {
               "expression": "next_retry_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "zatca_outbox_claim_idx": {
+          "name": "zatca_outbox_claim_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "next_retry_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "locked_until",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "zatca_outbox_zatca_invoice_idx": {
+          "name": "zatca_outbox_zatca_invoice_idx",
+          "columns": [
+            {
+              "expression": "zatca_invoice_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -42945,6 +43005,19 @@
           "tableTo": "invoices",
           "columnsFrom": [
             "invoice_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "zatca_outbox_zatca_invoice_id_zatca_invoices_id_fk": {
+          "name": "zatca_outbox_zatca_invoice_id_zatca_invoices_id_fk",
+          "tableFrom": "zatca_outbox",
+          "tableTo": "zatca_invoices",
+          "columnsFrom": [
+            "zatca_invoice_id"
           ],
           "columnsTo": [
             "id"
