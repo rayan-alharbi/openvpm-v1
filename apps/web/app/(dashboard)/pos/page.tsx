@@ -897,11 +897,15 @@ export default function PosPage() {
           sku: item.sku || undefined,
           barcode: item.barcode || undefined,
         })),
-        payments: payload.payments.map((p) => ({
+        payments: payload.payments.map((p, i, all) => ({
           method: p.method as any,
           amountHalalas: p.amountHalalas,
+          // The cash received belongs to one tender only: repeating it on
+          // every cash line would count the customer's money twice.
           tenderedHalalas:
-            p.method === "cash" && payload.cashReceivedSar
+            p.method === "cash" &&
+            payload.cashReceivedSar &&
+            all.findIndex((q) => q.method === "cash") === i
               ? Math.round(payload.cashReceivedSar * 100)
               : undefined,
           transactionRef: p.reference,
