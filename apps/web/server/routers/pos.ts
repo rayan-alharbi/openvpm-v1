@@ -218,7 +218,7 @@ export const posRouter = createRouter({
           message: "Your password is incorrect.",
         });
       }
-      const pinHash = hashSupervisorPin(input.pin);
+      const pinHash = await hashSupervisorPin(input.pin);
       // One atomic jsonb update so concurrent enrollments never drop a PIN.
       await ctx.db
         .update(practices)
@@ -686,9 +686,10 @@ export const posRouter = createRouter({
           const supId = verifiedApproval?.supervisorId ?? cashierId;
           const supRole = verifiedApproval?.supervisorRole ?? role ?? "admin";
           const ephemeralPin = randomBytes(16).toString("hex");
+          const ephemeralHash = await hashSupervisorPin(ephemeralPin);
           storedSupervisorPins = {
             ...configuredPins,
-            [supId]: hashSupervisorPin(ephemeralPin),
+            [supId]: ephemeralHash,
           };
           supervisorOverride = {
             supervisorId: supId,
