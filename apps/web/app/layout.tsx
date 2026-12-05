@@ -53,7 +53,7 @@ export default async function RootLayout({
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:start-4 focus:z-[100] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
         >
-          Skip to main content
+          {locale === "ar" ? "تخطَّ إلى المحتوى الرئيسي" : "Skip to main content"}
         </a>
         <Providers
           analyticsEnabled={process.env.VERCEL === "1"}

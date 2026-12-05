@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -113,6 +113,20 @@ const NEW_ACTIONS: NewAction[] = [
   },
 ];
 
+const noopSubscribe = () => () => {};
+
+/** "⌘K" on Apple platforms, "Ctrl K" elsewhere (the shortcut accepts both keys). */
+function useShortcutHint() {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () =>
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+        ? "⌘K"
+        : "Ctrl K",
+    () => "⌘K",
+  );
+}
+
 export function TopBar({
   onMenuOpen,
   onSearchOpen,
@@ -135,6 +149,7 @@ export function TopBar({
     ? NEW_ACTIONS.filter((action) => action.roles.includes(role))
     : [];
 
+  const shortcutHint = useShortcutHint();
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
 
@@ -206,8 +221,11 @@ export function TopBar({
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">{t.search.placeholder}</span>
-          <kbd className="ms-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground md:inline">
-            ⌘K
+          <kbd
+            dir="ltr"
+            className="ms-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground md:inline"
+          >
+            {shortcutHint}
           </kbd>
         </button>
 

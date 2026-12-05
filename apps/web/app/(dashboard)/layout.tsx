@@ -63,7 +63,7 @@ export default function DashboardLayout({
       <OnboardingJourneyProvider>
         <WelcomeProvider>
           <PendingLogoUpload />
-          <div className="flex h-screen overflow-hidden bg-surface">
+          <div className="flex h-dvh overflow-hidden bg-surface">
             <Sidebar className="hidden lg:flex" />
             {mobileNavOpen && (
               <div

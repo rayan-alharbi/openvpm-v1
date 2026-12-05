@@ -167,6 +167,27 @@ const descriptions: Record<string, string> = {
   "/reports": "Practice activity and financial reports",
   "/admin": "Practice administration, billing recovery, and operations",
 };
+/** Arabic tool descriptions for the Tools dialog, keyed like `descriptions`. */
+export const NAV_DESCRIPTIONS_AR: Record<string, string> = {
+  "/pos": "صندوق نقطة البيع ومطابقة الورديات والدفع السريع مع ضريبة القيمة المضافة",
+  "/farms": "المربّون والحيازات الزراعية والقطعان وسجل الثروة الحيوانية لدى الوزارة",
+  "/field-visits": "الزيارات الحقلية والفحوص السريرية للقطعان والعمل البيطري المتنقل",
+  "/records": "الملاحظات السريرية وسجلات المرضى",
+  "/lab-results": "مراجعة نتائج المختبر الواردة",
+  "/lab-orders": "إنشاء طلبات المختبر التشخيصية ومتابعتها",
+  "/lab-reports": "تقارير المختبر التشخيصية والاتجاهات السريرية",
+  "/catalog": "دليل موحّد للخدمات والمنتجات وباقات العيادة",
+  "/inventory": "المخزون والمنتجات والمستلزمات",
+  "/recalls": "تذكيرات التطعيم والمتابعات",
+  "/care-reminders": "الرعاية الوقائية القادمة",
+  "/migration-archive": "سجلات مستوردة من نظام آخر",
+  "/whiteboard": "الزيارات الجارية في العيادة",
+  "/agent": "اطلب المساعدة في أعمال العيادة",
+  "/controlled-substances": "سجلات الأدوية المراقبة والمساءلة عنها",
+  "/reports": "تقارير نشاط العيادة وتقاريرها المالية",
+  "/admin": "إدارة العيادة واسترداد الفوترة والعمليات",
+  "/offline/field.html": "حضّر الزيارات المنزلية واكتب الملاحظات واطبع الإيصالات دون اتصال",
+};
 const fieldItem: NavigationItem = {
   href: "/offline/field.html",
   label: "Offline Field",

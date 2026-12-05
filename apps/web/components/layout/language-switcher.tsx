@@ -28,12 +28,14 @@ export function LanguageSwitcher({
         aria-label={locale === "ar" ? "Switch to English" : "التبديل إلى العربية"}
         title={locale === "ar" ? "Switch to English" : "التبديل إلى العربية"}
         className={cn(
-          "inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded px-1.5 py-1",
+          "inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >
         <Globe className="h-3.5 w-3.5 shrink-0" />
-        <span>{locale === "ar" ? "English" : "العربية"}</span>
+        <span lang={locale === "ar" ? "en" : "ar"}>
+          {locale === "ar" ? "English" : "العربية"}
+        </span>
       </button>
     );
   }
@@ -50,7 +52,9 @@ export function LanguageSwitcher({
       )}
     >
       <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-      <span className="font-semibold">{locale === "ar" ? "English" : "العربية"}</span>
+      <span className="font-semibold" lang={locale === "ar" ? "en" : "ar"}>
+        {locale === "ar" ? "English" : "العربية"}
+      </span>
     </button>
   );
 }
