@@ -29,6 +29,9 @@ is missing, the dev server stops with setup instructions. Restart `pnpm dev`
 after changing the root env file. Production continues to use its deployment
 environment.
 
+`pnpm dev` compiles pages with Turbopack. If a page misbehaves only in local
+development, compare with webpack: `pnpm --filter @openpims/web dev:webpack`.
+
 ## Project Structure
 
 - `apps/web/` — Next.js product + dashboard and REST/tRPC APIs
