@@ -23,6 +23,7 @@ import {
 } from "@openpims/db";
 import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
+import { BILLING_ROLES } from "../lib/billing-roles";
 import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
 
 /** Cashier credit notes above 500 SAR need a supervisor. */
@@ -446,6 +447,7 @@ export const saudiBillingRouter = createRouter({
    * and do not duplicate sequence numbers.
    */
   issueInvoice: protectedProcedure
+    .use(requireRole(...BILLING_ROLES))
     .input(
       z.object({
         invoiceId: z.string().guid(),
@@ -648,6 +650,7 @@ export const saudiBillingRouter = createRouter({
    * Rejects silent edits or tampering.
    */
   recordPayment: protectedProcedure
+    .use(requireRole(...BILLING_ROLES))
     .input(
       z.object({
         invoiceId: z.string().guid(),
@@ -678,16 +681,7 @@ export const saudiBillingRouter = createRouter({
    * altering the issued invoice's lines. Calculates remaining balance adjustment or credit balance.
    */
   createCreditNote: protectedProcedure
-    .use(
-      requireRole(
-        "admin",
-        "manager",
-        "front_desk",
-        "accountant",
-        "cashier",
-        "veterinarian",
-      ),
-    )
+    .use(requireRole(...BILLING_ROLES))
     .input(
       z.object({
         invoiceId: z.string().guid(),

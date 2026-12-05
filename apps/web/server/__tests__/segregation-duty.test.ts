@@ -746,4 +746,38 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
       expect(["draft", "issued"]).toContain(result.status);
     });
   });
+
+  describe("4. Who may issue tax invoices and take payments (saudiBilling)", () => {
+    const NOT_BILLING_ROLES = ["technician", "lab_tech", "inventory_clerk", "viewer"];
+
+    it.each(NOT_BILLING_ROLES)("refuses %s recording a payment", async (role) => {
+      await expect(
+        createCaller(role).saudiBilling.recordPayment({
+          invoiceId: INVOICE_ID,
+          paymentMethod: "cash",
+          amount: "10.00",
+          idempotencyKey: `forbidden-${role}`,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it.each(NOT_BILLING_ROLES)("refuses %s issuing a tax invoice", async (role) => {
+      await expect(
+        createCaller(role).saudiBilling.issueInvoice({ invoiceId: INVOICE_ID }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it.each(["admin", "manager", "front_desk", "cashier", "accountant", "veterinarian"])(
+      "lets %s record a payment",
+      async (role) => {
+        const result = await createCaller(role).saudiBilling.recordPayment({
+          invoiceId: INVOICE_ID,
+          paymentMethod: "cash",
+          amount: "10.00",
+          idempotencyKey: `allowed-${role}`,
+        });
+        expect(result).toBeDefined();
+      },
+    );
+  });
 });
