@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { enqueueZatcaForInvoice } from "@/lib/billing/zatca-outbox";
 import {
   and,
   asc,
@@ -638,6 +639,14 @@ export const saudiBillingRouter = createRouter({
         });
       }
 
+      // The ZATCA document is created in this same transaction, from the
+      // invoice as just issued. Never fails the issue itself.
+      await enqueueZatcaForInvoice(ctx.db, {
+        practiceId,
+        invoiceId: invoice.id,
+        kind: "invoice",
+      });
+
       return await loadFullSaudiInvoice(invoice.id, practiceId, ctx.db);
     }),
 
@@ -1085,6 +1094,13 @@ export const saudiBillingRouter = createRouter({
             ),
           );
       }
+
+      await enqueueZatcaForInvoice(ctx.db, {
+        practiceId,
+        invoiceId: invoice.id,
+        kind: "credit_note",
+        creditNoteId,
+      });
 
       return {
         creditNote,

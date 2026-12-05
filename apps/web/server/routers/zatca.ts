@@ -11,6 +11,7 @@ import {
 } from "@/lib/billing/zatca-outbox";
 import { isValidSaudiVatNumber } from "@/lib/billing/saudi-invoice-snapshot";
 import { redactEgsUnit } from "../lib/zatca-redact";
+import { zatcaTrpcError } from "../lib/zatca-errors";
 
 /** Registering a device binds the clinic's tax identity: owners/managers only. */
 const zatcaAdminProcedure = protectedProcedure.use(requireRole("admin", "manager"));
@@ -167,20 +168,22 @@ export const zatcaRouter = createRouter({
     }),
 
   /**
-   * Issue a ZATCA invoice under transactional sequence locking.
+   * Issue a ZATCA invoice under transactional sequence locking. The document
+   * is built on the server from the stored invoice (or credit note); callers
+   * name the record, never its contents.
    */
   issueInvoice: zatcaBillingProcedure
     .input(
-      z.object({
-        egsUnitId: z.string().guid(),
-        invoiceId: z.string().guid(),
-        documentType: z.enum(["standard", "simplified", "credit_note", "debit_note"]),
-        subtype: z.string().max(32).optional(),
-        uuid: z.string().uuid().optional(),
-        invoiceNumber: z.string().trim().max(64).optional(),
-        ublInput: z.any().optional(),
-        rawXml: z.string().max(2_000_000).optional(),
-      })
+      z
+        .object({
+          egsUnitId: z.string().guid(),
+          invoiceId: z.string().guid(),
+          documentType: z.enum(["standard", "simplified", "credit_note", "debit_note"]),
+          creditNoteId: z.string().guid().optional(),
+          invoiceNumber: z.string().trim().max(64).optional(),
+          rawXml: z.string().max(2_000_000).optional(),
+        })
+        .strict()
     )
     .mutation(async ({ ctx, input }) => {
       try {
@@ -191,12 +194,8 @@ export const zatcaRouter = createRouter({
           },
           { db: ctx.db }
         );
-      } catch (err: any) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: err.message || "Failed to issue ZATCA invoice",
-          cause: err,
-        });
+      } catch (err) {
+        throw zatcaTrpcError(err, "issueInvoice");
       }
     }),
 });

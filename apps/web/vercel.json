@@ -59,6 +59,10 @@
       "schedule": "30 4 * * *"
     },
     {
+      "path": "/api/cron/zatca-outbox",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/auth-cleanup",
       "schedule": "45 4 * * *"
     },

@@ -80,6 +80,7 @@ import {
   BarcodeValidationError,
   type SupervisorOverrideCredentials,
 } from "./security-guards";
+import { enqueueZatcaForInvoice } from "@/lib/billing/zatca-outbox";
 
 // Re-export security guard errors for POS checkout consumers
 export {
@@ -989,6 +990,19 @@ async function runAtomicCheckout(
       shiftState.expectedCashHalalas = newExpectedCash;
       shiftState.totalSalesHalalas = newTotalSales;
       shiftState.totalNetHalalas = newTotalNet;
+    }
+
+    // The ZATCA Phase 2 document, in the sale's own transaction and last, so
+    // the device's counter lock is held for as short a time as possible. It
+    // never fails the sale: a document that cannot be created is recorded for
+    // operators instead.
+    if (db) {
+      await enqueueZatcaForInvoice(db, {
+        practiceId: input.practiceId,
+        invoiceId,
+        kind: "invoice",
+        simplified: true,
+      });
     }
 
     // ------------------------------------------------------------------------

@@ -24,6 +24,7 @@ export const CRON_HEARTBEAT_JOBS = [
   "conversion-reconcile",
   "sms-operations",
   "sms-provider-events",
+  "zatca-outbox",
 ] as const;
 
 export type CronHeartbeatJob = (typeof CRON_HEARTBEAT_JOBS)[number];

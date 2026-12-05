@@ -16,8 +16,25 @@ import { readJsonRequestBody } from "@/lib/request-json";
 import { db } from "@openpims/db/client";
 import { withTenant } from "@/lib/tenant-db";
 import { redactEgsUnit } from "@/server/lib/zatca-redact";
+import { publicZatcaError } from "@/server/lib/zatca-errors";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Issuing names the stored record only. The document's lines, amounts, seller
+ * and buyer are built on the server from the invoice, never from the body.
+ */
+const issueBodySchema = z
+  .object({
+    action: z.literal("issue"),
+    egsUnitId: z.string().uuid(),
+    invoiceId: z.string().uuid(),
+    documentType: z.enum(["standard", "simplified", "credit_note", "debit_note"]),
+    creditNoteId: z.string().uuid().optional(),
+    invoiceNumber: z.string().trim().max(64).optional(),
+    rawXml: z.string().max(2_000_000).optional(),
+  })
+  .strict();
 
 /**
  * GET /api/v1/billing/zatca
@@ -128,19 +145,18 @@ export async function POST(req: Request) {
     }
 
     if (action === "issue") {
-      if (!body?.egsUnitId || !body?.invoiceId || !body?.documentType) {
-        return apiError("egsUnitId, invoiceId, and documentType are required.", 400);
+      const parsed = issueBodySchema.safeParse({ ...body, action: "issue" });
+      if (!parsed.success) {
+        return apiError(
+          "Send egsUnitId, invoiceId and documentType (and creditNoteId for a credit note). Document contents are built from the stored invoice.",
+          400,
+        );
       }
+      const { action: _action, ...issue } = parsed.data;
 
       const result = await withTenant(db, auth.ctx.practiceId, (tx) => issueAndEnqueueZatcaInvoice({
+        ...issue,
         practiceId: auth.ctx.practiceId,
-        egsUnitId: body.egsUnitId,
-        invoiceId: body.invoiceId,
-        documentType: body.documentType,
-        subtype: body.subtype,
-        uuid: body.uuid,
-        invoiceNumber: body.invoiceNumber,
-        ublInput: body.ublInput,
       }, { db: tx }));
 
       return NextResponse.json({
@@ -150,7 +166,8 @@ export async function POST(req: Request) {
     }
 
     return apiError(`Unknown action: ${action}`, 400);
-  } catch (err: any) {
-    return apiError(err.message || "Failed to process ZATCA request", 500);
+  } catch (err) {
+    const safe = publicZatcaError(err, `rest:${action}`);
+    return apiError(safe.message, safe.status);
   }
 }

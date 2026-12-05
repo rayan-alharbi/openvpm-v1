@@ -552,7 +552,10 @@ describe("review fixes (PostgreSQL)", () => {
             const { value, error } = await settle(issueAndEnqueueZatcaInvoice(
               { practiceId, egsUnitId: unit.id, invoiceId: draft.id, documentType }, { db: tx }));
             expect(value).toBeUndefined();
-            expect(error.message).toMatch(/Missing: .*buyer/);
+            // A note is built only from its own stored record, which none of these have.
+            expect(error.message).toMatch(
+              documentType === "standard" ? /Missing: .*buyer/ : /Missing: .*stored (credit|debit) note/,
+            );
             expect(error.message).not.toContain(SANDBOX_VAT);
           }
         }));

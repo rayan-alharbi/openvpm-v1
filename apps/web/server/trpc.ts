@@ -553,18 +553,15 @@ export const protectedProcedure = t.procedure.use(
           },
         });
 
-        if (
-          (["patientNotes.create", "offline.saveSoapDraft", "offlineField.prepare", "offlineField.sync"].includes(path) ||
-            path.startsWith("labReports.")) &&
-          !result.ok
-        ) {
-          // tRPC returns errors as values; force rollback of the note and audit.
-          throw result.error;
-        }
-        if (path === "patients.merge" && !result.ok) {
-          // tRPC represents resolver exceptions as error results. Rethrowing
-          // here keeps the outer tenant transaction fail-closed and exposes
-          // the wrapped PostgreSQL cause to the narrow merge error mapper.
+        if (type === "mutation" && !result.ok) {
+          // tRPC returns resolver errors as values, so returning this result
+          // would COMMIT whatever the mutation wrote before it failed (stock
+          // taken for the first cart line of a sale that then ran out, a
+          // credit note for a refund refused late). Rethrow so the tenant
+          // transaction rolls back as a whole; the .catch mappers below still
+          // see the error, and tRPC reports it to the client unchanged.
+          // Anything that must survive a failure (attempt counters, recovery
+          // records) belongs in its own withSystem transaction.
           throw result.error;
         }
 
