@@ -545,6 +545,19 @@ describe("Saudi VAT and Financial Math Engine (Exact Halalas)", () => {
         ).toThrow(SaudiTaxCalculationError);
       });
 
+      it("keeps the units of an amount credited for a line, and refuses more than remain", () => {
+        const invoice = discounted();
+        const note = calculateSaudiCreditNoteTotals(invoice, [
+          { lineId: "a", quantityCredited: 1, creditAmountSar: "90.00", reasonCode: "return" },
+        ]);
+        expect(note.lines[0]).toMatchObject({ quantity: 1, subtotalHalalas: 9000, taxHalalas: 1350 });
+        expect(() =>
+          calculateSaudiCreditNoteTotals(invoice, [
+            { lineId: "a", quantityCredited: 2, quantityAlreadyCredited: 1, creditAmountSar: "90.00", reasonCode: "return" },
+          ]),
+        ).toThrow(SaudiTaxCalculationError);
+      });
+
       it("returns per-line figures that add up to the note totals", () => {
         const invoice = discounted();
         const note = calculateSaudiCreditNoteTotals(invoice, [

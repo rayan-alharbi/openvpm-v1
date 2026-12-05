@@ -24,6 +24,7 @@ import {
 import type { Database } from "@openpims/db/client";
 import { createRouter, protectedProcedure, requireRole } from "../trpc";
 import { verifySupervisorApproval } from "@/lib/pos/supervisor-approval";
+import { getCreditedSoFar } from "@/lib/billing/credit-notes";
 
 /** Cashier credit notes above 500 SAR need a supervisor. */
 const MAX_CASHIER_CREDIT_NOTE_HALALAS = 50_000;
@@ -51,7 +52,7 @@ import {
   calculateSaudiCreditNoteTotals,
   sarToHalalas,
   halalasToSar,
-  divideRoundHalfUp,
+  SaudiTaxCalculationError,
   type SaudiTaxCategory,
   type SaudiLineItemInput,
   type SaudiCreditNoteLineInput,
@@ -807,21 +808,57 @@ export const saudiBillingRouter = createRouter({
           isTaxInclusive: invoice.isTaxInclusive,
         },
       );
+      // Credit what each line actually charged. Issued lines store their
+      // total and VAT after the line discount and their share of the invoice
+      // discount; read those back instead of trusting a recalculation.
+      originalInvoiceTotals.lines = originalInvoiceTotals.lines.map((line, i) => {
+        const stored: any = originalDbLines[i];
+        if (!stored || Number(stored.grossAmount ?? 0) <= 0) return line;
+        const lineTotalHalalas = sarToHalalas(stored.total);
+        const taxHalalas = sarToHalalas(stored.taxAmount ?? "0");
+        return {
+          ...line,
+          lineTotalHalalas,
+          taxHalalas,
+          taxableBaseHalalas: lineTotalHalalas - taxHalalas,
+        };
+      });
+
+      // With a key the note id is derived from it; leave that note out so a
+      // retry recomputes the same figures and is recognised as a replay.
+      const creditNoteId = idempotencyKey
+        ? creditNoteIdForIdempotencyKey(practiceId, idempotencyKey)
+        : randomUUID();
+      // Only this invoice's notes that are neither void nor deleted.
+      const creditedSoFar = await getCreditedSoFar(ctx.db, {
+        practiceId,
+        invoiceId: invoice.id,
+        excludeCreditNoteId: idempotencyKey ? creditNoteId : undefined,
+      });
+      const alreadyCredited = (lineId?: string) =>
+        lineId ? creditedSoFar.byLine.get(lineId)?.quantity ?? 0 : 0;
 
       // 3. Build credit note line inputs for Saudi Tax Calculation Engine
       let creditLineInputs: SaudiCreditNoteLineInput[] = [];
 
       if (input.creditLines && input.creditLines.length > 0) {
-        creditLineInputs = input.creditLines.map((cl) => ({
-          lineId: cl.lineId || cl.originalInvoiceItemId,
-          lineIndex: cl.lineIndex,
-          quantityCredited: cl.quantity,
-          creditAmountSar: cl.creditAmount ? String(cl.creditAmount) : undefined,
-          taxCategory: cl.taxCategory,
-          isTaxInclusive: invoice.isTaxInclusive,
-          reasonCode: input.reasonCode,
-          reasonText: input.reasonText,
-        }));
+        creditLineInputs = input.creditLines.map((cl) => {
+          const lineId =
+            cl.lineId ||
+            cl.originalInvoiceItemId ||
+            (cl.lineIndex !== undefined ? originalDbLines[cl.lineIndex]?.id : undefined);
+          return {
+            lineId,
+            lineIndex: cl.lineIndex,
+            quantityCredited: cl.quantity,
+            quantityAlreadyCredited: alreadyCredited(lineId),
+            creditAmountSar: cl.creditAmount ? String(cl.creditAmount) : undefined,
+            taxCategory: cl.taxCategory,
+            isTaxInclusive: invoice.isTaxInclusive,
+            reasonCode: input.reasonCode,
+            reasonText: input.reasonText,
+          };
+        });
       } else if (input.amount !== undefined) {
         creditLineInputs = [
           {
@@ -833,29 +870,47 @@ export const saudiBillingRouter = createRouter({
           },
         ];
       } else {
-        creditLineInputs = originalDbLines.map((l: any) => ({
-          lineId: l.id,
-          quantityCredited: Number(l.quantity),
-          taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-          isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
-          reasonCode: input.reasonCode,
-          reasonText: input.reasonText,
-        }));
+        // Default: credit whatever is left of every line.
+        creditLineInputs = originalDbLines
+          .map((l: any) => ({
+            lineId: l.id,
+            quantityCredited:
+              (Math.round(Number(l.quantity) * 1000) -
+                Math.round(alreadyCredited(l.id) * 1000)) /
+              1000,
+            quantityAlreadyCredited: alreadyCredited(l.id),
+            taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
+            isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
+            reasonCode: input.reasonCode,
+            reasonText: input.reasonText,
+          }))
+          .filter((cl) => cl.quantityCredited > 0);
+        if (creditLineInputs.length === 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Every line of this invoice has already been credited.",
+          });
+        }
       }
 
-      const creditTotals = calculateSaudiCreditNoteTotals(
-        originalInvoiceTotals,
-        creditLineInputs,
-        sarToHalalas(invoice.paidAmount),
-      );
+      let creditTotals: ReturnType<typeof calculateSaudiCreditNoteTotals>;
+      try {
+        creditTotals = calculateSaudiCreditNoteTotals(
+          originalInvoiceTotals,
+          creditLineInputs,
+          sarToHalalas(invoice.paidAmount),
+        );
+      } catch (err) {
+        if (err instanceof SaudiTaxCalculationError) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        }
+        throw err;
+      }
 
       // Duplicate protection. With an idempotency key the credit note id is
       // derived from (practice, key), so a replay finds the same row and the
       // primary key rejects a concurrent duplicate. Without a key, an
       // identical credit note by the same user moments ago is a double-submit.
-      const creditNoteId = idempotencyKey
-        ? creditNoteIdForIdempotencyKey(practiceId, idempotencyKey)
-        : randomUUID();
       if (idempotencyKey) {
         const [existingByKey] = await ctx.db
           .select()
@@ -947,19 +1002,8 @@ export const saudiBillingRouter = createRouter({
       }
 
       // 4. Validate cumulative credit totals do not exceed invoice
-      const priorCreditNotes = await ctx.db
-        .select({ total: saudiCreditNotes.total })
-        .from(saudiCreditNotes)
-        .where(
-          and(
-            eq(saudiCreditNotes.practiceId, practiceId),
-            eq(saudiCreditNotes.originalInvoiceId, invoice.id),
-          ),
-        );
-      const priorCreditedHalalas = priorCreditNotes.reduce(
-        (sum: number, cn: { total: string }) => sum + sarToHalalas(cn.total),
-        0,
-      );
+      // Void and deleted notes no longer count against the invoice.
+      const priorCreditedHalalas = creditedSoFar.totalHalalas;
       if (
         priorCreditedHalalas + creditTotals.creditedTotalHalalas >
         sarToHalalas(invoice.total)
@@ -996,49 +1040,38 @@ export const saudiBillingRouter = createRouter({
         version: 1,
       });
 
-      // 7. Insert into saudiCreditNoteLines
-      for (const cl of creditLineInputs) {
-        const origLine = cl.lineId
-          ? originalTaxLines.find((l) => l.id === cl.lineId)
-          : undefined;
-        const lineCreditSar =
-          cl.creditAmountSar ??
-          (cl.quantityCredited && origLine
-            ? (Number(cl.quantityCredited) * Number(origLine.unitPriceSar)).toFixed(2)
-            : creditTotals.creditedTotalSar);
-        const taxCat = cl.taxCategory ?? origLine?.taxCategory ?? "standard_15";
-        const rateBp = taxCat === "standard_15" ? 1500 : 0;
-        const creditHal = sarToHalalas(lineCreditSar);
-        let baseHal = creditHal;
-        let taxHal = 0;
-        if (rateBp > 0) {
-          if (invoice.isTaxInclusive) {
-            baseHal = Number(divideRoundHalfUp(BigInt(creditHal) * 10000n, 11500n));
-            taxHal = creditHal - baseHal;
-          } else {
-            baseHal = creditHal;
-            taxHal = Number(divideRoundHalfUp(BigInt(baseHal) * BigInt(rateBp), 10000n));
-          }
-        }
-
+      // 7. Insert into saudiCreditNoteLines, straight from the per-line
+      // results, so the stored lines add up to the note exactly.
+      const linesTotalHalalas = creditTotals.lines.reduce(
+        (sum, l) => sum + l.totalHalalas,
+        0,
+      );
+      if (linesTotalHalalas !== creditTotals.creditedTotalHalalas) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Credit note lines do not add up to the credit note total.",
+        });
+      }
+      for (const line of creditTotals.lines) {
         await ctx.db.insert(saudiCreditNoteLines).values({
           id: randomUUID(),
           practiceId,
           creditNoteId,
-          originalInvoiceItemId: cl.lineId ?? null,
+          originalInvoiceItemId: line.lineId ?? null,
           description: `Credit: ${input.reasonCode} - ${input.reasonText}`,
-          quantity: cl.quantityCredited ?? 1,
-          unitPrice: String(origLine?.unitPriceSar ?? halalasToSar(baseHal)),
+          // 0 for a credit given as an amount: it returns no units.
+          quantity: line.quantity,
+          unitPrice: line.unitPriceSar,
           discount: "0.00",
-          subtotal: halalasToSar(baseHal),
-          taxRate: (rateBp / 10000).toFixed(4),
-          tax: halalasToSar(taxHal),
-          total: halalasToSar(creditHal),
-          subtotalHalalas: baseHal,
-          taxHalalas: taxHal,
-          totalHalalas: creditHal,
-          taxCategory: taxCat,
-          isTaxInclusive: invoice.isTaxInclusive,
+          subtotal: line.subtotalSar,
+          taxRate: (line.rateBasisPoints / 10000).toFixed(4),
+          tax: line.taxSar,
+          total: line.totalSar,
+          subtotalHalalas: line.subtotalHalalas,
+          taxHalalas: line.taxHalalas,
+          totalHalalas: line.totalHalalas,
+          taxCategory: line.taxCategory,
+          isTaxInclusive: line.isTaxInclusive,
         });
       }
 

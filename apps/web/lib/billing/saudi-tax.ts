@@ -966,6 +966,21 @@ export function calculateSaudiCreditNoteTotals(
       );
     }
 
+    if (!byQuantity && crLine.quantityCredited !== undefined && refLine) {
+      // An amount given with the units it covers: the units count as
+      // returned, so they cannot be credited again.
+      quantity = crLine.quantityCredited;
+      const remaining =
+        quantityToThousandths(refLine.quantity) -
+        quantityToThousandths(crLine.quantityAlreadyCredited ?? 0);
+      if (quantity <= 0 || quantityToThousandths(quantity) > remaining) {
+        throw new SaudiTaxCalculationError(
+          "invalid_quantity",
+          `Cannot credit ${quantity} unit(s): only ${Number(remaining) / 1000} remain on the original line.`,
+        );
+      }
+    }
+
     if (!Number.isSafeInteger(lineCreditHalalas) || lineCreditHalalas < 0) {
       throw new SaudiTaxCalculationError("unsupported_amount", "Credit amount must be a non-negative amount in halalas.");
     }

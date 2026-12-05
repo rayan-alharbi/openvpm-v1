@@ -29,7 +29,12 @@ export interface CreditedSoFar {
  */
 export async function getCreditedSoFar(
   db: CreditDb,
-  input: { practiceId: string; invoiceId: string },
+  input: {
+    practiceId: string;
+    invoiceId: string;
+    /** Leave this note out, e.g. the one an idempotent retry would replay. */
+    excludeCreditNoteId?: string;
+  },
 ): Promise<CreditedSoFar> {
   const notes: Array<{ id: string; status: string; totalHalalas: number | null; deletedAt?: Date | null }> =
     await db
@@ -43,7 +48,9 @@ export async function getCreditedSoFar(
         ),
       );
 
-  const counted = notes.filter((cn) => cn.status !== "void" && !cn.deletedAt);
+  const counted = notes.filter(
+    (cn) => cn.status !== "void" && !cn.deletedAt && cn.id !== input.excludeCreditNoteId,
+  );
   const result: CreditedSoFar = {
     totalHalalas: counted.reduce((sum, cn) => sum + Number(cn.totalHalalas ?? 0), 0),
     byLine: new Map(),
