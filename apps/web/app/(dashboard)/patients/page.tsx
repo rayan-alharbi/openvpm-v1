@@ -64,6 +64,31 @@ export default function PatientsPage() {
     };
     return labels[sex] ?? sex;
   }, [t.patients]);
+  const formatSpecies = useCallback(
+    (value: string | null): string | null => {
+      if (!value) return null;
+      const labels = t.patients.speciesLabels as
+        | Record<string, string | undefined>
+        | undefined;
+      return labels?.[value] ?? value;
+    },
+    [t.patients],
+  );
+  const formatStatus = useCallback(
+    (status: string | null): string =>
+      status === "active"
+        ? (t.patients.statusLabels?.active || "نشط")
+        : status === "deceased"
+          ? (t.patients.statusLabels?.deceased || "متوفى")
+          : (t.patients.statusLabels?.inactive || "غير نشط"),
+    [t.patients],
+  );
+  const statusBadgeClass = (status: string | null) =>
+    status === "active"
+      ? "border-success/20 bg-success-subtle text-success-subtle-foreground"
+      : status === "deceased"
+        ? "border-border/80 bg-muted text-muted-foreground"
+        : "border-warning/25 bg-warning-subtle text-warning-subtle-foreground";
   const canReviewDuplicates = session?.user?.role === "admin";
 
   const { data, isLoading, error, refetch } = trpc.patients.list.useQuery({
@@ -180,32 +205,31 @@ export default function PatientsPage() {
                 >
                   <span className="flex min-w-0 items-start justify-between gap-3">
                     <span className="min-w-0 truncate text-sm font-semibold text-foreground">
-                      <span className="mr-1.5" aria-hidden="true">
+                      <span className="me-1.5" aria-hidden="true">
                         {speciesEmoji[patient.species ?? "other"] ?? "🐾"}
                       </span>
                       {patient.name}
                     </span>
                     <span
-                      className={`inline-flex shrink-0 items-center rounded-full px-2 py-1 text-xs font-medium ${
-                        patient.status === "active"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : patient.status === "deceased"
-                            ? "bg-gray-100 text-gray-600"
-                            : "bg-amber-100 text-amber-700"
-                      }`}
+                      className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-medium ${statusBadgeClass(patient.status)}`}
                     >
-                      {patient.status ?? "active"}
+                      {formatStatus(patient.status)}
                     </span>
                   </span>
                   <span className="mt-2 block min-w-0 space-y-1 text-sm text-muted-foreground">
                     <span className="block truncate">
-                      {[patient.breed, patient.species]
+                      {[patient.breed, formatSpecies(patient.species)]
                         .filter(Boolean)
-                        .join(" · ") || "Breed and species not listed"}
+                        .join(" · ") ||
+                        (isAr
+                          ? "السلالة والفصيلة غير مسجلتين"
+                          : "Breed and species not listed")}
                     </span>
-                    <span className="block truncate">Owner: {ownerName}</span>
+                    <span className="block truncate">
+                      {t.patients.ownerHeader}: {ownerName}
+                    </span>
                     <span className="block text-xs">
-                      Sex: {formatSex(patient.sex)}
+                      {t.patients.sexHeader}: {formatSex(patient.sex)}
                     </span>
                   </span>
                 </button>
@@ -242,7 +266,7 @@ export default function PatientsPage() {
                     className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/30 transition-colors"
                   >
                     <td className="px-4 py-3 font-medium">
-                      <span className="me-1.5">
+                      <span className="me-1.5" aria-hidden="true">
                         {speciesEmoji[patient.species ?? "other"] ??
                           "\uD83D\uDC3E"}
                       </span>
@@ -267,19 +291,9 @@ export default function PatientsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
-                          patient.status === "active"
-                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-                            : patient.status === "deceased"
-                              ? "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
-                              : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
-                        }`}
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${statusBadgeClass(patient.status)}`}
                       >
-                        {patient.status === "active"
-                          ? (t.patients.statusLabels?.active || "نشط")
-                          : patient.status === "deceased"
-                            ? (t.patients.statusLabels?.deceased || "متوفى")
-                            : (t.patients.statusLabels?.inactive || "غير نشط")}
+                        {formatStatus(patient.status)}
                       </span>
                     </td>
                   </tr>

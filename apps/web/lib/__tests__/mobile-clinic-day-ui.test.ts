@@ -48,7 +48,9 @@ describe("mobile clinic-day UI", () => {
     expect(source).toContain('className="mt-6 space-y-3 sm:hidden"');
     expect(source).toContain("`Open patient ${patient.name}`");
     expect(source).toContain("`فتح ملف المريض ${patient.name}`");
-    expect(source).toContain("Owner: {ownerName}");
+    // Field labels come from the dictionary so the card reads in Arabic too.
+    expect(source).toContain("{t.patients.ownerHeader}: {ownerName}");
+    expect(source).toContain("{formatStatus(patient.status)}");
     expect(source).toContain(
       'className="mt-6 hidden overflow-x-auto rounded-lg border border-border sm:block"'
     );
