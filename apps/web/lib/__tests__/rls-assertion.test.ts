@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   hostedRlsRoleViolations,
@@ -93,5 +95,23 @@ describe("logRlsRoleCheckSkippedAtStartup", () => {
     logRlsRoleCheckSkippedAtStartup();
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("instrumentation import boundary", () => {
+  // Next.js compiles instrumentation.ts for the Edge runtime too. Webpack
+  // resolves every import() it can see, even behind a NEXT_RUNTIME check, so
+  // a module that reaches the database client (dotenv, node:fs, postgres)
+  // breaks `next build`. The startup log must come from an env-only module.
+  const webRoot = path.resolve(__dirname, "..", "..");
+
+  it("loads the startup skip warning from a module without database imports", () => {
+    const instrumentation = readFileSync(path.join(webRoot, "instrumentation.ts"), "utf8");
+    expect(instrumentation).not.toMatch(/["']@\/lib\/rls-assertion["']/);
+    expect(instrumentation).toMatch(/["']@\/lib\/rls-boot-flags["']/);
+
+    const flags = readFileSync(path.join(webRoot, "lib", "rls-boot-flags.ts"), "utf8");
+    const imports = [...flags.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
+    expect(imports).toEqual(["@/lib/env-bool"]);
   });
 });

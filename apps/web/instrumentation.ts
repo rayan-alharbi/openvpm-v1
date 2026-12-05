@@ -38,7 +38,9 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { logNextAuthSecretProblemAtStartup } = await import("@/lib/auth-secret");
   logNextAuthSecretProblemAtStartup();
-  const { logRlsRoleCheckSkippedAtStartup } = await import("@/lib/rls-assertion");
+  // Env-only module: the RLS role query (and its DB client) must stay out of
+  // the Edge instrumentation bundle, which webpack builds from these imports.
+  const { logRlsRoleCheckSkippedAtStartup } = await import("@/lib/rls-boot-flags");
   logRlsRoleCheckSkippedAtStartup();
 }
 

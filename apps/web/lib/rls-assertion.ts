@@ -1,35 +1,19 @@
 import { sql } from "drizzle-orm";
 import { db } from "@openpims/db/client";
 import type { Database } from "@openpims/db/client";
-import { envFlagEnabled } from "@/lib/env-bool";
+import { shouldAssertRlsRole } from "@/lib/rls-boot-flags";
+
+export {
+  logRlsRoleCheckSkippedAtStartup,
+  RLS_ROLE_CHECK_SKIPPED_MESSAGE,
+  shouldAssertRlsRole,
+} from "@/lib/rls-boot-flags";
 
 export interface HostedRlsRoleStatus {
   currentUser: string;
   rolBypassRls: boolean;
   rolSuper: boolean;
   ownsTenantTables: boolean;
-}
-
-// Row-Level Security only protects clinics from each other when the app
-// connects as a role that is not a superuser, has no BYPASSRLS, and does not
-// own the tenant tables. Self-hosted and on-prem installs need that as much as
-// the hosted service, so every production start checks it.
-export function shouldAssertRlsRole(): boolean {
-  if (envFlagEnabled("SKIP_RLS_BOOT_ASSERTION")) return false;
-  return (
-    process.env.NODE_ENV === "production" ||
-    envFlagEnabled("ENFORCE_RLS_BOOT_ASSERTION")
-  );
-}
-
-export const RLS_ROLE_CHECK_SKIPPED_MESSAGE =
-  "[openvpm] RLS role check skipped: tenant isolation relies on application filters only (SKIP_RLS_BOOT_ASSERTION=true).";
-
-/** One clear startup line when a production server opts out of the check. */
-export function logRlsRoleCheckSkippedAtStartup(): void {
-  if (process.env.NODE_ENV !== "production") return;
-  if (!envFlagEnabled("SKIP_RLS_BOOT_ASSERTION")) return;
-  console.warn(RLS_ROLE_CHECK_SKIPPED_MESSAGE);
 }
 
 export function hostedRlsRoleViolations(status: HostedRlsRoleStatus): string[] {
