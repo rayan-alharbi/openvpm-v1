@@ -52,7 +52,9 @@ import {
   RefundOperationError,
 } from "@/lib/pos/refund-engine";
 import {
-  defaultMadaProvider,
+  getMadaProvider,
+  MADA_NOT_CONFIGURED_MESSAGE,
+  MadaProviderNotConfiguredError,
   MadaUnverifiedPaymentError,
   MadaAuthorizationFailedError,
 } from "@/lib/pos/mada-provider";
@@ -808,6 +810,12 @@ export const posRouter = createRouter({
         ) {
           throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
         }
+        if (err instanceof MadaProviderNotConfiguredError) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: MADA_NOT_CONFIGURED_MESSAGE,
+          });
+        }
         if (err instanceof MadaUnverifiedPaymentError) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -846,10 +854,20 @@ export const posRouter = createRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return await defaultMadaProvider.reconcile({
-        ...input,
-        practiceId: ctx.practiceId,
-      });
+      try {
+        return await getMadaProvider().reconcile({
+          ...input,
+          practiceId: ctx.practiceId,
+        });
+      } catch (err) {
+        if (err instanceof MadaProviderNotConfiguredError) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: MADA_NOT_CONFIGURED_MESSAGE,
+          });
+        }
+        throw err;
+      }
     }),
 
   /**

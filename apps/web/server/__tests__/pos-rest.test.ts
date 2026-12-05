@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/audit", () => ({
   recordAuditLog: vi.fn(async () => undefined),
@@ -87,7 +87,7 @@ import {
   POST as postMadaRest,
 } from "@/app/api/v1/pos/mada/route";
 import { defaultIdempotencyStore } from "@/lib/pos/idempotency";
-import { defaultMadaProvider } from "@/lib/pos/mada-provider";
+import { getMadaProvider, MockMadaProvider } from "@/lib/pos/mada-provider";
 
 function createMockPosDb() {
   const tables = {
@@ -302,7 +302,6 @@ describe("POS REST API Endpoints (/api/v1/pos/*)", () => {
   beforeEach(() => {
     activeMockDb = createMockPosDb();
     defaultIdempotencyStore.clear?.();
-    defaultMadaProvider.clear();
   });
 
   describe("POST /api/v1/pos/checkout", () => {
@@ -534,7 +533,47 @@ describe("POS REST API Endpoints (/api/v1/pos/*)", () => {
   });
 
   describe("POST & GET /api/v1/pos/mada", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function enableMadaSimulator() {
+      vi.stubEnv("POS_MADA_PROVIDER", "mock");
+      (getMadaProvider() as MockMadaProvider).clear();
+    }
+
+    it("refuses Mada operations with 409 when no terminal provider is configured", async () => {
+      vi.stubEnv("POS_MADA_PROVIDER", "");
+      const post = await postMadaRest(
+        new Request("http://localhost/api/v1/pos/mada", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer valid-key",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            action: "authorize",
+            registerId: REGISTER_ID,
+            shiftId: SHIFT_ID,
+            amountHalalas: 5000,
+            idempotencyKey: "mada-auth-unconfigured-1",
+          }),
+        })
+      );
+      expect(post.status).toBe(409);
+      expect((await post.json()).error.message).toMatch(/not set up/);
+
+      const get = await getMadaRest(
+        new Request("http://localhost/api/v1/pos/mada?rrn=261100000000", {
+          method: "GET",
+          headers: { authorization: "Bearer valid-key" },
+        })
+      );
+      expect(get.status).toBe(409);
+    });
+
     it("POST /api/v1/pos/mada authorizes payment", async () => {
+      enableMadaSimulator();
       const req = new Request("http://localhost/api/v1/pos/mada", {
         method: "POST",
         headers: {
@@ -560,6 +599,7 @@ describe("POS REST API Endpoints (/api/v1/pos/*)", () => {
     });
 
     it("GET /api/v1/pos/mada reconciles transaction", async () => {
+      enableMadaSimulator();
       const req = new Request(
         "http://localhost/api/v1/pos/mada?transaction_ref=NON-EXISTENT",
         {

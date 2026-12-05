@@ -24,6 +24,8 @@ import {
 } from "@/lib/pos/checkout-engine";
 import { IdempotencyConflictError } from "@/lib/pos/idempotency";
 import {
+  MADA_NOT_CONFIGURED_MESSAGE,
+  MadaProviderNotConfiguredError,
   MadaUnverifiedPaymentError,
   MadaAuthorizationFailedError,
 } from "@/lib/pos/mada-provider";
@@ -173,6 +175,9 @@ export async function POST(req: Request) {
         err instanceof InvalidPaymentError
       ) {
         return apiError(err.message, 400);
+      }
+      if (err instanceof MadaProviderNotConfiguredError) {
+        return apiError(MADA_NOT_CONFIGURED_MESSAGE, 409);
       }
       if (err instanceof MadaUnverifiedPaymentError) {
         return apiError(err.message, 422);

@@ -59,7 +59,7 @@ import {
 } from "./idempotency";
 import {
   MadaTerminalProvider,
-  defaultMadaProvider,
+  getMadaProvider,
   MadaUnverifiedPaymentError,
   MadaAuthorizationProof,
 } from "./mada-provider";
@@ -349,7 +349,14 @@ export async function executePosCheckout(
   input: CheckoutInput,
   options: CheckoutEngineOptions = {}
 ): Promise<CheckoutResult> {
-  const madaProvider = options.madaProvider ?? defaultMadaProvider;
+  // Resolve the integrated Mada provider lazily: a sale with no Mada tender
+  // must never depend on one, and getMadaProvider() fails closed when no real
+  // terminal is configured.
+  let resolvedMadaProvider: MadaTerminalProvider | undefined = options.madaProvider;
+  const resolveMadaProvider = (): MadaTerminalProvider => {
+    resolvedMadaProvider ??= getMadaProvider();
+    return resolvedMadaProvider;
+  };
   const isOnline = input.isOnline ?? true;
   const now = options.now ?? new Date();
 
@@ -376,8 +383,10 @@ export async function executePosCheckout(
     const payment = input.payments[i];
 
     if (payment.method === "mada_provider") {
+      const madaProvider = resolveMadaProvider();
       if (payment.madaProof) {
-        // Caller provided pre-authorized proof from terminal
+        // Caller provided pre-authorized proof from terminal. Never trust it on
+        // its own: confirm it with the provider before recording a payment.
         if (
           !payment.madaProof.approvalCode ||
           !payment.madaProof.rrn ||
@@ -387,9 +396,25 @@ export async function executePosCheckout(
             `Mada payment #${i + 1} has invalid authorization proof (RRN: ${payment.madaProof.rrn || "missing"}, Approval: ${payment.madaProof.approvalCode || "missing"}).`
           );
         }
+        const recon = await madaProvider.reconcile({
+          rrn: payment.madaProof.rrn,
+          practiceId: input.practiceId,
+        });
+        if (
+          recon.status !== "approved" ||
+          !recon.proof ||
+          recon.proof.rrn !== payment.madaProof.rrn ||
+          recon.proof.approvalCode !== payment.madaProof.approvalCode ||
+          recon.amountHalalas !== payment.amountHalalas
+        ) {
+          throw new MadaUnverifiedPaymentError(
+            `Mada payment #${i + 1} could not be verified with the payment provider (RRN: ${payment.madaProof.rrn}).`
+          );
+        }
         resolvedPayments.push({
           ...payment,
-          transactionRef: payment.transactionRef || payment.madaProof.rrn,
+          transactionRef: payment.transactionRef || recon.proof.rrn,
+          madaProof: recon.proof,
         });
       } else {
         // Call provider to authorize on terminal
@@ -454,7 +479,7 @@ export async function executePosCheckout(
     // Compensatory rollback: reverse newly authorized physical terminal payments on subsequent checkout failure
     for (const madaTx of newlyAuthorizedMadaPayments) {
       try {
-        await madaProvider.cancel({
+        await resolveMadaProvider().cancel({
           transactionRef: madaTx.transactionRef,
           idempotencyKey: `${madaTx.idempotencyKey}-cancel`,
           terminalId: madaTx.terminalId,

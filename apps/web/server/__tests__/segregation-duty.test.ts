@@ -48,7 +48,6 @@ import { recordsRouter } from "../routers/records";
 import { posRouter } from "../routers/pos";
 import { saudiBillingRouter } from "../routers/saudi-billing";
 import { defaultIdempotencyStore } from "@/lib/pos/idempotency";
-import { defaultMadaProvider } from "@/lib/pos/mada-provider";
 
 const PRACTICE_ID = "11111111-1111-4000-8000-111111111111";
 const OTHER_PRACTICE_ID = "22222222-2222-4000-8000-222222222222";
@@ -337,7 +336,6 @@ describe("Segregation of Duties (الفصل بين المهام) & Server-side E
   beforeEach(() => {
     activeMockDb = createMockDb();
     defaultIdempotencyStore.clear?.();
-    defaultMadaProvider.clear();
   });
 
   describe("1. Cashier role strictly forbidden from clinical records", () => {
