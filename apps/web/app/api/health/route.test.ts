@@ -530,6 +530,9 @@ describe("health route", () => {
   it("reports hosted config readiness without listing env variable names", async () => {
     mocks.billingEnforced.mockReturnValue(true);
     vi.stubEnv("AI_MODEL", "gemini-2.5-flash");
+    // CI runs tests with a real database URL and auth secret; this case needs them unset.
+    vi.stubEnv("NEXTAUTH_SECRET", undefined);
+    vi.stubEnv("DATABASE_URL", undefined);
 
     const response = await GET();
     const json = await response.json();

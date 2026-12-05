@@ -20,6 +20,14 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "OPENPIMS_APP_DB_PASSWORD",
+        "NEXTAUTH_SECRET",
+        "MESSAGING_PROVISIONING_ENABLED",
+        "MESSAGING_INBOUND_ENABLED",
+        "MESSAGING_SENDING_ENABLED"
+      ],
       "outputs": []
     },
     "clean": {
