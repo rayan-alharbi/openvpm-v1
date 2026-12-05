@@ -22,6 +22,7 @@
       "dependsOn": ["^build"],
       "passThroughEnv": [
         "DATABASE_URL",
+        "TEST_DATABASE_URL",
         "OPENPIMS_APP_DB_PASSWORD",
         "NEXTAUTH_SECRET",
         "MESSAGING_PROVISIONING_ENABLED",
