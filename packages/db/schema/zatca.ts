@@ -230,11 +230,29 @@ export const zatcaOutbox = pgTable(
     maxAttempts: integer("max_attempts").notNull().default(5),
     nextRetryAt: timestamp("next_retry_at", { withTimezone: true }),
     lastError: text("last_error"),
+    /**
+     * The one document this job delivers. An invoice can have several
+     * documents (the invoice, its credit and debit notes), so writes are keyed
+     * on this, never on invoice_id. Null only on rows enqueued before it existed.
+     */
+    zatcaInvoiceId: uuid("zatca_invoice_id").references(() => zatcaInvoices.id),
+    /** Lease: a job in `processing` past this time is claimable again. */
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    /** Token of the worker run holding the lease; every write checks it. */
+    lockedBy: uuid("locked_by"),
   },
   (table) => ({
     queueIdx: index("zatca_outbox_queue_idx").on(
       table.status,
       table.nextRetryAt
+    ),
+    claimIdx: index("zatca_outbox_claim_idx").on(
+      table.status,
+      table.nextRetryAt,
+      table.lockedUntil
+    ),
+    zatcaInvoiceIdx: index("zatca_outbox_zatca_invoice_idx").on(
+      table.zatcaInvoiceId
     ),
     practiceInvoiceIdx: index("zatca_outbox_practice_invoice_idx").on(
       table.practiceId,

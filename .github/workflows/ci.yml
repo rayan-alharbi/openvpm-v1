@@ -259,6 +259,14 @@ jobs:
           PATIENT_HISTORY_DB_INTEGRATION: "1"
         run: pnpm --filter @openpims/web exec vitest run server/__tests__/patient-history.integration.test.ts
 
+      # Two workers draining the ZATCA outbox as openpims_app must submit each
+      # tax document once, take over jobs stranded by a crashed worker, and
+      # never let a credit note overwrite its invoice's cleared document.
+      - name: Execute ZATCA outbox contract
+        env:
+          ZATCA_OUTBOX_DB_INTEGRATION: "1"
+        run: pnpm --filter @openpims/web exec vitest run server/__tests__/zatca-outbox.integration.test.ts
+
       - name: Execute direct patient note contract
         env:
           PATIENT_NOTES_DB_INTEGRATION: "1"
