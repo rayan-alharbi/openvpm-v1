@@ -210,6 +210,14 @@ cp .env.example .env
 # (or paste the output of `openssl rand -base64 32` into .env yourself)
 sed -i.bak "s|^NEXTAUTH_SECRET=.*|NEXTAUTH_SECRET=\"$(openssl rand -base64 32)\"|" .env && rm .env.bak
 
+# Generate the database and storage secrets Docker Compose requires
+for name in POSTGRES_PASSWORD OPENPIMS_APP_DB_PASSWORD MINIO_ROOT_PASSWORD S3_APP_SECRET_KEY; do
+  sed -i.bak "s|^${name}=.*|${name}=$(openssl rand -hex 24)|" .env && rm .env.bak
+done
+# Point the host tools at the Compose database owner (local development only)
+pg_password="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)"
+sed -i.bak "s|^DATABASE_URL=.*|DATABASE_URL=\"postgresql://openpims_admin:${pg_password}@localhost:5432/openpims\"|" .env && rm .env.bak
+
 # Start the local PostgreSQL and S3-compatible storage dependencies
 docker compose --env-file .env -f docker/docker-compose.yml up -d postgres minio minio-bootstrap
 
@@ -223,8 +231,9 @@ pnpm verify:oss-release
 pnpm db:migrate
 
 # Apply and verify row-level security policies
-OPENPIMS_APP_DB_PASSWORD='local-openpims-app' pnpm db:rls
-OPENPIMS_APP_DB_PASSWORD='local-openpims-app' pnpm db:rls:test
+# (both read OPENPIMS_APP_DB_PASSWORD from .env)
+pnpm db:rls
+pnpm db:rls:test
 
 # Seed with realistic demo data
 pnpm db:seed
@@ -268,9 +277,13 @@ keeps Node's default memory settings. On a larger builder, the heap can be
 adjusted with `--build-arg BUILD_NODE_OPTIONS=--max-old-space-size=4096`.
 
 ```bash
-# One time: create .env with a unique session secret
+# One time: create .env with a unique session secret and unique
+# database and storage credentials
 cp .env.example .env
 sed -i.bak "s|^NEXTAUTH_SECRET=.*|NEXTAUTH_SECRET=\"$(openssl rand -base64 32)\"|" .env && rm .env.bak
+for name in POSTGRES_PASSWORD OPENPIMS_APP_DB_PASSWORD MINIO_ROOT_PASSWORD S3_APP_SECRET_KEY; do
+  sed -i.bak "s|^${name}=.*|${name}=$(openssl rand -hex 24)|" .env && rm .env.bak
+done
 
 docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
@@ -280,8 +293,39 @@ installation. Compose refuses to start the app without it, and a production
 build refuses to sign anyone in while it is a placeholder published in this
 repository or shorter than 32 characters: every page shows a setup notice, API
 routes return `503`, and `/api/health` reports the `authSecret` check as
-failing. PostgreSQL and MinIO are published on `127.0.0.1` only; their default
-credentials are for this single-host setup and must not be exposed to a network.
+failing. PostgreSQL and MinIO are published on `127.0.0.1` only.
+
+Compose has no built-in passwords. It refuses to start until these are set in
+the env file you pass with `--env-file`:
+
+| Variable | Used for |
+|---|---|
+| `NEXTAUTH_SECRET` | Staff sessions and signed links |
+| `POSTGRES_PASSWORD` | PostgreSQL owner account (`POSTGRES_USER`, default `openpims_admin`), used only by the one-shot `migrate` service |
+| `OPENPIMS_APP_DB_PASSWORD` | Least-privilege `openpims_app` role the web app connects as; `migrate` sets it with `pnpm db:rls` |
+| `MINIO_ROOT_PASSWORD` | Object storage root account, used only by `minio-bootstrap` |
+| `S3_APP_SECRET_KEY` | Object storage account the web app uses for files |
+
+`POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD` only take effect when their data
+volumes are first created. On an existing install, set them to the values the
+install already uses.
+
+Every production start checks that the app's database role is subject to
+Row-Level Security (not a superuser, not `BYPASSRLS`, not the owner of the
+clinic tables). If it is not, API requests fail and `/api/health` reports the
+`hostedRlsRole` check as failing. Point `DATABASE_URL` at `openpims_app`, as the
+Compose file does. `SKIP_RLS_BOOT_ASSERTION=true` turns the check off and logs a
+warning at every start; clinics are then separated by application filters only.
+
+> **Upgrading from a release that had Compose password defaults:** earlier
+> versions of `docker/docker-compose.yml` and `pnpm db:rls` fell back to
+> passwords published in this repository (`POSTGRES_PASSWORD`,
+> `OPENPIMS_APP_DB_PASSWORD`, `MINIO_ROOT_PASSWORD`, `S3_APP_SECRET_KEY`, and the
+> `openpims_admin` role `pnpm db:rls` created as a superuser). If your install
+> never overrode them, rotate them: change each password inside PostgreSQL or
+> MinIO first, then put the new values in `.env` and restart. `pnpm db:rls` now
+> warns while `openpims_admin` is a superuser, and no longer grants
+> `openpims_anon` any access or lets it log in.
 
 > **Upgrading an existing Docker install:** earlier versions of
 > `docker/docker-compose.yml` shipped a fixed `NEXTAUTH_SECRET`. Anyone who knows

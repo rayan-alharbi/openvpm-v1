@@ -264,3 +264,37 @@ describe("self-hosting operations docs", () => {
     }
   });
 });
+
+describe("self-hosting secret defaults", () => {
+  const compose = readFileSync("../../docker/docker-compose.yml", "utf8");
+
+  it.each([
+    "POSTGRES_PASSWORD",
+    "OPENPIMS_APP_DB_PASSWORD",
+    "MINIO_ROOT_PASSWORD",
+    "S3_APP_SECRET_KEY",
+    "NEXTAUTH_SECRET",
+  ])("compose refuses to start without %s instead of using a published default", (name) => {
+    expect(compose).not.toMatch(new RegExp(`\\$\\{${name}:-`));
+    expect(compose).toMatch(new RegExp(`\\$\\{${name}:\\?`));
+  });
+
+  it("keeps CRON_SECRET empty by default so cron routes fail closed", () => {
+    expect(compose).toContain('CRON_SECRET: "${CRON_SECRET:-}"');
+  });
+
+  it("ships env templates without a usable NEXTAUTH_SECRET", () => {
+    const localTemplate = readFileSync("../../.env.local.example", "utf8");
+    expect(localTemplate).toMatch(/^NEXTAUTH_SECRET=\s*$/m);
+  });
+
+  it("never creates database roles with a published default password", () => {
+    const applyRls = readFileSync("../../packages/db/apply-rls.ts", "utf8");
+    expect(applyRls).not.toMatch(/\?\?\s*"openpims_admin"/);
+    expect(applyRls).not.toMatch(/ROLE openpims_anon LOGIN/);
+    const enableRls = readFileSync("../../packages/db/rls/enable-rls.sql", "utf8");
+    expect(enableRls).not.toContain(
+      "GRANT SELECT ON ALL TABLES IN SCHEMA public TO openpims_anon",
+    );
+  });
+});

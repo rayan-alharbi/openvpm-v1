@@ -59,6 +59,7 @@ describe("authSecretProblem", () => {
     "test-secret-at-least-32-characters-long",
     "openvpm-local-portal-metadata-secret",
     "ci-only-synthetic-nextauth-secret-not-for-deployment",
+    "generate-a-strong-32-byte-secret-with-openssl-rand-base64-32",
     " DOCKER-DEV-SECRET-CHANGE-IN-PRODUCTION ",
   ])("rejects the published placeholder %j", (value) => {
     expect(authSecretProblem(value)).toBe("known_public");
@@ -79,6 +80,7 @@ describe("nextAuthSecretRejected", () => {
   it.each([
     ["the compose default", "docker-dev-secret-change-in-production"],
     ["the .env.example placeholder", "generate-a-secret-with-openssl-rand-base64-32"],
+    ["the old .env.local.example placeholder", "generate-a-strong-32-byte-secret-with-openssl-rand-base64-32"],
     ["a short secret", "short-secret"],
   ])("fails closed in production with %s", (_label, value) => {
     vi.stubEnv("NODE_ENV", "production");

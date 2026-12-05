@@ -1,23 +1,19 @@
 import { sql } from "drizzle-orm";
 import { db } from "@openpims/db/client";
 import type { Database } from "@openpims/db/client";
-import { billingEnforced } from "@/lib/billing/plans";
-import { envFlagEnabled } from "@/lib/env-bool";
+import { shouldAssertRlsRole } from "@/lib/rls-boot-flags";
+
+export {
+  logRlsRoleCheckSkippedAtStartup,
+  RLS_ROLE_CHECK_SKIPPED_MESSAGE,
+  shouldAssertRlsRole,
+} from "@/lib/rls-boot-flags";
 
 export interface HostedRlsRoleStatus {
   currentUser: string;
   rolBypassRls: boolean;
   rolSuper: boolean;
   ownsTenantTables: boolean;
-}
-
-export function shouldAssertHostedRlsRole(): boolean {
-  if (!billingEnforced()) return false;
-  if (envFlagEnabled("SKIP_RLS_BOOT_ASSERTION")) return false;
-  return (
-    process.env.NODE_ENV === "production" ||
-    envFlagEnabled("ENFORCE_RLS_BOOT_ASSERTION")
-  );
 }
 
 export function hostedRlsRoleViolations(status: HostedRlsRoleStatus): string[] {
@@ -79,12 +75,12 @@ export async function inspectHostedRlsRole(
 }
 
 export async function assertHostedRlsRole(database: Database = db): Promise<void> {
-  if (!shouldAssertHostedRlsRole()) return;
+  if (!shouldAssertRlsRole()) return;
   const status = await inspectHostedRlsRole(database);
   const violations = hostedRlsRoleViolations(status);
   if (violations.length > 0) {
     throw new Error(
-      `Unsafe hosted DATABASE_URL role "${status.currentUser}": ${violations.join(", ")}. Use a non-owner app role without BYPASSRLS.`
+      `Unsafe DATABASE_URL role "${status.currentUser}": ${violations.join(", ")}. Point DATABASE_URL at the least-privilege openpims_app role (see docs/security/row-level-security.md), or set SKIP_RLS_BOOT_ASSERTION=true to run without RLS enforcement.`
     );
   }
 }
@@ -92,7 +88,7 @@ export async function assertHostedRlsRole(database: Database = db): Promise<void
 let cachedAssertion: Promise<void> | null = null;
 
 export function assertHostedRlsRoleOnce(): Promise<void> {
-  if (!shouldAssertHostedRlsRole()) return Promise.resolve();
+  if (!shouldAssertRlsRole()) return Promise.resolve();
   cachedAssertion ??= assertHostedRlsRole();
   return cachedAssertion;
 }
