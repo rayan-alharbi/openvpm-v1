@@ -258,7 +258,7 @@ test("sidebar field entry respects billing region while an existing receipt rema
   await page.getByRole("button", { name: "All tools", exact: true }).click();
   const tools = page.getByRole("dialog", { name: "Tools", exact: true });
   await tools.getByRole("textbox", { name: "Search tools", exact: true }).fill("field");
-  await expect(tools.getByRole("link", { name: "Open Field Visits", exact: true })).toHaveCount(0);
+  await expect(tools.getByRole("link", { name: "Open Offline Field", exact: true })).toHaveCount(0);
   await tools.getByRole("button", { name: "Close tools", exact: true }).click();
   // Hiding new preparation must not destroy a clinician's issued receipt.
   await page.goto("/offline/field.html");
@@ -504,10 +504,10 @@ test("guided field preparation preserves appointment identity and shows distinct
     .getByRole("textbox", { name: "Search tools", exact: true })
     .fill("field");
   await tools
-    .getByRole("button", { name: "Pin Field Visits", exact: true })
+    .getByRole("button", { name: "Pin Offline Field", exact: true })
     .click();
   await tools.getByRole("button", { name: "Close tools", exact: true }).click();
-  await page.getByRole("link", { name: "Field Visits", exact: true }).click();
+  await page.getByRole("link", { name: "Offline Field", exact: true }).click();
   await expect(
     page.getByRole("heading", {
       name: "Prepare a trusted device",
@@ -671,21 +671,28 @@ test("sidebar tools persist per account, stay available after unpinning, and res
     "Dashboard",
     "Patients",
     "Clients",
+    "Livestock & Herds",
+    "Field Visits",
     "Schedule",
     "Records",
     "Lab Inbox",
+    "Lab Orders",
+    "Lab Reports",
+    "Point of Sale",
     "Billing",
+    "Service Catalog",
     "Inventory",
     "Inbox",
-    "Recalls",
+    "Vaccination Recalls",
     "Care Reminders",
     "Imported History",
     "Whiteboard",
     "Agent",
     "Controlled Substances",
     "Reports",
+    "Practice Admin",
     "Settings",
-    "Field Visits",
+    "Offline Field",
   ]);
   await expect(
     page.getByRole("list", { name: "Pinned tools" }).getByRole("link"),
@@ -714,7 +721,7 @@ test("sidebar tools persist per account, stay available after unpinning, and res
   ).toHaveAttribute("aria-pressed", "true");
   await search.fill("field");
   await tools
-    .getByRole("button", { name: "Pin Field Visits", exact: true })
+    .getByRole("button", { name: "Pin Offline Field", exact: true })
     .click();
   await page.screenshot({
     path: info.outputPath("tools-picker.png"),
@@ -725,10 +732,10 @@ test("sidebar tools persist per account, stay available after unpinning, and res
   await openMainNavigation(page);
   await expect(
     page.getByRole("list", { name: "Pinned tools" }).getByRole("link"),
-  ).toHaveText(["Inventory", "Field Visits"]);
+  ).toHaveText(["Inventory", "Offline Field"]);
   await expect(
     page.getByRole("list", { name: "Core navigation" }).getByRole("link"),
-  ).toHaveCount(6);
+  ).toHaveCount(7);
   await page.screenshot({
     path: info.outputPath("pinned-sidebar.png"),
     fullPage: true,
@@ -787,7 +794,7 @@ test("sidebar tools persist per account, stay available after unpinning, and res
   ).toHaveCount(0);
   await page.getByRole("button", { name: "All tools", exact: true }).click();
   await expect(
-    tools.getByRole("link", { name: "Open Field Visits", exact: true }),
+    tools.getByRole("link", { name: "Open Offline Field", exact: true }),
   ).toHaveCount(0);
   await expect(
     tools.getByRole("link", { name: "Open Reports", exact: true }),
@@ -812,7 +819,7 @@ test("sidebar tools persist per account, stay available after unpinning, and res
   await openMainNavigation(page);
   await expect(
     page.getByRole("list", { name: "Pinned tools" }).getByRole("link"),
-  ).toHaveText(["Field Visits"]);
+  ).toHaveText(["Offline Field"]);
   expect(errors).toEqual([]);
 });
 
@@ -843,7 +850,7 @@ test("sidebar upgrades preserve preview pins, synchronize across tabs, and recov
   await openMainNavigation(page);
   await expect(
     page.getByRole("list", { name: "Core navigation" }).getByRole("link"),
-  ).toHaveCount(6);
+  ).toHaveCount(7);
   await expect(
     page.getByRole("list", { name: "Pinned tools" }).getByRole("link"),
   ).toHaveText(["Inventory"]);
@@ -862,7 +869,7 @@ test("sidebar upgrades preserve preview pins, synchronize across tabs, and recov
       .click();
     await expect(
       page.getByRole("list", { name: "Full navigation" }).getByRole("link"),
-    ).toHaveCount(18);
+    ).toHaveCount(25);
   } finally {
     await peer.close();
   }
@@ -874,7 +881,7 @@ test("sidebar upgrades preserve preview pins, synchronize across tabs, and recov
   await openMainNavigation(page);
   await expect(
     page.getByRole("list", { name: "Full navigation" }).getByRole("link"),
-  ).toHaveCount(18);
+  ).toHaveCount(25);
   await expect(
     page.getByRole("link", { name: "Settings", exact: true }),
   ).toBeVisible();
@@ -944,7 +951,7 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   await page.getByRole("button", { name: "I'll finish later", exact: true }).click();
   await openMainNavigation(page);
   if (process.env.OFFLINE_E2E_FIELD_VISITS_ENABLED === "false") {
-    await expect(page.getByRole("link", { name: "Field Visits", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Offline Field", exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Prepare for field visit", exact: true })).toHaveCount(0);
   }
   await page.getByRole("list", { name: "Full navigation" })
@@ -977,7 +984,9 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
 
   // The database commit precedes the UI's invoice refresh. Wait for the saved
   // charges to render before navigating away from the in-flight detail query.
-  await expect(page.getByRole("button", { name: "Update visit invoice", exact: true })).toBeEnabled();
+  // Once the saved draft loads, the button switches to "Update visit invoice"
+  // and stays disabled until a charge changes.
+  await expect(page.getByRole("button", { name: "Update visit invoice", exact: true })).toBeDisabled();
   await expect(description).toBeVisible();
 
   await page.goto(`/records/new-soap/${clinic.patientId}?appointmentId=${clinic.appointmentId}`);
@@ -985,6 +994,11 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   await expect(editors).toHaveCount(4);
   for (const [index, value] of Object.values(sections).entries()) await editors.nth(index).fill(value);
   await page.getByRole("button", { name: "Finalize SOAP note", exact: true }).click();
+  // Signing is confirmed in the app's own dialog, not a browser prompt.
+  await page
+    .getByRole("alertdialog", { name: "Finalize this SOAP note?" })
+    .getByRole("button", { name: "Finalize", exact: true })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/encounters/${clinic.appointmentId}`));
   await page.getByLabel("Home-care instructions").fill("Synthetic home-care instructions reviewed with the owner.");
   await page.getByLabel("Prescriptions", { exact: false }).selectOption("not_needed");
@@ -993,9 +1007,14 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   await expect(page.getByRole("heading", { name: "1. Clinical handoff finalized" })).toBeVisible();
 
   await page.goto(`/billing?expand=${invoice!.id}`);
-  const collections = page.getByText("Collected this month", { exact: true }).locator("..");
+  // The "Paid" summary card shows this month's collections. It renders before
+  // the status tabs and invoice badges that reuse the word.
+  const collections = page.getByText("Paid", { exact: true }).first().locator("..");
   await expect(collections).toContainText("$0.00");
   await page.getByTitle("Mark as Sent", { exact: true }).click();
+  // The expanded invoice opens in the ZATCA tax-invoice view; payments are
+  // recorded from the standard view's payment panel.
+  await page.getByRole("button", { name: "Standard View", exact: true }).click();
   await page.getByRole("button", { name: "Record Payment", exact: true }).click();
   await page.getByRole("button", { name: "Record Payment", exact: true }).last().click();
   await expect(collections).toContainText("$21.47");
@@ -1023,37 +1042,53 @@ test("sidebar preserves familiar navigation for every clinic staff role", async 
     "Dashboard",
     "Patients",
     "Clients",
+    "Livestock & Herds",
+    "Field Visits",
     "Schedule",
     "Records",
     "Lab Inbox",
+    "Lab Orders",
+    "Lab Reports",
+    "Point of Sale",
     "Billing",
+    "Service Catalog",
     "Inventory",
     "Inbox",
-    "Recalls",
+    "Vaccination Recalls",
     "Care Reminders",
     "Imported History",
     "Whiteboard",
     "Agent",
     "Controlled Substances",
     "Reports",
+    "Practice Admin",
     "Settings",
   ];
   const restricted: Record<string, string[]> = {
     admin: [],
-    veterinarian: ["Settings"],
+    veterinarian: ["Practice Admin", "Settings"],
     technician: [
-      "Recalls",
+      "Service Catalog",
+      "Vaccination Recalls",
       "Agent",
       "Controlled Substances",
       "Reports",
+      "Practice Admin",
       "Settings",
     ],
-    front_desk: ["Agent", "Controlled Substances", "Reports", "Settings"],
-    viewer: [
-      "Recalls",
+    front_desk: [
       "Agent",
       "Controlled Substances",
       "Reports",
+      "Practice Admin",
+      "Settings",
+    ],
+    viewer: [
+      "Vaccination Recalls",
+      "Agent",
+      "Controlled Substances",
+      "Reports",
+      "Practice Admin",
       "Settings",
     ],
   };
@@ -1076,7 +1111,7 @@ test("sidebar preserves familiar navigation for every clinic staff role", async 
     await page.getByRole("button", { name: "All tools", exact: true }).click();
     const tools = page.getByRole("dialog", { name: "Tools", exact: true });
     await expect(
-      tools.getByRole("link", { name: "Open Field Visits", exact: true }),
+      tools.getByRole("link", { name: "Open Offline Field", exact: true }),
     ).toHaveCount(0);
     await expect(
       tools.getByRole("link", { name: "Open Reports", exact: true }),
@@ -1091,7 +1126,7 @@ test("sidebar preserves familiar navigation for every clinic staff role", async 
     await openMainNavigation(page);
     await expect(
       page.getByRole("list", { name: "Core navigation" }).getByRole("link"),
-    ).toHaveCount(6);
+    ).toHaveCount(7);
     await expect(
       page
         .getByLabel("Current tool", { exact: true })
