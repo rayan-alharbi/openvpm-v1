@@ -67,6 +67,7 @@ import {
 import { sarToHalalas, SaudiTaxCalculationError } from "@/lib/billing/saudi-tax";
 import { isValidSaudiVatNumber } from "@/lib/billing/saudi-invoice-snapshot";
 import { generateSimplifiedInvoiceTlvQr } from "@/lib/pos/zatca-compliance";
+import { findStoredZatcaQrCode } from "@/lib/billing/zatca-stored-qr";
 import { resolveOrCreateWalkInClient } from "@/lib/pos/walk-in-client";
 import {
   POS_APPROVER_ROLES,
@@ -1083,8 +1084,18 @@ export const posRouter = createRouter({
 
           // No QR without the clinic's own valid VAT number, and never a
           // placeholder payload: a scannable QR must be a real ZATCA TLV.
+          // The sale's ZATCA Phase 2 document QR when it has one (the QR in
+          // the reported XML); otherwise a Phase 1 QR.
           let zatcaQrBase64 = "";
-          if (isValidSaudiVatNumber(vatNum)) {
+          const storedQr = isValidSaudiVatNumber(vatNum)
+            ? await findStoredZatcaQrCode(ctx.db, {
+                practiceId: ctx.practiceId,
+                invoiceId: invoice.id,
+              }).catch(() => null)
+            : null;
+          if (storedQr) {
+            zatcaQrBase64 = storedQr;
+          } else if (isValidSaudiVatNumber(vatNum)) {
             try {
               zatcaQrBase64 = generateSimplifiedInvoiceTlvQr({
                 sellerName,

@@ -1356,7 +1356,7 @@ export const saudiBillingRouter = createRouter({
         ctx.db,
       );
 
-      const receipt: ThermalReceiptData = buildThermalReceiptData({
+      const built: ThermalReceiptData = buildThermalReceiptData({
         invoice: fullInvoice,
         practice: fullInvoice.practice,
         client: fullInvoice.client,
@@ -1365,6 +1365,11 @@ export const saudiBillingRouter = createRouter({
         payments: fullInvoice.payments,
         snapshot: fullInvoice.snapshot,
       });
+      // Where the receipt carries a QR, it is the invoice's QR: the stored
+      // ZATCA Phase 2 one once the invoice has been reported.
+      const receipt: ThermalReceiptData = built.zatcaQrPayload
+        ? { ...built, zatcaQrPayload: fullInvoice.zatcaQrPayload ?? built.zatcaQrPayload }
+        : built;
 
       const htmlPreview = await renderThermalReceiptHtml(receipt);
 

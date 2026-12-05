@@ -996,17 +996,22 @@ async function runAtomicCheckout(
     // the device's counter lock is held for as short a time as possible. It
     // never fails the sale: a document that cannot be created is recorded for
     // operators instead.
+    let phase2QrPayload: string | null = null;
     if (db) {
-      await enqueueZatcaForInvoice(db, {
+      const zatcaDocument = await enqueueZatcaForInvoice(db, {
         practiceId: input.practiceId,
         invoiceId,
         kind: "invoice",
         simplified: true,
       });
+      if (zatcaDocument.status === "enqueued" || zatcaDocument.status === "existing") {
+        phase2QrPayload = zatcaDocument.qrCode || null;
+      }
     }
 
     // ------------------------------------------------------------------------
-    // 8. Generate ZATCA Phase 1 QR TLV & Receipt Snapshot
+    // 8. ZATCA QR & Receipt Snapshot: the Phase 2 document's QR when the
+    //    clinic reports to ZATCA, otherwise a Phase 1 QR
     // ------------------------------------------------------------------------
     const sellerName = options.practiceName || "OpenVPM Veterinary Clinic";
     // A ZATCA QR must carry the clinic's own VAT number. When none is
@@ -1016,7 +1021,9 @@ async function runAtomicCheckout(
     const vatNumber = isValidSaudiVatNumber(rawVat) ? rawVat : null;
 
     let zatcaQrPayload = "";
-    if (vatNumber) {
+    if (vatNumber && phase2QrPayload) {
+      zatcaQrPayload = phase2QrPayload;
+    } else if (vatNumber) {
       const tlvInput: ZatcaTlvInput = {
         sellerName,
         vatNumber,

@@ -346,10 +346,159 @@ export function extractCertificateDer(certificatePem: string): Buffer {
 }
 
 /**
- * Extracts certificate details (SHA-256 digest, issuer DN, serial number, public key)
- * from a PEM X.509 certificate.
+ * Thrown when a device certificate cannot be read. Signing with a made-up issuer
+ * and serial produces a document ZATCA rejects, so this is never swallowed.
  */
-export function extractCertificateDetails(certificatePem: string): {
+export class ZatcaCertificateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ZatcaCertificateError";
+  }
+}
+
+export interface ZatcaCertificateOptions {
+  /**
+   * Accept a certificate that cannot be parsed and sign with placeholder issuer and
+   * serial values. Only for tests. Without it, the placeholder is used only for the
+   * local mock engine's `MOCK_…` tokens outside production.
+   */
+  allowSyntheticCertificate?: boolean;
+}
+
+function wrapCertificatePem(base64Der: string): string {
+  const clean = base64Der.replace(/\s+/g, "");
+  const lines = clean.match(/.{1,64}/g) ?? [clean];
+  return `-----BEGIN CERTIFICATE-----\n${lines.join("\n")}\n-----END CERTIFICATE-----\n`;
+}
+
+function decodeBase64Strict(value: string): Buffer | null {
+  const clean = value.replace(/\s+/g, "");
+  if (!clean || clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) return null;
+  return Buffer.from(clean, "base64");
+}
+
+/**
+ * Accepts the device certificate in any of the forms it is handed around in and
+ * returns it as PEM:
+ * - PEM text;
+ * - base64 of the DER certificate;
+ * - ZATCA's `binarySecurityToken`, which is the base64 of the base64 DER text
+ *   (it decodes to "MII…"), as returned by the compliance and production CSID APIs.
+ *
+ * Throws {@link ZatcaCertificateError} when the value is none of these.
+ */
+export function normalizeZatcaCertificatePem(certificate: string): string {
+  if (!certificate || typeof certificate !== "string") {
+    throw new ZatcaCertificateError("Device certificate is empty.");
+  }
+  const trimmed = certificate.trim();
+  if (/-----BEGIN CERTIFICATE-----/.test(trimmed)) return trimmed;
+
+  const once = decodeBase64Strict(trimmed);
+  if (!once || once.length === 0) {
+    throw new ZatcaCertificateError("Device certificate is neither PEM nor base64.");
+  }
+  // base64 of DER: DER starts with a SEQUENCE tag.
+  if (once[0] === 0x30) return wrapCertificatePem(trimmed);
+
+  const text = once.toString("latin1").trim();
+  if (/-----BEGIN CERTIFICATE-----/.test(text)) return text;
+  const twice = decodeBase64Strict(text);
+  if (twice && twice.length > 0 && twice[0] === 0x30) return wrapCertificatePem(text);
+
+  throw new ZatcaCertificateError(
+    "Device certificate could not be decoded (expected PEM, base64 DER, or ZATCA binarySecurityToken)."
+  );
+}
+
+/** True for the placeholder tokens issued by the local mock engine in zatca-client.ts. */
+function isLocalMockCertificateToken(certificate: string): boolean {
+  const trimmed = (certificate || "").trim();
+  if (/^MOCK_/.test(trimmed)) return true;
+  const decoded = decodeBase64Strict(trimmed);
+  return !!decoded && /^MOCK_/.test(decoded.toString("latin1"));
+}
+
+/**
+ * Formats an X.509 issuer the way XML-DSig's X509IssuerName expects it: an
+ * RFC 4514 string, which lists the RDNs in reverse of their certificate order
+ * (e.g. "CN=…-SubCA-1, DC=extgazt, DC=gov, DC=local", as in ZATCA's samples).
+ * Node prints RDNs one per line in certificate order.
+ */
+export function formatX509IssuerName(nodeIssuer: string): string {
+  return nodeIssuer
+    .split(/\r?\n/)
+    .map((rdn) => rdn.trim())
+    .filter(Boolean)
+    .reverse()
+    .join(", ");
+}
+
+/**
+ * X509SerialNumber is an xsd:integer, i.e. decimal. Node reports the serial as hex.
+ */
+export function hexSerialToDecimal(hexSerial: string): string {
+  const clean = hexSerial.replace(/[^0-9a-fA-F]/g, "");
+  if (!clean) throw new ZatcaCertificateError("Certificate serial number is empty.");
+  return BigInt(`0x${clean}`).toString(10);
+}
+
+/** Reads one DER TLV header. */
+function readDerHeader(buf: Buffer, offset: number): { tag: number; length: number; headerLength: number } {
+  if (offset + 2 > buf.length) throw new ZatcaCertificateError("Truncated DER structure.");
+  const tag = buf[offset];
+  let length = buf[offset + 1];
+  let headerLength = 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count === 0 || count > 4 || offset + 2 + count > buf.length) {
+      throw new ZatcaCertificateError("Unsupported DER length encoding.");
+    }
+    length = 0;
+    for (let i = 0; i < count; i++) length = length * 256 + buf[offset + 2 + i];
+    headerLength += count;
+  }
+  if (offset + headerLength + length > buf.length) throw new ZatcaCertificateError("Truncated DER structure.");
+  return { tag, length, headerLength };
+}
+
+/**
+ * Returns the certificate's own signature (the CA's signatureValue BIT STRING
+ * contents, without the unused-bits byte). For simplified documents this is QR
+ * tag 9: "the ECDSA signature of the cryptographic stamp's public key by ZATCA's
+ * technical CA".
+ */
+export function extractCertificateSignature(certificate: string): Buffer {
+  const der = extractCertificateDer(normalizeZatcaCertificatePem(certificate));
+  const outer = readDerHeader(der, 0);
+  if (outer.tag !== 0x30) throw new ZatcaCertificateError("Certificate is not a DER SEQUENCE.");
+  let offset = outer.headerLength;
+  // tbsCertificate, signatureAlgorithm
+  for (let i = 0; i < 2; i++) {
+    const h = readDerHeader(der, offset);
+    if (h.tag !== 0x30) throw new ZatcaCertificateError("Unexpected certificate structure.");
+    offset += h.headerLength + h.length;
+  }
+  const sig = readDerHeader(der, offset);
+  if (sig.tag !== 0x03 || sig.length < 2) {
+    throw new ZatcaCertificateError("Certificate signatureValue is missing.");
+  }
+  const start = offset + sig.headerLength;
+  // First content byte is the count of unused bits (0 for an ECDSA signature).
+  return Buffer.from(der.subarray(start + 1, start + sig.length));
+}
+
+/**
+ * Extracts certificate details (SHA-256 digest, issuer DN, serial number, public key)
+ * from the device certificate (PEM, base64 DER or ZATCA binarySecurityToken).
+ *
+ * Throws {@link ZatcaCertificateError} when the certificate cannot be parsed, except
+ * for explicit test use or the local mock engine's tokens outside production.
+ */
+export function extractCertificateDetails(
+  certificate: string,
+  options?: ZatcaCertificateOptions
+): {
   certDigestBase64: string;
   certCleanBase64: string;
   certDer: Buffer;
@@ -358,38 +507,50 @@ export function extractCertificateDetails(certificatePem: string): {
   publicKeyPem: string;
   publicKeyRaw: Buffer;
 } {
-  const certDer = extractCertificateDer(certificatePem);
+  let x509: crypto.X509Certificate | null = null;
+  let certificatePem = certificate;
+  let parseError: unknown = null;
+  try {
+    certificatePem = normalizeZatcaCertificatePem(certificate);
+    x509 = new crypto.X509Certificate(certificatePem);
+  } catch (err) {
+    parseError = err;
+  }
+
+  if (!x509) {
+    const syntheticAllowed =
+      options?.allowSyntheticCertificate === true ||
+      (process.env.NODE_ENV !== "production" && isLocalMockCertificateToken(certificate));
+    if (!syntheticAllowed) {
+      const reason = parseError instanceof Error ? parseError.message : String(parseError);
+      throw new ZatcaCertificateError(`Device certificate could not be parsed: ${reason}`);
+    }
+    // Placeholder values for test/mock certificates only. Never valid for ZATCA.
+    const certDer = extractCertificateDer(certificate);
+    return {
+      certDigestBase64: crypto.createHash("sha256").update(certDer).digest("base64"),
+      certCleanBase64: certDer.toString("base64"),
+      certDer,
+      issuerName: "CN=TSZEGS-Signing-CA, OU=DPG, O=ZATCA, C=SA",
+      serialNumber: "1",
+      publicKeyPem: certificate,
+      publicKeyRaw: Buffer.from(certDer.subarray(0, Math.min(65, certDer.length))),
+    };
+  }
+
+  const certDer = Buffer.from(x509.raw);
   const certCleanBase64 = certDer.toString("base64");
   const certDigestBase64 = crypto.createHash("sha256").update(certDer).digest("base64");
+  const issuerName = formatX509IssuerName(x509.issuer);
+  const serialNumber = hexSerialToDecimal(x509.serialNumber);
+  const publicKeyPem = x509.publicKey.export({ type: "spki", format: "pem" }) as string;
+  const spkiDer = x509.publicKey.export({ type: "spki", format: "der" }) as Buffer;
 
-  let issuerName = "CN=TSZEGS-Signing-CA, OU=DPG, O=ZATCA, C=SA";
-  let serialNumber = "1";
-  let publicKeyPem = "";
-  let publicKeyRaw = Buffer.alloc(0);
-
-  try {
-    const x509 = new crypto.X509Certificate(certificatePem);
-    // Format issuer name consistently: comma-separated
-    if (x509.issuer) {
-      issuerName = x509.issuer.replace(/\r?\n/g, ", ");
-    }
-    if (x509.serialNumber) {
-      serialNumber = x509.serialNumber;
-    }
-    publicKeyPem = x509.publicKey.export({ type: "spki", format: "pem" }) as string;
-    const spkiDer = x509.publicKey.export({ type: "spki", format: "der" }) as Buffer;
-
-    // Extract raw 65-byte uncompressed EC public key (last 65 bytes of SPKI DER for secp256k1)
-    if (spkiDer.length >= 65 && spkiDer[spkiDer.length - 65] === 0x04) {
-      publicKeyRaw = Buffer.from(spkiDer.subarray(spkiDer.length - 65));
-    } else {
-      publicKeyRaw = Buffer.from(spkiDer);
-    }
-  } catch {
-    // Graceful fallback for mock/synthetic certificates during testing
-    publicKeyPem = certificatePem;
-    publicKeyRaw = Buffer.from(certDer.subarray(0, Math.min(65, certDer.length)));
-  }
+  // Raw 65-byte uncompressed EC public key (last 65 bytes of SPKI DER for secp256k1)
+  const publicKeyRaw =
+    spkiDer.length >= 65 && spkiDer[spkiDer.length - 65] === 0x04
+      ? Buffer.from(spkiDer.subarray(spkiDer.length - 65))
+      : Buffer.from(spkiDer);
 
   return {
     certDigestBase64,
@@ -527,7 +688,8 @@ export function signZatcaInvoiceXml(
   rawXml: string,
   privateKeyPem: string,
   certificatePem: string,
-  signingTimeOverride?: string | Date
+  signingTimeOverride?: string | Date,
+  options?: ZatcaCertificateOptions
 ): ZatcaSignResult {
   if (!rawXml || typeof rawXml !== "string") {
     throw new Error("Cannot sign empty or invalid XML string.");
@@ -543,7 +705,7 @@ export function signZatcaInvoiceXml(
   const hashResult = computeInvoiceHash(rawXml);
 
   // 2. Extract Certificate Details
-  const certDetails = extractCertificateDetails(certificatePem);
+  const certDetails = extractCertificateDetails(certificatePem, options);
 
   // 3. Signing Time
   let signingTime: string;
@@ -784,8 +946,8 @@ function toBuffer(val: Buffer | Uint8Array | string, name: string): Buffer {
  * Tag 1: Seller Name (UTF-8)
  * Tag 2: VAT Registration Number (15 digits, starting & ending with 3)
  * Tag 3: Document Issue Timestamp (ISO 8601 in Asia/Riyadh / UTC)
- * Tag 4: Invoice Total Amount with VAT (e.g. "115.00")
- * Tag 5: VAT Total Amount (e.g. "15.00")
+ * Tag 4: Invoice Total Amount with VAT (e.g. "230.00")
+ * Tag 5: VAT Total Amount (e.g. "30.00")
  * Tag 6: SHA-256 Invoice Hash (32 bytes raw buffer)
  * Tag 7: ECDSA Digital Signature (ASN.1 DER raw byte buffer)
  * Tag 8: ECDSA Public Key (raw 65-byte uncompressed EC key or SPKI DER)
@@ -892,6 +1054,111 @@ export function generateZatcaPhase2QrCode(params: ZatcaPhase2QrInput): string {
   }
 
   return Buffer.concat(blocks).toString("base64");
+}
+
+function decodeXmlText(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&amp;/g, "&");
+}
+
+function readXmlElement(xml: string, localName: string): string | null {
+  const m = xml.match(
+    new RegExp(`<(?:\\w+:)?${localName}\\b[^>]*>([\\s\\S]*?)<\\/(?:\\w+:)?${localName}>`, "i")
+  );
+  return m ? m[1] : null;
+}
+
+export interface ZatcaQrFromDocumentInput {
+  /** The UBL document (signed or unsigned); totals, dates and seller are read from it. */
+  xml: string;
+  /** Base64 invoice hash (as returned by signZatcaInvoiceXml / computeInvoiceHash). */
+  invoiceHash: string;
+  /** Base64 ECDSA signature (signZatcaInvoiceXml().signatureBase64). */
+  signature: string;
+  /** Device certificate (PEM, base64 DER, or ZATCA binarySecurityToken). */
+  certificate: string;
+  /** See {@link ZatcaCertificateOptions}. */
+  allowSyntheticCertificate?: boolean;
+}
+
+/**
+ * Builds the Phase 2 QR from the document itself, so the printed QR can only
+ * carry what was reported:
+ * - tag 1/2: supplier RegistrationName and VAT (BT-27 / BT-31);
+ * - tag 3: IssueDate + IssueTime of the document;
+ * - tag 4: LegalMonetaryTotal/TaxInclusiveAmount (BT-112);
+ * - tag 5: TaxTotal/TaxAmount (BT-110);
+ * - tag 6/7: invoice hash and signature;
+ * - tag 8: the public key from the signing certificate;
+ * - tag 9: the certificate's CA signature, for simplified documents (subtype 02…).
+ *
+ * Throws when any of these is missing, instead of printing placeholder values.
+ */
+export function buildZatcaPhase2QrFromDocument(input: ZatcaQrFromDocumentInput): string {
+  const xml = input.xml;
+  if (!xml || typeof xml !== "string") throw new Error("QR: document XML is required.");
+
+  const supplier = readXmlElement(xml, "AccountingSupplierParty");
+  if (!supplier) throw new Error("QR: AccountingSupplierParty is missing from the document.");
+  const sellerName = readXmlElement(supplier, "RegistrationName");
+  const vatNumber = readXmlElement(readXmlElement(supplier, "PartyTaxScheme") ?? "", "CompanyID");
+  // The document's own IssueDate/IssueTime come before any BillingReference's.
+  const body = xml.replace(/<(?:\w+:)?UBLExtensions\b[\s\S]*?<\/(?:\w+:)?UBLExtensions>/i, "");
+  const issueDate = readXmlElement(body, "IssueDate");
+  const issueTime = readXmlElement(body, "IssueTime");
+  const monetary = readXmlElement(xml, "LegalMonetaryTotal");
+  const total = monetary ? readXmlElement(monetary, "TaxInclusiveAmount") : null;
+  const docTaxTotal = readXmlElement(
+    xml.replace(/<(?:\w+:)?(?:InvoiceLine|CreditNoteLine|DebitNoteLine)\b[\s\S]*?<\/(?:\w+:)?(?:InvoiceLine|CreditNoteLine|DebitNoteLine)>/gi, ""),
+    "TaxTotal"
+  );
+  const vatTotal = docTaxTotal ? readXmlElement(docTaxTotal, "TaxAmount") : null;
+  const typeCodeTag = body.match(/<(?:\w+:)?InvoiceTypeCode\b[^>]*\bname="([^"]*)"/i);
+
+  const missing: string[] = [];
+  if (!sellerName?.trim()) missing.push("seller name");
+  if (!vatNumber?.trim()) missing.push("seller VAT number");
+  if (!issueDate?.trim() || !issueTime?.trim()) missing.push("issue date/time");
+  if (!total?.trim()) missing.push("TaxInclusiveAmount");
+  if (!vatTotal?.trim()) missing.push("TaxTotal/TaxAmount");
+  if (!typeCodeTag) missing.push("InvoiceTypeCode name");
+  if (missing.length > 0) {
+    throw new Error(`QR: the document is missing ${missing.join(", ")}.`);
+  }
+
+  const certDetails = extractCertificateDetails(input.certificate, {
+    allowSyntheticCertificate: input.allowSyntheticCertificate,
+  });
+  const isSimplified = typeCodeTag![1].trim().startsWith("02");
+  let stampIdentifier: Buffer | null = null;
+  if (isSimplified) {
+    try {
+      stampIdentifier = extractCertificateSignature(input.certificate);
+    } catch (err) {
+      const syntheticAllowed =
+        input.allowSyntheticCertificate === true ||
+        (process.env.NODE_ENV !== "production" && isLocalMockCertificateToken(input.certificate));
+      if (!syntheticAllowed) throw err;
+    }
+  }
+
+  return generateZatcaPhase2QrCode({
+    sellerName: decodeXmlText(sellerName!.trim()),
+    vatNumber: decodeXmlText(vatNumber!.trim()),
+    timestamp: `${issueDate!.trim()}T${issueTime!.trim()}`,
+    total: total!.trim(),
+    vatTotal: vatTotal!.trim(),
+    invoiceHash: input.invoiceHash,
+    signature: input.signature,
+    publicKey: certDetails.publicKeyRaw.length === 65 ? certDetails.publicKeyRaw : certDetails.publicKeyPem,
+    stampIdentifier,
+  });
 }
 
 /**
@@ -1179,8 +1446,10 @@ export function generateTestZatcaCertificate(
 
   // Version v3: [0] EXPLICIT INTEGER 2
   const version = asn1Tag(0xa0, asn1Tag(0x02, Buffer.from([0x02])));
-  // Random 8-byte serial number
-  const serial = asn1Tag(0x02, crypto.randomBytes(8));
+  // Random 8-byte serial number, kept positive (DER INTEGER is signed)
+  const serialBytes = crypto.randomBytes(8);
+  serialBytes[0] = (serialBytes[0] & 0x7f) | 0x01;
+  const serial = asn1Tag(0x02, serialBytes);
   // Signature algorithm: ecdsaWithSHA256
   const sigAlg = asn1Sequence(asn1Oid(OID_ECDSA_WITH_SHA256));
 

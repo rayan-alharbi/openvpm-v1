@@ -27,7 +27,13 @@ import {
   ZatcaTimeoutError,
   ZatcaRejectionError,
 } from "../zatca-client";
-import { generateZatcaKeyPair, generateTestZatcaCertificate } from "../zatca-crypto";
+import {
+  decodeZatcaPhase2QrCode,
+  extractCertificateSignature,
+  generateZatcaKeyPair,
+  generateTestZatcaCertificate,
+} from "../zatca-crypto";
+import { findStoredZatcaQrCode } from "../zatca-stored-qr";
 import { simulateOutboxClaim } from "./helpers/zatca-outbox-claim-mock";
 
 const PRACTICE_ID = "11111111-1111-4000-8000-111111111111";
@@ -999,5 +1005,155 @@ describe("enqueueZatcaForInvoice: the document created when a sale becomes final
       kind: "invoice",
     });
     expect(res).toEqual({ status: "skipped", reason: "no_database" });
+  });
+});
+
+describe("the QR printed for a ZATCA document is read from the signed document", () => {
+  let db: ReturnType<typeof createMockOutboxDb>;
+  const INVOICE_ID = "33333333-3333-4000-8000-333333333333";
+
+  /** A stored, issued invoice: 2 × 100.00 SAR at 15% VAT = 230.00, VAT 30.00. */
+  function storeInvoice(target: ReturnType<typeof createMockOutboxDb>) {
+    target._tables.practices.push({
+      id: PRACTICE_ID,
+      name: "Synthetic Riyadh Clinic",
+      vatNumber: VAT_NUMBER,
+      recoveryHold: false,
+      settings: {},
+    });
+    target._tables.invoices = [
+      {
+        id: INVOICE_ID,
+        practiceId: PRACTICE_ID,
+        clientId: null,
+        status: "issued",
+        invoiceNumber: "INV-000042",
+        subtotal: "200.00",
+        tax: "30.00",
+        total: "230.00",
+        currency: "SAR",
+        isTaxInclusive: false,
+        issueDate: new Date("2026-12-01T09:30:15Z"),
+        createdAt: new Date("2026-12-01T09:30:15Z"),
+      },
+    ];
+    target._tables.invoiceItems.push({
+      id: randomUUID(),
+      invoiceId: INVOICE_ID,
+      description: "Consultation",
+      quantity: 2,
+      unitPrice: "100.00",
+      total: "200.00",
+      itemType: "service",
+      taxCategory: "standard_15",
+      discount: "0.00",
+      isTaxInclusive: false,
+      deletedAt: null,
+      createdAt: new Date(),
+    });
+  }
+
+  const issue = (documentType: "simplified" | "standard", extra: Record<string, unknown> = {}) =>
+    issueAndEnqueueZatcaInvoice(
+      {
+        practiceId: PRACTICE_ID,
+        egsUnitId: EGS_UNIT_ID,
+        invoiceId: INVOICE_ID,
+        documentType,
+        ...extra,
+      },
+      { db }
+    );
+
+  beforeEach(() => {
+    db = createMockOutboxDb();
+    storeInvoice(db);
+  });
+
+  it("stores a QR whose totals are the stored invoice's totals", async () => {
+    const res = await issue("simplified");
+    const stored = db._tables.zatcaInvoices[0];
+    expect(stored.qrCode).toBe(res.qrCode);
+
+    const qr = decodeZatcaPhase2QrCode(stored.qrCode);
+    expect(qr.total).toBe("230.00");
+    expect(qr.vatTotal).toBe("30.00");
+    expect(qr.vatNumber).toBe(VAT_NUMBER);
+    expect(qr.sellerName).toBe("Synthetic Riyadh Clinic");
+
+    // Tag 3 is the document's own IssueDate/IssueTime.
+    const issueDate = stored.signedXml.match(/<cbc:IssueDate>([^<]+)</)![1];
+    const issueTime = stored.signedXml.match(/<cbc:IssueTime>([^<]+)</)![1];
+    expect(qr.timestamp).toBe(`${issueDate}T${issueTime}`);
+
+    // The same QR is the one embedded in the signed XML that is reported.
+    expect(stored.signedXml).toContain(stored.qrCode);
+    expect(JSON.parse(db._tables.zatcaOutbox[0].payload).signedXml).toContain(stored.qrCode);
+  });
+
+  it("carries tag 9 (the certificate's CA signature) for simplified documents only", async () => {
+    const certificate = db._tables.zatcaEgsUnits[0].productionCsid;
+    const simplified = decodeZatcaPhase2QrCode((await issue("simplified")).qrCode);
+    expect(simplified.stampIdentifierRaw?.equals(extractCertificateSignature(certificate))).toBe(
+      true
+    );
+
+    const fresh = createMockOutboxDb();
+    storeInvoice(fresh);
+    db = fresh;
+    const standard = decodeZatcaPhase2QrCode((await issue("standard")).qrCode);
+    expect(standard.total).toBe("230.00");
+    expect(standard.stampIdentifierRaw).toBeUndefined();
+  });
+
+  it("fails the document instead of printing a placeholder total", async () => {
+    // A local, ready-made document without its LegalMonetaryTotal.
+    const built = await issue("simplified");
+    const withoutTotal = built.signedXml
+      .replace(/<ext:UBLExtensions>[\s\S]*?<\/ext:UBLExtensions>/, "")
+      .replace(/<cac:LegalMonetaryTotal>[\s\S]*?<\/cac:LegalMonetaryTotal>/, "");
+    expect(withoutTotal).not.toContain("TaxInclusiveAmount");
+
+    const otherInvoiceId = randomUUID();
+    db._tables.invoices.push({ ...db._tables.invoices[0], id: otherInvoiceId });
+    const before = db._tables.zatcaInvoices.length;
+    await expect(
+      issue("simplified", { invoiceId: otherInvoiceId, rawXml: withoutTotal })
+    ).rejects.toThrow(/TaxInclusiveAmount/);
+    expect(db._tables.zatcaInvoices).toHaveLength(before);
+  });
+
+  it("hands the stored QR to the sale that created the document", async () => {
+    const first = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId: INVOICE_ID,
+      kind: "invoice",
+      simplified: true,
+    });
+    expect(first.status).toBe("enqueued");
+    expect((first as any).qrCode).toBe(db._tables.zatcaInvoices[0].qrCode);
+
+    const again = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId: INVOICE_ID,
+      kind: "invoice",
+      simplified: true,
+    });
+    expect(again.status).toBe("existing");
+    expect((again as any).qrCode).toBe(db._tables.zatcaInvoices[0].qrCode);
+  });
+
+  it("findStoredZatcaQrCode returns the live document's QR and skips rejected ones", async () => {
+    expect(
+      await findStoredZatcaQrCode(db, { practiceId: PRACTICE_ID, invoiceId: INVOICE_ID })
+    ).toBeNull();
+    const res = await issue("simplified");
+    expect(
+      await findStoredZatcaQrCode(db, { practiceId: PRACTICE_ID, invoiceId: INVOICE_ID })
+    ).toBe(res.qrCode);
+    db._tables.zatcaInvoices[0].zatcaStatus = "rejected";
+    expect(
+      await findStoredZatcaQrCode(db, { practiceId: PRACTICE_ID, invoiceId: INVOICE_ID })
+    ).toBeNull();
   });
 });

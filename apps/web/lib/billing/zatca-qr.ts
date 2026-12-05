@@ -9,8 +9,8 @@
  *   Tag 1: Seller's Name (UTF-8)
  *   Tag 2: Seller's VAT Registration Number (15 digits, starting and ending with 3)
  *   Tag 3: Document Issue Timestamp (ISO 8601 in Asia/Riyadh, e.g. YYYY-MM-DDTHH:mm:ssZ)
- *   Tag 4: Invoice Total Amount with VAT (string e.g. "115.00")
- *   Tag 5: VAT Total Amount (string e.g. "15.00")
+ *   Tag 4: Invoice Total Amount with VAT (string e.g. "230.00")
+ *   Tag 5: VAT Total Amount (string e.g. "30.00")
  *   Tag 6: Invoice SHA-256 Hash (Phase 2)
  *   Tag 7: ECDSA Digital Signature (Phase 2)
  *   Tag 8: ECDSA Public Key (Phase 2)
@@ -64,9 +64,9 @@ export interface ZatcaPhase1Fields {
   vatNumber: string;
   /** ISO 8601 issue timestamp (e.g. "2026-11-20T14:30:00Z" or "2026-11-20T17:30:00+03:00") */
   timestamp: string | Date;
-  /** Invoice total amount including VAT (string or number e.g. "115.00" or 115) */
+  /** Invoice total amount including VAT (string or number e.g. "230.00" or 230) */
   total: string | number;
-  /** Total VAT amount (string or number e.g. "15.00" or 15) */
+  /** Total VAT amount (string or number e.g. "30.00" or 30) */
   vatTotal: string | number;
 }
 
