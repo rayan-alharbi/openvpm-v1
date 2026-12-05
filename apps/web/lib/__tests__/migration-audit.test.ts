@@ -8,7 +8,7 @@ describe("Migration Lineage and Issue #284 Reconciliation Audit", () => {
     expect(audit.targetSha).toBe(TARGET_COMMIT_SHA);
     expect(audit.shaMatches).toBe(true);
     expect(audit.drizzleDiffClean).toBe(true);
-    expect(audit.totalMigrations).toBe(127);
+    expect(audit.totalMigrations).toBe(128);
     expect(audit.indicesContiguous).toBe(true);
     expect(audit.timestampsMonotonic).toBe(true);
     expect(audit.snapshotChainValid).toBe(true);
