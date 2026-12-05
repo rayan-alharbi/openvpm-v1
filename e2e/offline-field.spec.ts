@@ -1007,7 +1007,9 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   await expect(page.getByRole("heading", { name: "1. Clinical handoff finalized" })).toBeVisible();
 
   await page.goto(`/billing?expand=${invoice!.id}`);
-  const collections = page.getByText("Collected this month", { exact: true }).locator("..");
+  // The "Paid" summary card shows this month's collections. It renders before
+  // the status tabs and invoice badges that reuse the word.
+  const collections = page.getByText("Paid", { exact: true }).first().locator("..");
   await expect(collections).toContainText("$0.00");
   await page.getByTitle("Mark as Sent", { exact: true }).click();
   await page.getByRole("button", { name: "Record Payment", exact: true }).click();
