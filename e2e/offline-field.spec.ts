@@ -869,7 +869,7 @@ test("sidebar upgrades preserve preview pins, synchronize across tabs, and recov
       .click();
     await expect(
       page.getByRole("list", { name: "Full navigation" }).getByRole("link"),
-    ).toHaveCount(18);
+    ).toHaveCount(25);
   } finally {
     await peer.close();
   }
@@ -881,7 +881,7 @@ test("sidebar upgrades preserve preview pins, synchronize across tabs, and recov
   await openMainNavigation(page);
   await expect(
     page.getByRole("list", { name: "Full navigation" }).getByRole("link"),
-  ).toHaveCount(18);
+  ).toHaveCount(25);
   await expect(
     page.getByRole("link", { name: "Settings", exact: true }),
   ).toBeVisible();
@@ -994,6 +994,11 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   await expect(editors).toHaveCount(4);
   for (const [index, value] of Object.values(sections).entries()) await editors.nth(index).fill(value);
   await page.getByRole("button", { name: "Finalize SOAP note", exact: true }).click();
+  // Signing is confirmed in the app's own dialog, not a browser prompt.
+  await page
+    .getByRole("alertdialog", { name: "Finalize this SOAP note?" })
+    .getByRole("button", { name: "Finalize", exact: true })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/encounters/${clinic.appointmentId}`));
   await page.getByLabel("Home-care instructions").fill("Synthetic home-care instructions reviewed with the owner.");
   await page.getByLabel("Prescriptions", { exact: false }).selectOption("not_needed");
