@@ -419,5 +419,44 @@ export class MockMadaProvider implements MadaTerminalProvider {
   }
 }
 
-// Global default Mada provider instance
-export const defaultMadaProvider = new MockMadaProvider();
+// --- Provider selection (fails closed) ---
+
+/**
+ * Bilingual message shown to staff and API clients when an integrated Mada
+ * payment is attempted but no real terminal adapter is configured.
+ */
+export const MADA_NOT_CONFIGURED_MESSAGE =
+  "Integrated Mada terminals are not set up for this clinic. Take the card payment on your terminal and record it as a card payment. — أجهزة مدى المتكاملة غير مفعّلة لهذه العيادة. استخدم جهاز الدفع وسجّل العملية كدفع بالبطاقة.";
+
+export class MadaProviderNotConfiguredError extends MadaProviderError {
+  constructor(message?: string) {
+    super(
+      message ??
+        "No integrated Mada terminal provider is configured. Integrated Mada payments are refused.",
+      "MADA_PROVIDER_NOT_CONFIGURED",
+      409
+    );
+    this.name = "MadaProviderNotConfiguredError";
+  }
+}
+
+let cachedMockProvider: MockMadaProvider | undefined;
+
+/**
+ * Resolves the integrated Mada terminal provider for this process.
+ *
+ * There is no real acquirer adapter yet, so this fails closed: it only hands
+ * out the in-memory simulator when `POS_MADA_PROVIDER=mock` is set outside
+ * production, and throws `MadaProviderNotConfiguredError` otherwise. A real
+ * adapter implements `MadaTerminalProvider` and is selected here by name.
+ */
+export function getMadaProvider(
+  env: Record<string, string | undefined> = process.env
+): MadaTerminalProvider {
+  if (env.POS_MADA_PROVIDER === "mock" && env.NODE_ENV !== "production") {
+    // Cached so reconcile sees authorizations made earlier in the process.
+    cachedMockProvider ??= new MockMadaProvider();
+    return cachedMockProvider;
+  }
+  throw new MadaProviderNotConfiguredError();
+}

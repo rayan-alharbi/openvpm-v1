@@ -40,7 +40,6 @@ vi.mock("@/lib/tenant-db", () => ({
 
 import { appRouter } from "../routers/_app";
 import { posRouter } from "../routers/pos";
-import { defaultMadaProvider } from "@/lib/pos/mada-provider";
 import { defaultIdempotencyStore } from "@/lib/pos/idempotency";
 
 const PRACTICE_ID = "11111111-1111-4000-8000-111111111111";
@@ -305,7 +304,6 @@ describe("posRouter tRPC procedures", () => {
   beforeEach(() => {
     activeMockDb = createMockPosDb();
     defaultIdempotencyStore.clear?.();
-    defaultMadaProvider.clear();
   });
 
   it("registers posRouter on appRouter correctly", () => {
@@ -354,14 +352,58 @@ describe("posRouter tRPC procedures", () => {
   });
 
   it("reconcileMadaPayment executes Mada provider reconciliation", async () => {
-    const caller = createCaller(activeMockDb);
-    const res = await caller.reconcileMadaPayment({
-      rrn: "123456789012",
-      transactionRef: "MADA-TX-TEST",
-    });
+    vi.stubEnv("POS_MADA_PROVIDER", "mock");
+    try {
+      const caller = createCaller(activeMockDb);
+      const res = await caller.reconcileMadaPayment({
+        rrn: "123456789012",
+        transactionRef: "MADA-TX-TEST",
+      });
 
-    expect(res).toBeDefined();
-    expect(res.transactionRef).toBe("MADA-TX-TEST");
+      expect(res).toBeDefined();
+      expect(res.transactionRef).toBe("MADA-TX-TEST");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reconcileMadaPayment is refused when no Mada terminal provider is configured", async () => {
+    vi.stubEnv("POS_MADA_PROVIDER", "");
+    try {
+      const caller = createCaller(activeMockDb);
+      await expect(
+        caller.reconcileMadaPayment({ rrn: "123456789012" })
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("checkout with an integrated Mada tender is refused when no provider is configured", async () => {
+    vi.stubEnv("POS_MADA_PROVIDER", "");
+    try {
+      const caller = createCaller(activeMockDb);
+      await expect(
+        caller.checkout({
+          idempotencyKey: "router-mada-unconfigured-01",
+          registerId: REGISTER_ID,
+          shiftId: SHIFT_ID,
+          items: [
+            {
+              productId: "prod-service-1",
+              productName: "Consultation",
+              quantity: 1,
+              unitPriceHalalas: 10000,
+              taxCategory: "standard_15",
+              inventoryTracked: false,
+            },
+          ],
+          payments: [{ method: "mada_provider", amountHalalas: 11500 }],
+        })
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("getReceiptData generates bilingual receipt and formats HTML", async () => {

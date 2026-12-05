@@ -15,7 +15,6 @@ vi.mock("@/lib/billing/plans", () => ({
 import { posRouter } from "../routers/pos";
 import { decodeZatcaTlv } from "@/lib/billing/zatca-qr";
 import { defaultIdempotencyStore } from "@/lib/pos/idempotency";
-import { defaultMadaProvider } from "@/lib/pos/mada-provider";
 import {
   executePosCheckout,
   createInMemoryCheckoutStore,

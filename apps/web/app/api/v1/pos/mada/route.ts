@@ -8,7 +8,9 @@ import {
   withErrorHandling,
 } from "@/lib/compat/shared/errors";
 import {
-  defaultMadaProvider,
+  getMadaProvider,
+  MADA_NOT_CONFIGURED_MESSAGE,
+  MadaProviderNotConfiguredError,
   MadaProviderError,
   MadaAuthorizationFailedError,
   MadaNetworkTimeoutError,
@@ -65,15 +67,22 @@ export async function GET(req: Request) {
       );
     }
 
-    const result = await defaultMadaProvider.reconcile({
-      transactionRef,
-      idempotencyKey,
-      rrn,
-      terminalId,
-      practiceId,
-    });
+    try {
+      const result = await getMadaProvider().reconcile({
+        transactionRef,
+        idempotencyKey,
+        rrn,
+        terminalId,
+        practiceId,
+      });
 
-    return NextResponse.json({ reconciliation: result });
+      return NextResponse.json({ reconciliation: result });
+    } catch (err) {
+      if (err instanceof MadaProviderNotConfiguredError) {
+        return apiError(MADA_NOT_CONFIGURED_MESSAGE, 409);
+      }
+      throw err;
+    }
   });
 }
 
@@ -102,11 +111,12 @@ export async function POST(req: Request) {
     const action = raw?.action || "authorize";
 
     try {
+      const madaProvider = getMadaProvider();
       if (action === "reconcile") {
         const parsed = reconcileSchema.safeParse(raw);
         if (!parsed.success) return validationError(parsed.error);
 
-        const result = await defaultMadaProvider.reconcile({
+        const result = await madaProvider.reconcile({
           ...parsed.data,
           practiceId,
         });
@@ -115,13 +125,13 @@ export async function POST(req: Request) {
         const parsed = cancelSchema.safeParse(raw);
         if (!parsed.success) return validationError(parsed.error);
 
-        const result = await defaultMadaProvider.cancel(parsed.data);
+        const result = await madaProvider.cancel(parsed.data);
         return NextResponse.json({ cancellation: result }, { status: 200 });
       } else {
         const parsed = authorizeSchema.safeParse(raw);
         if (!parsed.success) return validationError(parsed.error);
 
-        const result = await defaultMadaProvider.authorize({
+        const result = await madaProvider.authorize({
           ...parsed.data,
           practiceId,
         });
@@ -130,6 +140,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ authorization: result }, { status });
       }
     } catch (err: any) {
+      if (err instanceof MadaProviderNotConfiguredError) {
+        return apiError(MADA_NOT_CONFIGURED_MESSAGE, 409);
+      }
       if (err instanceof MadaAuthorizationFailedError) {
         return apiError(err.message, 400);
       }
