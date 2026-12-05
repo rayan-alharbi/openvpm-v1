@@ -18,6 +18,7 @@ import {
   type SaudiTaxCategory,
 } from "@/lib/billing/saudi-tax";
 import { adjustedHalalasForInvoice } from "@/lib/billing/saudi-payments";
+import { findStoredZatcaQrCode } from "@/lib/billing/zatca-stored-qr";
 import {
   createSaudiInvoiceSnapshot,
   decodeZatcaTlv,
@@ -310,7 +311,16 @@ export async function loadFullSaudiInvoice(
   try {
     snapshot = buildSaudiInvoiceSnapshot({ invoice, practice, client, lines });
     if (snapshot && invoice.status !== "draft" && snapshot.zatcaQrPayload) {
-      zatcaQrPayload = snapshot.zatcaQrPayload;
+      // Once the invoice has a ZATCA Phase 2 document, show the QR stored
+      // with it: the one in the signed XML reported to ZATCA. Otherwise the
+      // snapshot's Phase 1 QR.
+      let storedQr: string | null = null;
+      try {
+        storedQr = await findStoredZatcaQrCode(db, { practiceId, invoiceId: invoice.id });
+      } catch (e) {
+        console.warn("Could not read the invoice's ZATCA document QR:", e);
+      }
+      zatcaQrPayload = storedQr ?? snapshot.zatcaQrPayload;
       tlvData = decodeZatcaTlv(zatcaQrPayload);
     }
   } catch (e) {

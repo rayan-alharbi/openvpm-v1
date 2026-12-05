@@ -25,7 +25,13 @@ const { decryptZatcaSecret, encryptZatcaSecret, isEncryptedZatcaSecret } = await
   "@/lib/billing/zatca-secrets"
 );
 const { ZatcaClient } = await import("@/lib/billing/zatca-client");
-const { computeInvoiceHash, generateZatcaKeyPair } = await import("@/lib/billing/zatca-crypto");
+const {
+  computeInvoiceHash,
+  decodeZatcaPhase2QrCode,
+  extractCertificateSignature,
+  generateTestZatcaCertificate,
+  generateZatcaKeyPair,
+} = await import("@/lib/billing/zatca-crypto");
 const { parseZatcaUblXml } = await import("@/lib/billing/zatca-ubl");
 
 const VAT = "310987654300003";
@@ -588,6 +594,8 @@ describe("launch blockers (PostgreSQL)", () => {
 
   describe("ZATCA documents created when a sale becomes final", () => {
     const keys = generateZatcaKeyPair();
+    // A parseable device certificate: signing refuses placeholder certificates.
+    const cert = generateTestZatcaCertificate(keys, { vatNumber: VAT, commonName: "EGS-LAUNCH" }).certificatePem;
     const device = async (tx: any, patch: object = {}) =>
       (
         await tx
@@ -595,7 +603,7 @@ describe("launch blockers (PostgreSQL)", () => {
           .values({
             practiceId: ids.practice, unitIdentifier: `EGS-${randomUUID().slice(0, 8)}`, solutionName: "OpenVPM", model: "POS",
             serialNumber: randomUUID(), vatNumber: VAT, branchName: "Main", branchCity: "Riyadh",
-            privateKeyEncrypted: keys.privateKeyPem, publicKey: keys.publicKeyBase64, complianceCsid: "cert", productionCsid: "cert",
+            privateKeyEncrypted: keys.privateKeyPem, publicKey: keys.publicKeyBase64, complianceCsid: cert, productionCsid: cert,
             status: "active", environment: "simulation", ...patch,
           })
           .returning()
@@ -626,6 +634,18 @@ describe("launch blockers (PostgreSQL)", () => {
         expect(parsed.legalMonetaryTotal.taxInclusiveAmount).toBe("115.00");
         expect(parsed.supplier).toMatchObject({ name: "Clinic", vatNumber: VAT, crn: "1010010000" });
         expect(parsed.supplier.address).toMatchObject({ streetName: "Olaya St", buildingNumber: "1234", postalZone: "12211" });
+
+        // The QR is read from the signed document: the invoice's own totals,
+        // and the CA signature (tag 9) of a simplified document.
+        const qr = decodeZatcaPhase2QrCode(docs[0].qrCode);
+        expect([qr.total, qr.vatTotal]).toEqual([inv.total, inv.tax]);
+        expect(qr.stampIdentifierRaw?.equals(extractCertificateSignature(cert))).toBe(true);
+        expect(docs[0].signedXml).toContain(docs[0].qrCode);
+        // The invoice view and the thermal receipt show that stored QR.
+        const full = await loadFullSaudiInvoice(inv.id, ids.practice, tx);
+        expect(full.zatcaQrPayload).toBe(docs[0].qrCode);
+        const thermal = await billing(tx).getThermalReceiptPayload({ invoiceId: inv.id });
+        expect(thermal.zatcaQrPayload).toBe(docs[0].qrCode);
 
         // Issuing again (a retry) neither re-signs nor queues another.
         await billing(tx).issueInvoice({ invoiceId: inv.id });
@@ -671,6 +691,10 @@ describe("launch blockers (PostgreSQL)", () => {
         expect(parsed.legalMonetaryTotal.taxInclusiveAmount).toBe(result.totals.totalSar);
         expect(parsed.taxTotal.totalTaxAmount).toBe(result.totals.taxAmountSar);
         expect(await jobsFor(tx, result.invoiceId)).toHaveLength(1);
+        // The receipt prints the document's stored QR, carrying the sale's totals.
+        expect(result.receipt.zatcaQrPayload).toBe(docs[0].qrCode);
+        const qr = decodeZatcaPhase2QrCode(docs[0].qrCode);
+        expect([qr.total, qr.vatTotal]).toEqual([result.totals.totalSar, result.totals.taxAmountSar]);
       }));
 
     it("a credit note queues its own document, referencing the invoice", () =>

@@ -55,7 +55,7 @@ import {
 import {
   computeInvoiceHash,
   signZatcaInvoiceXml,
-  generateZatcaPhase2QrCode,
+  buildZatcaPhase2QrFromDocument,
   embedQrCodeIntoXml,
   generateZatcaKeyPair,
   generateZatcaCsr,
@@ -384,7 +384,7 @@ function assertIssuableInvoice(invoice: { status: string }) {
 function assertMatchesSource(
   xml: string,
   expected: ZatcaSourceDocument["expected"]
-): { total: string; tax: string } {
+): void {
   const parsed = parseZatcaUblXml(xml);
   const total = parsed.legalMonetaryTotal.taxInclusiveAmount;
   const tax = parsed.taxTotal.totalTaxAmount;
@@ -397,7 +397,6 @@ function assertMatchesSource(
   if (!matches) {
     throw new Error("The ZATCA document's total and VAT do not match the invoice.");
   }
-  return { total, tax };
 }
 
 // Sample data for the offline "local" environment only.
@@ -682,7 +681,6 @@ export async function issueAndEnqueueZatcaInvoice(
     // 4. Build the UBL 2.1 XML from the stored record
     let originalXml: string;
     const sellerName = source?.seller.name || egsUnit.branchName || "OpenVPM Veterinary Clinic";
-    let qrTotals: { total: string; tax: string } = { total: "115.00", tax: "15.00" };
     if (params.rawXml) {
       originalXml = params.rawXml;
     } else {
@@ -729,15 +727,7 @@ export async function issueAndEnqueueZatcaInvoice(
       };
 
       originalXml = generateZatcaUblXml(ublInput);
-      qrTotals = hasLines
-        ? assertMatchesSource(originalXml, source!.expected)
-        : (() => {
-            const parsed = parseZatcaUblXml(originalXml);
-            return {
-              total: parsed.legalMonetaryTotal.taxInclusiveAmount,
-              tax: parsed.taxTotal.totalTaxAmount,
-            };
-          })();
+      if (hasLines) assertMatchesSource(originalXml, source!.expected);
     }
 
     // 5. Cryptographic hashing & signing (secp256k1)
@@ -770,16 +760,15 @@ export async function issueAndEnqueueZatcaInvoice(
 
     const signResult = signZatcaInvoiceXml(originalXml, privateKey, certificate);
 
-    // 6. Generate Phase 2 QR code and embed into XML
-    const qrCode = generateZatcaPhase2QrCode({
-      sellerName,
-      vatNumber: egsUnit.vatNumber,
-      timestamp: issueDate,
-      total: qrTotals.total,
-      vatTotal: qrTotals.tax,
+    // 6. The Phase 2 QR, read from the signed document itself: seller, VAT
+    //    number, IssueDate/IssueTime, totals, hash, signature, the signing
+    //    certificate's key and (simplified only) its CA signature. A document
+    //    missing any of these fails here; nothing is filled in with placeholders.
+    const qrCode = buildZatcaPhase2QrFromDocument({
+      xml: signResult.signedXml,
       invoiceHash,
       signature: signResult.signatureBase64,
-      publicKey: egsUnit.publicKey,
+      certificate,
     });
 
     const finalSignedXml = embedQrCodeIntoXml(signResult.signedXml, qrCode);
@@ -890,8 +879,16 @@ export interface EnqueueZatcaParams {
 
 export type EnqueueZatcaResult =
   | { status: "skipped"; reason: "no_active_device" | "recovery_hold" | "no_database" }
-  | { status: "existing"; zatcaInvoiceId: string; uuid: string }
-  | { status: "enqueued"; zatcaInvoiceId: string; uuid: string; outboxId: string; icv: number }
+  // qrCode: the document's stored Phase 2 QR, for the receipt of the sale.
+  | { status: "existing"; zatcaInvoiceId: string; uuid: string; qrCode: string | null }
+  | {
+      status: "enqueued";
+      zatcaInvoiceId: string;
+      uuid: string;
+      outboxId: string;
+      icv: number;
+      qrCode: string;
+    }
   | { status: "failed"; error: string };
 
 /**
@@ -956,7 +953,12 @@ export async function enqueueZatcaForInvoice(
       const sourceId = params.kind === "credit_note" ? params.creditNoteId! : params.invoiceId;
       const { documents, live } = await findLiveZatcaDocument(tx, params);
       if (live) {
-        return { status: "existing", zatcaInvoiceId: live.id, uuid: live.uuid };
+        return {
+          status: "existing",
+          zatcaInvoiceId: live.id,
+          uuid: live.uuid,
+          qrCode: live.qrCode ?? null,
+        };
       }
 
       if (params.kind === "invoice") {
@@ -1008,6 +1010,7 @@ export async function enqueueZatcaForInvoice(
         uuid: issued.uuid,
         outboxId: issued.outbox.id,
         icv: issued.icv,
+        qrCode: issued.qrCode,
       };
     });
   } catch (err: any) {
