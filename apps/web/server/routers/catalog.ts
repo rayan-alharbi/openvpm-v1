@@ -17,8 +17,10 @@ import {
   catalogItems,
   catalogPackageComponents,
   catalogPriceHistory,
+  products,
   users,
 } from "@openpims/db";
+import type { Database } from "@openpims/db/client";
 import {
   calculateItemTax,
   canAuthorizeZeroPrice,
@@ -41,6 +43,56 @@ import type {
 const catalogAdminProcedure = protectedProcedure.use(
   requireRole("admin", "billing_admin" as any)
 );
+
+/**
+ * A catalog product is also the inventory product with the same id. The point
+ * of sale sells catalog ids, while stock is received as inventory batches that
+ * belong to an inventory product, and refunds and field visits match the two
+ * by id. Keeping one inventory row per catalog product, under the same id, lets
+ * a clinic receive stock for anything it adds in the catalog and sell it.
+ *
+ * Stock is not copied: the inventory product starts at zero and only receiving
+ * batches adds sellable stock, so the till never counts stock it cannot draw.
+ * Once inventory tracks a product, a catalog edit does not stop tracking it:
+ * received stock and batches may already exist, and an untracked product may
+ * hold neither (products_inventory_tracking_check).
+ */
+async function syncInventoryProduct(
+  db: Pick<Database, "insert">,
+  item: typeof catalogItems.$inferSelect
+) {
+  if (item.itemType !== "product") return;
+  const shared = {
+    locationId: item.locationId,
+    name: item.name,
+    sku: item.sku,
+    category: item.category,
+    unitPrice: item.salePrice,
+    taxable: item.taxable,
+    costPrice: item.costPrice,
+  };
+  const tracked = sql`${products.inventoryTracked} or ${item.inventoryTracked}`;
+  await db
+    .insert(products)
+    .values({
+      id: item.id,
+      practiceId: item.practiceId,
+      ...shared,
+      inventoryTracked: item.inventoryTracked,
+      stockQuantity: 0,
+      reorderPoint: item.inventoryTracked ? item.reorderPoint : null,
+    })
+    .onConflictDoUpdate({
+      target: products.id,
+      set: {
+        ...shared,
+        inventoryTracked: tracked,
+        reorderPoint: sql`case when ${tracked} then ${item.reorderPoint}::integer end`,
+        updatedAt: new Date(),
+      },
+      setWhere: eq(products.practiceId, item.practiceId),
+    });
+}
 
 function toCatalogItemDto(
   item: typeof catalogItems.$inferSelect,
@@ -408,6 +460,8 @@ export const catalogRouter = createRouter({
         })
         .returning();
 
+      await syncInventoryProduct(ctx.db, newItem);
+
       const comps = input.packageComponents ?? input.components;
       if (input.itemType === "package" && comps && comps.length > 0) {
         await ctx.db.insert(catalogPackageComponents).values(
@@ -627,6 +681,8 @@ export const catalogRouter = createRouter({
           )
         )
         .returning();
+
+      if (updated) await syncInventoryProduct(ctx.db, updated);
 
       const comps = input.packageComponents ?? input.components;
       if (comps !== undefined) {
