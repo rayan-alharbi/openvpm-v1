@@ -137,6 +137,13 @@ const SHIFT_1A_DISCREPANT_ID = randomUUID();
 const SHIFT_1B_BALANCED_ID = randomUUID();
 const SHIFT_2_ID = randomUUID();
 
+const PAYMENT_BOUNDARY_ID = randomUUID();
+const PAYMENT_DIFF_ID = randomUUID();
+const PAYMENT_SPLIT_CASH_ID = randomUUID();
+const PAYMENT_SPLIT_MADA_ID = randomUUID();
+const PAYMENT_CREDIT_GROSS_ID = randomUUID();
+const PAYMENT_BRANCH_B_ID = randomUUID();
+const PAYMENT_CLINIC_2_ID = randomUUID();
 const VISIT_CAMELS_ID = randomUUID();
 const VISIT_GOATS_ID = randomUUID();
 const VISIT_HORSE_ID = randomUUID();
@@ -921,11 +928,12 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         ])
       );
 
-    // Seed Payments
+    // Seed Payments. A payment taken through clinic billing and also
+    // recorded in the Saudi ledger shares its id, so reports count it once.
     await db.insert(schema.payments).values([
       // Boundary invoice payment on Nov 20 00:05 AST
       {
-        id: randomUUID(),
+        id: PAYMENT_BOUNDARY_ID,
         invoiceId: INVOICE_BOUNDARY_ID,
         amount: "2300.00",
         method: "online",
@@ -941,7 +949,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
       },
       // Diff date payment received on Nov 20 10:00 AST
       {
-        id: randomUUID(),
+        id: PAYMENT_DIFF_ID,
         invoiceId: INVOICE_DIFF_PAY_ID,
         amount: "1150.00",
         method: "online",
@@ -949,14 +957,14 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
       },
       // Split payments on Nov 20 (575 Cash + 575 Mada)
       {
-        id: randomUUID(),
+        id: PAYMENT_SPLIT_CASH_ID,
         invoiceId: INVOICE_SPLIT_PAY_ID,
         amount: "575.00",
         method: "cash",
         receivedAt: new Date("2026-11-20T08:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_SPLIT_MADA_ID,
         invoiceId: INVOICE_SPLIT_PAY_ID,
         amount: "575.00",
         method: "debit_card",
@@ -964,7 +972,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
       },
       // Credit invoice initial payment
       {
-        id: randomUUID(),
+        id: PAYMENT_CREDIT_GROSS_ID,
         invoiceId: INVOICE_CREDIT_ID,
         amount: "2300.00",
         method: "credit_card",
@@ -972,7 +980,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
       },
       // Branch B payment
       {
-        id: randomUUID(),
+        id: PAYMENT_BRANCH_B_ID,
         invoiceId: INVOICE_BRANCH_B_ID,
         amount: "690.00",
         method: "debit_card",
@@ -980,7 +988,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
       },
       // Clinic 2 payment
       {
-        id: randomUUID(),
+        id: PAYMENT_CLINIC_2_ID,
         invoiceId: INVOICE_CLINIC_2_ID,
         amount: "5750.00",
         method: "online",
@@ -991,7 +999,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
     // Seed Saudi Payment Ledger Records
     await db.insert(schema.saudiPaymentLedger).values([
       {
-        id: randomUUID(),
+        id: PAYMENT_BOUNDARY_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_BOUNDARY_ID,
         idempotencyKey: `idem-bnd-${randomUUID().slice(0, 8)}`,
@@ -1002,7 +1010,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-19T21:05:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_DIFF_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_DIFF_PAY_ID,
         idempotencyKey: `idem-diff-${randomUUID().slice(0, 8)}`,
@@ -1013,7 +1021,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-20T07:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_SPLIT_CASH_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_SPLIT_PAY_ID,
         idempotencyKey: `idem-split-cash-${randomUUID().slice(0, 8)}`,
@@ -1024,7 +1032,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-20T08:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_SPLIT_MADA_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_SPLIT_PAY_ID,
         idempotencyKey: `idem-split-mada-${randomUUID().slice(0, 8)}`,
@@ -1035,7 +1043,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-20T08:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_CREDIT_GROSS_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_CREDIT_ID,
         idempotencyKey: `idem-cred-gross-${randomUUID().slice(0, 8)}`,
@@ -1072,7 +1080,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-20T10:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_BRANCH_B_ID,
         practiceId: PRACTICE_1_ID,
         invoiceId: INVOICE_BRANCH_B_ID,
         idempotencyKey: `idem-brb-${randomUUID().slice(0, 8)}`,
@@ -1083,7 +1091,7 @@ describe("Saudi Reports Acceptance & Multi-Tenant End-to-End Verification", () =
         receivedAt: new Date("2026-11-20T11:00:00.000Z"),
       },
       {
-        id: randomUUID(),
+        id: PAYMENT_CLINIC_2_ID,
         practiceId: PRACTICE_2_ID,
         invoiceId: INVOICE_CLINIC_2_ID,
         idempotencyKey: `idem-c2-${randomUUID().slice(0, 8)}`,

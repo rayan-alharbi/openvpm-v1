@@ -102,6 +102,7 @@ describe("generateDueWellnessInvoices", () => {
       clientId: CLIENT_ID,
       patientId: PATIENT_ID,
       status: "sent",
+      issueDate: expect.any(Date),
       subtotal: "100.00",
       tax: "8.00",
       total: "108.00",

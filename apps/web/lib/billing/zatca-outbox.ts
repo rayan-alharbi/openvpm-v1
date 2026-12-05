@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb } from "@openpims/db/client";
 import {
   invoices,
@@ -56,11 +56,14 @@ import {
   ZatcaClient,
   isTransientZatcaError,
   verifyReportingDeadline,
+  ZatcaAuthError,
   ZatcaRejectionError,
   ZatcaDeadlineExceededError,
   type ZatcaClearanceResponse,
   type ZatcaReportingResponse,
 } from "./zatca-client";
+import { alertOps } from "@/lib/alerts";
+import { rowsFromExecute } from "@/lib/db/execute-rows";
 import { isValidSaudiVatNumber } from "./zatca-qr";
 import {
   REDACTED_ZATCA_KEY,
@@ -100,10 +103,17 @@ export interface IssueZatcaInvoiceResult {
 
 export interface ProcessOutboxOptions {
   batchSize?: number;
+  /**
+   * @deprecated Ignored. A job is retried until {@link ZATCA_MAX_ATTEMPTS}
+   * attempts or {@link ZATCA_GIVE_UP_AFTER_MS} after it was enqueued, so a
+   * short ZATCA outage cannot strand a document.
+   */
   maxRetries?: number;
   db?: any;
   zatcaClient?: ZatcaClient;
   practiceId?: string;
+  /** Only claim these jobs (used by reconciliation to retry one document). */
+  jobIds?: string[];
 }
 
 export interface ProcessOutboxJobResult {
@@ -183,6 +193,132 @@ export function calculateNextRetryTime(
   const jitter = 1 + (Math.random() * 0.2 + 0.05);
   const delayMs = Math.round(baseDelay * jitter);
   return new Date(Date.now() + delayMs);
+}
+
+/**
+ * A document is retried until this many attempts or until it is this old,
+ * whichever comes first. With the delays above (the last one repeating), 12
+ * attempts span well past the 24-hour reporting window for simplified invoices.
+ */
+export const ZATCA_MAX_ATTEMPTS = 12;
+export const ZATCA_GIVE_UP_AFTER_MS = 48 * 60 * 60 * 1000;
+/** How long a claimed job is held before another worker may take it over. */
+export const ZATCA_LEASE_MS = 5 * 60 * 1000;
+/** A rejected device certificate is retried hourly while the clinic renews it. */
+export const ZATCA_AUTH_RETRY_MS = 60 * 60 * 1000;
+export const ZATCA_AUTH_FAILURE_MESSAGE =
+  "Device certificate rejected — renew the device CSID";
+
+export type ZatcaEndpoint = "clearance" | "reporting";
+
+const CLEARANCE_DOCUMENT_TYPES = new Set([
+  "standard",
+  "credit_note",
+  "debit_note",
+  "standard_credit_note",
+  "standard_debit_note",
+]);
+const REPORTING_DOCUMENT_TYPES = new Set([
+  "simplified",
+  "simplified_credit_note",
+  "simplified_debit_note",
+]);
+
+/**
+ * Where ZATCA expects a document: standard (B2B) invoices and their notes are
+ * cleared before they are shared; simplified (B2C) ones are reported afterwards.
+ */
+export function zatcaRouting(documentType: string): {
+  endpoint: ZatcaEndpoint;
+  path: string;
+} {
+  if (CLEARANCE_DOCUMENT_TYPES.has(documentType)) {
+    return { endpoint: "clearance", path: "/invoices/clearance/single" };
+  }
+  if (REPORTING_DOCUMENT_TYPES.has(documentType)) {
+    return { endpoint: "reporting", path: "/invoices/reporting/single" };
+  }
+  throw new Error(`Unknown ZATCA document type: ${documentType}`);
+}
+
+/** Outbox columns returned by the raw claim statement, in Drizzle's shape. */
+function outboxRowFromSql(row: Record<string, any>): ZatcaOutboxItem {
+  const date = (value: unknown) =>
+    value == null ? null : value instanceof Date ? value : new Date(value as string);
+  return {
+    id: row.id,
+    practiceId: row.practice_id,
+    egsUnitId: row.egs_unit_id,
+    invoiceId: row.invoice_id,
+    zatcaInvoiceId: row.zatca_invoice_id ?? null,
+    documentType: row.document_type,
+    payload: row.payload,
+    status: row.status,
+    attemptCount: Number(row.attempt_count ?? 0),
+    maxAttempts: Number(row.max_attempts ?? ZATCA_MAX_ATTEMPTS),
+    nextRetryAt: date(row.next_retry_at),
+    lastError: row.last_error ?? null,
+    lockedUntil: date(row.locked_until),
+    lockedBy: row.locked_by ?? null,
+    createdAt: date(row.created_at) ?? new Date(),
+    updatedAt: date(row.updated_at) ?? new Date(),
+    deletedAt: date(row.deleted_at),
+  } as ZatcaOutboxItem;
+}
+
+/**
+ * Atomically claim up to `batchSize` due jobs for one worker run.
+ *
+ * `FOR UPDATE SKIP LOCKED` lets concurrent workers (a cron run and a manual
+ * "process outbox", or two reconciles) each take different rows. A job left in
+ * `processing` by a crashed or timed-out worker is taken over once its lease
+ * lapses. `lockedBy` is this run's token: every later write checks it, so a
+ * worker that lost its lease can never overwrite the new owner's result.
+ */
+async function claimOutboxJobs(
+  targetDb: any,
+  params: { lockedBy: string; batchSize: number; practiceId?: string; jobIds?: string[] }
+): Promise<ZatcaOutboxItem[]> {
+  const leaseSeconds = Math.round(ZATCA_LEASE_MS / 1000);
+  const practiceFilter = params.practiceId
+    ? sql`AND practice_id = ${params.practiceId}`
+    : sql``;
+  const jobFilter =
+    params.jobIds && params.jobIds.length > 0
+      ? sql`AND id IN (${sql.join(
+          params.jobIds.map((id) => sql`${id}`),
+          sql`, `
+        )})`
+      : sql``;
+  const result = await targetDb.execute(sql`
+    UPDATE zatca_outbox
+    SET status = 'processing',
+        locked_by = ${params.lockedBy},
+        locked_until = now() + make_interval(secs => ${leaseSeconds}),
+        updated_at = now()
+    WHERE id IN (
+      SELECT id FROM zatca_outbox
+      WHERE deleted_at IS NULL
+        AND (
+          status = 'pending'
+          OR (status = 'failed' AND (next_retry_at IS NULL OR next_retry_at <= now()))
+          OR (status = 'processing' AND (locked_until IS NULL OR locked_until < now()))
+        )
+        ${practiceFilter}
+        ${jobFilter}
+      ORDER BY egs_unit_id, created_at
+      LIMIT ${params.batchSize}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING *
+  `);
+  return rowsFromExecute<Record<string, any>>(result)
+    .map(outboxRowFromSql)
+    .sort(
+      (a, b) =>
+        a.egsUnitId.localeCompare(b.egsUnitId) ||
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
 }
 
 /** A document that can reach ZATCA carries only real data, never samples. */
@@ -536,10 +672,7 @@ export async function issueAndEnqueueZatcaInvoice(
       uuid,
       invoiceHash,
       signedXml: finalSignedXml,
-      endpoint:
-        params.documentType === "standard"
-          ? "/invoices/clearance/single"
-          : "/invoices/reporting/single",
+      endpoint: zatcaRouting(params.documentType).path,
       documentType: params.documentType,
       issueDate: issueDate.toISOString(),
     };
@@ -549,11 +682,13 @@ export async function issueAndEnqueueZatcaInvoice(
       practiceId: params.practiceId,
       egsUnitId: params.egsUnitId,
       invoiceId: params.invoiceId,
+      // The document row above, inserted first in this same transaction.
+      zatcaInvoiceId: savedInvoice?.id ?? invoiceRecordData.id,
       documentType: params.documentType,
       payload: JSON.stringify(outboxPayload),
       status: "pending" as ZatcaOutboxStatus,
       attemptCount: 0,
-      maxAttempts: 5,
+      maxAttempts: ZATCA_MAX_ATTEMPTS,
       nextRetryAt: new Date(),
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -594,46 +729,83 @@ export async function issueAndEnqueueZatcaInvoice(
 // ============================================================================
 
 /**
- * Processes pending or retryable outbox jobs with exponential backoff,
- * jitter, clearance/reporting handling, and dead-letter queue containment.
+ * Claims due outbox jobs and delivers each document to ZATCA: clearance for
+ * standard documents, reporting for simplified ones.
+ *
+ * - Claiming is atomic, so two workers never send the same document.
+ * - Every write is keyed on the job's own document, never on the invoice id
+ *   that an invoice shares with its credit and debit notes.
+ * - Outages are retried with backoff until {@link ZATCA_MAX_ATTEMPTS} attempts
+ *   or {@link ZATCA_GIVE_UP_AFTER_MS}; only then is a job dead-lettered, and
+ *   operators are alerted.
  */
 export async function processZatcaOutboxJobs(
   options: ProcessOutboxOptions = {}
 ): Promise<ProcessOutboxResult> {
   const targetDb = options.db || defaultDb;
   const batchSize = options.batchSize || 20;
-  const maxRetries = options.maxRetries || 5;
-  const now = new Date();
+  const lockedBy = randomUUID();
 
-  // 1. Fetch pending or retryable jobs whose nextRetryAt <= now
-  const conditions = [
-    or(
-      eq(zatcaOutbox.status, "pending"),
-      and(
-        eq(zatcaOutbox.status, "failed"),
-        sql`${zatcaOutbox.attemptCount} < ${maxRetries}`,
-        or(isNull(zatcaOutbox.nextRetryAt), lte(zatcaOutbox.nextRetryAt, now))
-      )
-    ),
-  ];
-
-  if (options.practiceId) {
-    conditions.push(eq(zatcaOutbox.practiceId, options.practiceId));
-  }
-
-  const pendingJobs = await targetDb
-    .select()
-    .from(zatcaOutbox)
-    .where(and(...conditions))
-    .orderBy(asc(zatcaOutbox.createdAt))
-    .limit(batchSize);
+  const claimedJobs = await claimOutboxJobs(targetDb, {
+    lockedBy,
+    batchSize,
+    practiceId: options.practiceId,
+    jobIds: options.jobIds,
+  });
 
   const results: ProcessOutboxJobResult[] = [];
   let succeeded = 0;
   let failed = 0;
   let deadLetter = 0;
 
-  for (const job of pendingJobs) {
+  for (const job of claimedJobs) {
+    // Writes to the job only land while this run still holds its lease.
+    const ownJob = and(
+      eq(zatcaOutbox.id, job.id),
+      eq(zatcaOutbox.status, "processing"),
+      eq(zatcaOutbox.lockedBy, lockedBy)
+    );
+    const released = { lockedUntil: null, lockedBy: null };
+    let documentKey: SQL | undefined;
+    let documentUuid: string | undefined;
+
+    const moveToDeadLetter = async (
+      reason: string,
+      extra: { clearanceStatus?: string; reportingStatus?: string } = {}
+    ) => {
+      const attemptCount = (job.attemptCount ?? 0) + 1;
+      await targetDb
+        .update(zatcaOutbox)
+        .set({
+          status: "dead_letter",
+          attemptCount,
+          lastError: reason,
+          ...released,
+          updatedAt: new Date(),
+        })
+        .where(ownJob);
+      // No XML, keys or secrets: just enough for an operator to find the document.
+      void alertOps(
+        "ZATCA document could not be delivered",
+        [
+          `practice: ${job.practiceId}`,
+          `document uuid: ${documentUuid ?? "unknown"}`,
+          `outbox job: ${job.id}`,
+          `attempts: ${attemptCount}`,
+          `last error: ${reason.slice(0, 500)}`,
+        ].join("\n")
+      ).catch(() => undefined);
+      deadLetter++;
+      results.push({
+        jobId: job.id,
+        invoiceId: job.invoiceId,
+        status: "dead_letter",
+        error: reason,
+        attemptCount,
+        ...extra,
+      });
+    };
+
     try {
       // 0. Recovery hold gate: ensure background worker never dispatches unconfirmed external events during hold
       const [practice] = await targetDb
@@ -649,9 +821,10 @@ export async function processZatcaOutboxJobs(
           .set({
             status: "pending",
             lastError: "Practice is in recovery hold; external ZATCA submissions paused until reconciliation.",
+            ...released,
             updatedAt: new Date(),
           })
-          .where(eq(zatcaOutbox.id, job.id));
+          .where(ownJob);
 
         results.push({
           jobId: job.id,
@@ -664,7 +837,18 @@ export async function processZatcaOutboxJobs(
         continue;
       }
 
-      // 1. Worker replay idempotency: check if invoice was already confirmed/cleared/reported
+      const payload: ZatcaOutboxPayload = JSON.parse(job.payload);
+      documentUuid = payload.uuid;
+      // The job's own document. Jobs enqueued before zatca_invoice_id existed
+      // fall back to the document UUID carried in the payload.
+      documentKey = job.zatcaInvoiceId
+        ? eq(zatcaInvoices.id, job.zatcaInvoiceId)
+        : and(
+            eq(zatcaInvoices.uuid, payload.uuid),
+            eq(zatcaInvoices.practiceId, job.practiceId)
+          );
+
+      // 1. Worker replay idempotency: skip a document ZATCA already accepted.
       const [existingInvoice] = await targetDb
         .select({
           zatcaStatus: zatcaInvoices.zatcaStatus,
@@ -672,22 +856,30 @@ export async function processZatcaOutboxJobs(
           reportingTimestamp: zatcaInvoices.reportingTimestamp,
         })
         .from(zatcaInvoices)
-        .where(eq(zatcaInvoices.invoiceId, job.invoiceId))
+        .where(documentKey)
         .limit(1);
 
+      if (!existingInvoice) {
+        documentKey = undefined;
+        await moveToDeadLetter(
+          `ZATCA document ${payload.uuid} for outbox job ${job.id} was not found`
+        );
+        continue;
+      }
+
       if (
-        existingInvoice &&
-        (existingInvoice.zatcaStatus === "cleared" ||
-          existingInvoice.zatcaStatus === "reported")
+        existingInvoice.zatcaStatus === "cleared" ||
+        existingInvoice.zatcaStatus === "reported"
       ) {
         await targetDb
           .update(zatcaOutbox)
           .set({
             status: "succeeded",
             lastError: null,
+            ...released,
             updatedAt: new Date(),
           })
-          .where(eq(zatcaOutbox.id, job.id));
+          .where(ownJob);
 
         results.push({
           jobId: job.id,
@@ -701,11 +893,20 @@ export async function processZatcaOutboxJobs(
         continue;
       }
 
-      // Transition to processing state
-      await targetDb
+      // Renew the lease right before sending. Jobs late in a batch may have
+      // waited behind slow submissions; if another worker took this one over,
+      // leave it to them rather than send the document twice.
+      const stillOwned = await targetDb
         .update(zatcaOutbox)
-        .set({ status: "processing", updatedAt: new Date() })
-        .where(eq(zatcaOutbox.id, job.id));
+        .set({
+          lockedUntil: new Date(Date.now() + ZATCA_LEASE_MS),
+          updatedAt: new Date(),
+        })
+        .where(ownJob)
+        .returning({ id: zatcaOutbox.id });
+      if (!Array.isArray(stillOwned) || stillOwned.length === 0) {
+        continue;
+      }
 
       // 2. Fetch EGS Unit to initialize client credentials
       const [egsUnit] = await targetDb
@@ -736,18 +937,10 @@ export async function processZatcaOutboxJobs(
           vatNumber: egsUnit.vatNumber,
         });
 
-      // Parse outbox payload
-      const payload: ZatcaOutboxPayload = JSON.parse(job.payload);
       const invoiceBase64 = Buffer.from(payload.signedXml, "utf8").toString("base64");
 
-      const isStandard =
-        job.documentType === "standard" ||
-        job.documentType === "credit_note" ||
-        job.documentType === "standard_credit_note" ||
-        job.documentType === "standard_debit_note";
-
-      if (isStandard) {
-        // Standard Invoice -> Clearance API
+      if (zatcaRouting(job.documentType).endpoint === "clearance") {
+        // Standard documents -> Clearance API
         const clearanceRes = await client.clearInvoice({
           invoiceHash: payload.invoiceHash,
           uuid: payload.uuid,
@@ -755,7 +948,7 @@ export async function processZatcaOutboxJobs(
         });
 
         if (clearanceRes.clearanceStatus === "CLEARED") {
-          // Update zatca_invoices with clearance status and stamped XML if available
+          // Update this document with clearance status and stamped XML if available
           const updatedSignedXml = clearanceRes.clearedInvoice
             ? Buffer.from(clearanceRes.clearedInvoice, "base64").toString("utf8")
             : undefined;
@@ -769,17 +962,17 @@ export async function processZatcaOutboxJobs(
               ...(updatedSignedXml ? { signedXml: updatedSignedXml } : {}),
               updatedAt: new Date(),
             })
-            .where(eq(zatcaInvoices.invoiceId, job.invoiceId));
+            .where(documentKey);
 
-          // Mark outbox succeeded
           await targetDb
             .update(zatcaOutbox)
             .set({
               status: "succeeded",
               lastError: null,
+              ...released,
               updatedAt: new Date(),
             })
-            .where(eq(zatcaOutbox.id, job.id));
+            .where(ownJob);
 
           succeeded++;
           results.push({
@@ -790,7 +983,7 @@ export async function processZatcaOutboxJobs(
             attemptCount: job.attemptCount,
           });
         } else {
-          // Rejected by ZATCA
+          // Rejected by ZATCA: a schema or rule failure, never fixed by retrying.
           const errors = clearanceRes.validationResults?.errorMessages?.map((e) => e.message) || [];
           const failureReason = errors.length > 0 ? errors.join("; ") : "Clearance rejected by ZATCA";
 
@@ -802,31 +995,12 @@ export async function processZatcaOutboxJobs(
               zatcaResponse: JSON.stringify(clearanceRes),
               updatedAt: new Date(),
             })
-            .where(eq(zatcaInvoices.invoiceId, job.invoiceId));
+            .where(documentKey);
 
-          // Fatal schema/rule rejection -> move directly to dead_letter
-          await targetDb
-            .update(zatcaOutbox)
-            .set({
-              status: "dead_letter",
-              lastError: failureReason,
-              attemptCount: job.attemptCount + 1,
-              updatedAt: new Date(),
-            })
-            .where(eq(zatcaOutbox.id, job.id));
-
-          deadLetter++;
-          results.push({
-            jobId: job.id,
-            invoiceId: job.invoiceId,
-            status: "dead_letter",
-            clearanceStatus: "NOT_CLEARED",
-            error: failureReason,
-            attemptCount: job.attemptCount + 1,
-          });
+          await moveToDeadLetter(failureReason, { clearanceStatus: "NOT_CLEARED" });
         }
       } else {
-        // Simplified Invoice -> Reporting API (within 24 hours)
+        // Simplified documents -> Reporting API (within 24 hours)
         let deadlineWarning = false;
         try {
           if (payload.issueDate) {
@@ -860,16 +1034,17 @@ export async function processZatcaOutboxJobs(
                 : {}),
               updatedAt: new Date(),
             })
-            .where(eq(zatcaInvoices.invoiceId, job.invoiceId));
+            .where(documentKey);
 
           await targetDb
             .update(zatcaOutbox)
             .set({
               status: "succeeded",
               lastError: null,
+              ...released,
               updatedAt: new Date(),
             })
-            .where(eq(zatcaOutbox.id, job.id));
+            .where(ownJob);
 
           succeeded++;
           results.push({
@@ -891,36 +1066,29 @@ export async function processZatcaOutboxJobs(
               zatcaResponse: JSON.stringify(reportingRes),
               updatedAt: new Date(),
             })
-            .where(eq(zatcaInvoices.invoiceId, job.invoiceId));
+            .where(documentKey);
 
-          await targetDb
-            .update(zatcaOutbox)
-            .set({
-              status: "dead_letter",
-              lastError: failureReason,
-              attemptCount: job.attemptCount + 1,
-              updatedAt: new Date(),
-            })
-            .where(eq(zatcaOutbox.id, job.id));
-
-          deadLetter++;
-          results.push({
-            jobId: job.id,
-            invoiceId: job.invoiceId,
-            status: "dead_letter",
-            reportingStatus: "NOT_REPORTED",
-            error: failureReason,
-            attemptCount: job.attemptCount + 1,
-          });
+          await moveToDeadLetter(failureReason, { reportingStatus: "NOT_REPORTED" });
         }
       }
     } catch (err: any) {
-      const isTransient = isTransientZatcaError(err);
+      const message: string = err?.message ?? String(err);
       const nextAttempt = (job.attemptCount ?? 0) + 1;
+      const ageMs = Date.now() - new Date(job.createdAt).getTime();
+      const exhausted =
+        nextAttempt >= ZATCA_MAX_ATTEMPTS || ageMs > ZATCA_GIVE_UP_AFTER_MS;
+      const isAuthFailure = err instanceof ZatcaAuthError;
 
-      if (isTransient && nextAttempt < maxRetries) {
-        // Safe to retry: schedule next attempt with exponential backoff and jitter
-        const nextRetryAt = calculateNextRetryTime(nextAttempt);
+      if (!exhausted && (isAuthFailure || isTransientZatcaError(err))) {
+        // An outage, a rate limit or a certificate awaiting renewal: the
+        // document is still valid, so keep it queued. Its UUID and place in
+        // the hash chain never change.
+        const nextRetryAt = isAuthFailure
+          ? new Date(Date.now() + ZATCA_AUTH_RETRY_MS)
+          : calculateNextRetryTime(nextAttempt);
+        const lastError = isAuthFailure
+          ? `${ZATCA_AUTH_FAILURE_MESSAGE}. ${message}`
+          : message;
 
         await targetDb
           .update(zatcaOutbox)
@@ -928,58 +1096,41 @@ export async function processZatcaOutboxJobs(
             status: "failed",
             attemptCount: nextAttempt,
             nextRetryAt,
-            lastError: err.message,
+            lastError,
+            ...released,
             updatedAt: new Date(),
           })
-          .where(eq(zatcaOutbox.id, job.id));
+          .where(ownJob);
 
         failed++;
         results.push({
           jobId: job.id,
           invoiceId: job.invoiceId,
           status: "failed",
-          error: err.message,
+          error: lastError,
           attemptCount: nextAttempt,
           nextRetryAt,
         });
       } else {
-        // Exceeded retries OR fatal error -> move to dead_letter
+        // Out of time or attempts, or a rejection that retrying cannot fix.
         // CRITICAL: Document UUID and hash chain are NEVER modified or broken!
-        await targetDb
-          .update(zatcaOutbox)
-          .set({
-            status: "dead_letter",
-            attemptCount: nextAttempt,
-            lastError: err.message,
-            updatedAt: new Date(),
-          })
-          .where(eq(zatcaOutbox.id, job.id));
-
-        if (err instanceof ZatcaRejectionError) {
+        if (err instanceof ZatcaRejectionError && documentKey) {
           await targetDb
             .update(zatcaInvoices)
             .set({
               zatcaStatus: "rejected",
-              failureReason: err.message,
+              failureReason: message,
               updatedAt: new Date(),
             })
-            .where(eq(zatcaInvoices.invoiceId, job.invoiceId));
+            .where(documentKey);
         }
-
-        deadLetter++;
-        results.push({
-          jobId: job.id,
-          invoiceId: job.invoiceId,
-          status: "dead_letter",
-          error: err.message,
-          attemptCount: nextAttempt,
-        });
+        await moveToDeadLetter(message);
       }
     }
   }
 
   return {
-    processed: pendingJobs.length,
+    processed: claimedJobs.length,
     succeeded,
     failed,
     deadLetter,
@@ -992,23 +1143,50 @@ export async function processZatcaOutboxJobs(
 // ============================================================================
 
 /**
- * Reconciles a stuck or failed invoice by checking current ZATCA status or
- * resubmitting idempotently using the identical UUID and invoice hash.
+ * Reconciles a stuck or failed document by resubmitting it idempotently with
+ * the identical UUID and invoice hash. Targets the invoice's most recent
+ * outbox job and the document that job delivers.
  */
 export async function reconcileZatcaInvoice(
   params: ReconcileInvoiceParams
 ): Promise<ReconcileInvoiceResult> {
   const targetDb = params.db || defaultDb;
 
-  const [invoice] = await targetDb
+  // Find the most recent outbox entry for this invoice
+  const [outboxItem] = await targetDb
     .select()
-    .from(zatcaInvoices)
+    .from(zatcaOutbox)
     .where(
       and(
-        eq(zatcaInvoices.invoiceId, params.invoiceId),
-        ...(params.practiceId ? [eq(zatcaInvoices.practiceId, params.practiceId)] : [])
+        eq(zatcaOutbox.invoiceId, params.invoiceId),
+        ...(params.practiceId ? [eq(zatcaOutbox.practiceId, params.practiceId)] : [])
       )
-    );
+    )
+    .orderBy(desc(zatcaOutbox.createdAt))
+    .limit(1);
+
+  if (!outboxItem) {
+    throw new Error(`Outbox entry not found for invoiceId: ${params.invoiceId}`);
+  }
+
+  let documentUuid: string | undefined;
+  try {
+    documentUuid = JSON.parse(outboxItem.payload)?.uuid;
+  } catch {
+    documentUuid = undefined;
+  }
+  const documentKey = outboxItem.zatcaInvoiceId
+    ? eq(zatcaInvoices.id, outboxItem.zatcaInvoiceId)
+    : documentUuid
+    ? and(
+        eq(zatcaInvoices.uuid, documentUuid),
+        eq(zatcaInvoices.practiceId, outboxItem.practiceId)
+      )
+    : undefined;
+
+  const [invoice] = documentKey
+    ? await targetDb.select().from(zatcaInvoices).where(documentKey)
+    : [];
 
   if (!invoice) {
     throw new Error(`ZATCA invoice not found for invoiceId: ${params.invoiceId}`);
@@ -1024,35 +1202,34 @@ export async function reconcileZatcaInvoice(
     };
   }
 
-  // Find associated outbox entry
-  const [outboxItem] = await targetDb
-    .select()
-    .from(zatcaOutbox)
-    .where(eq(zatcaOutbox.invoiceId, params.invoiceId))
-    .orderBy(desc(zatcaOutbox.createdAt))
-    .limit(1);
-
-  if (!outboxItem) {
-    throw new Error(`Outbox entry not found for invoiceId: ${params.invoiceId}`);
+  // Requeue with identical UUID & hash. A job another worker is sending right
+  // now (live lease) is left alone so the document is not sent twice.
+  if (outboxItem.status !== "processing") {
+    await targetDb
+      .update(zatcaOutbox)
+      .set({
+        status: "pending",
+        nextRetryAt: new Date(),
+        lastError: null,
+        lockedUntil: null,
+        lockedBy: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(zatcaOutbox.id, outboxItem.id),
+          inArray(zatcaOutbox.status, ["pending", "failed", "dead_letter", "succeeded"])
+        )
+      );
   }
 
-  // Reset outbox entry to pending for immediate re-attempt with identical UUID & hash
-  await targetDb
-    .update(zatcaOutbox)
-    .set({
-      status: "pending",
-      nextRetryAt: new Date(),
-      lastError: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(zatcaOutbox.id, outboxItem.id));
-
-  // Trigger processing immediately
+  // Trigger processing of this job immediately
   const processRes = await processZatcaOutboxJobs({
     batchSize: 1,
     db: targetDb,
     zatcaClient: params.zatcaClient,
     practiceId: params.practiceId,
+    jobIds: [outboxItem.id],
   });
 
   const jobResult = processRes.results.find((r) => r.jobId === outboxItem.id);
@@ -1060,7 +1237,7 @@ export async function reconcileZatcaInvoice(
   const [updatedInvoice] = await targetDb
     .select()
     .from(zatcaInvoices)
-    .where(eq(zatcaInvoices.invoiceId, params.invoiceId));
+    .where(documentKey);
 
   return {
     reconciled: jobResult?.status === "succeeded",

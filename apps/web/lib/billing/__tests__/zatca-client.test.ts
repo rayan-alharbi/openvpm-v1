@@ -535,6 +535,29 @@ describe("ZatcaClient - Saudi ZATCA Phase 2 Fatoora Client", () => {
       }
     });
 
+    it("treats 429 rate limits and 409 conflicts as transient, 422 rejections as permanent", async () => {
+      const respond = (status: number) =>
+        new ZatcaClient({
+          environment: "simulation",
+          csid: "cert",
+          secret: "sec",
+          fetchFn: (async () =>
+            new Response(JSON.stringify({ message: "busy" }), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            })) as unknown as typeof fetch,
+        }).clearInvoice({ invoiceHash: "h", uuid: "u", invoiceBase64: "aW52b2ljZQ==" });
+
+      for (const status of [429, 409]) {
+        const err = await respond(status).catch((e) => e);
+        expect(err.statusCode, String(status)).toBe(status);
+        expect(isTransientZatcaError(err), String(status)).toBe(true);
+      }
+      const rejected = await respond(422).catch((e) => e);
+      expect(rejected).toBeInstanceOf(ZatcaRejectionError);
+      expect(isTransientZatcaError(rejected)).toBe(false);
+    });
+
     it("should correctly handle real HTTP transport failure via injected fetchFn", async () => {
       // Mock fetch that returns HTTP 503 Service Unavailable
       const mockFetch503 = async () =>

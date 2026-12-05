@@ -54,6 +54,16 @@ function createMockDbWithQueue(results: unknown[][]) {
   return db;
 }
 
+/** A job as the outbox claim statement returns it (snake_case columns). */
+function asClaimedRow(job: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries({ ...job, status: "processing", createdAt: new Date() }).map(([key, value]) => [
+      key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`),
+      value,
+    ])
+  );
+}
+
 const PRACTICE_ID = "00000000-0000-4000-8000-000000000001";
 
 describe("owner practice recovery CLI", () => {
@@ -394,10 +404,8 @@ describe("owner practice recovery CLI", () => {
         attemptCount: 0,
       };
 
-      const db = createMockDbWithQueue([
-        [fakeJob],
-        [{ recoveryHold: true }],
-      ]);
+      const db = createMockDbWithQueue([[{ recoveryHold: true }]]);
+      db.execute = vi.fn(async () => [asClaimedRow(fakeJob)]);
 
       const result = await processZatcaOutboxJobs({
         db,
@@ -428,10 +436,10 @@ describe("owner practice recovery CLI", () => {
       };
 
       const db = createMockDbWithQueue([
-        [fakeJob],
         [{ recoveryHold: false }],
         [{ zatcaStatus: "cleared", clearanceTimestamp: new Date() }],
       ]);
+      db.execute = vi.fn(async () => [asClaimedRow(fakeJob)]);
 
       const result = await processZatcaOutboxJobs({
         db,

@@ -489,6 +489,69 @@ describe("billing invoice integrity", () => {
     ]);
   });
 
+  it("writes each line's tax snapshot so line taxes add up to the invoice tax", async () => {
+    const { db, insertValues } = createDb({
+      selectResults: [
+        [{ id: CLIENT_ID }],
+        [{ taxRatePercent: "15.00" }],
+        [{ id: PRODUCT_ID, deletedAt: null, taxable: false }],
+        [{ id: PRODUCT_ID }],
+      ],
+      invoiceInsert: { id: INVOICE_ID, isEstimate: false },
+      updateReturns: [[{ id: PRODUCT_ID, stockQuantity: 8 }]],
+    });
+
+    await callerWithDb(db).createInvoice({
+      clientId: CLIENT_ID,
+      items: [
+        {
+          description: "Consultation",
+          quantity: 1,
+          unitPrice: "33.33",
+          itemType: "service",
+        },
+        {
+          description: "Follow-up",
+          quantity: 1,
+          unitPrice: "33.34",
+          itemType: "service",
+        },
+        productLine,
+      ],
+      isEstimate: false,
+    });
+
+    // 66.67 taxable at 15% = 10.0005 -> 10.00, rounded once for the invoice.
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({ subtotal: "96.67", tax: "10.00", total: "106.67" }),
+    );
+    expect(insertValues).toHaveBeenCalledWith([
+      expect.objectContaining({
+        taxable: true,
+        taxCategory: "standard_15",
+        taxRate: "0.1500",
+        taxAmount: "4.99",
+        grossAmount: "38.32",
+      }),
+      expect.objectContaining({
+        taxable: true,
+        taxCategory: "standard_15",
+        taxRate: "0.1500",
+        // The rounding remainder lands on the last taxable line.
+        taxAmount: "5.01",
+        grossAmount: "38.35",
+      }),
+      expect.objectContaining({
+        itemId: PRODUCT_ID,
+        taxable: false,
+        taxCategory: "exempt",
+        taxRate: "0.0000",
+        taxAmount: "0.00",
+        grossAmount: "30.00",
+      }),
+    ]);
+  });
+
   it("locks referenced catalog rows inside the invoice transaction before writes", async () => {
     const { db, lockCalls } = createDb({
       selectResults: [
@@ -1616,6 +1679,30 @@ describe("billing invoice integrity", () => {
         id: INVOICE_ID,
         status: "sent",
       }),
+    ).resolves.toMatchObject({ status: "sent" });
+    // Leaving draft dates the invoice for the VAT report.
+    expect(updateSet).toHaveBeenCalledWith({
+      status: "sent",
+      issueDate: expect.anything(),
+    });
+  });
+
+  it("keeps the issue date when an overdue invoice is sent again", async () => {
+    const overdueInvoice = {
+      id: INVOICE_ID,
+      total: "30.00",
+      paidAmount: "0.00",
+      status: "overdue",
+      isEstimate: false,
+      appointmentId: null,
+    };
+    const { db, updateSet } = createDb({
+      selectResults: [[overdueInvoice]],
+      updateReturns: [[{ ...overdueInvoice, status: "sent" }]],
+    });
+
+    await expect(
+      callerWithDb(db).updateInvoiceStatus({ id: INVOICE_ID, status: "sent" }),
     ).resolves.toMatchObject({ status: "sent" });
     expect(updateSet).toHaveBeenCalledWith({ status: "sent" });
   });

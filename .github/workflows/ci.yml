@@ -78,6 +78,12 @@ jobs:
           LAB_REPORT_DB_INTEGRATION: "1"
         run: pnpm --filter @openpims/web exec vitest run server/__tests__/lab-report-intake.integration.test.ts
 
+      - name: Verify catalog products can be stocked and sold
+        if: matrix.test == 'golden-clinic'
+        env:
+          CATALOG_POS_STOCK_DB_INTEGRATION: "1"
+        run: pnpm --filter @openpims/web exec vitest run server/__tests__/catalog-product-pos-stock.integration.test.ts
+
   build:
     runs-on: ubuntu-latest
     # The unit suite includes acceptance tests that run against a real,
@@ -295,6 +301,14 @@ jobs:
         env:
           PATIENT_HISTORY_DB_INTEGRATION: "1"
         run: pnpm --filter @openpims/web exec vitest run server/__tests__/patient-history.integration.test.ts
+
+      # Two workers draining the ZATCA outbox as openpims_app must submit each
+      # tax document once, take over jobs stranded by a crashed worker, and
+      # never let a credit note overwrite its invoice's cleared document.
+      - name: Execute ZATCA outbox contract
+        env:
+          ZATCA_OUTBOX_DB_INTEGRATION: "1"
+        run: pnpm --filter @openpims/web exec vitest run server/__tests__/zatca-outbox.integration.test.ts
 
       - name: Execute direct patient note contract
         env:
