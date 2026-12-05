@@ -45,8 +45,23 @@ const mocks = vi.hoisted(() => {
       watermark: null,
     })),
     alertOps: vi.fn(async () => undefined),
+    // The root pool behind withSystem(...). Each caller points it at a fake
+    // database; by default the same one the request uses.
+    rootDb: undefined as Record<string, unknown> | undefined,
   };
 });
+
+vi.mock("@openpims/db/client", () => ({
+  db: new Proxy(
+    {},
+    {
+      get: (_target, property) => {
+        if (!mocks.rootDb) throw new Error("root database used before a caller");
+        return mocks.rootDb[property as string];
+      },
+    },
+  ),
+}));
 
 vi.mock("@/lib/sms", () => ({
   sendSms: mocks.sendSms,
@@ -154,7 +169,11 @@ function registrationInput() {
   };
 }
 
-function callerWithDb(db: Record<string, unknown>) {
+function callerWithDb(
+  db: Record<string, unknown>,
+  rootDb: Record<string, unknown> = db,
+) {
+  mocks.rootDb = rootDb;
   const session = {
     user: {
       id: USER_ID,
@@ -1193,6 +1212,52 @@ describe("messaging location target safety", () => {
       expect(mocks.releaseMessagingProfileAttempt).not.toHaveBeenCalled();
     },
   );
+
+  it("commits the failure recovery record outside the request transaction", async () => {
+    process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
+    mocks.createMessagingProfile.mockRejectedValueOnce(
+      new mocks.TelnyxMutationUncertainError(
+        "profile transport timeout: profile reconciliation required",
+      ),
+    );
+    const gate = preparedMessagingGate();
+    const request = createDb({
+      selectResults: [[{ id: LOCATION_ID }], [gate]],
+    });
+    // The compensation reads the committed gate through the root pool.
+    const root = createDb({ practiceRows: [gate] });
+    let requestOutcome: "committed" | "rolled_back" | undefined;
+    let depth = 0;
+    request.db.transaction = async (fn: (tx: unknown) => unknown) => {
+      depth += 1;
+      try {
+        const value = await fn(request.db);
+        if (depth === 1) requestOutcome = "committed";
+        return value;
+      } catch (error) {
+        if (depth === 1) requestOutcome = "rolled_back";
+        throw error;
+      } finally {
+        depth -= 1;
+      }
+    };
+
+    await expect(
+      callerWithDb(request.db, root.db).provisionNumber(startNumberInput()),
+    ).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+
+    expect(root.execute).toHaveBeenCalled();
+    expect(root.insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messagingProfileId: null,
+        senderE164: "+15555550100",
+        registrationStatus: "failed",
+        enabled: false,
+      }),
+    );
+    expect(request.insertValues).not.toHaveBeenCalled();
+    expect(requestOutcome).toBeDefined();
+  });
 
   it("releases the durable gate after a definitive profile-create rejection", async () => {
     process.env.NEXT_PUBLIC_APP_URL = "https://app.example.com";
