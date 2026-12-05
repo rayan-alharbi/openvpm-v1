@@ -12,9 +12,19 @@ import type { Dictionary, Direction, Locale, PluralCategory, PluralForms } from 
 import { en } from "./dictionaries/en";
 import { ar } from "./dictionaries/ar";
 import { formatPlural, getPluralCategory } from "./plural";
+import {
+  LOCALE_COOKIE_MAX_AGE,
+  LOCALE_COOKIE_NAME,
+  LOCALE_STORAGE_KEY,
+  isLocale,
+  localeDirection,
+  readLocaleCookie,
+} from "./locale";
 
-export const LOCALE_COOKIE_NAME = "openvpm_locale";
-export const LOCALE_STORAGE_KEY = "openvpm_locale";
+function writeLocaleCookie(locale: Locale) {
+  const secureAttr = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${LOCALE_COOKIE_NAME}=${locale}; path=/; max-age=${LOCALE_COOKIE_MAX_AGE}; SameSite=Lax${secureAttr}`;
+}
 
 export type TranslateFunction = ((
   path: string,
@@ -65,18 +75,29 @@ export function I18nProvider({
 }) {
   const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
-  // Sync with localStorage on client mount if available and different
+  // The cookie is the source of truth: the server reads it to render the right
+  // language and direction on the first paint. On mount, mirror it into
+  // localStorage. Browsers that chose a language before the cookie existed
+  // only have localStorage, so adopt that once and write the cookie, which
+  // makes every later page load render correctly from the server.
   useEffect(() => {
     try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-        if ((stored === "ar" || stored === "en") && stored !== locale) {
-          setLocaleState(stored);
-        }
+      const fromCookie = readLocaleCookie(document.cookie);
+      if (fromCookie) {
+        window.localStorage?.setItem(LOCALE_STORAGE_KEY, fromCookie);
+        if (fromCookie !== locale) setLocaleState(fromCookie);
+        return;
+      }
+      const stored = window.localStorage?.getItem(LOCALE_STORAGE_KEY);
+      if (isLocale(stored)) {
+        writeLocaleCookie(stored);
+        if (stored !== locale) setLocaleState(stored);
       }
     } catch {
-      // LocalStorage might be restricted
+      // Storage or cookies might be restricted
     }
+    // Runs once on mount; later changes go through setLocale.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const setLocale = useCallback((newLocale: Locale) => {
@@ -89,10 +110,9 @@ export function I18nProvider({
 
     try {
       if (typeof document !== "undefined") {
-        const secureAttr = window.location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = `${LOCALE_COOKIE_NAME}=${newLocale}; path=/; max-age=31536000; SameSite=Lax${secureAttr}`;
+        writeLocaleCookie(newLocale);
         document.documentElement.lang = newLocale;
-        document.documentElement.dir = newLocale === "ar" ? "rtl" : "ltr";
+        document.documentElement.dir = localeDirection(newLocale);
       }
     } catch {}
   }, []);
@@ -101,12 +121,12 @@ export function I18nProvider({
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.lang = locale;
-      document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+      document.documentElement.dir = localeDirection(locale);
     }
   }, [locale]);
 
   const dict = dictionaries[locale] ?? dictionaries.en;
-  const direction: Direction = locale === "ar" ? "rtl" : "ltr";
+  const direction: Direction = localeDirection(locale);
   const isRtl = direction === "rtl";
 
   const t = useCallback(

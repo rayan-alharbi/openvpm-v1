@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { en } from "../dictionaries/en";
 import { ar } from "../dictionaries/ar";
-import { LOCALE_COOKIE_NAME, LOCALE_STORAGE_KEY } from "../context";
+import { LOCALE_COOKIE_NAME, LOCALE_STORAGE_KEY } from "../locale";
 
 describe("i18n dictionaries schema parity", () => {
   it("has exact parity between English and Arabic dictionary top-level sections", () => {

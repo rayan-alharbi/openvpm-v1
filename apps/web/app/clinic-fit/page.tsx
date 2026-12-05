@@ -16,7 +16,7 @@ import {
   buildClinicFitDemoUrl,
   buildClinicFitSignupUrl,
 } from "@/lib/funnel-analytics";
-import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n/locale";
 
 export const metadata: Metadata = {
   title: "Clinic fit and pilot readiness | OpenVPM",
