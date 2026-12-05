@@ -20,6 +20,7 @@ import { Progress } from "@/components/ui/progress";
 import { useTour } from "@/components/tour/tour-provider";
 import { useOnboardingJourney } from "@/components/onboarding/journey-overlay";
 import { toast } from "sonner";
+import { formatNumber, useTranslation } from "@/lib/i18n";
 import {
   DEFAULT_ONBOARDING_INTENT,
   getOnboardingIntentOption,
@@ -29,6 +30,8 @@ type Milestone = {
   key: string;
   label: string;
   hint: string;
+  labelAr?: string;
+  hintAr?: string;
   done: boolean;
 } & ({ href: string; onClick?: never } | { onClick: () => void; href?: never });
 
@@ -44,6 +47,45 @@ const JOURNEY_STEP_LABELS: Record<string, string> = {
   allSet: "the final review",
 };
 
+const JOURNEY_STEP_LABELS_AR: Record<string, string> = {
+  intent: "مسار البدء",
+  basics: "بيانات العيادة الأساسية",
+  branding: "الهوية البصرية",
+  team: "فريقك",
+  data: "استيراد البيانات",
+  agent: "المساعد الذكي",
+  phone: "الرسائل النصية",
+  billing: "الفوترة",
+  allSet: "المراجعة النهائية",
+};
+
+/** Arabic copy for the onboarding pathways in lib/onboarding/intent.ts. */
+const PATHWAY_AR: Record<
+  string,
+  { shortLabel: string; firstWin: string; firstWinHint: string }
+> = {
+  alongside: {
+    shortLabel: "إلى جانب النظام الحالي",
+    firstWin: "انقل مجموعة بيانات حقيقية صغيرة",
+    firstWinHint: "ابدأ ببضعة عملاء وحيواناتهم. يبقى نظامك الحالي كما هو.",
+  },
+  replace: {
+    shortLabel: "بديل للنظام الحالي",
+    firstWin: "ابدأ استيراد البيانات على مراحل",
+    firstWinHint: "أدخل العملاء والحيوانات قبل نقل سير العمل اليومي للعيادة.",
+  },
+  explore: {
+    shortLabel: "استكشاف",
+    firstWin: "خذ الجولة التعريفية (60 ثانية)",
+    firstWinHint: "تعرّف على الجدول والسجلات والفوترة والمساعد الذكي في دقيقة.",
+  },
+  self_host: {
+    shortLabel: "استضافة ذاتية",
+    firstWin: "خصّص هوية مساحة العمل المستضافة ذاتياً",
+    firstWinHint: "أدخل بيانات العيادة أولاً؛ خطوات الفوترة الخاصة بالخدمة المستضافة لا تظهر في الاستضافة الذاتية.",
+  },
+};
+
 /**
  * Persistent activation checklist shown on the dashboard through the whole
  * trial. Unlike the old finish-setup card (which only appeared after onboarding
@@ -53,6 +95,8 @@ const JOURNEY_STEP_LABELS: Record<string, string> = {
  */
 export function ActivationChecklist() {
   const { start } = useTour();
+  const { locale } = useTranslation();
+  const isAr = locale === "ar";
   const { openJourney } = useOnboardingJourney();
   const [hidden, setHidden] = useState(false);
   const { data: session, status } = useSession();
@@ -80,7 +124,7 @@ export function ActivationChecklist() {
   const requestSetupHelp = trpc.settings.requestOnboardingHelp.useMutation({
     onSuccess: async () => {
       await utils.settings.getOnboardingState.invalidate();
-      toast.success("Setup request received");
+      toast.success(isAr ? "تم استلام طلب المساعدة في الإعداد" : "Setup request received");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -179,6 +223,8 @@ export function ActivationChecklist() {
       key: "tour",
       label: "Take the 60-second tour",
       hint: "See the schedule, records, billing, and AI in a minute.",
+      labelAr: "خذ الجولة التعريفية (60 ثانية)",
+      hintAr: "تعرّف على الجدول والسجلات والفوترة والمساعد الذكي في دقيقة.",
       done: tourDone,
       onClick: () => start(),
     },
@@ -186,6 +232,8 @@ export function ActivationChecklist() {
       key: "brand",
       label: "Make it your brand",
       hint: "Add your logo and accent color.",
+      labelAr: "أضف هوية عيادتك",
+      hintAr: "أضف الشعار ولون العيادة.",
       done: !!practiceData.logoUrl || !!brandColor,
       href: "/settings?tab=practice",
     },
@@ -193,6 +241,8 @@ export function ActivationChecklist() {
       key: "team",
       label: "Invite a teammate",
       hint: "Bring your doctors and front desk in. Staff is unlimited.",
+      labelAr: "ادعُ أحد أعضاء الفريق",
+      hintAr: "أضف الأطباء وموظفي الاستقبال. عدد الموظفين غير محدود.",
       done: (subscriptionData.billableSeatCount ?? 1) > 1,
       href: "/settings?tab=staff",
     },
@@ -200,6 +250,8 @@ export function ActivationChecklist() {
       key: "ai",
       label: "Ask the AI assistant something",
       hint: "Try “Which pets are overdue for vaccines?”",
+      labelAr: "اسأل المساعد الذكي",
+      hintAr: "جرّب: «أي الحيوانات تأخرت عن تطعيماتها؟»",
       done: (subscriptionData.usage?.aiRuns ?? 0) > 0,
       href: "/agent",
     },
@@ -210,6 +262,8 @@ export function ActivationChecklist() {
       key: "data",
       label: "Add one real client and pet",
       hint: "Start small: create one client, then add their pet.",
+      labelAr: "أضف عميلاً حقيقياً وحيوانه",
+      hintAr: "ابدأ بخطوة صغيرة: أنشئ عميلاً واحداً ثم أضف حيوانه.",
       done: onboardingData.hasRealData,
       href: "/clients/new",
     },
@@ -217,6 +271,8 @@ export function ActivationChecklist() {
       key: "firstAppointment",
       label: "Book that pet's first appointment",
       hint: "Put one real appointment on the schedule. Your current PIMS can stay in place.",
+      labelAr: "احجز أول موعد لهذا الحيوان",
+      hintAr: "ضع موعداً حقيقياً واحداً في الجدول. يمكن أن يبقى نظامك الحالي كما هو.",
       done: onboardingData.hasRealAppointment,
       href: "/schedule",
     },
@@ -224,6 +280,8 @@ export function ActivationChecklist() {
       key: "firstVisit",
       label: "Complete your first visit",
       hint: "Check in, start the exam, finalize the owner handoff, save the charge or no-charge reason, and complete checkout.",
+      labelAr: "أكمل أول زيارة",
+      hintAr: "سجّل الوصول وابدأ الفحص وأنهِ التسليم للمالك واحفظ الرسوم أو سبب عدم الاحتساب ثم أكمل الخروج.",
       done: onboardingData.hasCompletedRealVisit,
       href: onboardingData.nextRealAppointmentId
         ? `/encounters/${onboardingData.nextRealAppointmentId}`
@@ -233,6 +291,8 @@ export function ActivationChecklist() {
       key: "team",
       label: "Invite a teammate",
       hint: "Test the handoff between a doctor and the front desk.",
+      labelAr: "ادعُ أحد أعضاء الفريق",
+      hintAr: "جرّب التسليم بين الطبيب والاستقبال.",
       done: (subscriptionData.billableSeatCount ?? 1) > 1,
       href: "/settings?tab=staff",
     },
@@ -240,6 +300,8 @@ export function ActivationChecklist() {
       key: "booking",
       label: "Configure appointment requests",
       hint: "Choose which visit types and times clients can request, then publish the page.",
+      labelAr: "اضبط طلبات المواعيد",
+      hintAr: "اختر أنواع الزيارات والأوقات التي يمكن للعملاء طلبها، ثم انشر الصفحة.",
       done:
         bookingData.page?.published === true &&
         bookingData.page.config.bookableTypeIds.length > 0,
@@ -251,6 +313,8 @@ export function ActivationChecklist() {
             key: "texting",
             label: "Finish texting activation",
             hint: "Submit carrier registration and wait for approval. Texting is not live until an active number is enabled.",
+            labelAr: "أكمل تفعيل الرسائل النصية",
+            hintAr: "قدّم تسجيل المشغّل وانتظر الموافقة. لا تعمل الرسائل قبل تفعيل رقم نشط.",
             done: textingData.hasActiveNumber,
             href: "/settings?tab=messaging&setup=texting",
           } as Milestone,
@@ -262,6 +326,8 @@ export function ActivationChecklist() {
             key: "clientPayments",
             label: "Set up client card payments",
             hint: "Connect the clinic's Stripe account so pet-owner payments go directly to the clinic.",
+            labelAr: "فعّل دفع العملاء بالبطاقة",
+            hintAr: "اربط حساب Stripe الخاص بالعيادة لتصل مدفوعات المُلّاك إليها مباشرة.",
             done: clientPaymentData.enabled,
             href: "/settings?tab=billing",
           } as Milestone,
@@ -273,6 +339,8 @@ export function ActivationChecklist() {
             key: "billing",
             label: "Confirm billing is connected",
             hint: "A saved card lets the trial convert without interrupting access. Cancel anytime.",
+            labelAr: "تأكد من ربط الفوترة",
+            hintAr: "تسمح البطاقة المحفوظة بإكمال الاشتراك بعد التجربة دون انقطاع. يمكنك الإلغاء في أي وقت.",
             done: !!subscriptionData.hasBillingAccount,
             href: "/settings?tab=billing",
           } as Milestone,
@@ -309,10 +377,13 @@ export function ActivationChecklist() {
     standardMilestones.find(
       (milestone) => milestone.key === pathway.firstWinTarget,
     ) ?? standardMilestones[0]!;
+  const pathwayAr = PATHWAY_AR[pathway.value];
   const firstWin: Milestone = {
     ...firstWinBase,
     label: pathway.firstWin,
     hint: pathway.firstWinHint,
+    labelAr: pathwayAr?.firstWin,
+    hintAr: pathwayAr?.firstWinHint,
   };
   const milestones = [
     firstWin,
@@ -329,8 +400,11 @@ export function ActivationChecklist() {
     checklistState.onboardingIntentSelectedAt || checklistState.journeyStepId,
   );
   const guidedSetupStage = checklistState.journeyStepId
-    ? JOURNEY_STEP_LABELS[checklistState.journeyStepId]
+    ? (isAr ? JOURNEY_STEP_LABELS_AR : JOURNEY_STEP_LABELS)[
+        checklistState.journeyStepId
+      ]
     : null;
+  const pathwayLabel = (isAr && pathwayAr?.shortLabel) || pathway.shortLabel;
 
   // The corner X just hides the checklist for this session — it comes back next
   // visit ("show later"). "Don't show this again" dismisses it for good.
@@ -344,7 +418,9 @@ export function ActivationChecklist() {
       // did not save, so the checklist reappearing later is not a surprise.
       onError: (error) =>
         toast.error(
-          `Could not save "Don't show this again": ${error.message}. The checklist may return next visit.`,
+          isAr
+            ? `تعذّر حفظ «عدم الإظهار مجدداً»: ${error.message}. قد تظهر القائمة في الزيارة القادمة.`
+            : `Could not save "Don't show this again": ${error.message}. The checklist may return next visit.`,
         ),
     });
   }
@@ -358,11 +434,12 @@ export function ActivationChecklist() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="font-heading text-sm font-semibold">
-              Guided setup checks complete
+              {isAr ? "اكتملت خطوات الإعداد الموجّه" : "Guided setup checks complete"}
             </p>
             <p className="text-xs text-zinc-400">
-              Keep validating real clinic workflows with your team before
-              switching systems.
+              {isAr
+                ? "واصل التحقق من سير العمل الحقيقي مع فريقك قبل الانتقال من نظامك الحالي."
+                : "Keep validating real clinic workflows with your team before switching systems."}
             </p>
           </div>
           <button
@@ -370,7 +447,7 @@ export function ActivationChecklist() {
             onClick={dontShowAgain}
             className="text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-100"
           >
-            Dismiss
+            {isAr ? "إخفاء" : "Dismiss"}
           </button>
         </div>
       </div>
@@ -385,8 +462,8 @@ export function ActivationChecklist() {
         <button
           type="button"
           onClick={snooze}
-          aria-label="Hide for now"
-          title="Hide for now"
+          aria-label={isAr ? "إخفاء الآن" : "Hide for now"}
+          title={isAr ? "إخفاء الآن" : "Hide for now"}
           className="absolute end-3 top-3 rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
         >
           <X className="h-4 w-4" />
@@ -397,11 +474,24 @@ export function ActivationChecklist() {
             <Sparkles className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <p className="truncate font-heading text-sm font-semibold">
-              Finish {practiceName}&apos;s setup checks
+            {/* Wraps instead of truncating: a Latin clinic name inside the
+                Arabic sentence would be clipped mid-word. */}
+            <p className="line-clamp-2 font-heading text-sm font-semibold">
+              {isAr ? (
+                <>
+                  أكمل إعداد <bdi>{practiceName}</bdi>
+                </>
+              ) : (
+                <>
+                  Finish <bdi>{practiceName}</bdi>&apos;s setup checks
+                </>
+              )}
             </p>
             <p className="text-xs tabular-data text-zinc-400">
-              {pathway.shortLabel} · {doneCount} of {total} done
+              {pathwayLabel} ·{" "}
+              {isAr
+                ? `${formatNumber(doneCount, locale)} من ${formatNumber(total, locale)} مكتملة`
+                : `${doneCount} of ${total} done`}
             </p>
           </div>
         </div>
@@ -421,13 +511,21 @@ export function ActivationChecklist() {
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">
                 {guidedSetupStarted
-                  ? "Resume guided setup"
-                  : "Start guided setup"}
+                  ? isAr
+                    ? "تابع الإعداد الموجّه"
+                    : "Resume guided setup"
+                  : isAr
+                    ? "ابدأ الإعداد الموجّه"
+                    : "Start guided setup"}
               </span>
               <span className="block truncate text-xs text-emerald-950/75">
                 {guidedSetupStage
-                  ? `Continue at ${guidedSetupStage}`
-                  : "Choose your path and save progress as you go"}
+                  ? isAr
+                    ? `تابع من: ${guidedSetupStage}`
+                    : `Continue at ${guidedSetupStage}`
+                  : isAr
+                    ? "اختر مسارك ويُحفظ تقدّمك أولاً بأول"
+                    : "Choose your path and save progress as you go"}
               </span>
             </span>
             <ArrowRight className="h-4 w-4 shrink-0 rtl:rotate-180" />
@@ -442,7 +540,7 @@ export function ActivationChecklist() {
                   "group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors",
                   m.done ? "opacity-60" : "hover:bg-zinc-800",
                 )}
-                title={m.hint}
+                title={(isAr && m.hintAr) || m.hint}
               >
                 <span
                   className={cn(
@@ -460,10 +558,10 @@ export function ActivationChecklist() {
                     m.done && "text-zinc-400 line-through",
                   )}
                 >
-                  {m.label}
+                  {(isAr && m.labelAr) || m.label}
                 </p>
                 {!m.done ? (
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-400" />
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-400 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
                 ) : null}
               </div>
             );
@@ -480,7 +578,7 @@ export function ActivationChecklist() {
                 key={m.key}
                 type="button"
                 onClick={m.onClick}
-                className="block w-full text-left"
+                className="block w-full text-start"
               >
                 {inner}
               </button>
@@ -492,7 +590,7 @@ export function ActivationChecklist() {
           {setupHelpRequestedAt ? (
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
               <Check className="h-3.5 w-3.5" />
-              Setup help requested
+              {isAr ? "تم طلب المساعدة في الإعداد" : "Setup help requested"}
             </span>
           ) : (
             <button
@@ -506,7 +604,7 @@ export function ActivationChecklist() {
               ) : (
                 <Headphones className="h-3.5 w-3.5" />
               )}
-              Help me set this up
+              {isAr ? "ساعدني في الإعداد" : "Help me set this up"}
             </button>
           )}
           <button
@@ -514,7 +612,7 @@ export function ActivationChecklist() {
             onClick={dontShowAgain}
             className="text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-200"
           >
-            Don&apos;t show this again
+            {isAr ? "لا تُظهر هذا مجدداً" : <>Don&apos;t show this again</>}
           </button>
         </div>
       </div>
