@@ -322,6 +322,28 @@ export const en: Dictionary = {
       one: "1 invoice",
       other: "{count} invoices",
     },
+    supervisorApproval: {
+      title: "Supervisor approval needed",
+      creditNoteOverLimit:
+        "This credit note is over 500 SAR. An admin or manager must approve it with their PIN.",
+      supervisorLabel: "Supervisor",
+      choosePlaceholder: "Choose supervisor",
+      roleAdmin: "Admin",
+      roleManager: "Manager",
+      pinLabel: "Supervisor PIN",
+      pinHint: "The supervisor enters it themselves.",
+      approve: "Approve and issue",
+      approving: "Checking approval...",
+      cancel: "Cancel",
+      loading: "Loading supervisors...",
+      loadError: "Could not load supervisors.",
+      noApprovers:
+        "No supervisor has set an approval PIN yet. An admin or manager can set one from Approval PINs on the POS screen.",
+      chooseSupervisorError: "Choose the supervisor approving this.",
+      pinFormatError: "The supervisor PIN is 4 to 8 digits.",
+      rejected: "Approval was not accepted. Check the supervisor and PIN.",
+      rateLimited: "Too many PIN attempts. Wait a few minutes and try again.",
+    },
   },
   farms: {
     title: "Holdings & Herds Management",

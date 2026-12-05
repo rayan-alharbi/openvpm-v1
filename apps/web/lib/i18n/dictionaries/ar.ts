@@ -342,6 +342,28 @@ export const ar: Dictionary = {
       many: "{count} فاتورة",
       other: "{count} فاتورة",
     },
+    supervisorApproval: {
+      title: "مطلوب اعتماد المشرف",
+      creditNoteOverLimit:
+        "يتجاوز هذا الإشعار الدائن 500 ر.س. يجب أن يعتمده مسؤول أو مدير برمزه.",
+      supervisorLabel: "المشرف",
+      choosePlaceholder: "اختر المشرف",
+      roleAdmin: "مسؤول",
+      roleManager: "مدير",
+      pinLabel: "رمز المشرف",
+      pinHint: "يُدخله المشرف بنفسه.",
+      approve: "اعتماد وإصدار",
+      approving: "جارٍ التحقق من الاعتماد...",
+      cancel: "إلغاء",
+      loading: "جارٍ تحميل المشرفين...",
+      loadError: "تعذر تحميل قائمة المشرفين.",
+      noApprovers:
+        "لم يضبط أي مشرف رمز اعتماد بعد. يمكن للمسؤول أو المدير ضبطه من زر «رموز الاعتماد» في شاشة نقطة البيع.",
+      chooseSupervisorError: "اختر المشرف الذي سيعتمد العملية.",
+      pinFormatError: "رمز المشرف من 4 إلى 8 أرقام.",
+      rejected: "لم يُقبل الاعتماد. تحقق من المشرف والرمز.",
+      rateLimited: "محاولات كثيرة لإدخال الرمز. انتظر بضع دقائق ثم حاول مرة أخرى.",
+    },
   },
   farms: {
     title: "إدارة الحيازات والقطعان",

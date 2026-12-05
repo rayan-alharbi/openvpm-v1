@@ -42,6 +42,15 @@ import {
   submitLegs,
   unknownOutcomeMessage,
 } from "./billing-submit";
+import {
+  SUPERVISOR_APPROVAL_RATE_LIMITED,
+  SUPERVISOR_APPROVAL_REJECTED,
+  SUPERVISOR_APPROVAL_REQUIRED,
+} from "@/lib/pos/supervisor-approval-errors";
+import {
+  SupervisorApprovalDialog,
+  type SupervisorApprovalInput,
+} from "./supervisor-approval-dialog";
 
 export type CreditNoteReasonCode =
   | "return"
@@ -141,7 +150,7 @@ export function CreditNoteDialog({
   invoice,
   onCreditNoteSuccess,
 }: CreditNoteDialogProps) {
-  const { locale } = useTranslation();
+  const { locale, t } = useTranslation();
   const isAr = locale === "ar";
   const utils = trpc.useUtils();
   const formatHalalas = (halalas: number) =>
@@ -169,6 +178,9 @@ export function CreditNoteDialog({
   // An attempt with no known outcome: it can only be resent unchanged.
   const [pending, setPending] = useState<CreditAttempt | undefined>(undefined);
   const wasOpenRef = useRef(false);
+  // An over-limit attempt waiting for a supervisor's PIN. The PIN itself is
+  // never stored here or in `pendingCredits`; it is added only when sent.
+  const [approvalAttempt, setApprovalAttempt] = useState<CreditAttempt | null>(null);
 
   // Initialize only on the closed -> open transition. The parent passes new
   // props on every render; re-running would mint a new key between retries.
@@ -176,6 +188,7 @@ export function CreditNoteDialog({
     if (open && !wasOpenRef.current) {
       const unresolved = pendingCredits.get(invoice.id);
       setPending(unresolved);
+      setApprovalAttempt(null);
       setErrorMessage(unresolved ? unknownOutcomeMessage(isAr) : null);
       setIdempotencyKey(unresolved?.payload.idempotencyKey ?? generateUuid());
       setReasonCode("return");
@@ -264,6 +277,22 @@ export function CreditNoteDialog({
     onOpenChange(next);
   };
 
+  /** Sends an attempt, with a supervisor's approval when one was given. */
+  const sendAttempt = async (attempt: CreditAttempt, approval?: SupervisorApprovalInput) => {
+    pendingCredits.set(invoice.id, attempt);
+    await submitLegs({
+      legs: [{ id: attempt.payload.idempotencyKey, payload: attempt.payload }],
+      recordedIds: [],
+      priorUnknown: pending !== undefined,
+      send: (payload) =>
+        createSaudiCreditNote.mutateAsync(
+          approval ? { ...payload, supervisorOverride: approval } : payload
+        ),
+    });
+    pendingCredits.clear(invoice.id);
+    setPending(undefined);
+  };
+
   const handleIssueCreditNote = async () => {
     if (!canSubmit) return;
 
@@ -280,56 +309,96 @@ export function CreditNoteDialog({
       },
       totalHalalas: creditTotalHalalas,
     };
-    pendingCredits.set(invoice.id, attempt);
     try {
-      await submitLegs({
-        legs: [{ id: attempt.payload.idempotencyKey, payload: attempt.payload }],
-        recordedIds: [],
-        priorUnknown: pending !== undefined,
-        send: (payload) => createSaudiCreditNote.mutateAsync(payload),
-      });
-      pendingCredits.clear(invoice.id);
-      setPending(undefined);
-
-      toast.success(
-        isAr
-          ? `تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatHalalas(attempt.totalHalalas)}`
-          : `Credit note issued for ${formatHalalas(attempt.totalHalalas)}`
-      );
-
-      utils.billing.listInvoices.invalidate();
-      utils.billing.getInvoice.invalidate({ id: invoice.id });
-      utils.billing.arSummary.invalidate();
-      utils.billing.listAdjustments.invalidate({ invoiceId: invoice.id });
-      utils.saudiBilling.listCreditNotes.invalidate({ invoiceId: invoice.id });
-      utils.saudiBilling.listInvoices.invalidate();
-      utils.saudiBilling.getInvoice.invalidate({ id: invoice.id });
-
-      onCreditNoteSuccess?.();
-      onOpenChange(false);
+      await sendAttempt(attempt);
+      onIssued(attempt);
     } catch (err: any) {
-      console.error("Failed to issue credit note:", err);
-      const kind = err instanceof InvoiceSubmitError ? err.kind : "unknown";
-      let message: string;
-      if (kind === "unknown") {
-        setPending(attempt);
-        message = unknownOutcomeMessage(isAr);
-      } else {
-        pendingCredits.clear(invoice.id);
-        setPending(undefined);
-        message =
-          err.message ||
-          (isAr
-            ? "فشل إصدار الإشعار الدائن. يرجى مراجعة المدخلات."
-            : "Couldn't issue the credit note. Please check the details.");
-      }
-      utils.billing.getInvoice.invalidate({ id: invoice.id });
-      utils.saudiBilling.listCreditNotes.invalidate({ invoiceId: invoice.id });
-      setErrorMessage(message);
-      toast.error(message);
+      handleFailure(err, attempt);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  /** The supervisor approved in the PIN prompt: resend with their PIN. */
+  const handleApprove = async (approval: SupervisorApprovalInput) => {
+    const attempt = approvalAttempt;
+    if (!attempt) return;
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await sendAttempt(attempt, approval);
+      setApprovalAttempt(null);
+      onIssued(attempt);
+    } catch (err: any) {
+      const reason = err instanceof InvoiceSubmitError ? err.approvalReason : null;
+      if (
+        reason === SUPERVISOR_APPROVAL_REJECTED ||
+        reason === SUPERVISOR_APPROVAL_RATE_LIMITED ||
+        (err instanceof InvoiceSubmitError && err.code === "TOO_MANY_REQUESTS")
+      ) {
+        // Nothing was recorded: keep the prompt open so the PIN can be re-entered.
+        pendingCredits.clear(invoice.id);
+        throw err;
+      }
+      setApprovalAttempt(null);
+      handleFailure(err, attempt);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleApprovalOpenChange = (next: boolean) => {
+    if (next || isSubmitting) return;
+    setApprovalAttempt(null);
+    setErrorMessage(t("billing.supervisorApproval.creditNoteOverLimit"));
+  };
+
+  const onIssued = (attempt: CreditAttempt) => {
+    toast.success(
+      isAr
+        ? `تم إصدار الإشعار الدائن بنجاح بمبلغ ${formatHalalas(attempt.totalHalalas)}`
+        : `Credit note issued for ${formatHalalas(attempt.totalHalalas)}`
+    );
+
+    utils.billing.listInvoices.invalidate();
+    utils.billing.getInvoice.invalidate({ id: invoice.id });
+    utils.billing.arSummary.invalidate();
+    utils.billing.listAdjustments.invalidate({ invoiceId: invoice.id });
+    utils.saudiBilling.listCreditNotes.invalidate({ invoiceId: invoice.id });
+    utils.saudiBilling.listInvoices.invalidate();
+    utils.saudiBilling.getInvoice.invalidate({ id: invoice.id });
+
+    onCreditNoteSuccess?.();
+    onOpenChange(false);
+  };
+
+  const handleFailure = (err: any, attempt: CreditAttempt) => {
+    if (err instanceof InvoiceSubmitError && err.approvalReason === SUPERVISOR_APPROVAL_REQUIRED) {
+      // Over the limit for this role: ask a supervisor, then resend as is.
+      pendingCredits.clear(invoice.id);
+      setPending(undefined);
+      setApprovalAttempt(attempt);
+      return;
+    }
+    console.error("Failed to issue credit note:", err);
+    const kind = err instanceof InvoiceSubmitError ? err.kind : "unknown";
+    let message: string;
+    if (kind === "unknown") {
+      setPending(attempt);
+      message = unknownOutcomeMessage(isAr);
+    } else {
+      pendingCredits.clear(invoice.id);
+      setPending(undefined);
+      message =
+        err.message ||
+        (isAr
+          ? "فشل إصدار الإشعار الدائن. يرجى مراجعة المدخلات."
+          : "Couldn't issue the credit note. Please check the details.");
+    }
+    utils.billing.getInvoice.invalidate({ id: invoice.id });
+    utils.saudiBilling.listCreditNotes.invalidate({ invoiceId: invoice.id });
+    setErrorMessage(message);
+    toast.error(message);
   };
 
   return (
@@ -684,6 +753,15 @@ export function CreditNoteDialog({
             )}
           </Button>
         </DialogFooter>
+
+        {approvalAttempt && (
+          <SupervisorApprovalDialog
+            open
+            onOpenChange={handleApprovalOpenChange}
+            message={t("billing.supervisorApproval.creditNoteOverLimit")}
+            onApprove={handleApprove}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   core: vi.fn(),
   creditPdf: vi.fn(() => ({ save: vi.fn() })),
   adjustments: [] as any[],
+  approvalProps: null as any,
   persist: false,
 }));
 
@@ -41,9 +42,18 @@ vi.mock("react", async (original) => {
   };
 });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
-vi.mock("@/lib/i18n", async (original) => ({
-  ...(await original<object>()),
-  useTranslation: () => ({ locale: "en", dir: "ltr", t: {} }),
+vi.mock("@/lib/i18n", async (original) => {
+  const actual = await original<typeof import("@/lib/i18n")>();
+  const t = (path: string) =>
+    path.split(".").reduce<any>((node, key) => node?.[key], actual.en) ?? path;
+  return { ...actual, useTranslation: () => ({ locale: "en", dir: "ltr", t }) };
+});
+// The PIN prompt is covered on its own; here we drive its onApprove.
+vi.mock("../supervisor-approval-dialog", () => ({
+  SupervisorApprovalDialog: (props: any) => {
+    h.approvalProps = props;
+    return createElement("div", { "data-approval-prompt": "" }, props.message);
+  },
 }));
 vi.mock("@/lib/trpc", () => {
   const utils: any = new Proxy(() => undefined, { get: () => utils, apply: () => undefined });
@@ -128,6 +138,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.persist = true;
   h.adjustments = [];
+  h.approvalProps = null;
 });
 
 const unknowns = [new Error("fetch failed"), trpcError("INTERNAL_SERVER_ERROR"), trpcError("NOT_FOUND")];
@@ -225,6 +236,79 @@ describe("A/C: CreditNoteDialog", () => {
     mount(CreditNoteDialog, p).render();
     await click(/^Retry/);
     expect(h.saudiCredit.mock.calls[1]).toEqual(h.saudiCredit.mock.calls[0]);
+  });
+
+  describe("supervisor approval", () => {
+    const approvalError = (code: string, reason: string) =>
+      Object.assign(new Error(reason), { data: { code, reason } });
+    const required = () => approvalError("FORBIDDEN", "SUPERVISOR_APPROVAL_REQUIRED");
+    const approval = { supervisorId: "mgr-1", supervisorPin: "482913" };
+
+    it("asks for a supervisor PIN when the server needs approval, then resends the same attempt with it", async () => {
+      h.saudiCredit.mockRejectedValueOnce(required()).mockResolvedValueOnce({});
+      const view = mount(CreditNoteDialog, props());
+      fill(view);
+      await click(/^Issue credit note/);
+      const html = view.render();
+      expect(html).toContain("data-approval-prompt");
+      expect(html).toContain("over 500 SAR");
+      expect(html).not.toContain("may already be recorded");
+
+      await h.approvalProps.onApprove(approval);
+      const [first, second] = h.saudiCredit.mock.calls.map(([p]) => p);
+      expect(first.supervisorOverride).toBeUndefined();
+      expect(second).toEqual({ ...first, supervisorOverride: approval });
+      expect(view.render()).not.toContain("data-approval-prompt");
+      expect(h.core).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a wrong PIN", approvalError("FORBIDDEN", "SUPERVISOR_APPROVAL_REJECTED")],
+      ["the attempt limit", approvalError("TOO_MANY_REQUESTS", "SUPERVISOR_APPROVAL_RATE_LIMITED")],
+    ])("keeps the prompt open on %s so the PIN can be re-entered", async (_label, error) => {
+      h.saudiCredit.mockRejectedValueOnce(required()).mockRejectedValueOnce(error).mockResolvedValueOnce({});
+      const view = mount(CreditNoteDialog, props());
+      fill(view);
+      await click(/^Issue credit note/);
+      view.render();
+      await expect(h.approvalProps.onApprove(approval)).rejects.toMatchObject({
+        approvalReason: error.data.reason,
+      });
+      expect(view.render()).toContain("data-approval-prompt");
+      await h.approvalProps.onApprove(approval);
+      expect(h.saudiCredit).toHaveBeenCalledTimes(3);
+      expect(view.render()).not.toContain("data-approval-prompt");
+    });
+
+    it("explains the limit when the prompt is cancelled", async () => {
+      h.saudiCredit.mockRejectedValueOnce(required());
+      const view = mount(CreditNoteDialog, props());
+      fill(view);
+      await click(/^Issue credit note/);
+      view.render();
+      h.approvalProps.onOpenChange(false);
+      const html = view.render();
+      expect(html).not.toContain("data-approval-prompt");
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("An admin or manager must approve it");
+    });
+
+    it("never keeps the PIN in a stored retry after an unknown outcome", async () => {
+      h.saudiCredit
+        .mockRejectedValueOnce(required())
+        .mockRejectedValueOnce(new Error("lost"))
+        .mockResolvedValueOnce({});
+      const view = mount(CreditNoteDialog, props());
+      fill(view);
+      await click(/^Issue credit note/);
+      view.render();
+      await h.approvalProps.onApprove(approval);
+      expect(view.render()).toContain("may already be recorded");
+      await click(/^Retry/);
+      const third = h.saudiCredit.mock.calls[2]![0];
+      expect(third.supervisorOverride).toBeUndefined();
+      expect(third.idempotencyKey).toBe(h.saudiCredit.mock.calls[0]![0].idempotencyKey);
+    });
   });
 });
 
