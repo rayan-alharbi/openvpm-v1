@@ -539,6 +539,21 @@ export function validateZatcaUblInput(input: Partial<GenerateZatcaUblInput>): {
         "Credit and Debit notes must include a BillingReference with originalInvoiceNumber."
       );
     }
+
+    // BR-KSA-17: a credit/debit note must state the reason it was issued (KSA-10).
+    const means = Array.isArray(input.paymentMeans)
+      ? input.paymentMeans
+      : input.paymentMeans
+      ? [input.paymentMeans]
+      : [];
+    const hasReason =
+      !!input.billingReference?.reason?.trim() ||
+      means.some((pm) => !!pm.instructionNote?.trim());
+    if (!hasReason) {
+      errors.push(
+        "Credit and Debit notes must state the reason for issuing them (KSA-10, billingReference.reason)."
+      );
+    }
   }
 
   // Customer Party check for Standard (B2B)
@@ -648,7 +663,7 @@ export function generateZatcaUblXml(input: GenerateZatcaUblInput): string {
   }
 
   // 2. Resolve document type codes
-  const { typeCode, subtype, isStandard } = resolveInvoiceTypeDetails(input);
+  const { typeCode, subtype, isStandard, isCreditOrDebitNote } = resolveInvoiceTypeDetails(input);
 
   // 3. Resolve identifiers
   const invoiceId = input.invoiceNumber.trim();
@@ -870,12 +885,21 @@ export function generateZatcaUblXml(input: GenerateZatcaUblInput): string {
   // 10. Payment Means
   const paymentMeansList: ZatcaPaymentMeansInfo[] = [];
   if (Array.isArray(input.paymentMeans)) {
-    paymentMeansList.push(...input.paymentMeans);
+    paymentMeansList.push(...input.paymentMeans.map((pm) => ({ ...pm })));
   } else if (input.paymentMeans) {
-    paymentMeansList.push(input.paymentMeans);
+    paymentMeansList.push({ ...input.paymentMeans });
   } else {
     // Default to Cash (10)
     paymentMeansList.push({ code: ZATCA_PAYMENT_MEANS.CASH });
+  }
+
+  // KSA-10: the reason for a credit/debit note is carried in
+  // cac:PaymentMeans/cbc:InstructionNote.
+  const noteReason = input.billingReference?.reason?.trim();
+  if (isCreditOrDebitNote && noteReason) {
+    for (const pm of paymentMeansList) {
+      if (!pm.instructionNote?.trim()) pm.instructionNote = noteReason;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -985,6 +1009,16 @@ export function generateZatcaUblXml(input: GenerateZatcaUblInput): string {
     xmlParts.push("    </cac:Attachment>");
     xmlParts.push("  </cac:AdditionalDocumentReference>");
   }
+
+  // cac:Signature: identifies the enveloped XAdES signature carried in
+  // UBLExtensions. Required by the ZATCA XML implementation standard; it is
+  // excluded from the invoice hash, so adding it does not change hashes.
+  xmlParts.push("  <cac:Signature>");
+  xmlParts.push("    <cbc:ID>urn:oasis:names:specification:ubl:signature:Invoice</cbc:ID>");
+  xmlParts.push(
+    "    <cbc:SignatureMethod>urn:oasis:names:specification:ubl:dsig:enveloped:xades</cbc:SignatureMethod>"
+  );
+  xmlParts.push("  </cac:Signature>");
 
   // AccountingSupplierParty
   const supp = input.supplier;
