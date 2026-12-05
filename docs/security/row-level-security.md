@@ -67,6 +67,26 @@ rotate the app role.
    same database to prove isolation with that credential.
 3. Point the hosted `DATABASE_URL` at the `openpims_app` role.
 
+### Startup role check
+
+Every production server (hosted, self-hosted, and on-prem alike) checks the
+role behind `DATABASE_URL` before it serves API requests. A superuser, a
+`BYPASSRLS` role, or the owner of the clinic tables is refused, because RLS does
+not apply to any of them: API requests fail and `/api/health` reports the
+`hostedRlsRole` check as failing. `ENFORCE_RLS_BOOT_ASSERTION=true` runs the
+same check outside production. `SKIP_RLS_BOOT_ASSERTION=true` turns it off and
+logs one warning at startup; clinics are then separated by application filters
+only.
+
+### Other roles
+
+- `openpims_admin` is optional. `pnpm db:rls` creates it only when
+  `OPENPIMS_ADMIN_DB_PASSWORD` is set, and never as a superuser unless
+  `OPENPIMS_ADMIN_DB_SUPERUSER=true`. It warns when an existing `openpims_admin`
+  is a superuser.
+- `openpims_anon` is kept as a `NOLOGIN` role with no privileges. Nothing in the
+  app connects as it; `OPENPIMS_ANON_DB_PASSWORD` is ignored.
+
 ### Entrypoint coverage (all wired)
 
 Every DB access path now sets a tenant or system context, so the app runs

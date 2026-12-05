@@ -14,7 +14,7 @@ import {
 import {
   hostedRlsRoleViolations,
   inspectHostedRlsRole,
-  shouldAssertHostedRlsRole,
+  shouldAssertRlsRole,
 } from "@/lib/rls-assertion";
 import { cronHeartbeatConfigured } from "@/lib/cron-heartbeat";
 import { envFlagEnabled } from "@/lib/env-bool";
@@ -608,33 +608,36 @@ export async function GET() {
     }
   }
 
-  if (billingEnforced()) {
-    if (shouldAssertHostedRlsRole()) {
-      try {
-        const role = await inspectHostedRlsRole();
-        const violations = hostedRlsRoleViolations(role);
-        checks.hostedRlsRole = {
-          ok: violations.length === 0,
-          detail:
-            violations.length > 0
-              ? "Hosted database role is not RLS-safe"
-              : "Hosted database role is RLS-safe",
-        };
-      } catch (err) {
-        void err;
-        checks.hostedRlsRole = {
-          ok: false,
-          detail: "RLS role check failed",
-        };
-      }
-    } else {
+  // Every production start (hosted, self-hosted, on-prem) must run on a role
+  // that RLS applies to. The check keeps its historical `hostedRlsRole` key so
+  // existing monitors keep working.
+  if (shouldAssertRlsRole()) {
+    try {
+      const role = await inspectHostedRlsRole();
+      const violations = hostedRlsRoleViolations(role);
       checks.hostedRlsRole = {
-        ok: true,
-        detail: "RLS role assertion skipped outside hosted production",
-        advisory: true,
+        ok: violations.length === 0,
+        detail:
+          violations.length > 0
+            ? "Database role is not RLS-safe"
+            : "Database role is RLS-safe",
+      };
+    } catch (err) {
+      void err;
+      checks.hostedRlsRole = {
+        ok: false,
+        detail: "RLS role check failed",
       };
     }
+  } else if (billingEnforced()) {
+    checks.hostedRlsRole = {
+      ok: true,
+      detail: "RLS role assertion skipped outside production",
+      advisory: true,
+    };
+  }
 
+  if (billingEnforced()) {
     checks.hostedCore = hostedEnvCheck(
       HOSTED_CORE_ENV_NAMES,
       "Hosted core envs present",

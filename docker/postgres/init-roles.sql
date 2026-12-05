@@ -2,7 +2,10 @@
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openpims_app') THEN
-    CREATE ROLE openpims_app WITH LOGIN PASSWORD 'openpims_app';
+    -- No password here: the migrate service's `pnpm db:rls` sets it from
+    -- OPENPIMS_APP_DB_PASSWORD, so the role is never reachable with a
+    -- published default.
+    CREATE ROLE openpims_app WITH LOGIN;
     RAISE NOTICE 'Role openpims_app created successfully.';
   ELSE
     RAISE NOTICE 'Role openpims_app already exists, skipping creation.';

@@ -1560,6 +1560,37 @@ try {
       appRoleIdentity.rolbypassrls === false,
   );
 
+  // Nothing in the app connects as openpims_anon. It must not be able to log
+  // in, and it must not hold any table, sequence, or default privileges that
+  // would let a leaked credential read every clinic.
+  const [anonExposure] = await owner<
+    Array<{
+      role_exists: boolean;
+      can_login: boolean;
+      table_grants: number;
+      sequence_grants: number;
+      default_acl_entries: number;
+    }>
+  >`select
+      exists (select 1 from pg_roles where rolname = 'openpims_anon') as role_exists,
+      coalesce((select rolcanlogin from pg_roles where rolname = 'openpims_anon'), false) as can_login,
+      (select count(*)::int from information_schema.role_table_grants
+        where grantee = 'openpims_anon') as table_grants,
+      (select count(*)::int from information_schema.usage_privileges
+        where grantee = 'openpims_anon' and object_type = 'SEQUENCE') as sequence_grants,
+      (select count(*)::int from pg_default_acl d
+        cross join lateral aclexplode(d.defaclacl) a
+        join pg_roles r on r.oid = a.grantee
+        where r.rolname = 'openpims_anon') as default_acl_entries`;
+  check(
+    "openpims_anon cannot log in and holds no table, sequence, or default privileges",
+    anonExposure !== undefined &&
+      anonExposure.can_login === false &&
+      anonExposure.table_grants === 0 &&
+      anonExposure.sequence_grants === 0 &&
+      anonExposure.default_acl_entries === 0,
+  );
+
   const tenantCatalog = await owner<
     Array<{
       table_name: string;

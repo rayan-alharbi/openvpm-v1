@@ -20,6 +20,7 @@ const KNOWN_PUBLIC_AUTH_SECRETS = new Set(
     "test-secret-at-least-32-characters-long",
     "openvpm-local-portal-metadata-secret",
     "ci-only-synthetic-nextauth-secret-not-for-deployment",
+    "generate-a-strong-32-byte-secret-with-openssl-rand-base64-32",
   ].map((value) => value.toLowerCase()),
 );
 

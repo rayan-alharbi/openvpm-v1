@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     "TELNYX_PUBLIC_KEY",
     "MESSAGING_REGISTRATION_ENCRYPTION_KEY",
   ]),
-  shouldAssertHostedRlsRole: vi.fn(() => false),
+  shouldAssertRlsRole: vi.fn(() => false),
   inspectHostedRlsRole: vi.fn(async () => ({
     currentUser: "unsafe_owner",
     rolBypassRls: false,
@@ -96,7 +96,7 @@ vi.mock("@/lib/messaging", () => ({
 vi.mock("@/lib/rls-assertion", () => ({
   hostedRlsRoleViolations: mocks.hostedRlsRoleViolations,
   inspectHostedRlsRole: mocks.inspectHostedRlsRole,
-  shouldAssertHostedRlsRole: mocks.shouldAssertHostedRlsRole,
+  shouldAssertRlsRole: mocks.shouldAssertRlsRole,
 }));
 
 vi.mock("@/lib/cron-heartbeat", () => ({
@@ -216,7 +216,7 @@ afterEach(() => {
     "TELNYX_PUBLIC_KEY",
     "MESSAGING_REGISTRATION_ENCRYPTION_KEY",
   ]);
-  mocks.shouldAssertHostedRlsRole.mockReturnValue(false);
+  mocks.shouldAssertRlsRole.mockReturnValue(false);
   mocks.hostedRlsRoleViolations.mockReturnValue([]);
   mocks.inspectHostedRlsRole.mockResolvedValue({
     currentUser: "unsafe_owner",
@@ -1413,9 +1413,9 @@ describe("health route", () => {
     expect(mocks.getFileReplicaCoverage).toHaveBeenCalledTimes(1);
   });
 
-  it("does not expose the current database role when the hosted RLS check fails", async () => {
+  it("does not expose the current database role when the RLS check fails", async () => {
     mocks.billingEnforced.mockReturnValue(true);
-    mocks.shouldAssertHostedRlsRole.mockReturnValue(true);
+    mocks.shouldAssertRlsRole.mockReturnValue(true);
     mocks.hostedRlsRoleViolations.mockReturnValue(["role owns tenant tables"]);
 
     const response = await GET();
@@ -1424,9 +1424,34 @@ describe("health route", () => {
     expect(response.status).toBe(503);
     expect(json.checks.hostedRlsRole).toEqual({
       ok: false,
-      detail: "Hosted database role is not RLS-safe",
+      detail: "Database role is not RLS-safe",
     });
     expect(JSON.stringify(json)).not.toContain("unsafe_owner");
     expect(JSON.stringify(json)).not.toContain("role owns tenant tables");
+  });
+
+  it("checks the RLS role on self-hosted production too", async () => {
+    mocks.billingEnforced.mockReturnValue(false);
+    mocks.shouldAssertRlsRole.mockReturnValue(true);
+    mocks.hostedRlsRoleViolations.mockReturnValue(["role is superuser"]);
+
+    const response = await GET();
+    const json = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(json.checks.hostedRlsRole).toEqual({
+      ok: false,
+      detail: "Database role is not RLS-safe",
+    });
+  });
+
+  it("omits the RLS role check on self-hosted servers that skip it", async () => {
+    mocks.billingEnforced.mockReturnValue(false);
+    mocks.shouldAssertRlsRole.mockReturnValue(false);
+
+    const response = await GET();
+    const json = await response.json();
+
+    expect(json.checks.hostedRlsRole).toBeUndefined();
   });
 });

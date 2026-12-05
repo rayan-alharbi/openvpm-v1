@@ -172,6 +172,12 @@ function runComposeConfig(args, extraEnv = {}) {
   const env = {
     ...process.env,
     NEXTAUTH_SECRET: "test-secret-value-must-be-at-least-32-chars-long",
+    // Synthetic values: compose has no password defaults and refuses to render
+    // without them.
+    POSTGRES_PASSWORD: "synthetic-postgres-password",
+    OPENPIMS_APP_DB_PASSWORD: "synthetic-app-db-password",
+    MINIO_ROOT_PASSWORD: "synthetic-minio-root-password",
+    S3_APP_SECRET_KEY: "synthetic-s3-app-secret",
     CLOUDFLARE_TUNNEL_TOKEN: "eyJ0ZXN0IjoidG9rZW4ifQ==",
     ...extraEnv,
   };

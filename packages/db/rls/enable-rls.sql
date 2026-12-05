@@ -26,17 +26,19 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO openpims_app;
 
--- Grants for openpims_anon role (multi-tenant RLS applies, restricted schema access)
+-- openpims_anon is unused by the app and must hold no privileges: earlier
+-- versions granted it SELECT on every table, which a leaked credential could
+-- use to read every clinic. Revoke anything an older install granted.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'openpims_anon') THEN
-    GRANT USAGE ON SCHEMA public TO openpims_anon;
-    GRANT SELECT ON ALL TABLES IN SCHEMA public TO openpims_anon;
-    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO openpims_anon;
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM openpims_anon;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM openpims_anon;
+    REVOKE ALL ON SCHEMA public FROM openpims_anon;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public
-      GRANT SELECT ON TABLES TO openpims_anon;
+      REVOKE ALL ON TABLES FROM openpims_anon;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public
-      GRANT USAGE, SELECT ON SEQUENCES TO openpims_anon;
+      REVOKE ALL ON SEQUENCES FROM openpims_anon;
   END IF;
 END$$;
 

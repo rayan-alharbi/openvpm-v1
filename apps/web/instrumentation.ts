@@ -38,6 +38,8 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { logNextAuthSecretProblemAtStartup } = await import("@/lib/auth-secret");
   logNextAuthSecretProblemAtStartup();
+  const { logRlsRoleCheckSkippedAtStartup } = await import("@/lib/rls-assertion");
+  logRlsRoleCheckSkippedAtStartup();
 }
 
 export const onRequestError: Instrumentation.onRequestError = async (
