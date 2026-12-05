@@ -4,8 +4,9 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Pin, PinOff, Search, X } from "lucide-react";
-import type { NavigationItem } from "@/lib/navigation";
+import { NAV_DESCRIPTIONS_AR, type NavigationItem } from "@/lib/navigation";
 import type { SidebarLayout } from "@/lib/sidebar-pins";
+import { useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function SidebarTools({
@@ -18,6 +19,7 @@ export function SidebarTools({
   onLayoutChange,
   onTogglePin,
   onNavigate,
+  labelFor,
 }: {
   children: ReactNode;
   open: boolean;
@@ -28,11 +30,21 @@ export function SidebarTools({
   onLayoutChange: (layout: SidebarLayout) => void;
   onTogglePin: (href: string) => void;
   onNavigate?: () => void;
+  /** Localised tool name; defaults to the English navigation label. */
+  labelFor?: (item: NavigationItem) => string;
 }) {
+  const { t, locale } = useTranslation();
+  const isAr = locale === "ar";
   const [query, setQuery] = useState("");
+  const nameOf = (item: NavigationItem) => labelFor?.(item) ?? item.label;
+  const describe = (item: NavigationItem) =>
+    (isAr ? NAV_DESCRIPTIONS_AR[item.href] : undefined) ?? item.description;
   const terms = query.trim().toLocaleLowerCase().split(/\s+/);
+  // Match the localised text and the English name, so a search in either
+  // language finds the tool.
   const filtered = items.filter((item) => {
-    const text = `${item.label} ${item.description}`.toLocaleLowerCase();
+    const text =
+      `${nameOf(item)} ${describe(item)} ${item.label}`.toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   });
   const navigate = () => {
@@ -54,35 +66,35 @@ export function SidebarTools({
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="font-heading text-xl font-semibold">
-                Tools
+                {t.nav.toolsTitle}
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm text-muted-foreground">
-                Open a tool or pin it for focused navigation.
+                {t.nav.toolsDescription}
               </Dialog.Description>
             </div>
             <Dialog.Close
               className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label="Close tools"
+              aria-label={t.nav.closeTools}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </Dialog.Close>
           </div>
           <fieldset className="mt-4 shrink-0">
             <legend className="mb-2 text-xs font-medium text-muted-foreground">
-              Sidebar layout
+              {t.nav.sidebarLayout}
             </legend>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {(
                 [
                   [
                     "full",
-                    "Full navigation",
-                    "All tabs in their familiar order",
+                    t.nav.fullNavigation,
+                    t.nav.fullNavigationHint,
                   ],
                   [
                     "focused",
-                    "Focused navigation",
-                    "Core tabs plus your pinned tools",
+                    t.nav.focusedNavigation,
+                    t.nav.focusedNavigationHint,
                   ],
                 ] as const
               ).map(([value, label, description]) => (
@@ -121,21 +133,22 @@ export function SidebarTools({
               className="h-4 w-4 text-muted-foreground"
               aria-hidden="true"
             />
-            <span className="sr-only">Search tools</span>
+            <span className="sr-only">{t.nav.searchToolsLabel}</span>
             <input
               autoFocus
               className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted-foreground"
-              placeholder="Search tools…"
+              placeholder={t.nav.searchTools}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
           <ul
             className="min-h-0 flex-1 space-y-1 overflow-y-auto"
-            aria-label="Available tools"
+            aria-label={t.nav.availableTools}
           >
             {filtered.map((item) => {
               const isPinned = pinned.includes(item.href);
+              const name = nameOf(item);
               const content = (
                 <>
                   <span className="rounded-lg bg-primary/10 p-2.5 text-primary">
@@ -143,20 +156,23 @@ export function SidebarTools({
                   </span>
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-foreground">
-                      {item.label}
+                      {name}
                     </span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                      {item.description}
+                      {describe(item)}
                     </span>
                   </span>
                 </>
               );
               const props = {
                 className:
-                  "flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 transition-colors hover:bg-accent",
+                  "flex min-w-0 flex-1 items-center gap-3 rounded-lg p-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 onClick: navigate,
-                "aria-label": `Open ${item.label}`,
+                "aria-label": t.nav.openTool.replace("{label}", name),
               };
+              const pinLabel = (
+                isPinned ? t.nav.unpinTool : t.nav.pinTool
+              ).replace("{label}", name);
               return (
                 <li
                   key={item.href}
@@ -175,8 +191,8 @@ export function SidebarTools({
                     type="button"
                     onClick={() => onTogglePin(item.href)}
                     aria-pressed={isPinned}
-                    aria-label={`${isPinned ? "Unpin" : "Pin"} ${item.label}`}
-                    title={`${isPinned ? "Unpin" : "Pin"} ${item.label}`}
+                    aria-label={pinLabel}
+                    title={pinLabel}
                     className={cn(
                       "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isPinned
@@ -196,12 +212,11 @@ export function SidebarTools({
           </ul>
           {!filtered.length && (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No tools match your search.
+              {t.nav.noToolsMatch}
             </p>
           )}
           <p className="mt-4 shrink-0 border-t border-border pt-3 text-xs text-muted-foreground">
-            Switch layouts anytime. Your layout and pins are saved for this
-            account in this browser.
+            {t.nav.toolsFootnote}
           </p>
         </Dialog.Content>
       </Dialog.Portal>

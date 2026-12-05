@@ -9,9 +9,10 @@ import {
   Calendar,
   CalendarPlus,
   Clock,
-  DollarSign,
+  Banknote,
   FileText,
   PawPrint,
+  SaudiRiyal,
   TrendingUp,
 } from "lucide-react";
 import { ActivationChecklist } from "@/components/dashboard/activation-checklist";
@@ -144,7 +145,7 @@ const kpiConfig = [
     labelAr: "صافي التحصيل (الشهر الحالي)",
     description: "Payments less refunds this month",
     descriptionAr: "المدفوعات بعد خصم المبالغ المستردة هذا الشهر",
-    icon: DollarSign,
+    icon: Banknote,
     isCurrency: true,
   },
   {
@@ -314,7 +315,7 @@ export default function DashboardPage() {
       <UnfinishedFieldVisits />
       {/* KPI Cards */}
       {statsError || statsDisplayMissing ? (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+        <div className="rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground">
           {isAr ? "تعذّر تحميل مؤشرات لوحة التحكم." : "Unable to load dashboard metrics."}
           {statsError ? ` ${statsError.message}` : isAr ? " يرجى إعادة المحاولة." : " Please retry."}
           <RetryButton
@@ -326,30 +327,33 @@ export default function DashboardPage() {
           />
         </div>
       ) : isStatsLoading ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <KpiSkeleton key={i} />
           ))}
         </div>
       ) : dashboardStats ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {kpiConfig.map((kpi) => {
-            const Icon = kpi.icon;
+            const Icon =
+              kpi.isCurrency && currency.toLowerCase() === "sar"
+                ? SaudiRiyal
+                : kpi.icon;
             const value = dashboardStats[kpi.key] ?? 0;
             return (
               <div
                 key={kpi.key}
-                className="rounded-lg border border-border bg-card p-6"
+                className="min-w-0 rounded-lg border border-border bg-card p-4 sm:p-6"
               >
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
-                    <Icon className="h-5 w-5" />
+                  <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary sm:flex">
+                    <Icon className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground sm:text-sm">
                       {isAr ? kpi.labelAr : kpi.label}
                     </p>
-                    <p className="font-heading text-2xl font-bold">
+                    <p className="truncate font-heading text-xl font-bold tabular-data sm:text-2xl">
                       {kpi.isCurrency ? fmtMoney(value) : formatNumber(value, locale)}
                     </p>
                   </div>
@@ -382,7 +386,7 @@ export default function DashboardPage() {
             </p>
           </div>
           {pendingFollowUps.data?.length ? (
-            <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <span className="rounded-full border border-warning/25 bg-warning-subtle px-2.5 py-1 text-xs font-medium tabular-data text-warning-subtle-foreground">
               {isAr
                 ? `${formatNumber(pendingFollowUps.data.length, locale)} مفتوحة`
                 : `${pendingFollowUps.data.length} open`}
@@ -391,7 +395,7 @@ export default function DashboardPage() {
         </div>
         <div className="space-y-2 p-4">
           {pendingFollowUps.error ? (
-            <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+            <div className="rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground">
               {isAr
                 ? "تعذّر تحميل المتابعات. حدّث الصفحة قبل نهاية المناوبة."
                 : "Follow-up obligations could not be loaded. Refresh before ending the shift."}
@@ -417,7 +421,7 @@ export default function DashboardPage() {
                     <AlertTriangle
                       className={cn(
                         "mt-0.5 h-4 w-4 shrink-0",
-                        overdue ? "text-destructive" : "text-amber-600",
+                        overdue ? "text-destructive" : "text-warning",
                       )}
                     />
                     <div className="min-w-0">
@@ -446,7 +450,7 @@ export default function DashboardPage() {
                           : ""}
                       </p>
                       {followUp.followUpNotes ? (
-                        <p className="mt-1 line-clamp-2 text-sm">
+                        <p dir="auto" className="mt-1 line-clamp-2 text-start text-sm">
                           {followUp.followUpNotes}
                         </p>
                       ) : null}
@@ -457,7 +461,7 @@ export default function DashboardPage() {
                     className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary hover:underline"
                   >
                     {isAr ? "إنهاء المتابعة" : "Resolve follow-up"}
-                    <ArrowRight className="h-4 w-4 rtl:rotate-180" />
+                    <ArrowRight className="h-4 w-4 rtl:rotate-180" aria-hidden="true" />
                   </Link>
                 </div>
               );
@@ -481,7 +485,7 @@ export default function DashboardPage() {
         </div>
         <div className="space-y-2 p-4">
           {upcomingError || isUpcomingMissing ? (
-            <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+            <div className="rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground">
               {isAr
                 ? "تعذّر تحميل المواعيد القادمة."
                 : "Unable to load upcoming appointments."}
@@ -524,9 +528,9 @@ export default function DashboardPage() {
                 key={appt.id}
                 className="flex items-center gap-4 rounded-md border border-border px-4 py-3"
               >
-                <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>
+                <div className="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="tabular-data">
                     {/* The list spans today and tomorrow; time alone made
                         tomorrow's visits read as today's. */}
                     {formatDateInputForTimeZone(
@@ -575,11 +579,11 @@ export default function DashboardPage() {
                   className={cn(
                     "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize",
                     appt.status === "confirmed"
-                      ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                      ? "bg-success-subtle text-success-subtle-foreground"
                       : appt.status === "checked_in"
-                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                        ? "bg-info-subtle text-info-subtle-foreground"
                         : appt.status === "in_exam"
-                          ? "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"
+                          ? "bg-primary/10 text-primary"
                           : "bg-muted text-muted-foreground",
                   )}
                 >
@@ -596,7 +600,7 @@ export default function DashboardPage() {
 
       {/* Charts */}
       {chartsError || chartsDisplayMissing ? (
-        <div className="rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+        <div className="rounded-lg border border-destructive/40 bg-destructive-subtle p-4 text-sm text-destructive-subtle-foreground">
           {isAr ? "تعذّر تحميل الرسوم البيانية." : "Unable to load dashboard charts."}
           {chartsError ? ` ${chartsError.message}` : isAr ? " يرجى إعادة المحاولة." : " Please retry."}
           <RetryButton
@@ -640,6 +644,7 @@ export default function DashboardPage() {
           productionByDoctor={chartData.productionByDoctor}
           currency={currency}
           country={country}
+          locale={locale}
         />
       ) : null}
     </div>

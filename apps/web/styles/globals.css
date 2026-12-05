@@ -136,8 +136,22 @@
     caret-color: hsl(var(--primary));
   }
 
-  [dir="rtl"] {
-    font-family: var(--font-arabic), var(--font-inter), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Arabic text uses the bundled Arabic face. It has to lead the stack: the
+     Latin faces' metric fallbacks are local Arial, which has Arabic glyphs and
+     would otherwise catch them first. The selectors out-rank the font-sans /
+     font-heading utilities; --font-arabic is defined on <body>, so these only
+     resolve on body and below. Monospace (codes, SKUs) is left alone. */
+  body:lang(ar),
+  body [lang="ar"],
+  .font-sans:lang(ar),
+  .font-heading:lang(ar) {
+    font-family: var(--font-arabic), system-ui, sans-serif;
+  }
+
+  /* Arabic is cursive: letter-spacing pulls joined letters apart. */
+  [dir="rtl"] :is(.tracking-tight, .tracking-tighter, .tracking-wide, .tracking-wider, .tracking-widest),
+  :lang(ar) :is(.tracking-tight, .tracking-tighter, .tracking-wide, .tracking-wider, .tracking-widest) {
+    letter-spacing: 0;
   }
 
   /* Subtle themed scrollbars for dense clinical surfaces */

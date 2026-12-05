@@ -49,6 +49,38 @@ export interface NavTranslations {
   collapseSidebar: string;
   expandSidebar: string;
   collapse: string;
+  mainNavigation: string;
+  openNavigation: string;
+  closeNavigation: string;
+  skipToContent: string;
+  yourTools: string;
+  pinnedToolsLabel: string;
+  pinnedToolsEmpty: string;
+  currentlyViewing: string;
+  allTools: string;
+  /** "{label}" is replaced with the tool name. */
+  pinTool: string;
+  /** "{label}" is replaced with the tool name. */
+  unpinTool: string;
+  /** "{label}" is replaced with the tool name. */
+  openTool: string;
+  /** "{count}" is replaced with the number of unread conversations. */
+  unreadConversations: string;
+  toolsTitle: string;
+  toolsDescription: string;
+  closeTools: string;
+  sidebarLayout: string;
+  fullNavigation: string;
+  fullNavigationHint: string;
+  focusedNavigation: string;
+  coreNavigation: string;
+  currentTool: string;
+  searchToolsLabel: string;
+  focusedNavigationHint: string;
+  searchTools: string;
+  availableTools: string;
+  noToolsMatch: string;
+  toolsFootnote: string;
 }
 
 export interface AuthTranslations {

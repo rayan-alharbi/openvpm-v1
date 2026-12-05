@@ -78,6 +78,9 @@ describe("responsive dashboard shell", () => {
     expect(source).toContain('item.href === "/inbox"');
     expect(source).toContain("unreadInboxCount > 0");
     expect(source).toContain("unreadInboxLabel");
-    expect(source).toContain("unread inbox conversations");
+    expect(source).toContain("t.nav.unreadConversations.replace");
+    expect(readFileSync("lib/i18n/dictionaries/en.ts", "utf8")).toContain(
+      "unread inbox conversations",
+    );
   });
 });

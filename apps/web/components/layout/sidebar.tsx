@@ -25,6 +25,7 @@ import { useSidebarPins } from "@/lib/use-sidebar-pins";
 import { SidebarTools } from "./sidebar-tools";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { useTranslation } from "@/lib/i18n";
+import { isValidRole, ROLE_LABELS_AR, ROLE_LABELS_EN } from "@/lib/roles-config";
 
 type SidebarProps = {
   className?: string;
@@ -121,10 +122,20 @@ export function Sidebar({
   const unreadInboxCount = Math.max(0, Number(unreadInbox?.total ?? 0));
   const unreadInboxLabel =
     unreadInboxCount > 99 ? "99+" : String(unreadInboxCount);
+  const unreadInboxAria = t.nav.unreadConversations.replace(
+    "{count}",
+    String(unreadInboxCount),
+  );
+  const labelFor = (item: NavigationItem) =>
+    getLocalizedNavLabel(item.href, item.label);
+  const sessionRole = session?.user?.role;
+  const roleLabel = isValidRole(sessionRole)
+    ? (dir === "rtl" ? ROLE_LABELS_AR : ROLE_LABELS_EN)[sessionRole]
+    : (sessionRole as string | undefined)?.replace("_", " ");
 
   function navLink(item: NavigationItem) {
     const active = isNavigationActive(item.href, pathname);
-    const label = getLocalizedNavLabel(item.href, item.label);
+    const label = labelFor(item);
     return (
       <Link
         href={item.href}
@@ -151,7 +162,7 @@ export function Sidebar({
           />
           {isCollapsed && item.href === "/inbox" && unreadInboxCount > 0 && (
             <span
-              aria-label={`${unreadInboxCount} unread inbox conversations`}
+              aria-label={unreadInboxAria}
               className="absolute -end-1 -top-1 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-sidebar"
             />
           )}
@@ -159,7 +170,7 @@ export function Sidebar({
         {!isCollapsed && <span className="truncate">{label}</span>}
         {!isCollapsed && item.href === "/inbox" && unreadInboxCount > 0 && (
           <span
-            aria-label={`${unreadInboxCount} unread inbox conversations`}
+            aria-label={unreadInboxAria}
             className="ms-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground tabular-data"
           >
             {unreadInboxLabel}
@@ -172,7 +183,7 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "flex h-screen shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-out",
+        "flex h-dvh shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-out",
         width === "full" ? "w-full" : isCollapsed ? "w-16" : "w-60",
         className,
       )}
@@ -182,6 +193,8 @@ export function Sidebar({
         className={cn(
           "flex h-14 shrink-0 items-center border-b border-sidebar-border px-3.5",
           isCollapsed && "justify-center px-2",
+          // The mobile drawer overlays its close button on this row.
+          width === "full" && "pe-12",
         )}
       >
         <Link
@@ -200,7 +213,10 @@ export function Sidebar({
           )}
           {!isCollapsed && (
             <div className="min-w-0 leading-tight">
-              <span className="block truncate font-heading text-base font-semibold tracking-tight text-foreground">
+              <span
+                dir="auto"
+                className="block truncate text-start font-heading text-base font-semibold tracking-tight text-foreground"
+              >
                 {branding?.name || "OpenVPM"}
               </span>
               {branding?.name ? (
@@ -217,11 +233,11 @@ export function Sidebar({
       <nav
         className="flex-1 overflow-y-auto px-2.5 py-3"
         role="navigation"
-        aria-label="Main navigation"
+        aria-label={t.nav.mainNavigation}
       >
         <ul
           className="space-y-0.5"
-          aria-label={focused ? "Core navigation" : "Full navigation"}
+          aria-label={focused ? t.nav.coreNavigation : t.nav.fullNavigation}
         >
           {(focused ? coreItems : availableItems).map((item) => (
             <li key={item.href}>{navLink(item)}</li>
@@ -233,10 +249,10 @@ export function Sidebar({
               <>
                 {!isCollapsed && (
                   <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Your tools
+                    {t.nav.yourTools}
                   </p>
                 )}
-                <ul className="space-y-0.5" aria-label="Pinned tools">
+                <ul className="space-y-0.5" aria-label={t.nav.pinnedToolsLabel}>
                   {pinnedItems.map((item) => (
                     <li key={item.href} className="flex items-center gap-0.5">
                       {navLink(item)}
@@ -244,8 +260,8 @@ export function Sidebar({
                         <button
                           type="button"
                           onClick={() => togglePin(item.href)}
-                          aria-label={`Unpin ${item.label}`}
-                          title={`Unpin ${item.label}`}
+                          aria-label={t.nav.unpinTool.replace("{label}", labelFor(item))}
+                          title={t.nav.unpinTool.replace("{label}", labelFor(item))}
                           className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
@@ -256,14 +272,14 @@ export function Sidebar({
                 </ul>
                 {!isCollapsed && !pinnedItems.length && (
                   <p className="px-2.5 pb-2 text-xs leading-relaxed text-muted-foreground">
-                    Keep the tools you use most here.
+                    {t.nav.pinnedToolsEmpty}
                   </p>
                 )}
                 {currentTool && (
-                  <div className="my-2" aria-label="Current tool">
+                  <div className="my-2" role="group" aria-label={t.nav.currentTool}>
                     {!isCollapsed && (
                       <p className="mb-1 px-2.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                        Currently viewing
+                        {t.nav.currentlyViewing}
                       </p>
                     )}
                     <div className="flex items-center gap-0.5">
@@ -272,8 +288,8 @@ export function Sidebar({
                         <button
                           type="button"
                           onClick={() => togglePin(currentTool.href)}
-                          aria-label={`Pin ${currentTool.label}`}
-                          title={`Pin ${currentTool.label}`}
+                          aria-label={t.nav.pinTool.replace("{label}", labelFor(currentTool))}
+                          title={t.nav.pinTool.replace("{label}", labelFor(currentTool))}
                           className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <Pin className="h-3.5 w-3.5" aria-hidden="true" />
@@ -293,11 +309,12 @@ export function Sidebar({
               onLayoutChange={setLayout}
               onTogglePin={togglePin}
               onNavigate={onNavigate}
+              labelFor={labelFor}
             >
               <button
                 type="button"
-                aria-label="All tools"
-                title={isCollapsed ? "All tools" : undefined}
+                aria-label={t.nav.allTools}
+                title={isCollapsed ? t.nav.allTools : undefined}
                 className={cn(
                   "mt-1 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isCollapsed && "justify-center px-2",
@@ -306,7 +323,7 @@ export function Sidebar({
                 <Grid2X2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {!isCollapsed && (
                   <>
-                    <span>All tools</span>
+                    <span>{t.nav.allTools}</span>
                     <ChevronRight
                       className="ms-auto h-3.5 w-3.5 rtl:rotate-180"
                       aria-hidden="true"
@@ -333,11 +350,14 @@ export function Sidebar({
               {initials(session.user.name ?? "U")}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-foreground">
+              <p
+                dir="auto"
+                className="truncate text-start text-xs font-semibold text-foreground"
+              >
                 {session.user.name}
               </p>
-              <p className="truncate text-[11px] capitalize text-muted-foreground">
-                {session.user.role?.replace("_", " ")}
+              <p className="truncate text-[11px] text-muted-foreground">
+                {roleLabel}
               </p>
             </div>
             <button

@@ -1346,7 +1346,8 @@ export default function PosPage() {
             variant="ghost"
             size="sm"
             onClick={() => setShortcutsOpen(true)}
-            className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+            // F-key shortcuts need a hardware keyboard; phones have none.
+            className="hidden h-8 px-2 text-xs text-muted-foreground hover:text-foreground sm:inline-flex"
             title={isAr ? "دليل اختصارات لوحة المفاتيح [F1]" : "Keyboard shortcuts [F1]"}
           >
             <Keyboard className="h-4 w-4 me-1" />

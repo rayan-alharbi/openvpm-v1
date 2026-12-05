@@ -202,7 +202,11 @@ describe("dashboard onboarding UI states", () => {
     expect(activationSource).toContain("pathway.firstWinTarget");
     expect(activationSource).toContain("label: pathway.firstWin");
     expect(activationSource).toContain("hint: pathway.firstWinHint");
-    expect(activationSource).toContain("{pathway.shortLabel} · {doneCount}");
+    expect(activationSource).toContain(
+      "const pathwayLabel = (isAr && pathwayAr?.shortLabel) || pathway.shortLabel",
+    );
+    expect(activationSource).toContain("{pathwayLabel} ·");
+    expect(activationSource).toContain("`${doneCount} of ${total} done`");
   });
 
   it("turns the activation checklist into a mobile first-win path with a persisted help request", () => {

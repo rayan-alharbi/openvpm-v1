@@ -73,29 +73,6 @@ const ALERT_FILTERS = [
 
 type AlertFilter = (typeof ALERT_FILTERS)[number]["value"];
 
-function stockBadge(status: string) {
-  if (status === "not_tracked") {
-    return { label: "Stock not tracked", className: "bg-slate-100 text-slate-700" };
-  }
-  if (status === "out") {
-    return { label: "Out", className: "bg-red-100 text-red-700" };
-  }
-  if (status === "low") {
-    return { label: "Low Stock", className: "bg-amber-100 text-amber-700" };
-  }
-  return { label: "In Stock", className: "bg-green-100 text-green-700" };
-}
-
-function expirationBadge(status: string) {
-  if (status === "expired") {
-    return { label: "Expired", className: "bg-red-100 text-red-700" };
-  }
-  if (status === "expiring_soon") {
-    return { label: "Expiring Soon", className: "bg-orange-100 text-orange-700" };
-  }
-  return null;
-}
-
 const trimmedOrUndefined = (value: string) => value.trim() || undefined;
 const trimmedOrNull = (value: string) => value.trim() || null;
 
@@ -1111,23 +1088,23 @@ export default function InventoryPage() {
 
   const getStockBadge = useCallback((status: string) => {
     if (status === "not_tracked") {
-      return { label: t.inventory.alerts.notTracked, className: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" };
+      return { label: t.inventory.alerts.notTracked, className: "bg-muted text-muted-foreground" };
     }
     if (status === "out") {
-      return { label: t.inventory.alerts.outOfStock, className: "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300" };
+      return { label: t.inventory.alerts.outOfStock, className: "bg-destructive-subtle text-destructive-subtle-foreground" };
     }
     if (status === "low") {
-      return { label: t.inventory.alerts.lowStock, className: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300" };
+      return { label: t.inventory.alerts.lowStock, className: "bg-warning-subtle text-warning-subtle-foreground" };
     }
-    return { label: t.inventory.alerts.inStock, className: "bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-300" };
+    return { label: t.inventory.alerts.inStock, className: "bg-success-subtle text-success-subtle-foreground" };
   }, [t.inventory]);
 
   const getExpirationBadge = useCallback((status: string) => {
     if (status === "expired") {
-      return { label: t.inventory.alerts.expired, className: "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300" };
+      return { label: t.inventory.alerts.expired, className: "bg-destructive-subtle text-destructive-subtle-foreground" };
     }
     if (status === "expiring_soon") {
-      return { label: t.inventory.alerts.expiringSoon, className: "bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300" };
+      return { label: t.inventory.alerts.expiringSoon, className: "bg-warning-subtle text-warning-subtle-foreground" };
     }
     return null;
   }, [t.inventory]);
@@ -1265,7 +1242,7 @@ export default function InventoryPage() {
                 )}
               >
                 <span className="flex items-center gap-2 text-muted-foreground">
-                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  <AlertTriangle className="h-4 w-4 text-warning" />
                   {t.inventory.alerts.attention}
                 </span>
                 <span className="mt-1 block text-xl font-semibold">

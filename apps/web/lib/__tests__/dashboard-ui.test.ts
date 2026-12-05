@@ -72,9 +72,8 @@ describe("dashboard analytics UI", () => {
     expect(source).toContain("Net collections by doctor (MTD)");
     expect(source).toContain('dataKey="doctorName"');
     expect(source).toContain('dataKey="production"');
-    expect(source).toContain(
-      'formatter={(value: number) => [fmtMoney(value), "Net collections"]}',
-    );
+    expect(source).toContain("fmtMoney(value),");
+    expect(source).toContain('tr("Net collections", "صافي التحصيل")');
   });
 
   it("surfaces signed follow-up obligations as an actionable work queue", () => {
