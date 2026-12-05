@@ -15,13 +15,16 @@
  * 5. Saudi Payment Ledger:
  *    - Records all payments in saudiPaymentLedger in exact halalas with payment method.
  *    - Supports split payments and cash change calculation (الباقي النقدي).
+ *    - Tenders must add up to exactly the total due; cash change comes only
+ *      from tenderedHalalas, never from an inflated amount.
  * 6. Decoupled Mada Provider Integration:
  *    - Network authorization is performed outside database transactions.
  *    - Rejects financial confirmation without recorded authorization proof (RRN & Approval Code).
  * 7. Offline Policy Validation:
  *    - Rejects integrated external provider transactions when offline; allows Cash and External Terminal.
  * 8. Shift & Cash Drawer Reconciliation:
- *    - Updates expected cash and sales totals on pos_shifts and pos_shift_summaries.
+ *    - Updates expected cash and sales totals on pos_shifts, and upserts the
+ *      per-method row in pos_shift_summaries (keyed on the POS method).
  *    - Records cash drawer entries in pos_cash_drawer_logs.
  * 9. ZATCA E-Invoicing TLV QR Code & Receipt Snapshot:
  *    - Encodes ZATCA Phase 1 QR TLV (Seller, VAT #, Timestamp, Total with VAT, VAT Total).
@@ -620,6 +623,10 @@ async function runAtomicCheckout(
     let totalCashPaidHalalas = 0;
     let totalCashTenderedHalalas = 0;
 
+    // Tender amounts must add up to exactly what is due. Every amount is
+    // recorded as received money (ledger, drawer, shift report), so an
+    // overpayment would be booked as revenue. Cash overpayment is expressed
+    // only through tenderedHalalas, which produces change.
     for (const p of input.payments) {
       if (p.amountHalalas <= 0) {
         throw new InvalidPaymentError("Payment amount must be greater than zero halalas");
@@ -627,14 +634,29 @@ async function runAtomicCheckout(
       totalPaidHalalas += p.amountHalalas;
 
       if (p.method === "cash") {
+        if (p.tenderedHalalas != null && p.tenderedHalalas < p.amountHalalas) {
+          throw new InvalidPaymentError(
+            `Cash tendered (${p.tenderedHalalas} halalas) is less than the cash amount (${p.amountHalalas} halalas)`
+          );
+        }
         totalCashPaidHalalas += p.amountHalalas;
         totalCashTenderedHalalas += p.tenderedHalalas ?? p.amountHalalas;
+      } else if (p.tenderedHalalas != null) {
+        throw new InvalidPaymentError(
+          `A tendered amount applies to cash only, not to "${p.method}"`
+        );
       }
     }
 
     if (totalPaidHalalas < invoiceTotals.totalHalalas) {
       throw new InvalidPaymentError(
         `Insufficient payment: total due is ${invoiceTotals.totalHalalas} halalas (${invoiceTotals.totalSar} SAR), but total paid is ${totalPaidHalalas} halalas`
+      );
+    }
+
+    if (totalPaidHalalas > invoiceTotals.totalHalalas) {
+      throw new InvalidPaymentError(
+        `Overpayment: total due is ${invoiceTotals.totalHalalas} halalas (${invoiceTotals.totalSar} SAR), but the tenders add up to ${totalPaidHalalas} halalas. Enter the cash received as the tendered amount to give change.`
       );
     }
 
@@ -884,6 +906,36 @@ async function runAtomicCheckout(
         idempotencyKey: pIdempKey,
         madaProof: p.madaProof,
       });
+    }
+
+    // ------------------------------------------------------------------------
+    // 6b. Per-method shift summary (feeds the shift-close Z report)
+    // ------------------------------------------------------------------------
+    // Keyed on the POS method the cashier chose (the ledger above folds card
+    // types into debit_card). A sale counts once per method it used, so a
+    // card + cash split adds one transaction to each of the two rows. Runs on
+    // the same db handle as the rest of checkout, inside its transaction.
+    if (db && input.shiftId) {
+      const byMethod = new Map<string, number>();
+      for (const p of input.payments) {
+        byMethod.set(String(p.method), (byMethod.get(String(p.method)) ?? 0) + p.amountHalalas);
+      }
+      for (const [method, amountHalalas] of byMethod) {
+        await db.execute(sql`
+          INSERT INTO pos_shift_summaries (
+            id, practice_id, shift_id, payment_method,
+            gross_sales_halalas, net_totals_halalas, transaction_count, created_at, updated_at
+          ) VALUES (
+            gen_random_uuid(), ${input.practiceId}, ${input.shiftId}, ${method},
+            ${amountHalalas}, ${amountHalalas}, 1, now(), now()
+          )
+          ON CONFLICT (practice_id, shift_id, payment_method) DO UPDATE SET
+            gross_sales_halalas = pos_shift_summaries.gross_sales_halalas + EXCLUDED.gross_sales_halalas,
+            net_totals_halalas = pos_shift_summaries.net_totals_halalas + EXCLUDED.net_totals_halalas,
+            transaction_count = pos_shift_summaries.transaction_count + 1,
+            updated_at = now()
+        `);
+      }
     }
 
     // ------------------------------------------------------------------------

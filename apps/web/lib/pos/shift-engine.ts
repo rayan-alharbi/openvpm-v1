@@ -154,6 +154,12 @@ export interface ShiftReconciliation {
   totalNetSar: string;
   totalTransactions: number;
   totalReturnsCount: number;
+  /**
+   * Set at close only when the shift's running sales total (kept by checkout)
+   * differs from the sum of the per-method summaries.
+   */
+  recordedTotalSalesHalalas?: number;
+  totalsMismatchHalalas?: number;
 }
 
 const METHOD_NAMES: Record<PosPaymentMethod, { en: string; ar: string }> = {
@@ -163,6 +169,78 @@ const METHOD_NAMES: Record<PosPaymentMethod, { en: string; ar: string }> = {
   external_terminal: { en: "External Terminal", ar: "جهاز نقاط بيع خارجي" },
   mada_provider: { en: "Mada Integrated", ar: "مدى مباشر" },
 };
+
+type ShiftSummaryRow = {
+  paymentMethod: string;
+  grossSalesHalalas: number;
+  returnsHalalas: number;
+  transactionCount: number;
+  returnCount: number;
+};
+
+/**
+ * Per-method breakdown for the shift report.
+ *
+ * Non-cash figures come from pos_shift_summaries, which checkout and refunds
+ * keep per POS method. Cash sales and cash refunds come from the drawer log,
+ * which every cash sale and cash refund writes: it is what the drawer should
+ * hold, and it stays right for shifts whose cash row was opened at zero
+ * before checkout kept summaries.
+ */
+function buildPaymentMethodSummaries(
+  summaryList: ShiftSummaryRow[],
+  cashSalesHalalas: number,
+  cashRefundsHalalas: number
+) {
+  let totalSalesHalalas = 0;
+  let totalReturnsHalalas = 0;
+  let totalNetHalalas = 0;
+  let totalTransactions = 0;
+  let totalReturnsCount = 0;
+
+  const paymentSummaries: ShiftPaymentMethodSummary[] = POS_PAYMENT_METHODS.map(
+    (method) => {
+      const existing = summaryList.find((s) => s.paymentMethod === method);
+      const gross =
+        method === "cash" ? cashSalesHalalas : Number(existing?.grossSalesHalalas ?? 0);
+      const ret =
+        method === "cash" ? cashRefundsHalalas : Number(existing?.returnsHalalas ?? 0);
+      const net = gross - ret;
+      const txCount = Number(existing?.transactionCount ?? 0);
+      const retCount = Number(existing?.returnCount ?? 0);
+
+      totalSalesHalalas += gross;
+      totalReturnsHalalas += ret;
+      totalNetHalalas += net;
+      totalTransactions += txCount;
+      totalReturnsCount += retCount;
+
+      const names = METHOD_NAMES[method];
+      return {
+        paymentMethod: method,
+        nameEn: names.en,
+        nameAr: names.ar,
+        grossSalesHalalas: gross,
+        grossSalesSar: halalasToSar(gross),
+        returnsHalalas: ret,
+        returnsSar: halalasToSar(ret),
+        netTotalsHalalas: net,
+        netTotalsSar: halalasToSar(net),
+        transactionCount: txCount,
+        returnCount: retCount,
+      };
+    }
+  );
+
+  return {
+    paymentSummaries,
+    totalSalesHalalas,
+    totalReturnsHalalas,
+    totalNetHalalas,
+    totalTransactions,
+    totalReturnsCount,
+  };
+}
 
 // ============================================================================
 // SHIFT LIFECYCLE ENGINE
@@ -464,7 +542,14 @@ export async function closeShift(
     );
   }
 
-  // 1. Fetch shift
+  // 1. Lock, then fetch the shift. Checkout and refunds lock the same row, so
+  // a sale cannot commit between the drawer count below and the close: it
+  // either lands before (and is counted) or sees a closed shift and fails.
+  if (typeof (db as any).execute === "function") {
+    await db.execute(
+      sql`select id from pos_shifts where id = ${input.shiftId} and practice_id = ${input.practiceId} for update`
+    );
+  }
   const [shift] = await db
     .select()
     .from(posShifts)
@@ -647,45 +732,25 @@ export async function closeShift(
         isNull(posShiftSummaries.deletedAt)
       )
     )) || [];
-  const summaryList = Array.isArray(summaries) ? summaries : [];
-
-  let totalSalesHalalas = 0;
-  let totalReturnsHalalas = 0;
-  let totalNetHalalas = 0;
-  let totalTransactions = 0;
-  let totalReturnsCount = 0;
-
-  const paymentSummaries: ShiftPaymentMethodSummary[] = POS_PAYMENT_METHODS.map(
-    (method) => {
-      const existing = summaryList.find((s) => s.paymentMethod === method);
-      const gross = existing?.grossSalesHalalas || (method === "cash" ? cashSalesHalalas : 0);
-      const ret = existing?.returnsHalalas || (method === "cash" ? cashRefundsHalalas : 0);
-      const net = gross - ret;
-      const txCount = existing?.transactionCount || 0;
-      const retCount = existing?.returnCount || 0;
-
-      totalSalesHalalas += gross;
-      totalReturnsHalalas += ret;
-      totalNetHalalas += net;
-      totalTransactions += txCount;
-      totalReturnsCount += retCount;
-
-      const names = METHOD_NAMES[method];
-      return {
-        paymentMethod: method,
-        nameEn: names.en,
-        nameAr: names.ar,
-        grossSalesHalalas: gross,
-        grossSalesSar: halalasToSar(gross),
-        returnsHalalas: ret,
-        returnsSar: halalasToSar(ret),
-        netTotalsHalalas: net,
-        netTotalsSar: halalasToSar(net),
-        transactionCount: txCount,
-        returnCount: retCount,
-      };
-    }
+  const {
+    paymentSummaries,
+    totalSalesHalalas,
+    totalReturnsHalalas,
+    totalNetHalalas,
+    totalTransactions,
+    totalReturnsCount,
+  } = buildPaymentMethodSummaries(
+    Array.isArray(summaries) ? summaries : [],
+    cashSalesHalalas,
+    cashRefundsHalalas
   );
+
+  // pos_shifts.total_sales_halalas is kept by checkout sale by sale; the
+  // close does not overwrite it with the derived figure. A gap between the
+  // two (e.g. sales recorded before checkout kept per-method summaries) is
+  // reported rather than hidden.
+  const recordedTotalSalesHalalas = Number(shift.totalSalesHalalas ?? 0);
+  const totalsMismatchHalalas = recordedTotalSalesHalalas - totalSalesHalalas;
 
   const now = new Date();
 
@@ -703,9 +768,6 @@ export async function closeShift(
       supervisorId: input.supervisorId || shift.supervisorId,
       reviewStatus,
       reviewedAt: reviewStatus === "approved" ? now : null,
-      totalSalesHalalas,
-      totalReturnsHalalas,
-      totalNetHalalas,
       updatedAt: now,
     })
     .where(
@@ -778,6 +840,9 @@ export async function closeShift(
     totalNetSar: halalasToSar(totalNetHalalas),
     totalTransactions,
     totalReturnsCount,
+    ...(totalsMismatchHalalas !== 0
+      ? { recordedTotalSalesHalalas, totalsMismatchHalalas }
+      : {}),
   };
 
   return {
@@ -956,44 +1021,17 @@ export async function getShiftReconciliation(
         isNull(posShiftSummaries.deletedAt)
       )
     )) || [];
-  const summaryList = Array.isArray(summaries) ? summaries : [];
-
-  let totalSalesHalalas = 0;
-  let totalReturnsHalalas = 0;
-  let totalNetHalalas = 0;
-  let totalTransactions = 0;
-  let totalReturnsCount = 0;
-
-  const paymentSummaries: ShiftPaymentMethodSummary[] = POS_PAYMENT_METHODS.map(
-    (method) => {
-      const existing = summaryList.find((s) => s.paymentMethod === method);
-      const gross = existing?.grossSalesHalalas || (method === "cash" ? cashSalesHalalas : 0);
-      const ret = existing?.returnsHalalas || (method === "cash" ? cashRefundsHalalas : 0);
-      const net = gross - ret;
-      const txCount = existing?.transactionCount || 0;
-      const retCount = existing?.returnCount || 0;
-
-      totalSalesHalalas += gross;
-      totalReturnsHalalas += ret;
-      totalNetHalalas += net;
-      totalTransactions += txCount;
-      totalReturnsCount += retCount;
-
-      const names = METHOD_NAMES[method];
-      return {
-        paymentMethod: method,
-        nameEn: names.en,
-        nameAr: names.ar,
-        grossSalesHalalas: gross,
-        grossSalesSar: halalasToSar(gross),
-        returnsHalalas: ret,
-        returnsSar: halalasToSar(ret),
-        netTotalsHalalas: net,
-        netTotalsSar: halalasToSar(net),
-        transactionCount: txCount,
-        returnCount: retCount,
-      };
-    }
+  const {
+    paymentSummaries,
+    totalSalesHalalas,
+    totalReturnsHalalas,
+    totalNetHalalas,
+    totalTransactions,
+    totalReturnsCount,
+  } = buildPaymentMethodSummaries(
+    Array.isArray(summaries) ? summaries : [],
+    cashSalesHalalas,
+    cashRefundsHalalas
   );
 
   const durationMinutes = Math.round(
