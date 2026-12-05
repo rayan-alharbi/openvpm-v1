@@ -935,9 +935,9 @@ function PracticeInfoTab() {
                     onClick={() => logoInputRef.current?.click()}
                   >
                     {uploadingLogo ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="me-2 h-4 w-4 animate-spin" />
                     ) : (
-                      <Upload className="mr-2 h-4 w-4" />
+                      <Upload className="me-2 h-4 w-4" />
                     )}
                     {practice.logoUrl ? "Replace logo" : "Upload logo"}
                   </Button>
@@ -1096,9 +1096,9 @@ function PracticeInfoTab() {
         disabled={!isPracticeInfoFormValid(current) || updateMutation.isPending}
       >
         {updateMutation.isPending ? (
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          <Loader2 className="me-2 h-4 w-4 animate-spin" />
         ) : (
-          <Save className="mr-2 h-4 w-4" />
+          <Save className="me-2 h-4 w-4" />
         )}
         Save Changes
       </Button>
@@ -1315,9 +1315,9 @@ function LocationsTab() {
               onClick={() => createMutation.mutate(addForm)}
             >
               {createMutation.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <Save className="mr-2 h-4 w-4" />
+                <Save className="me-2 h-4 w-4" />
               )}
               Create
             </Button>
@@ -1332,9 +1332,9 @@ function LocationsTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Location</th>
-              <th className="px-4 py-3 text-left font-medium">Contact</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">Location</th>
+              <th className="px-4 py-3 text-start font-medium">Contact</th>
+              <th className="px-4 py-3 text-end font-medium">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -1817,9 +1817,9 @@ function BillingTab() {
                 onClick={() => portal.mutate()}
               >
                 {portal.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 ) : (
-                  <CreditCard className="mr-2 h-4 w-4" />
+                  <CreditCard className="me-2 h-4 w-4" />
                 )}
                 Manage billing
               </Button>
@@ -1972,9 +1972,9 @@ function ClientPaymentProcessingSection({
           {canShowSetup && (
             <Button size="sm" disabled={setupPending} onClick={onSetup}>
               {setupPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <CreditCard className="mr-2 h-4 w-4" />
+                <CreditCard className="me-2 h-4 w-4" />
               )}
               {data?.status === "not_started" ? "Set up" : "Resume setup"}
             </Button>
@@ -1987,9 +1987,9 @@ function ClientPaymentProcessingSection({
               onClick={onRefresh}
             >
               {refreshPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <Check className="mr-2 h-4 w-4" />
+                <Check className="me-2 h-4 w-4" />
               )}
               Refresh
             </Button>
@@ -2002,9 +2002,9 @@ function ClientPaymentProcessingSection({
               onClick={onDashboard}
             >
               {dashboardPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               ) : (
-                <CreditCard className="mr-2 h-4 w-4" />
+                <CreditCard className="me-2 h-4 w-4" />
               )}
               Open Stripe
             </Button>
@@ -2183,7 +2183,7 @@ function PlanGrid({
                   onClick={() => onChoose(p.tier as "cloud")}
                 >
                   {busyTier === p.tier ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   ) : null}
                   Choose {p.name}
                 </Button>
@@ -2408,7 +2408,7 @@ function StaffTab() {
           size="sm"
           variant="outline"
         >
-          <Mail className="mr-2 h-4 w-4" />
+          <Mail className="me-2 h-4 w-4" />
           Invite by email
         </Button>
         <Button
@@ -2419,7 +2419,7 @@ function StaffTab() {
           }}
           size="sm"
         >
-          <Plus className="mr-2 h-4 w-4" />
+          <Plus className="me-2 h-4 w-4" />
           Add Staff
         </Button>
       </div>
@@ -2481,7 +2481,7 @@ function StaffTab() {
               }
             >
               {inviteMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
               Send invite
             </Button>
@@ -2620,7 +2620,7 @@ function StaffTab() {
               }
             >
               {createMutation.isPending && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="me-2 h-4 w-4 animate-spin" />
               )}
               Create
             </Button>
@@ -2640,13 +2640,13 @@ function StaffTab() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/50">
-              <th className="px-4 py-3 text-left font-medium">Name</th>
-              <th className="px-4 py-3 text-left font-medium">Email</th>
-              <th className="px-4 py-3 text-left font-medium">Role</th>
-              <th className="px-4 py-3 text-left font-medium">Provider</th>
-              <th className="px-4 py-3 text-left font-medium">Phone</th>
-              <th className="px-4 py-3 text-left font-medium">License #</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="px-4 py-3 text-start font-medium">Name</th>
+              <th className="px-4 py-3 text-start font-medium">Email</th>
+              <th className="px-4 py-3 text-start font-medium">Role</th>
+              <th className="px-4 py-3 text-start font-medium">Provider</th>
+              <th className="px-4 py-3 text-start font-medium">Phone</th>
+              <th className="px-4 py-3 text-start font-medium">License #</th>
+              <th className="px-4 py-3 text-end font-medium">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -2736,7 +2736,7 @@ function StaffTab() {
                         }
                       />
                     </td>
-                    <td className="px-4 py-2 text-right">
+                    <td className="px-4 py-2 text-end">
                       <div className="flex justify-end gap-1">
                         <Button
                           size="sm"
@@ -2776,7 +2776,7 @@ function StaffTab() {
                     <td className="px-4 py-3 font-medium">
                       {user.name}
                       {lockedStaff.has(user.id) && (
-                        <span className="ml-2 text-xs font-normal text-amber-700">
+                        <span className="ms-2 text-xs font-normal text-amber-700">
                           Sign-in locked
                         </span>
                       )}
@@ -2803,10 +2803,10 @@ function StaffTab() {
                     <td className="px-4 py-3 text-muted-foreground">
                       {user.licenseNumber ?? "-"}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-end">
                       {confirmDeactivate === user.id ? (
                         <div className="flex items-center justify-end gap-1">
-                          <span className="mr-2 text-xs text-destructive">
+                          <span className="me-2 text-xs text-destructive">
                             Deactivate?
                           </span>
                           <Button
