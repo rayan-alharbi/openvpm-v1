@@ -1012,6 +1012,9 @@ test("sidebar clinic-day checkout preserves readable charges and refreshes colle
   const collections = page.getByText("Paid", { exact: true }).first().locator("..");
   await expect(collections).toContainText("$0.00");
   await page.getByTitle("Mark as Sent", { exact: true }).click();
+  // The expanded invoice opens in the ZATCA tax-invoice view; payments are
+  // recorded from the standard view's payment panel.
+  await page.getByRole("button", { name: "Standard View", exact: true }).click();
   await page.getByRole("button", { name: "Record Payment", exact: true }).click();
   await page.getByRole("button", { name: "Record Payment", exact: true }).last().click();
   await expect(collections).toContainText("$21.47");
