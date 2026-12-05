@@ -80,6 +80,22 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    # The unit suite includes acceptance tests that run against a real,
+    # migrated PostgreSQL database and sign attachment links.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: openpims
+          POSTGRES_PASSWORD: openpims
+          POSTGRES_DB: openpims
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U openpims"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -106,7 +122,28 @@ jobs:
 
       - run: pnpm type-check
 
-      - run: pnpm test
+      - name: Prepare test database
+        env:
+          DATABASE_URL: postgresql://openpims:openpims@localhost:5432/openpims
+          OPENPIMS_APP_DB_PASSWORD: openpims_app
+        run: |
+          pnpm --filter @openpims/db db:migrate
+          pnpm --filter @openpims/db db:rls
+
+      - name: Unit and acceptance tests
+        # Local service credentials and a throwaway test secret, scoped to the
+        # tests so `pnpm build` below sees the same environment as before.
+        env:
+          DATABASE_URL: postgresql://openpims:openpims@localhost:5432/openpims
+          # Suites that refuse port 5432 by default (to spare a developer's
+          # database) accept this disposable one explicitly.
+          TEST_DATABASE_URL: postgresql://openpims:openpims@localhost:5432/openpims
+          OPENPIMS_APP_DB_PASSWORD: openpims_app
+          NEXTAUTH_SECRET: ci-only-test-secret-not-used-anywhere-else
+          MESSAGING_PROVISIONING_ENABLED: "false"
+          MESSAGING_INBOUND_ENABLED: "false"
+          MESSAGING_SENDING_ENABLED: "false"
+        run: pnpm test
 
       - run: pnpm build
         # Note: next build includes linting — no separate lint step needed
