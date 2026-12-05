@@ -450,7 +450,7 @@ export default function DashboardPage() {
                           : ""}
                       </p>
                       {followUp.followUpNotes ? (
-                        <p className="mt-1 line-clamp-2 text-sm">
+                        <p dir="auto" className="mt-1 line-clamp-2 text-start text-sm">
                           {followUp.followUpNotes}
                         </p>
                       ) : null}
