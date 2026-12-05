@@ -324,6 +324,18 @@ function tryDecodeBase64(str: string): string {
 }
 
 /**
+ * The CSID APIs take the CSR as base64 of its PEM text ("LS0tLS1CRUdJTi…").
+ * A PEM CSR is encoded; a value that is already base64 is passed through.
+ */
+export function encodeCsrForZatca(csr: string): string {
+  const trimmed = (csr || "").trim();
+  if (/-----BEGIN [A-Z ]*CERTIFICATE REQUEST-----/.test(trimmed)) {
+    return toBase64(trimmed.split(/\r?\n/).join("\n") + "\n");
+  }
+  return trimmed;
+}
+
+/**
  * Helper to determine whether an error can be safely retried in the outbox processor.
  */
 export function isTransientZatcaError(error: unknown): boolean {
@@ -743,7 +755,7 @@ export class ZatcaClient {
         "Content-Type": "application/json",
         OTP: otp,
       },
-      body: JSON.stringify({ csr }),
+      body: JSON.stringify({ csr: encodeCsrForZatca(csr) }),
       timeoutMs: options?.timeoutMs,
       throwOnRejection: options?.throwOnRejection ?? true,
     });
@@ -868,7 +880,7 @@ export class ZatcaClient {
         OTP: otp,
         Authorization: `Basic ${toBase64(`${csid}:${secret}`)}`,
       },
-      body: JSON.stringify({ csr }),
+      body: JSON.stringify({ csr: encodeCsrForZatca(csr) }),
       timeoutMs: options?.timeoutMs,
       throwOnRejection: options?.throwOnRejection ?? true,
     });
