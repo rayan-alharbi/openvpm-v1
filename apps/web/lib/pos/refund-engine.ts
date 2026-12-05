@@ -141,6 +141,38 @@ export interface RefundResult {
 // REFUND & CREDIT NOTE ENGINE
 // ============================================================================
 
+const POS_METHODS: readonly PosPaymentMethod[] = [
+  "cash",
+  "card_manual",
+  "bank_transfer",
+  "external_terminal",
+  "mada_provider",
+];
+
+/**
+ * Which shift-summary row a refund belongs to. An explicit POS method wins.
+ * Otherwise the method comes from the payment ledger, where checkout stores
+ * every card-type tender as debit_card: those go back to the card row, and
+ * only real cash is counted as a cash return.
+ */
+export function posMethodForRefund(
+  refundMethod: string,
+  ledgerMethod: SaudiPaymentMethod
+): PosPaymentMethod {
+  if ((POS_METHODS as readonly string[]).includes(refundMethod)) {
+    return refundMethod as PosPaymentMethod;
+  }
+  switch (ledgerMethod) {
+    case "cash":
+      return "cash";
+    case "bank_transfer":
+      return "bank_transfer";
+    default:
+      // debit_card, credit_card, electronic_provider
+      return "card_manual";
+  }
+}
+
 /**
  * Processes full or partial refunds:
  * 1. Strictly validates mandatory reference to original invoice and payment ID.
@@ -737,16 +769,7 @@ export async function processRefund(
       }
 
       // Update shift summaries for payment method
-      const posMethod: PosPaymentMethod =
-        refundMethodRaw === "card_manual"
-          ? "card_manual"
-          : refundMethodRaw === "bank_transfer"
-          ? "bank_transfer"
-          : refundMethodRaw === "external_terminal"
-          ? "external_terminal"
-          : refundMethodRaw === "mada_provider"
-          ? "mada_provider"
-          : "cash";
+      const posMethod = posMethodForRefund(methodStr, ledgerMethod);
 
       const [existingSummary] = await db
         .select()
