@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n/locale";
 
 export const metadata: Metadata = {
   title: "Book an appointment",

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { LOCALE_COOKIE_NAME } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME } from "@/lib/i18n/locale";
 import { BrandBadge } from "@/components/brand/paw-mark";
 import { openvpmBrand } from "@openpims/email";
 import {

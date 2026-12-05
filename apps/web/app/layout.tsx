@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Inter, DM_Sans, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
 import { cookies } from "next/headers";
 import { Providers } from "@/lib/providers";
-import { LOCALE_COOKIE_NAME, type Locale } from "@/lib/i18n";
+import { LOCALE_COOKIE_NAME, localeDirection, parseLocale } from "@/lib/i18n/locale";
 import "@/styles/globals.css";
 
 const inter = Inter({
@@ -40,9 +40,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const cookieStore = await cookies();
-  const rawLocale = cookieStore.get(LOCALE_COOKIE_NAME)?.value;
-  const locale: Locale = rawLocale === "ar" ? "ar" : "en";
-  const dir = locale === "ar" ? "rtl" : "ltr";
+  const locale = parseLocale(cookieStore.get(LOCALE_COOKIE_NAME)?.value);
+  const dir = localeDirection(locale);
 
   return (
     <html lang={locale} dir={dir} suppressHydrationWarning>
