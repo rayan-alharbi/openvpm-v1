@@ -485,6 +485,94 @@ describe("Saudi VAT and Financial Math Engine (Exact Halalas)", () => {
       expect(creditNote.remainingInvoiceBalanceHalalas).toBe(8500);
       expect(creditNote.remainingInvoiceBalanceSar).toBe("85.00");
     });
+
+    describe("quantity credits use what was charged", () => {
+      const discounted = () =>
+        calculateSaudiInvoiceTotals(
+          [
+            { id: "a", description: "Vaccine", quantity: 2, unitPriceSar: "100.00", taxCategory: "standard_15" },
+            { id: "b", description: "Shampoo", quantity: 3, unitPriceSar: "33.33", taxCategory: "standard_15", discount: { type: "fixed", amountSar: "5.00" } },
+          ],
+          { invoiceDiscount: { type: "percentage", percent: 10 } },
+        );
+
+      it("credits half the charged line, not the list price, for 1 of 2 units under a 10% invoice discount", () => {
+        const invoice = discounted();
+        const line = invoice.lines[0]!;
+        // 200.00 less its 10% share of the invoice discount = 180.00 net, 27.00 VAT.
+        expect(line.lineTotalHalalas).toBe(20700);
+        const note = calculateSaudiCreditNoteTotals(invoice, [
+          { lineId: "a", quantityCredited: 1, reasonCode: "return" },
+        ]);
+        expect(note.creditedTotalHalalas).toBe(10350);
+        expect(note.creditedTaxHalalas).toBe(1350);
+        expect(note.creditedSubtotalHalalas).toBe(9000);
+      });
+
+      it("credits a discounted invoice in full to exactly its total", () => {
+        const invoice = discounted();
+        const note = calculateSaudiCreditNoteTotals(
+          invoice,
+          invoice.lines.map((l) => ({ lineId: l.id, quantityCredited: l.quantity, reasonCode: "cancellation" })),
+        );
+        expect(note.creditedTotalHalalas).toBe(invoice.totalHalalas);
+        expect(note.creditedTaxHalalas).toBe(invoice.taxAmountHalalas);
+        expect(note.creditedSubtotalHalalas).toBe(invoice.taxExclusiveAmountHalalas);
+      });
+
+      it("adds partial credits up to exactly the charged line", () => {
+        const invoice = discounted();
+        const line = invoice.lines[1]!;
+        let total = 0;
+        let tax = 0;
+        for (let already = 0; already < 3; already++) {
+          const note = calculateSaudiCreditNoteTotals(invoice, [
+            { lineId: "b", quantityCredited: 1, quantityAlreadyCredited: already, reasonCode: "return" },
+          ]);
+          total += note.creditedTotalHalalas;
+          tax += note.creditedTaxHalalas;
+        }
+        expect(total).toBe(line.lineTotalHalalas);
+        expect(tax).toBe(line.taxHalalas);
+      });
+
+      it("refuses to credit more units than remain on the line", () => {
+        const invoice = discounted();
+        expect(() =>
+          calculateSaudiCreditNoteTotals(invoice, [
+            { lineId: "a", quantityCredited: 2, quantityAlreadyCredited: 1, reasonCode: "return" },
+          ]),
+        ).toThrow(SaudiTaxCalculationError);
+      });
+
+      it("keeps the units of an amount credited for a line, and refuses more than remain", () => {
+        const invoice = discounted();
+        const note = calculateSaudiCreditNoteTotals(invoice, [
+          { lineId: "a", quantityCredited: 1, creditAmountSar: "90.00", reasonCode: "return" },
+        ]);
+        expect(note.lines[0]).toMatchObject({ quantity: 1, subtotalHalalas: 9000, taxHalalas: 1350 });
+        expect(() =>
+          calculateSaudiCreditNoteTotals(invoice, [
+            { lineId: "a", quantityCredited: 2, quantityAlreadyCredited: 1, creditAmountSar: "90.00", reasonCode: "return" },
+          ]),
+        ).toThrow(SaudiTaxCalculationError);
+      });
+
+      it("returns per-line figures that add up to the note totals", () => {
+        const invoice = discounted();
+        const note = calculateSaudiCreditNoteTotals(invoice, [
+          { lineId: "a", quantityCredited: 1, reasonCode: "return" },
+          { lineId: "b", quantityCredited: 2, reasonCode: "return" },
+          { creditAmountSar: "10.00", isTaxInclusive: true, reasonCode: "discount" },
+        ]);
+        expect(note.lines).toHaveLength(3);
+        expect(note.lines.reduce((s, l) => s + l.totalHalalas, 0)).toBe(note.creditedTotalHalalas);
+        expect(note.lines.reduce((s, l) => s + l.taxHalalas, 0)).toBe(note.creditedTaxHalalas);
+        expect(note.lines.reduce((s, l) => s + l.subtotalHalalas, 0)).toBe(note.creditedSubtotalHalalas);
+        expect(note.lines[0]).toMatchObject({ lineId: "a", quantity: 1 });
+        expect(note.lines[2]).toMatchObject({ quantity: 0, totalHalalas: 1000 });
+      });
+    });
   });
 
   describe("currency parsing, formatting and utility helpers", () => {

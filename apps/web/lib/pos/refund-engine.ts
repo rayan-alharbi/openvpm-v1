@@ -25,9 +25,12 @@ import {
   halalasToSar,
   calculateQuantityLineAmount,
   divideRoundHalfUp,
+  quantityToThousandths,
+  shareOfChargedHalalas,
   BASIS_POINTS_DENOMINATOR,
   STANDARD_VAT_BASIS_POINTS,
 } from "@/lib/billing/saudi-tax";
+import { getCreditedSoFar } from "@/lib/billing/credit-notes";
 import {
   assertCashDrawerMovementValid,
   createChainedAuditLogMetadata,
@@ -52,7 +55,8 @@ export type RefundErrorCode =
   | "SHIFT_CLOSED"
   | "BATCH_NOT_FOUND"
   | "INSUFFICIENT_DRAWER_FUNDS"
-  | "APPROVAL_REQUIRED";
+  | "APPROVAL_REQUIRED"
+  | "IDEMPOTENCY_CONFLICT";
 
 export class RefundOperationError extends Error {
   constructor(
@@ -127,6 +131,8 @@ export interface RefundResult {
   paymentLedgerEntry: SaudiPaymentLedgerEntry;
   drawerLog?: typeof posCashDrawerLogs.$inferSelect | null;
   restockedMovements: Array<typeof inventoryMovements.$inferSelect>;
+  /** True when this is a retried request answered with the stored refund. */
+  isReplay?: boolean;
   totals: {
     subtotalHalalas: number;
     subtotalSar: string;
@@ -174,6 +180,128 @@ export function posMethodForRefund(
 }
 
 /**
+ * The refund already stored under this idempotency key, or null. A key that
+ * was used for a different refund (another invoice, payment, or other lines
+ * or quantities), or for something that is not a refund, is a conflict.
+ */
+async function findRefundReplay(
+  db: Database,
+  input: ProcessRefundInput,
+  idempotencyKey: string
+): Promise<RefundResult | null> {
+  const rows = await db
+    .select()
+    .from(saudiPaymentLedger)
+    .where(
+      and(
+        eq(saudiPaymentLedger.practiceId, input.practiceId),
+        eq(saudiPaymentLedger.idempotencyKey, idempotencyKey)
+      )
+    );
+  const ledgerRow = Array.from(rows as Iterable<SaudiPaymentLedgerEntry>).find(
+    (r) => r.practiceId === input.practiceId && r.idempotencyKey === idempotencyKey
+  );
+  if (!ledgerRow) return null;
+
+  const conflict = () =>
+    new RefundOperationError(
+      "This idempotency key was already used for a different request.",
+      "IDEMPOTENCY_CONFLICT",
+      409
+    );
+
+  if (
+    !ledgerRow.isRefund ||
+    !ledgerRow.creditNoteId ||
+    ledgerRow.invoiceId !== input.originalInvoiceId ||
+    ledgerRow.refundedPaymentId !== input.originalPaymentId
+  ) {
+    throw conflict();
+  }
+
+  const [creditNote] = (await db
+    .select()
+    .from(saudiCreditNotes)
+    .where(
+      and(
+        eq(saudiCreditNotes.id, ledgerRow.creditNoteId),
+        eq(saudiCreditNotes.practiceId, input.practiceId)
+      )
+    )
+    .limit(1)) as SaudiCreditNote[];
+  if (!creditNote) throw conflict();
+
+  const creditNoteLines = Array.from(
+    (await db
+      .select()
+      .from(saudiCreditNoteLines)
+      .where(
+        and(
+          eq(saudiCreditNoteLines.practiceId, input.practiceId),
+          eq(saudiCreditNoteLines.creditNoteId, creditNote.id)
+        )
+      )) as Iterable<SaudiCreditNoteLine>
+  ).filter((l) => l.creditNoteId === creditNote.id);
+
+  // Same lines with the same quantities, compared in exact thousandths.
+  const fingerprint = (pairs: Array<[string | null, number | string]>) =>
+    pairs
+      .map(([id, qty]) => `${id}:${quantityToThousandths(qty)}`)
+      .sort()
+      .join("|");
+  const stored = fingerprint(
+    creditNoteLines.map((l) => [l.originalInvoiceItemId, l.quantity])
+  );
+  const requested = fingerprint(
+    input.lines.map((l) => [l.originalInvoiceItemId, l.quantityCredited])
+  );
+  if (stored !== requested) throw conflict();
+
+  const [drawerLog] = (await db
+    .select()
+    .from(posCashDrawerLogs)
+    .where(
+      and(
+        eq(posCashDrawerLogs.practiceId, input.practiceId),
+        eq(posCashDrawerLogs.referenceType, "credit_note"),
+        eq(posCashDrawerLogs.referenceId, creditNote.id)
+      )
+    )
+    .limit(1)) as Array<typeof posCashDrawerLogs.$inferSelect>;
+
+  const restockedMovements = Array.from(
+    (await db
+      .select()
+      .from(inventoryMovements)
+      .where(
+        and(
+          eq(inventoryMovements.practiceId, input.practiceId),
+          eq(inventoryMovements.movementType, "return_restock"),
+          eq(inventoryMovements.referenceId, creditNote.id)
+        )
+      )) as Iterable<typeof inventoryMovements.$inferSelect>
+  ).filter((m) => m.referenceId === creditNote.id);
+
+  return {
+    creditNote,
+    creditNoteLines,
+    paymentLedgerEntry: ledgerRow,
+    drawerLog:
+      drawerLog && drawerLog.referenceId === creditNote.id ? drawerLog : null,
+    restockedMovements,
+    isReplay: true,
+    totals: {
+      subtotalHalalas: creditNote.subtotalHalalas,
+      subtotalSar: halalasToSar(creditNote.subtotalHalalas),
+      taxHalalas: creditNote.taxHalalas,
+      taxSar: halalasToSar(creditNote.taxHalalas),
+      totalHalalas: creditNote.totalHalalas,
+      totalSar: halalasToSar(creditNote.totalHalalas),
+    },
+  };
+}
+
+/**
  * Processes full or partial refunds:
  * 1. Strictly validates mandatory reference to original invoice and payment ID.
  * 2. Validates refund amounts and quantities do not exceed original values or previous refunds.
@@ -215,6 +343,15 @@ export async function processRefund(
     await db.execute(
       sql`select id from invoices where id = ${input.originalInvoiceId} and practice_id = ${input.practiceId} for update`
     );
+  }
+
+  // A retried request returns the refund it already made, before anything is
+  // written. Checked after the invoice lock, so a concurrent retry waits for
+  // the first attempt and then finds it.
+  const requestedKey = input.idempotencyKey?.trim() || null;
+  if (requestedKey) {
+    const replay = await findRefundReplay(db, input, requestedKey);
+    if (replay) return replay;
   }
 
   // 2. Fetch and validate original invoice
@@ -319,31 +456,12 @@ export async function processRefund(
       )
     );
 
-  const existingCreditNotes = await db
-    .select()
-    .from(saudiCreditNotes)
-    .where(
-      and(
-        eq(saudiCreditNotes.originalInvoiceId, input.originalInvoiceId),
-        eq(saudiCreditNotes.practiceId, input.practiceId),
-        isNull(saudiCreditNotes.deletedAt)
-      )
-    );
-
-  const existingCreditNoteIds = existingCreditNotes.map((cn) => cn.id);
-
-  let existingCreditLines: (typeof saudiCreditNoteLines.$inferSelect)[] = [];
-  if (existingCreditNoteIds.length > 0) {
-    existingCreditLines = await db
-      .select()
-      .from(saudiCreditNoteLines)
-      .where(
-        and(
-          eq(saudiCreditNoteLines.practiceId, input.practiceId),
-          isNull(saudiCreditNoteLines.deletedAt)
-        )
-      );
-  }
+  // Only this invoice's notes that still stand: a voided note gives its
+  // quantity back, and other invoices' returns never use this one up.
+  const creditedSoFar = await getCreditedSoFar(db, {
+    practiceId: input.practiceId,
+    invoiceId: input.originalInvoiceId,
+  });
 
   // 5. Calculate and validate each refund line
   const calculatedLines: CalculatedRefundLine[] = [];
@@ -380,14 +498,14 @@ export async function processRefund(
     }
 
     // Check previously credited quantity for this item
-    const previouslyCreditedQty = existingCreditLines
-      .filter((cl) => cl.originalInvoiceItemId === origItem.id)
-      .reduce((sum, cl) => sum + Number(cl.quantity), 0);
+    const previouslyCreditedQty = creditedSoFar.byLine.get(origItem.id)?.quantity ?? 0;
 
-    const availableQtyToCredit =
-      Number(origItem.quantity) - previouslyCreditedQty;
+    // Compared in exact thousandths of a unit.
+    const availableThousandths =
+      quantityToThousandths(origItem.quantity) - quantityToThousandths(previouslyCreditedQty);
+    const availableQtyToCredit = Number(availableThousandths) / 1000;
 
-    if (lineInput.quantityCredited > availableQtyToCredit + 0.0001) {
+    if (quantityToThousandths(lineInput.quantityCredited) > availableThousandths) {
       throw new RefundOperationError(
         `Cannot refund quantity ${lineInput.quantityCredited} for "${origItem.description}". Maximum refundable quantity remaining is ${availableQtyToCredit}.`,
         "EXCEEDS_ITEM_QUANTITY"
@@ -424,14 +542,13 @@ export async function processRefund(
     let chargedTax = 0;
     if (hasChargedAmount) {
       // Cumulative rounding: several partial refunds add up to exactly the line.
-      const thousandths = (n: number) => BigInt(Math.round(n * 1000));
-      const origQty = thousandths(Number(origItem.quantity));
-      const before = thousandths(previouslyCreditedQty);
-      const after = before + thousandths(lineInput.quantityCredited);
-      const share = (halalas: number) => {
-        const upTo = (q: bigint) => Number(divideRoundHalfUp(BigInt(halalas) * q, origQty));
-        return upTo(after) - upTo(before);
-      };
+      const share = (halalas: number) =>
+        shareOfChargedHalalas(
+          halalas,
+          origItem.quantity,
+          previouslyCreditedQty,
+          lineInput.quantityCredited
+        );
       chargedTotal = share(sarToHalalas(origItem.total));
       chargedTax = share(sarToHalalas(origItem.taxAmount ?? "0"));
     }
@@ -490,13 +607,9 @@ export async function processRefund(
   }
 
   // Credit notes without a line reference use up the invoice too.
-  const creditedHalalas = existingCreditNotes.reduce(
-    (sum, cn) => sum + (cn.status === "void" ? 0 : Number(cn.totalHalalas ?? 0)),
-    0
-  );
   if (
-    existingCreditNotes.length > 0 &&
-    creditedHalalas + totalCreditTotalHalalas > sarToHalalas(invoice.total)
+    creditedSoFar.totalHalalas > 0 &&
+    creditedSoFar.totalHalalas + totalCreditTotalHalalas > sarToHalalas(invoice.total)
   ) {
     throw new RefundOperationError(
       "This invoice has already been credited; the refund would exceed its total.",
@@ -606,8 +719,7 @@ export async function processRefund(
   }
 
   const idempotencyKey =
-    input.idempotencyKey ||
-    `ref-${creditNote.id}-${randomUUID().slice(0, 8)}`;
+    requestedKey || `ref-${creditNote.id}-${randomUUID().slice(0, 8)}`;
 
   // 10. Insert refund record into saudiPaymentLedger
   const [paymentLedgerEntry] = await db
@@ -771,31 +883,52 @@ export async function processRefund(
       // Update shift summaries for payment method
       const posMethod = posMethodForRefund(methodStr, ledgerMethod);
 
-      const [existingSummary] = await db
-        .select()
-        .from(posShiftSummaries)
-        .where(
-          and(
-            eq(posShiftSummaries.shiftId, shift.id),
-            eq(posShiftSummaries.paymentMethod, posMethod),
-            isNull(posShiftSummaries.deletedAt)
+      if (typeof (db as any).execute === "function") {
+        // Same upsert as checkout, so a refund on a method that sold nothing
+        // this shift still gets its own row instead of going missing from
+        // the shift-close report.
+        await db.execute(sql`
+          INSERT INTO pos_shift_summaries (
+            id, practice_id, shift_id, payment_method,
+            returns_halalas, net_totals_halalas, return_count, created_at, updated_at
+          ) VALUES (
+            gen_random_uuid(), ${input.practiceId}, ${shift.id}, ${posMethod},
+            ${totalCreditTotalHalalas}, ${-totalCreditTotalHalalas}, 1, now(), now()
           )
-        )
-        .limit(1);
+          ON CONFLICT (practice_id, shift_id, payment_method) DO UPDATE SET
+            returns_halalas = pos_shift_summaries.returns_halalas + EXCLUDED.returns_halalas,
+            net_totals_halalas = pos_shift_summaries.gross_sales_halalas
+              - (pos_shift_summaries.returns_halalas + EXCLUDED.returns_halalas),
+            return_count = pos_shift_summaries.return_count + 1,
+            updated_at = now()
+        `);
+      } else {
+        const [existingSummary] = await db
+          .select()
+          .from(posShiftSummaries)
+          .where(
+            and(
+              eq(posShiftSummaries.shiftId, shift.id),
+              eq(posShiftSummaries.paymentMethod, posMethod),
+              isNull(posShiftSummaries.deletedAt)
+            )
+          )
+          .limit(1);
 
-      if (existingSummary) {
-        await db
-          .update(posShiftSummaries)
-          .set({
-            returnsHalalas:
-              existingSummary.returnsHalalas + totalCreditTotalHalalas,
-            netTotalsHalalas:
-              existingSummary.grossSalesHalalas -
-              (existingSummary.returnsHalalas + totalCreditTotalHalalas),
-            returnCount: existingSummary.returnCount + 1,
-            updatedAt: new Date(),
-          })
-          .where(eq(posShiftSummaries.id, existingSummary.id));
+        if (existingSummary) {
+          await db
+            .update(posShiftSummaries)
+            .set({
+              returnsHalalas:
+                existingSummary.returnsHalalas + totalCreditTotalHalalas,
+              netTotalsHalalas:
+                existingSummary.grossSalesHalalas -
+                (existingSummary.returnsHalalas + totalCreditTotalHalalas),
+              returnCount: existingSummary.returnCount + 1,
+              updatedAt: new Date(),
+            })
+            .where(eq(posShiftSummaries.id, existingSummary.id));
+        }
       }
     }
   }
@@ -893,6 +1026,7 @@ export async function processRefund(
     paymentLedgerEntry,
     drawerLog,
     restockedMovements,
+    isReplay: false,
     totals: {
       subtotalHalalas: totalCreditSubtotalHalalas,
       subtotalSar: halalasToSar(totalCreditSubtotalHalalas),

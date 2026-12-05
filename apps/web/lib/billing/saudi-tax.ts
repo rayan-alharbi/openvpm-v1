@@ -831,12 +831,37 @@ export interface SaudiCreditNoteLineInput {
   lineId?: string;
   description?: string;
   quantityCredited?: number;
+  /**
+   * Units of the referenced line already credited by earlier, non-void credit
+   * notes. Lets several partial credits add up to exactly what was charged.
+   */
+  quantityAlreadyCredited?: number;
   creditAmountHalalas?: number;
   creditAmountSar?: string | number;
   taxCategory?: SaudiTaxCategory;
   isTaxInclusive?: boolean;
   reasonCode: string;
   reasonText?: string;
+}
+
+/** One credit-note line as it is stored: every figure in exact halalas. */
+export interface SaudiCreditNoteCalculatedLine {
+  lineId?: string;
+  lineIndex?: number;
+  /** Credited units; 0 for a credit given as an amount only. */
+  quantity: number;
+  unitPriceHalalas: number;
+  taxCategory: SaudiTaxCategory;
+  isTaxInclusive: boolean;
+  rateBasisPoints: number;
+  subtotalHalalas: number;
+  taxHalalas: number;
+  totalHalalas: number;
+
+  unitPriceSar: string;
+  subtotalSar: string;
+  taxSar: string;
+  totalSar: string;
 }
 
 export interface SaudiCreditNoteTotals {
@@ -849,6 +874,45 @@ export interface SaudiCreditNoteTotals {
   creditedTaxSar: string;
   creditedTotalSar: string;
   remainingInvoiceBalanceSar: string;
+
+  /** Per-line results; they add up to the totals above exactly. */
+  lines: SaudiCreditNoteCalculatedLine[];
+}
+
+/** A quantity (up to 3 decimals) as integer thousandths of a unit. */
+export function quantityToThousandths(quantity: number | string): bigint {
+  const n = Number(quantity);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new SaudiTaxCalculationError("invalid_quantity", "Quantity must be a non-negative finite number.");
+  }
+  return BigInt(Math.round(n * 1000));
+}
+
+/**
+ * The part of a charged line amount that `creditedQuantity` units take, when
+ * `alreadyCreditedQuantity` units were credited before. Rounding is
+ * cumulative, so partial credits of a whole line add up to it exactly.
+ */
+export function shareOfChargedHalalas(
+  chargedHalalas: number,
+  lineQuantity: number | string,
+  alreadyCreditedQuantity: number,
+  creditedQuantity: number,
+): number {
+  const whole = quantityToThousandths(lineQuantity);
+  if (whole === 0n) {
+    throw new SaudiTaxCalculationError("invalid_quantity", "The original line has no quantity to credit.");
+  }
+  const before = quantityToThousandths(alreadyCreditedQuantity);
+  const after = before + quantityToThousandths(creditedQuantity);
+  if (after > whole) {
+    throw new SaudiTaxCalculationError(
+      "invalid_quantity",
+      `Cannot credit ${creditedQuantity} more unit(s): only ${Number(whole - before) / 1000} remain on the original line.`,
+    );
+  }
+  const upTo = (q: bigint) => Number(divideRoundHalfUp(BigInt(chargedHalalas) * q, whole));
+  return upTo(after) - upTo(before);
 }
 
 export function calculateSaudiCreditNoteTotals(
@@ -859,6 +923,7 @@ export function calculateSaudiCreditNoteTotals(
   let creditedSubtotalHalalas = 0;
   let creditedTaxHalalas = 0;
   let creditedTotalHalalas = 0;
+  const lines: SaudiCreditNoteCalculatedLine[] = [];
 
   for (const crLine of creditLines) {
     // If referencing original line by index or ID
@@ -873,15 +938,27 @@ export function calculateSaudiCreditNoteTotals(
     const isTaxInclusive = crLine.isTaxInclusive ?? refLine?.isTaxInclusive ?? false;
 
     let lineCreditHalalas = 0;
+    let lineTaxHalalas = 0;
+    let lineBaseHalalas = 0;
+    let quantity = 0;
+    let byQuantity = false;
+
     if (crLine.creditAmountHalalas !== undefined) {
       lineCreditHalalas = crLine.creditAmountHalalas;
     } else if (crLine.creditAmountSar !== undefined) {
       lineCreditHalalas = sarToHalalas(crLine.creditAmountSar);
     } else if (crLine.quantityCredited !== undefined && refLine) {
-      lineCreditHalalas = calculateQuantityLineAmount(
-        refLine.unitPriceHalalas,
-        crLine.quantityCredited,
-      );
+      // Credit the share of what the line actually charged (after its own and
+      // its share of the invoice discount), never of the list price.
+      quantity = crLine.quantityCredited;
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        throw new SaudiTaxCalculationError("invalid_quantity", "Credited quantity must be greater than zero.");
+      }
+      const already = crLine.quantityAlreadyCredited ?? 0;
+      lineCreditHalalas = shareOfChargedHalalas(refLine.lineTotalHalalas, refLine.quantity, already, quantity);
+      lineTaxHalalas = shareOfChargedHalalas(refLine.taxHalalas, refLine.quantity, already, quantity);
+      lineBaseHalalas = lineCreditHalalas - lineTaxHalalas;
+      byQuantity = true;
     } else {
       throw new SaudiTaxCalculationError(
         "invalid_price",
@@ -889,10 +966,28 @@ export function calculateSaudiCreditNoteTotals(
       );
     }
 
-    let lineTaxHalalas = 0;
-    let lineBaseHalalas = 0;
+    if (!byQuantity && crLine.quantityCredited !== undefined && refLine) {
+      // An amount given with the units it covers: the units count as
+      // returned, so they cannot be credited again.
+      quantity = crLine.quantityCredited;
+      const remaining =
+        quantityToThousandths(refLine.quantity) -
+        quantityToThousandths(crLine.quantityAlreadyCredited ?? 0);
+      if (quantity <= 0 || quantityToThousandths(quantity) > remaining) {
+        throw new SaudiTaxCalculationError(
+          "invalid_quantity",
+          `Cannot credit ${quantity} unit(s): only ${Number(remaining) / 1000} remain on the original line.`,
+        );
+      }
+    }
 
-    if (taxCategory === "standard_15") {
+    if (!Number.isSafeInteger(lineCreditHalalas) || lineCreditHalalas < 0) {
+      throw new SaudiTaxCalculationError("unsupported_amount", "Credit amount must be a non-negative amount in halalas.");
+    }
+
+    if (byQuantity) {
+      // Base and VAT already taken from the charged line.
+    } else if (taxCategory === "standard_15") {
       if (isTaxInclusive) {
         // In tax-inclusive, lineCreditHalalas is inclusive of 15% VAT
         const num = BigInt(lineCreditHalalas) * BASIS_POINTS_DENOMINATOR;
@@ -909,9 +1004,29 @@ export function calculateSaudiCreditNoteTotals(
       lineTaxHalalas = 0;
     }
 
+    const lineTotalHalalas = lineBaseHalalas + lineTaxHalalas;
     creditedSubtotalHalalas += lineBaseHalalas;
     creditedTaxHalalas += lineTaxHalalas;
-    creditedTotalHalalas += lineBaseHalalas + lineTaxHalalas;
+    creditedTotalHalalas += lineTotalHalalas;
+
+    const unitPriceHalalas = refLine?.unitPriceHalalas ?? lineBaseHalalas;
+    const rateBasisPoints = SAUDI_TAX_CATEGORIES[taxCategory]?.basisPoints ?? 0;
+    lines.push({
+      lineId: refLine?.id ?? crLine.lineId,
+      lineIndex: crLine.lineIndex,
+      quantity,
+      unitPriceHalalas,
+      taxCategory,
+      isTaxInclusive,
+      rateBasisPoints,
+      subtotalHalalas: lineBaseHalalas,
+      taxHalalas: lineTaxHalalas,
+      totalHalalas: lineTotalHalalas,
+      unitPriceSar: halalasToSar(unitPriceHalalas),
+      subtotalSar: halalasToSar(lineBaseHalalas),
+      taxSar: halalasToSar(lineTaxHalalas),
+      totalSar: halalasToSar(lineTotalHalalas),
+    });
   }
 
   const remainingInvoiceBalanceHalalas = Math.max(
@@ -929,6 +1044,7 @@ export function calculateSaudiCreditNoteTotals(
     creditedTaxSar: halalasToSar(creditedTaxHalalas),
     creditedTotalSar: halalasToSar(creditedTotalHalalas),
     remainingInvoiceBalanceSar: halalasToSar(remainingInvoiceBalanceHalalas),
+    lines,
   };
 }
 

@@ -893,7 +893,8 @@ export const posRouter = createRouter({
           )
           .min(1),
         notes: z.string().optional().nullable(),
-        idempotencyKey: z.string().optional().nullable(),
+        // Required: a retried refund must be recognised, not issued twice.
+        idempotencyKey: z.string().trim().min(1).max(160),
         supervisorOverride: z
           .object({
             supervisorId: z.string().guid(),
@@ -944,6 +945,9 @@ export const posRouter = createRouter({
           }
           if (err.code === "APPROVAL_REQUIRED") {
             throw new TRPCError({ code: "FORBIDDEN", message: err.message });
+          }
+          if (err.code === "IDEMPOTENCY_CONFLICT") {
+            throw new TRPCError({ code: "CONFLICT", message: err.message });
           }
           if (err.code === "SHIFT_CLOSED") {
             throw new TRPCError({

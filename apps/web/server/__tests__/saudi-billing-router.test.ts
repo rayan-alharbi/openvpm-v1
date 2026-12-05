@@ -878,6 +878,124 @@ describe("Saudi Billing Router & APIs (saudiBilling)", () => {
       expect(a).not.toBe(creditNoteIdForIdempotencyKey(OTHER_PRACTICE_ID, "same-key"));
       expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     });
+
+    describe("credits what was charged", () => {
+      async function issueDiscountedInvoice() {
+        const draft = await caller.createDraftInvoice({
+          clientId: CLIENT_ID,
+          discountPercent: 10,
+          lines: [
+            { description: "Vaccine", quantity: 2, unitPrice: "100.00" },
+            { description: "Shampoo", quantity: 3, unitPrice: "33.33", discount: "5.00" },
+          ],
+        });
+        return caller.issueInvoice({ invoiceId: draft.id });
+      }
+      const linesOf = (creditNoteId: string) =>
+        mockDb._tables.saudiCreditNoteLines.filter((l: any) => l.creditNoteId === creditNoteId);
+      const sumOf = (rows: any[], key: string) => rows.reduce((s, r) => s + r[key], 0);
+
+      it("credits 1 of 2 units at half the discounted line, not the list price", async () => {
+        const issued = await issueDiscountedInvoice();
+        const vaccine = (await caller.getInvoice({ id: issued.id })).lines.find(
+          (l: any) => l.description === "Vaccine",
+        );
+        // 200.00 less 10% = 180.00 net + 27.00 VAT = 207.00 charged.
+        expect(vaccine.total).toBe("207.00");
+
+        const res = await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "return",
+          reasonText: "One vial returned unopened",
+          creditLines: [{ lineId: vaccine.id, quantity: 1 }],
+        });
+
+        expect(res.creditNote.totalHalalas).toBe(10350);
+        expect(res.creditNote.taxHalalas).toBe(1350);
+        const [line] = linesOf(res.creditNote.id);
+        expect(line).toMatchObject({
+          originalInvoiceItemId: vaccine.id,
+          quantity: 1,
+          totalHalalas: 10350,
+          taxHalalas: 1350,
+          subtotalHalalas: 9000,
+          total: "103.50",
+        });
+      });
+
+      it("credits a discounted invoice in full to exactly its total, with lines adding up to the note", async () => {
+        const issued = await issueDiscountedInvoice();
+        const res = await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "cancellation",
+          reasonText: "Visit cancelled",
+        });
+
+        const invoiceTotal = Math.round(Number(issued.total) * 100);
+        expect(res.creditNote.totalHalalas).toBe(invoiceTotal);
+        const lines = linesOf(res.creditNote.id);
+        expect(lines).toHaveLength(2);
+        expect(sumOf(lines, "totalHalalas")).toBe(res.creditNote.totalHalalas);
+        expect(sumOf(lines, "taxHalalas")).toBe(res.creditNote.taxHalalas);
+        expect(sumOf(lines, "subtotalHalalas")).toBe(res.creditNote.subtotalHalalas);
+        expect((await caller.getInvoice({ id: issued.id })).status).toBe("credited");
+      });
+
+      it("stores an amount-only credit with quantity 0 and the note total on its one line", async () => {
+        const issued = await issueSimpleInvoice();
+        const res = await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "discount",
+          reasonText: "Goodwill",
+          amount: "30.00",
+          isTaxInclusive: true,
+        });
+        const lines = linesOf(res.creditNote.id);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({ quantity: 0, totalHalalas: 3000, total: "30.00" });
+      });
+
+      it("does not count a voided credit note against the invoice", async () => {
+        const issued = await issueDiscountedInvoice();
+        const first = await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "cancellation",
+          reasonText: "Issued in error",
+        });
+        const stored = mockDb._tables.saudiCreditNotes.find((cn: any) => cn.id === first.creditNote.id);
+        stored.status = "void";
+        const invoiceRow = mockDb._tables.invoices.find((i: any) => i.id === issued.id);
+        invoiceRow.status = "issued";
+
+        const second = await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "cancellation",
+          reasonText: "Visit cancelled",
+        });
+        expect(second.creditNote.totalHalalas).toBe(first.creditNote.totalHalalas);
+      });
+
+      it("refuses to credit more units than remain on a line", async () => {
+        const issued = await issueDiscountedInvoice();
+        const vaccine = (await caller.getInvoice({ id: issued.id })).lines.find(
+          (l: any) => l.description === "Vaccine",
+        );
+        await caller.createCreditNote({
+          invoiceId: issued.id,
+          reasonCode: "return",
+          reasonText: "First vial",
+          creditLines: [{ lineId: vaccine.id, quantity: 1 }],
+        });
+        await expect(
+          caller.createCreditNote({
+            invoiceId: issued.id,
+            reasonCode: "return",
+            reasonText: "Both vials again",
+            creditLines: [{ lineId: vaccine.id, quantity: 2 }],
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      });
+    });
   });
 
   // -------------------------------------------------------------------------

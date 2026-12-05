@@ -17,7 +17,7 @@ vi.mock("@/lib/compat/shared/active-practice", () => ({
   assertActivePractice: async () => ({ ok: true }),
 }));
 vi.mock("@/app/api/v1/pos/auth", () => ({
-  authPosWrite: async () => ({ ok: true, ctx: { practiceId: "11111111-1111-4000-8000-111111111111", userId: "u" } }),
+  authPosWrite: async () => ({ ok: true, ctx: { practiceId: "11111111-1111-4000-8000-111111111111", userId: "33333333-3333-4000-8000-333333333333" } }),
   authPosRead: async () => ({ ok: true, ctx: {} }),
 }));
 const refund = vi.hoisted(() => vi.fn());
@@ -57,7 +57,7 @@ describe("failed REST POS operations roll back", () => {
     refund.mockRejectedValueOnce(new RefundOperationError("no", code));
     const res = await postRefund(
       request({
-        originalInvoiceId: ID, originalPaymentId: ID, reasonCode: "return",
+        originalInvoiceId: ID, originalPaymentId: ID, reasonCode: "return", idempotencyKey: `rollback-${code}`,
         lines: [{ originalInvoiceItemId: ID, quantityCredited: 1 }],
       }),
     );
