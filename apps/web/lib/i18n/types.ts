@@ -73,6 +73,9 @@ export interface NavTranslations {
   fullNavigation: string;
   fullNavigationHint: string;
   focusedNavigation: string;
+  coreNavigation: string;
+  currentTool: string;
+  searchToolsLabel: string;
   focusedNavigationHint: string;
   searchTools: string;
   availableTools: string;

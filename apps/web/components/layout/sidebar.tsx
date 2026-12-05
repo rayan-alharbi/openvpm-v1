@@ -237,7 +237,7 @@ export function Sidebar({
       >
         <ul
           className="space-y-0.5"
-          aria-label={focused ? t.nav.focusedNavigation : t.nav.fullNavigation}
+          aria-label={focused ? t.nav.coreNavigation : t.nav.fullNavigation}
         >
           {(focused ? coreItems : availableItems).map((item) => (
             <li key={item.href}>{navLink(item)}</li>
@@ -276,7 +276,7 @@ export function Sidebar({
                   </p>
                 )}
                 {currentTool && (
-                  <div className="my-2">
+                  <div className="my-2" role="group" aria-label={t.nav.currentTool}>
                     {!isCollapsed && (
                       <p className="mb-1 px-2.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                         {t.nav.currentlyViewing}

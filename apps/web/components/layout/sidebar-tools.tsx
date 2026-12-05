@@ -133,7 +133,7 @@ export function SidebarTools({
               className="h-4 w-4 text-muted-foreground"
               aria-hidden="true"
             />
-            <span className="sr-only">{t.nav.searchTools}</span>
+            <span className="sr-only">{t.nav.searchToolsLabel}</span>
             <input
               autoFocus
               className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-muted-foreground"
