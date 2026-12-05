@@ -7,6 +7,7 @@ const { alertOpsMock } = vi.hoisted(() => ({
 vi.mock("@/lib/alerts", () => ({ alertOps: alertOpsMock }));
 
 import {
+  enqueueZatcaForInvoice,
   issueAndEnqueueZatcaInvoice,
   processZatcaOutboxJobs,
   reconcileZatcaInvoice,
@@ -82,6 +83,13 @@ function createMockOutboxDb() {
     // Any invoice of this practice.
     invoices: [{ practiceId: PRACTICE_ID }] as any[],
     zatcaOutbox: [] as any[],
+    // The stored records a document is built from. Empty here: the local
+    // device fills the gaps with sample data.
+    practices: [] as any[],
+    clients: [] as any[],
+    invoiceItems: [] as any[],
+    saudiCreditNotes: [] as any[],
+    saudiCreditNoteLines: [] as any[],
   };
 
   function getTableName(tableObj: any): keyof typeof tables {
@@ -92,6 +100,11 @@ function createMockOutboxDb() {
     if (name === "zatca_invoices") return "zatcaInvoices";
     if (name === "zatca_outbox") return "zatcaOutbox";
     if (name === "invoices") return "invoices";
+    if (name === "practices") return "practices";
+    if (name === "clients") return "clients";
+    if (name === "invoice_items") return "invoiceItems";
+    if (name === "saudi_credit_notes") return "saudiCreditNotes";
+    if (name === "saudi_credit_note_lines") return "saudiCreditNoteLines";
     return "zatcaInvoices";
   }
 
@@ -395,6 +408,13 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
     it("sets warning status on simplified invoices reported past 24-hour statutory deadline", async () => {
       const invoiceId = randomUUID();
       const past25Hours = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      // The document carries the stored invoice's own issue date.
+      db._tables.invoices.unshift({
+        id: invoiceId,
+        practiceId: PRACTICE_ID,
+        status: "issued",
+        issueDate: past25Hours,
+      });
 
       await issueAndEnqueueZatcaInvoice(
         {
@@ -402,7 +422,6 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
           egsUnitId: EGS_UNIT_ID,
           invoiceId,
           documentType: "simplified",
-          issueDate: past25Hours,
         },
         { db }
       );
@@ -880,5 +899,105 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
       expect(units.length).toBeGreaterThan(0);
       expect(units[0].currentIcv).toBe(1);
     });
+  });
+});
+
+describe("enqueueZatcaForInvoice: the document created when a sale becomes final", () => {
+  let db: ReturnType<typeof createMockOutboxDb>;
+
+  beforeEach(() => {
+    db = createMockOutboxDb();
+    alertOpsMock.mockClear();
+  });
+
+  it("skips a clinic without an active device, writing nothing", async () => {
+    db._tables.zatcaEgsUnits[0].status = "revoked";
+    const res = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId: randomUUID(),
+      kind: "invoice",
+    });
+    expect(res).toEqual({ status: "skipped", reason: "no_active_device" });
+    expect(db._tables.zatcaInvoices).toHaveLength(0);
+    expect(db._tables.zatcaOutbox).toHaveLength(0);
+  });
+
+  it("skips a clinic in recovery hold", async () => {
+    db._tables.practices.push({ id: PRACTICE_ID, recoveryHold: true });
+    const res = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId: randomUUID(),
+      kind: "invoice",
+    });
+    expect(res).toEqual({ status: "skipped", reason: "recovery_hold" });
+    expect(db._tables.zatcaOutbox).toHaveLength(0);
+  });
+
+  it("creates one document however often it is called", async () => {
+    const invoiceId = randomUUID();
+    const first = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId,
+      kind: "invoice",
+    });
+    const second = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId,
+      kind: "invoice",
+    });
+    expect(first).toMatchObject({ status: "enqueued", uuid: invoiceId, icv: 1 });
+    expect(second).toMatchObject({ status: "existing", uuid: invoiceId });
+    expect(db._tables.zatcaInvoices).toHaveLength(1);
+    expect(db._tables.zatcaOutbox).toHaveLength(1);
+    expect(db._tables.zatcaInvoices[0].documentType).toBe("simplified");
+  });
+
+  it("issues a new document after a rejection, under a new UUID", async () => {
+    const invoiceId = randomUUID();
+    await enqueueZatcaForInvoice(db, { practiceId: PRACTICE_ID, invoiceId, kind: "invoice" });
+    db._tables.zatcaInvoices[0].zatcaStatus = "rejected";
+    const again = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId,
+      kind: "invoice",
+    });
+    expect(again.status).toBe("enqueued");
+    expect((again as any).uuid).not.toBe(invoiceId);
+    expect(db._tables.zatcaInvoices).toHaveLength(2);
+  });
+
+  it("never throws: a document that cannot be built is recorded, and ops are told", async () => {
+    // A real (non-local) device and a clinic without the seller details.
+    db._tables.zatcaEgsUnits[0].environment = "simulation";
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const invoiceId = randomUUID();
+    const res = await enqueueZatcaForInvoice(db, {
+      practiceId: PRACTICE_ID,
+      invoiceId,
+      kind: "invoice",
+    });
+    errorSpy.mockRestore();
+    expect(res.status).toBe("failed");
+    expect(db._tables.zatcaInvoices).toHaveLength(0);
+    expect(db._tables.zatcaOutbox).toHaveLength(1);
+    expect(db._tables.zatcaOutbox[0]).toMatchObject({
+      status: "dead_letter",
+      invoiceId,
+      zatcaInvoiceId: null,
+    });
+    expect(db._tables.zatcaOutbox[0].lastError).toMatch(/Could not create the ZATCA document/);
+    expect(alertOpsMock).toHaveBeenCalledWith(
+      "ZATCA document could not be created",
+      expect.stringContaining(invoiceId)
+    );
+  });
+
+  it("does nothing without a database (the in-memory POS engine)", async () => {
+    const res = await enqueueZatcaForInvoice(undefined, {
+      practiceId: PRACTICE_ID,
+      invoiceId: randomUUID(),
+      kind: "invoice",
+    });
+    expect(res).toEqual({ status: "skipped", reason: "no_database" });
   });
 });

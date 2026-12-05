@@ -18,9 +18,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb } from "@openpims/db/client";
 import {
+  clients,
   invoices,
   practices,
   zatcaEgsUnits,
@@ -40,8 +41,17 @@ import {
 } from "@openpims/db";
 import {
   generateZatcaUblXml,
+  parseZatcaUblXml,
   type GenerateZatcaUblInput,
+  type ZatcaAddress,
+  type ZatcaDocumentType,
 } from "./zatca-ubl";
+import {
+  clientHasVatNumber,
+  loadCreditNoteZatcaSource,
+  loadInvoiceZatcaSource,
+  type ZatcaSourceDocument,
+} from "./zatca-source";
 import {
   computeInvoiceHash,
   signZatcaInvoiceXml,
@@ -77,16 +87,23 @@ import {
 // Types & Interfaces
 // ============================================================================
 
+/**
+ * What to issue. The document itself is always built on the server from the
+ * stored invoice (or credit note): its lines, amounts, seller and buyer are
+ * never taken from the caller.
+ */
 export interface IssueZatcaInvoiceInput {
   practiceId: string;
   egsUnitId: string;
   invoiceId: string;
   documentType: "standard" | "simplified" | "credit_note" | "debit_note";
-  subtype?: string;
+  /** The stored credit note a `credit_note` document is built from. */
+  creditNoteId?: string;
+  /** Document UUID; random when omitted. Set by the server, never by clients. */
   uuid?: string;
-  issueDate?: Date | string;
+  /** Used only when the stored invoice has no number of its own. */
   invoiceNumber?: string;
-  ublInput?: Partial<GenerateZatcaUblInput>;
+  /** Ready-made XML. Accepted only for devices in the local environment. */
   rawXml?: string;
 }
 
@@ -321,56 +338,162 @@ async function claimOutboxJobs(
     );
 }
 
+const isCompleteAddress = (a: Partial<ZatcaAddress> | null | undefined): a is ZatcaAddress =>
+  Boolean(a?.streetName && a.buildingNumber && a.cityName && a.postalZone);
+
 /** A document that can reach ZATCA carries only real data, never samples. */
-function assertCompleteZatcaInput(params: IssueZatcaInvoiceInput, egsUnit: ZatcaEgsUnit) {
-  const ubl = params.ublInput as any;
+function assertCompleteZatcaSource(
+  params: IssueZatcaInvoiceInput,
+  egsUnit: ZatcaEgsUnit,
+  source: ZatcaSourceDocument | null,
+  simplified: boolean
+) {
   // Ready-made XML would carry whatever seller, counter and hash it likes.
   if (params.rawXml) {
     throw new Error("Raw XML can only be issued in the local environment.");
   }
   const missing: string[] = [];
-  const totals = ubl?.totals;
-  if ((ubl?.totalAmount ?? totals?.taxInclusiveAmount) == null) missing.push("total");
-  if ((ubl?.taxTotalAmount ?? totals?.taxAmount) == null) missing.push("VAT total");
-  if (!(ubl?.supplier?.name || egsUnit.branchName)) missing.push("seller name");
   if (!(egsUnit.productionCsid || egsUnit.complianceCsid)) missing.push("device certificate");
-  if (!params.rawXml) {
-    const credit = params.documentType === "credit_note" || params.documentType === "debit_note";
-    const lines = ubl?.lines ?? ubl?.lineItems;
-    if (!Array.isArray(lines) || lines.length === 0) missing.push("line items");
-    if (!ubl?.supplier?.address) missing.push("seller address");
-    if (!ubl?.supplier?.crn) missing.push("seller registration number");
-    if (!(params.invoiceNumber || ubl?.invoiceNumber)) missing.push("invoice number");
-    if (params.documentType !== "simplified" && !ubl?.buyer) missing.push("buyer");
-    if (credit && !ubl?.billingReference) missing.push("original invoice reference");
+  if (!source) {
+    if (params.documentType === "credit_note") missing.push("stored credit note");
+    else if (params.documentType === "debit_note") missing.push("stored debit note");
+    else missing.push("stored invoice");
+  } else {
+    if (source.lines.length === 0) missing.push("line items");
+    if (!source.seller.name) missing.push("seller name");
+    if (!isCompleteAddress(source.seller.address)) missing.push("seller address");
+    if (!source.seller.crn) missing.push("seller registration number");
+    if (!(source.invoiceNumber || params.invoiceNumber)) missing.push("invoice number");
+    if (!simplified && !source.buyer?.vatNumber) missing.push("buyer");
+    if (params.documentType === "credit_note" && !source.billingReference) {
+      missing.push("original invoice reference");
+    }
   }
   if (missing.length > 0) {
     throw new Error(`Cannot issue this ZATCA document. Missing: ${missing.join(", ")}.`);
   }
 }
 
-/** The signed amounts must be the invoice's own, not whatever the caller sent. */
-function assertMatchesInvoice(
-  params: IssueZatcaInvoiceInput,
-  invoice: { status: string; total: string | null; tax: string | null }
-) {
+function assertIssuableInvoice(invoice: { status: string }) {
   if (invoice.status === "draft" || invoice.status === "void") {
     throw new Error(`A ${invoice.status} invoice cannot be issued to ZATCA.`);
   }
-  const ubl = params.ublInput as any;
-  const halalas = (value: unknown) => Math.round(Number(value) * 100);
-  const total = halalas(ubl?.totalAmount ?? ubl?.totals?.taxInclusiveAmount);
-  const tax = halalas(ubl?.taxTotalAmount ?? ubl?.totals?.taxAmount);
-  const invoiceTotal = halalas(invoice.total);
-  const invoiceTax = halalas(invoice.tax);
-  // A credit or debit note covers part of its invoice, so it only has a ceiling.
-  const partial = params.documentType === "credit_note" || params.documentType === "debit_note";
-  const matches = partial
-    ? total > 0 && total <= invoiceTotal && tax >= 0 && tax <= invoiceTax
-    : total === invoiceTotal && tax === invoiceTax;
+}
+
+/** The signed amounts must be the stored record's own. */
+function assertMatchesSource(
+  xml: string,
+  expected: ZatcaSourceDocument["expected"]
+): { total: string; tax: string } {
+  const parsed = parseZatcaUblXml(xml);
+  const total = parsed.legalMonetaryTotal.taxInclusiveAmount;
+  const tax = parsed.taxTotal.totalTaxAmount;
+  const halalas = (value: string) => Math.round(Number(value) * 100);
+  const slack = expected.roundingAllowanceHalalas;
+  const matches =
+    Math.abs(halalas(total) - expected.totalHalalas) <= slack &&
+    Math.abs(halalas(tax) - expected.taxHalalas) <= slack &&
+    (expected.ceilingHalalas === undefined || halalas(total) <= expected.ceilingHalalas);
   if (!matches) {
     throw new Error("The ZATCA document's total and VAT do not match the invoice.");
   }
+  return { total, tax };
+}
+
+// Sample data for the offline "local" environment only.
+const LOCAL_SAMPLE_ADDRESS = (city?: string | null): ZatcaAddress => ({
+  streetName: "King Fahd Road",
+  buildingNumber: "1234",
+  citySubdivisionName: "Al-Olaya",
+  cityName: city || "Riyadh",
+  postalZone: "12211",
+  countryCode: "SA",
+});
+const LOCAL_SAMPLE_BUYER = {
+  name: "Saudi Agricultural & Livestock Trading Co",
+  vatNumber: "300075588700003",
+  address: {
+    streetName: "King Fahd Road",
+    buildingNumber: "5678",
+    citySubdivisionName: "Al-Olaya",
+    cityName: "Riyadh",
+    postalZone: "12211",
+    countryCode: "SA",
+  },
+};
+const LOCAL_SAMPLE_LINES = [
+  {
+    id: 1,
+    name: "Veterinary Consultation & Examination",
+    quantity: 1,
+    unitPrice: 100,
+    taxCategory: "standard_15" as const,
+  },
+];
+
+function definedOnly<T extends object>(value: T | null | undefined): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(value ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== "")
+  ) as Partial<T>;
+}
+
+const rowsOf = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+
+/**
+ * The live (not rejected) ZATCA document of an invoice, or of one of its
+ * credit notes. An invoice has one document of its own; each credit note has
+ * its own, recognised by its UUID or by the credit note id its job carries.
+ */
+async function findLiveZatcaDocument(
+  tx: any,
+  params: { practiceId: string; invoiceId: string; creditNoteId?: string; kind: "invoice" | "credit_note" }
+): Promise<{ documents: any[]; live: any | undefined }> {
+  const documents = rowsOf(
+    await tx
+      .select()
+      .from(zatcaInvoices)
+      .where(
+        and(
+          eq(zatcaInvoices.invoiceId, params.invoiceId),
+          eq(zatcaInvoices.practiceId, params.practiceId)
+        )
+      )
+  ).filter((d: any) => d.invoiceId === params.invoiceId && !d.deletedAt);
+  let noteDocumentIds = new Set<string>();
+  if (params.kind === "credit_note") {
+    const jobs = rowsOf(
+      await tx
+        .select({ zatcaInvoiceId: zatcaOutbox.zatcaInvoiceId, payload: zatcaOutbox.payload })
+        .from(zatcaOutbox)
+        .where(
+          and(
+            eq(zatcaOutbox.invoiceId, params.invoiceId),
+            eq(zatcaOutbox.practiceId, params.practiceId)
+          )
+        )
+    );
+    noteDocumentIds = new Set(
+      jobs
+        .filter((job: any) => {
+          try {
+            return JSON.parse(job.payload)?.creditNoteId === params.creditNoteId;
+          } catch {
+            return false;
+          }
+        })
+        .map((job: any) => job.zatcaInvoiceId)
+        .filter(Boolean)
+    );
+  }
+  const isThisDocument = (d: any) =>
+    params.kind === "credit_note"
+      ? d.documentType === "credit_note" &&
+        (d.uuid === params.creditNoteId || noteDocumentIds.has(d.id))
+      : d.documentType === "standard" || d.documentType === "simplified";
+  return {
+    documents,
+    live: documents.find((d: any) => isThisDocument(d) && d.zatcaStatus !== "rejected"),
+  };
 }
 
 /** Encrypt secrets stored before encryption existed, as soon as they are used. */
@@ -445,8 +568,6 @@ export async function issueAndEnqueueZatcaInvoice(
       .select({
         id: invoices.id,
         status: invoices.status,
-        total: invoices.total,
-        tax: invoices.tax,
       })
       .from(invoices)
       .where(and(eq(invoices.id, params.invoiceId), eq(invoices.practiceId, params.practiceId)))
@@ -454,9 +575,37 @@ export async function issueAndEnqueueZatcaInvoice(
     if (!ownInvoice) {
       throw new Error(`Invoice not found: ${params.invoiceId}`);
     }
-    if (egsUnit.environment !== "local") {
-      assertCompleteZatcaInput(params, egsUnit);
-      assertMatchesInvoice(params, ownInvoice);
+    const isLocal = egsUnit.environment === "local";
+    const isNote =
+      params.documentType === "credit_note" || params.documentType === "debit_note";
+
+    // The stored record the document describes.
+    let source: ZatcaSourceDocument | null = null;
+    if (!params.rawXml) {
+      if (params.documentType === "credit_note" && params.creditNoteId) {
+        source = await loadCreditNoteZatcaSource(tx, {
+          practiceId: params.practiceId,
+          invoiceId: params.invoiceId,
+          creditNoteId: params.creditNoteId,
+        });
+        if (!source) throw new Error(`Credit note not found: ${params.creditNoteId}`);
+      } else if (!isNote) {
+        source = await loadInvoiceZatcaSource(tx, {
+          practiceId: params.practiceId,
+          invoiceId: params.invoiceId,
+          simplified: params.documentType === "simplified",
+        });
+      }
+    }
+    // Standard (B2B) documents are cleared; simplified ones are reported. A
+    // credit note follows its original invoice.
+    const simplified =
+      params.documentType === "simplified" ||
+      (params.documentType === "credit_note" && source?.simplified === true);
+
+    if (!isLocal) {
+      assertCompleteZatcaSource(params, egsUnit, source, simplified);
+      assertIssuableInvoice(ownInvoice);
     }
 
     // 1. Acquire row lock on EGS counter record using SELECT ... FOR UPDATE
@@ -493,95 +642,86 @@ export async function issueAndEnqueueZatcaInvoice(
       }
     }
 
+    // One live document per invoice and per credit note, checked under the
+    // counter lock. A rejected one may be issued again; anything else is
+    // resent with reconcile instead.
+    if (!params.rawXml && (!isNote || params.creditNoteId)) {
+      const { live } = await findLiveZatcaDocument(tx, {
+        practiceId: params.practiceId,
+        invoiceId: params.invoiceId,
+        creditNoteId: params.creditNoteId,
+        kind: isNote ? "credit_note" : "invoice",
+      });
+      if (live) {
+        throw new Error(
+          "This record already has a ZATCA document. Use reconcile to resend it."
+        );
+      }
+    }
+
     // 2. Compute next sequential ICV and retrieve previous invoice hash
     const nextIcv = (counter.currentIcv ?? 0) + 1;
     const previousInvoiceHash = counter.lastInvoiceHash || ZATCA_INITIAL_PREVIOUS_HASH;
 
     const uuid = params.uuid || randomUUID();
-    const issueDate = params.issueDate ? new Date(params.issueDate) : new Date();
-    const subtype =
-      params.subtype ||
-      (params.documentType === "standard" || params.documentType === "credit_note"
-        ? "0100000"
-        : "0200000");
+    const issueDate = source?.issueDate ?? new Date();
+    const subtype = simplified ? "0200000" : "0100000";
+    const ublType: ZatcaDocumentType =
+      params.documentType === "credit_note"
+        ? simplified
+          ? "simplified_credit_note"
+          : "standard_credit_note"
+        : params.documentType === "debit_note"
+        ? "standard_debit_note"
+        : simplified
+        ? "simplified"
+        : "standard";
+    // The outbox routes on this: simplified notes are reported, not cleared.
+    const routedType = isNote && simplified ? ublType : params.documentType;
 
-    // 4. Generate or prepare UBL 2.1 XML
+    // 4. Build the UBL 2.1 XML from the stored record
     let originalXml: string;
+    const sellerName = source?.seller.name || egsUnit.branchName || "OpenVPM Veterinary Clinic";
+    let qrTotals: { total: string; tax: string } = { total: "115.00", tax: "15.00" };
     if (params.rawXml) {
       originalXml = params.rawXml;
     } else {
-      const isStandardDoc =
-        params.documentType === "standard" ||
-        params.documentType === "credit_note" ||
-        params.documentType === "debit_note";
-
-      // Defaults below are sample data for the offline "local" environment.
-      const defaultBuyer = isStandardDoc
-        ? {
-            name: "Saudi Agricultural & Livestock Trading Co",
-            vatNumber: "300075588700003",
-            address: {
-              streetName: "King Fahd Road",
-              buildingNumber: "5678",
-              citySubdivisionName: "Al-Olaya",
-              cityName: "Riyadh",
-              postalZone: "12211",
-              countryCode: "SA",
-            },
-          }
-        : {
-            name: "Retail Client",
-          };
-
-      const defaultLines = [
-        {
-          id: 1,
-          name: "Veterinary Consultation & Examination",
-          quantity: 1,
-          unitPrice: 100,
-          taxCategory: "standard_15" as const,
-        },
-      ];
-
-      const supplier: any = {
-        name: egsUnit.branchName || "OpenVPM Veterinary Clinic",
-        crn: "1010000000",
-        address: {
-          streetName: "King Fahd Road",
-          buildingNumber: "1234",
-          citySubdivisionName: "Al-Olaya",
-          cityName: egsUnit.branchCity || "Riyadh",
-          postalZone: "12211",
-          countryCode: "SA",
-        },
-        ...(params.ublInput?.supplier || {}),
+      const hasLines = Boolean(source && source.lines.length > 0);
+      // Outside the local environment the source was checked complete above;
+      // locally, gaps are filled with sample data so development works offline.
+      const supplier = {
+        name: sellerName,
+        crn: source?.seller.crn || (isLocal ? "1010000000" : undefined),
+        address: isCompleteAddress(source?.seller.address)
+          ? (source!.seller.address as ZatcaAddress)
+          : { ...LOCAL_SAMPLE_ADDRESS(egsUnit.branchCity), ...definedOnly(source?.seller.address) },
         vatNumber: egsUnit.vatNumber,
       };
+      const buyer = simplified
+        ? source?.buyer
+        : source?.buyer?.vatNumber || !isLocal
+        ? source?.buyer
+        : LOCAL_SAMPLE_BUYER;
+      const billingReference =
+        source?.billingReference ??
+        (isNote && isLocal
+          ? {
+              originalInvoiceNumber: "INV-000001",
+              originalInvoiceUuid: randomUUID(),
+              originalInvoiceDate: "2026-11-20",
+              reason: "Service correction or return",
+            }
+          : undefined);
 
       const ublInput: GenerateZatcaUblInput = {
-        buyer: params.ublInput?.buyer || defaultBuyer,
-        lines: (params.ublInput as any)?.lines || (params.ublInput as any)?.lineItems || defaultLines,
-        billingReference:
-          params.ublInput?.billingReference ||
-          (params.documentType === "credit_note" || params.documentType === "debit_note"
-            ? {
-                originalInvoiceNumber: "INV-000001",
-                originalInvoiceUuid: randomUUID(),
-                originalInvoiceDate: "2026-11-20",
-                reason: "Service correction or return",
-              }
-            : undefined),
-        ...(params.ublInput || {}),
-        // Never taken from the caller: these tie the document to this device's
-        // sequence, hash chain and tax identity.
-        invoiceType:
-          params.documentType === "credit_note"
-            ? "standard_credit_note"
-            : params.documentType === "debit_note"
-            ? "standard_debit_note"
-            : (params.documentType as any),
-        invoiceNumber: params.invoiceNumber || params.ublInput?.invoiceNumber || `INV-${nextIcv.toString().padStart(6, "0")}`,
+        invoiceType: ublType,
+        invoiceNumber:
+          source?.invoiceNumber || params.invoiceNumber || `INV-${nextIcv.toString().padStart(6, "0")}`,
         supplier,
+        buyer,
+        billingReference,
+        lines: hasLines ? source!.lines : LOCAL_SAMPLE_LINES,
+        // These tie the document to this device's sequence and hash chain.
         uuid,
         icv: nextIcv,
         pih: previousInvoiceHash,
@@ -589,6 +729,15 @@ export async function issueAndEnqueueZatcaInvoice(
       };
 
       originalXml = generateZatcaUblXml(ublInput);
+      qrTotals = hasLines
+        ? assertMatchesSource(originalXml, source!.expected)
+        : (() => {
+            const parsed = parseZatcaUblXml(originalXml);
+            return {
+              total: parsed.legalMonetaryTotal.taxInclusiveAmount,
+              tax: parsed.taxTotal.totalTaxAmount,
+            };
+          })();
     }
 
     // 5. Cryptographic hashing & signing (secp256k1)
@@ -623,11 +772,11 @@ export async function issueAndEnqueueZatcaInvoice(
 
     // 6. Generate Phase 2 QR code and embed into XML
     const qrCode = generateZatcaPhase2QrCode({
-      sellerName: params.ublInput?.supplier?.name || egsUnit.branchName || "OpenVPM Veterinary Clinic",
+      sellerName,
       vatNumber: egsUnit.vatNumber,
       timestamp: issueDate,
-      total: (params.ublInput as any)?.totalAmount ?? params.ublInput?.totals?.taxInclusiveAmount ?? "115.00",
-      vatTotal: (params.ublInput as any)?.taxTotalAmount ?? params.ublInput?.totals?.taxAmount ?? "15.00",
+      total: qrTotals.total,
+      vatTotal: qrTotals.tax,
       invoiceHash,
       signature: signResult.signatureBase64,
       publicKey: egsUnit.publicKey,
@@ -636,10 +785,9 @@ export async function issueAndEnqueueZatcaInvoice(
     const finalSignedXml = embedQrCodeIntoXml(signResult.signedXml, qrCode);
 
     // 7. Calculate 24-hour statutory reporting deadline for simplified invoices
-    const reportingDeadline =
-      params.documentType === "simplified"
-        ? new Date(issueDate.getTime() + 24 * 60 * 60 * 1000)
-        : null;
+    const reportingDeadline = simplified
+      ? new Date(issueDate.getTime() + 24 * 60 * 60 * 1000)
+      : null;
 
     // 8. Save zatca_invoices record
     const invoiceRecordData = {
@@ -672,9 +820,10 @@ export async function issueAndEnqueueZatcaInvoice(
       uuid,
       invoiceHash,
       signedXml: finalSignedXml,
-      endpoint: zatcaRouting(params.documentType).path,
-      documentType: params.documentType,
+      endpoint: zatcaRouting(routedType).path,
+      documentType: routedType,
       issueDate: issueDate.toISOString(),
+      ...(params.creditNoteId ? { creditNoteId: params.creditNoteId } : {}),
     };
 
     const outboxRecordData = {
@@ -684,7 +833,7 @@ export async function issueAndEnqueueZatcaInvoice(
       invoiceId: params.invoiceId,
       // The document row above, inserted first in this same transaction.
       zatcaInvoiceId: savedInvoice?.id ?? invoiceRecordData.id,
-      documentType: params.documentType,
+      documentType: routedType,
       payload: JSON.stringify(outboxPayload),
       status: "pending" as ZatcaOutboxStatus,
       attemptCount: 0,
@@ -722,6 +871,211 @@ export async function issueAndEnqueueZatcaInvoice(
       signedXml: finalSignedXml,
     };
   });
+}
+
+export type ZatcaEnqueueKind = "invoice" | "credit_note";
+
+export interface EnqueueZatcaParams {
+  practiceId: string;
+  invoiceId: string;
+  kind: ZatcaEnqueueKind;
+  /** Required for `credit_note`: the stored credit note to report. */
+  creditNoteId?: string;
+  /**
+   * Force a simplified document. A POS sale hands the customer a simplified
+   * receipt, so its ZATCA document is simplified whoever the buyer is.
+   */
+  simplified?: boolean;
+}
+
+export type EnqueueZatcaResult =
+  | { status: "skipped"; reason: "no_active_device" | "recovery_hold" | "no_database" }
+  | { status: "existing"; zatcaInvoiceId: string; uuid: string }
+  | { status: "enqueued"; zatcaInvoiceId: string; uuid: string; outboxId: string; icv: number }
+  | { status: "failed"; error: string };
+
+/**
+ * Creates the ZATCA document for an invoice or credit note that has just
+ * become final, and queues it for clearance or reporting.
+ *
+ * - No active device (the clinic has not onboarded Phase 2): skipped.
+ * - Already has a live (not rejected) document: returns it, so calling this
+ *   twice never creates a second document.
+ * - Otherwise the document is created inside `db` (the sale's own
+ *   transaction), so it exists exactly when the sale does.
+ *
+ * Never throws: a sale must not fail because its ZATCA document could not be
+ * signed. A failure is recorded as a dead-letter outbox row for operators and
+ * the invoice can be issued again from the ZATCA screen once fixed.
+ */
+export async function enqueueZatcaForInvoice(
+  db: any,
+  params: EnqueueZatcaParams
+): Promise<EnqueueZatcaResult> {
+  if (!db || typeof db.transaction !== "function" || typeof db.select !== "function") {
+    return { status: "skipped", reason: "no_database" };
+  }
+  let deviceId: string | undefined;
+  let documentType: IssueZatcaInvoiceInput["documentType"] =
+    params.kind === "credit_note" ? "credit_note" : "simplified";
+  try {
+    // A savepoint: whatever fails in here leaves the sale's transaction usable.
+    return await db.transaction(async (tx: any): Promise<EnqueueZatcaResult> => {
+      const [practice] = rowsOf(
+        await tx
+          .select({ recoveryHold: practices.recoveryHold })
+          .from(practices)
+          .where(eq(practices.id, params.practiceId))
+          .limit(1)
+      );
+      if (practice?.recoveryHold) return { status: "skipped", reason: "recovery_hold" };
+
+      const [device] = rowsOf(
+        await tx
+          .select()
+          .from(zatcaEgsUnits)
+          .where(
+            and(
+              eq(zatcaEgsUnits.practiceId, params.practiceId),
+              eq(zatcaEgsUnits.status, "active"),
+              isNull(zatcaEgsUnits.deletedAt)
+            )
+          )
+          .orderBy(asc(zatcaEgsUnits.createdAt))
+      ).filter(
+        (u: any) => u.practiceId === params.practiceId && u.status === "active" && !u.deletedAt
+      );
+      if (!device) return { status: "skipped", reason: "no_active_device" };
+      deviceId = device.id;
+
+      if (params.kind === "credit_note" && !params.creditNoteId) {
+        throw new Error("A credit note document needs the stored credit note.");
+      }
+
+      // Idempotency: one live document per invoice, and per credit note.
+      const sourceId = params.kind === "credit_note" ? params.creditNoteId! : params.invoiceId;
+      const { documents, live } = await findLiveZatcaDocument(tx, params);
+      if (live) {
+        return { status: "existing", zatcaInvoiceId: live.id, uuid: live.uuid };
+      }
+
+      if (params.kind === "invoice") {
+        let simplified = params.simplified;
+        if (simplified === undefined) {
+          const [invoice] = rowsOf(
+            await tx
+              .select({ clientId: invoices.clientId })
+              .from(invoices)
+              .where(
+                and(eq(invoices.id, params.invoiceId), eq(invoices.practiceId, params.practiceId))
+              )
+              .limit(1)
+          );
+          const [client] = invoice?.clientId
+            ? rowsOf(
+                await tx
+                  .select()
+                  .from(clients)
+                  .where(
+                    and(eq(clients.id, invoice.clientId), eq(clients.practiceId, params.practiceId))
+                  )
+                  .limit(1)
+              )
+            : [];
+          simplified = !clientHasVatNumber(client);
+        }
+        documentType = simplified ? "simplified" : "standard";
+      }
+
+      // The first document for a record takes the record's own id as its
+      // UUID: a concurrent duplicate then fails on the unique UUID instead of
+      // creating a second document. A re-issue after a rejection gets a new one.
+      const uuidTaken = documents.some((d: any) => d.uuid === sourceId);
+      const issued = await issueAndEnqueueZatcaInvoice(
+        {
+          practiceId: params.practiceId,
+          egsUnitId: device.id,
+          invoiceId: params.invoiceId,
+          documentType,
+          creditNoteId: params.creditNoteId,
+          uuid: uuidTaken ? undefined : sourceId,
+        },
+        { db: tx }
+      );
+      return {
+        status: "enqueued",
+        zatcaInvoiceId: issued.invoice.id,
+        uuid: issued.uuid,
+        outboxId: issued.outbox.id,
+        icv: issued.icv,
+      };
+    });
+  } catch (err: any) {
+    const error = String(err?.message ?? err).slice(0, 500);
+    // No invoice contents in logs: which clinic and record, and the error type.
+    console.error("[zatca] could not create the ZATCA document", {
+      practiceId: params.practiceId,
+      invoiceId: params.invoiceId,
+      kind: params.kind,
+      error: err?.name ?? "Error",
+    });
+    if (deviceId) {
+      await recordZatcaIssueFailure(db, params, deviceId, documentType, error);
+    }
+    return { status: "failed", error };
+  }
+}
+
+/**
+ * Leaves a visible trace of a document that could not be created: a
+ * dead-letter outbox row (never sent; there is no document) and an ops alert.
+ */
+async function recordZatcaIssueFailure(
+  db: any,
+  params: EnqueueZatcaParams,
+  egsUnitId: string,
+  documentType: string,
+  error: string
+) {
+  try {
+    await db.transaction(async (tx: any) => {
+      await tx.insert(zatcaOutbox).values({
+        id: randomUUID(),
+        practiceId: params.practiceId,
+        egsUnitId,
+        invoiceId: params.invoiceId,
+        zatcaInvoiceId: null,
+        documentType,
+        payload: JSON.stringify({
+          issueFailed: true,
+          kind: params.kind,
+          ...(params.creditNoteId ? { creditNoteId: params.creditNoteId } : {}),
+        }),
+        status: "dead_letter" as ZatcaOutboxStatus,
+        attemptCount: 0,
+        maxAttempts: ZATCA_MAX_ATTEMPTS,
+        nextRetryAt: null,
+        lastError: `Could not create the ZATCA document: ${error}`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    });
+  } catch (recordErr: any) {
+    console.error("[zatca] could not record the ZATCA issue failure", {
+      practiceId: params.practiceId,
+      invoiceId: params.invoiceId,
+      error: recordErr?.name ?? "Error",
+    });
+  }
+  void alertOps(
+    "ZATCA document could not be created",
+    [
+      `practice: ${params.practiceId}`,
+      `invoice: ${params.invoiceId}`,
+      `kind: ${params.kind}`,
+      `error: ${error.slice(0, 300)}`,
+    ].join("\n")
+  ).catch(() => undefined);
 }
 
 // ============================================================================
@@ -1135,6 +1489,52 @@ export async function processZatcaOutboxJobs(
     failed,
     deadLetter,
     results,
+  };
+}
+
+/** Simplified documents must be reported within 24 hours of issue. */
+export const ZATCA_REPORTING_WARN_AFTER_HOURS = 20;
+
+export interface OverdueZatcaReport {
+  /** Simplified documents still unreported this long after issue. */
+  overdue: number;
+  /** Of those, the ones that crossed the line within the last `windowMinutes`. */
+  newlyOverdue: number;
+  oldestDeadline: Date | null;
+}
+
+/**
+ * Simplified documents (invoices and their notes) not yet reported to ZATCA
+ * {@link ZATCA_REPORTING_WARN_AFTER_HOURS} hours after issue, across all
+ * clinics. Run with system scope.
+ */
+export async function findOverdueZatcaReports(
+  db: any,
+  options: { windowMinutes?: number; warnAfterHours?: number } = {}
+): Promise<OverdueZatcaReport> {
+  const warnAfterHours = options.warnAfterHours ?? ZATCA_REPORTING_WARN_AFTER_HOURS;
+  // The deadline is issue + 24h, so "issued warnAfterHours ago" is a deadline
+  // within (24 - warnAfterHours) hours from now.
+  const leadSeconds = Math.round((24 - warnAfterHours) * 3600);
+  const windowSeconds = Math.round((options.windowMinutes ?? 10) * 60);
+  const result = await db.execute(sql`
+    SELECT
+      count(*)::int AS overdue,
+      count(*) FILTER (
+        WHERE reporting_deadline > now() + make_interval(secs => ${leadSeconds - windowSeconds})
+      )::int AS newly_overdue,
+      min(reporting_deadline) AS oldest_deadline
+    FROM zatca_invoices
+    WHERE deleted_at IS NULL
+      AND reporting_deadline IS NOT NULL
+      AND zatca_status = 'pending_clearance'
+      AND reporting_deadline <= now() + make_interval(secs => ${leadSeconds})
+  `);
+  const [row] = rowsFromExecute<Record<string, any>>(result);
+  return {
+    overdue: Number(row?.overdue ?? 0),
+    newlyOverdue: Number(row?.newly_overdue ?? 0),
+    oldestDeadline: row?.oldest_deadline ? new Date(row.oldest_deadline) : null,
   };
 }
 

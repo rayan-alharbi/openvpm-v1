@@ -20,12 +20,13 @@ const { processRefund } = await import("@/lib/pos/refund-engine");
 const { recordSaudiPayment } = await import("@/lib/billing/saudi-payments");
 const { loadFullSaudiInvoice } = await import("@/lib/billing/saudi-invoice-helpers");
 const { saudiBillingRouter } = await import("../routers/saudi-billing");
-const { issueAndEnqueueZatcaInvoice, onboardEgsDevice } = await import("@/lib/billing/zatca-outbox");
+const { issueAndEnqueueZatcaInvoice, onboardEgsDevice, findOverdueZatcaReports } = await import("@/lib/billing/zatca-outbox");
 const { decryptZatcaSecret, encryptZatcaSecret, isEncryptedZatcaSecret } = await import(
   "@/lib/billing/zatca-secrets"
 );
 const { ZatcaClient } = await import("@/lib/billing/zatca-client");
 const { computeInvoiceHash, generateZatcaKeyPair } = await import("@/lib/billing/zatca-crypto");
+const { parseZatcaUblXml } = await import("@/lib/billing/zatca-ubl");
 
 const VAT = "310987654300003";
 
@@ -111,6 +112,17 @@ describe("launch blockers (PostgreSQL)", () => {
     return billing(tx).issueInvoice({ invoiceId: draft.id });
   }
   const product = { productId: ids.product, productName: "Shampoo", taxCategory: "standard_15", inventoryTracked: true };
+  /** The seller details a ZATCA document needs beyond the practice name. */
+  const completeSeller = (tx: any) =>
+    tx
+      .update(schema.practices)
+      .set({
+        settings: {
+          crNumber: "1010010000",
+          nationalAddress: { streetName: "Olaya St", buildingNumber: "1234", district: "Olaya", city: "Riyadh", postalCode: "12211" },
+        },
+      })
+      .where(eq(schema.practices.id, ids.practice));
 
   describe("POS invoice lines", () => {
     it("stores every line in cart order, summing exactly to the invoice", () =>
@@ -431,8 +443,9 @@ describe("launch blockers (PostgreSQL)", () => {
 
     it("cannot use, or create a counter for, another clinic's device", () =>
       inTx(async (tx) => {
-        const theirs = await unit(tx, ids.other);
+        // Issued before the device exists, so it has no document yet.
         const inv = await issued(tx);
+        const theirs = await unit(tx, ids.other);
         await expect(issue(tx, theirs.id, inv.id)).rejects.toThrow(/EGS Unit not found/);
         expect(await tx.select().from(schema.zatcaEgsCounters).where(eq(schema.zatcaEgsCounters.egsUnitId, theirs.id))).toHaveLength(0);
       }));
@@ -447,14 +460,22 @@ describe("launch blockers (PostgreSQL)", () => {
         await expect(issue(tx, mine.id, foreign)).rejects.toThrow(/Invoice not found/);
       }));
 
-    it("a caller cannot override the device's VAT number, counter or hash chain", () =>
+    it("a caller cannot override the document's contents, VAT number, counter or hash chain", () =>
       inTx(async (tx) => {
-        const mine = await unit(tx, ids.practice);
+        // Issued before the device exists, so it has no document yet.
         const inv = await issued(tx);
+        const mine = await unit(tx, ids.practice);
+        // Document contents are no longer accepted from callers at all; stray
+        // fields are ignored and the stored invoice is what gets signed.
         const r = await issue(tx, mine.id, inv.id, {
-          ublInput: { icv: 999, pih: "forged", uuid: randomUUID(), supplier: { vatNumber: "399999999900003" } },
+          ublInput: {
+            icv: 999, pih: "forged", uuid: randomUUID(), supplier: { vatNumber: "399999999900003" },
+            lines: [{ name: "Forged line", quantity: 1, unitPrice: 1 }],
+          },
         });
         expect(r.icv).toBe(1);
+        expect(r.signedXml).toContain(">Exam<");
+        expect(r.signedXml).not.toContain("Forged line");
         expect(r.signedXml).toContain(VAT);
         expect(r.signedXml).not.toContain("399999999900003");
         expect(r.signedXml).not.toContain(">999<");
@@ -469,42 +490,48 @@ describe("launch blockers (PostgreSQL)", () => {
 
     it("refuses sample data outside the local environment", () =>
       inTx(async (tx) => {
-        const live = await unit(tx, ids.practice, { environment: "simulation" });
+        // Issued before the device exists, so it has no document yet.
         const inv = await issued(tx);
+        const live = await unit(tx, ids.practice, { environment: "simulation" });
         await expect(issue(tx, live.id, inv.id)).rejects.toThrow(
-          /Missing: total, VAT total, device certificate, line items, seller address, seller registration number, invoice number/,
+          /Missing: device certificate, seller address, seller registration number\./,
         );
       }));
 
     it("refuses ready-made XML outside the local environment", () =>
       inTx(async (tx) => {
-        const live = await unit(tx, ids.practice, { environment: "production" });
+        // Issued before the device exists, so it has no document yet.
         const inv = await issued(tx);
+        const live = await unit(tx, ids.practice, { environment: "production" });
         await expect(issue(tx, live.id, inv.id, { rawXml: "<Invoice/>" })).rejects.toThrow(/Raw XML/);
       }));
 
     it("refuses amounts that are not the invoice's, and drafts", () =>
       inTx(async (tx) => {
+        await completeSeller(tx);
         const live = await unit(tx, ids.practice, { environment: "simulation", productionCsid: "cert" });
-        const inv = await issued(tx);
-        const ublInput = (totalAmount: string, taxTotalAmount: string) => ({
-          totalAmount, taxTotalAmount, lines: [{}], supplier: { crn: "1", address: {} },
+        // An invoice whose stored total disagrees with its own lines.
+        const [bad] = await tx
+          .insert(schema.invoices)
+          .values({ practiceId: ids.practice, clientId: ids.client, invoiceNumber: "INV-BAD", total: "999.00", subtotal: "999.00", tax: "0.00" })
+          .returning();
+        await tx.insert(schema.invoiceItems).values({
+          invoiceId: bad.id, description: "Exam", itemType: "service", quantity: "1", unitPrice: "100.00", total: "115.00", taxCategory: "standard_15",
         });
-        const go = (id: string, total: string, tax: string) =>
-          issue(tx, live.id, id, { invoiceNumber: "INV-1", ublInput: ublInput(total, tax) });
-        await expect(go(inv.id, "10.00", "1.30")).rejects.toThrow(/do not match/);
-        await expect(go(inv.id, "115.00", "14.00")).rejects.toThrow(/do not match/);
+        await tx.update(schema.invoices).set({ status: "sent" }).where(eq(schema.invoices.id, bad.id));
+        await expect(issue(tx, live.id, bad.id)).rejects.toThrow(/do not match/);
         const draft = await billing(tx).createDraftInvoice({
           clientId: ids.client, lines: [{ description: "Exam", quantity: 1, unitPrice: "100.00" }],
         });
-        await expect(go(draft.id, "115.00", "15.00")).rejects.toThrow(/draft invoice cannot/);
+        await expect(issue(tx, live.id, draft.id, { invoiceNumber: "INV-1" })).rejects.toThrow(/draft invoice cannot/);
       }));
 
     it("a malformed encryption key does not stop a device that already works", () =>
       inTx(async (tx) => {
         vi.stubEnv("ZATCA_ENCRYPTION_KEY", "not-a-real-key");
-        const legacy = await unit(tx, ids.practice);
+        // Issued before the device exists, so it has no document yet.
         const inv = await issued(tx);
+        const legacy = await unit(tx, ids.practice);
         expect((await issue(tx, legacy.id, inv.id)).icv).toBe(1);
         vi.unstubAllEnvs();
       }));
@@ -512,6 +539,7 @@ describe("launch blockers (PostgreSQL)", () => {
     it("stores device secrets encrypted and can still sign with them", () =>
       withKey(() =>
         inTx(async (tx) => {
+          const inv = await issued(tx);
           const created = await onboardEgsDevice({
             practiceId: ids.practice, unitIdentifier: "EGS-ENC", otp: "123456", environment: "local", db: tx,
             zatcaClient: new ZatcaClient({ environment: "local" }),
@@ -521,7 +549,6 @@ describe("launch blockers (PostgreSQL)", () => {
             expect(isEncryptedZatcaSecret(value)).toBe(true);
           }
           expect(row.privateKeyEncrypted).not.toContain("PRIVATE KEY");
-          const inv = await issued(tx);
           expect((await issue(tx, row.id, inv.id)).signedXml).toContain("SignatureValue");
         }),
       ));
@@ -529,8 +556,9 @@ describe("launch blockers (PostgreSQL)", () => {
     it("encrypts a legacy plaintext key the first time it is used", () =>
       withKey(() =>
         inTx(async (tx) => {
-          const legacy = await unit(tx, ids.practice);
+          // Issued before the device exists, so it has no document yet.
           const inv = await issued(tx);
+          const legacy = await unit(tx, ids.practice);
           await issue(tx, legacy.id, inv.id);
           const [row] = await tx.select().from(schema.zatcaEgsUnits).where(eq(schema.zatcaEgsUnits.id, legacy.id));
           expect(isEncryptedZatcaSecret(row.privateKeyEncrypted)).toBe(true);
@@ -555,6 +583,153 @@ describe("launch blockers (PostgreSQL)", () => {
         expect(decryptZatcaSecret(sealed, ids.practice)).toBe("key");
         expect(() => decryptZatcaSecret(sealed, ids.other)).toThrow();
         expect(() => decryptZatcaSecret(`${sealed.slice(0, -2)}AA`, ids.practice)).toThrow();
+      }));
+  });
+
+  describe("ZATCA documents created when a sale becomes final", () => {
+    const keys = generateZatcaKeyPair();
+    const device = async (tx: any, patch: object = {}) =>
+      (
+        await tx
+          .insert(schema.zatcaEgsUnits)
+          .values({
+            practiceId: ids.practice, unitIdentifier: `EGS-${randomUUID().slice(0, 8)}`, solutionName: "OpenVPM", model: "POS",
+            serialNumber: randomUUID(), vatNumber: VAT, branchName: "Main", branchCity: "Riyadh",
+            privateKeyEncrypted: keys.privateKeyPem, publicKey: keys.publicKeyBase64, complianceCsid: "cert", productionCsid: "cert",
+            status: "active", environment: "simulation", ...patch,
+          })
+          .returning()
+      )[0];
+    const documentsFor = (tx: any, invoiceId: string) =>
+      tx.select().from(schema.zatcaInvoices).where(eq(schema.zatcaInvoices.invoiceId, invoiceId));
+    const jobsFor = (tx: any, invoiceId: string) =>
+      tx.select().from(schema.zatcaOutbox).where(eq(schema.zatcaOutbox.invoiceId, invoiceId));
+    const xmlLines = (xml: string) =>
+      parseZatcaUblXml(xml).lines.map((l) => [l.name, l.lineExtensionAmount, l.taxAmount]);
+
+    it("issuing an invoice queues one document built from the stored lines, once", () =>
+      inTx(async (tx) => {
+        await completeSeller(tx);
+        const unitRow = await device(tx);
+        const inv = await issued(tx);
+        const docs = await documentsFor(tx, inv.id);
+        expect(docs).toHaveLength(1);
+        expect(docs[0]).toMatchObject({ documentType: "simplified", subtype: "0200000", uuid: inv.id, icv: 1, egsUnitId: unitRow.id });
+        const jobs = await jobsFor(tx, inv.id);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0]).toMatchObject({ status: "pending", documentType: "simplified", zatcaInvoiceId: docs[0].id });
+        expect(JSON.parse(jobs[0].payload).endpoint).toBe("/invoices/reporting/single");
+        const stored = await lines(tx, inv.id);
+        expect(xmlLines(docs[0].signedXml)).toEqual(stored.map((l: any) => [l.description, (Number(l.total) - Number(l.taxAmount)).toFixed(2), l.taxAmount]));
+        const parsed = parseZatcaUblXml(docs[0].originalXml);
+        expect(parsed.id).toBe(inv.invoiceNumber);
+        expect(parsed.legalMonetaryTotal.taxInclusiveAmount).toBe("115.00");
+        expect(parsed.supplier).toMatchObject({ name: "Clinic", vatNumber: VAT, crn: "1010010000" });
+        expect(parsed.supplier.address).toMatchObject({ streetName: "Olaya St", buildingNumber: "1234", postalZone: "12211" });
+
+        // Issuing again (a retry) neither re-signs nor queues another.
+        await billing(tx).issueInvoice({ invoiceId: inv.id });
+        expect(await documentsFor(tx, inv.id)).toHaveLength(1);
+        expect(await jobsFor(tx, inv.id)).toHaveLength(1);
+        // And the manual route will not create a second document either.
+        await expect(
+          issueAndEnqueueZatcaInvoice({ practiceId: ids.practice, egsUnitId: unitRow.id, invoiceId: inv.id, documentType: "simplified" }, { db: tx }),
+        ).rejects.toThrow(/already has a ZATCA document/);
+      }));
+
+    it("a clinic without an active device issues invoices as before, with no document", () =>
+      inTx(async (tx) => {
+        await device(tx, { status: "revoked" });
+        const inv = await issued(tx);
+        expect(inv.status).toBe("issued");
+        expect(await documentsFor(tx, inv.id)).toHaveLength(0);
+        expect(await jobsFor(tx, inv.id)).toHaveLength(0);
+      }));
+
+    it("a POS sale queues one simplified document matching the receipt", () =>
+      inTx(async (tx) => {
+        await completeSeller(tx);
+        await device(tx);
+        const result = await checkout(
+          tx,
+          [
+            { ...product, quantity: 3, unitPriceSar: "0.10" },
+            { productId: "SRV-EXAM", productName: "Exam", quantity: 1, unitPriceSar: "115.00", taxCategory: "standard_15", isTaxInclusive: true, inventoryTracked: false, lineDiscountHalalas: 1000 },
+            { productId: randomUUID(), productName: "Vaccine", quantity: 1, unitPriceSar: "20.00", taxCategory: "zero_rated", inventoryTracked: false },
+          ],
+          12535,
+        );
+        const docs = await documentsFor(tx, result.invoiceId);
+        expect(docs).toHaveLength(1);
+        expect(docs[0]).toMatchObject({ documentType: "simplified", uuid: result.invoiceId });
+        expect(xmlLines(docs[0].signedXml)).toEqual([
+          ["Shampoo", "0.30", "0.05"],
+          ["Exam", "91.30", "13.70"],
+          ["Vaccine", "20.00", "0.00"],
+        ]);
+        const parsed = parseZatcaUblXml(docs[0].signedXml);
+        expect(parsed.legalMonetaryTotal.taxInclusiveAmount).toBe(result.totals.totalSar);
+        expect(parsed.taxTotal.totalTaxAmount).toBe(result.totals.taxAmountSar);
+        expect(await jobsFor(tx, result.invoiceId)).toHaveLength(1);
+      }));
+
+    it("a credit note queues its own document, referencing the invoice", () =>
+      inTx(async (tx) => {
+        await completeSeller(tx);
+        await device(tx);
+        const inv = await issued(tx);
+        const { creditNote } = await credit(tx, inv.id, "23.00");
+        const docs = await documentsFor(tx, inv.id);
+        expect(docs).toHaveLength(2);
+        const note = docs.find((d: any) => d.documentType === "credit_note")!;
+        expect(note).toMatchObject({ uuid: creditNote.id, subtype: "0200000", icv: 2 });
+        const parsed = parseZatcaUblXml(note.originalXml);
+        expect(parsed.invoiceTypeCode).toBe("381");
+        expect(parsed.id).toBe(creditNote.creditNoteNumber);
+        expect(parsed.billingReference?.originalInvoiceNumber).toBe(inv.invoiceNumber);
+        expect(parsed.legalMonetaryTotal.taxInclusiveAmount).toBe("23.00");
+        const job = (await jobsFor(tx, inv.id)).find((j: any) => j.zatcaInvoiceId === note.id)!;
+        // A simplified invoice's credit note is reported, not cleared.
+        expect(job.documentType).toBe("simplified_credit_note");
+        expect(JSON.parse(job.payload)).toMatchObject({ endpoint: "/invoices/reporting/single", creditNoteId: creditNote.id });
+      }));
+
+    it("a document that cannot be built does not stop the sale, and is recorded", () =>
+      inTx(async (tx) => {
+        // No national address or CR number on file.
+        await device(tx);
+        const inv = await issued(tx);
+        expect(inv.status).toBe("issued");
+        expect(await documentsFor(tx, inv.id)).toHaveLength(0);
+        const jobs = await jobsFor(tx, inv.id);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0]).toMatchObject({ status: "dead_letter", zatcaInvoiceId: null });
+        expect(jobs[0].lastError).toMatch(/seller address, seller registration number/);
+        // The sale's own transaction is still usable.
+        expect((await read(tx, inv.id)).status).toBe("issued");
+      }));
+
+    it("finds simplified documents still unreported 20 hours after issue", () =>
+      inTx(async (tx) => {
+        await completeSeller(tx);
+        await device(tx);
+        const before = await findOverdueZatcaReports(tx);
+        const hours = (h: number) => new Date(Date.now() + h * 3600_000);
+        const doc = async (deadline: Date, zatcaStatus: string) => {
+          const inv = await issued(tx);
+          await tx
+            .update(schema.zatcaInvoices)
+            .set({ reportingDeadline: deadline, zatcaStatus })
+            .where(eq(schema.zatcaInvoices.invoiceId, inv.id));
+        };
+        await doc(hours(3.95), "pending_clearance"); // issued ~20h03m ago: newly overdue
+        await doc(hours(1), "pending_clearance"); // issued 23h ago: overdue for a while
+        await doc(hours(1), "reported"); // delivered: fine
+        await doc(hours(12), "pending_clearance"); // issued 12h ago: not yet
+        const after = await findOverdueZatcaReports(tx);
+        expect(after.overdue - before.overdue).toBe(2);
+        expect(after.newlyOverdue - before.newlyOverdue).toBe(1);
+        expect(after.oldestDeadline).not.toBeNull();
       }));
   });
 });

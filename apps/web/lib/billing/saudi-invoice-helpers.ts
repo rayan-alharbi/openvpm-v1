@@ -308,99 +308,10 @@ export async function loadFullSaudiInvoice(
   let tlvData: any = null;
 
   try {
-    const practiceSettings = practice?.settings || {};
-    const rawVatNumber = practice?.vatNumber || practiceSettings?.vatNumber;
-    const isExplicitlyUnregistered =
-      practiceSettings?.taxRegistrationStatus === "unregistered";
-    const hasValidVat = isValidSaudiVatNumber(rawVatNumber);
-    const isTaxRegistered = !isExplicitlyUnregistered && hasValidVat;
-    const taxRegStatus = isTaxRegistered ? "registered" : "unregistered";
-
-    if (lines.length > 0) {
-      const snapshotLines: SaudiSnapshotLineItemInput[] = lines.map((l: any) => ({
-        id: l.id,
-        itemCode: l.itemId || l.itemCode,
-        description: l.description,
-        arabicDescription: l.arabicDescription || null,
-        itemType: l.itemType || "service",
-        quantity: Number(l.quantity) || 1,
-        unitPriceSar: String(l.unitPrice),
-        isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
-        taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
-        discount:
-          l.discount && Number(l.discount) > 0
-            ? { type: "fixed" as const, amountSar: String(l.discount) }
-            : undefined,
-        productBarcode:
-          l.productBarcode ||
-          (l.barcode ? { code: l.barcode, type: "code128" as const } : undefined),
-      }));
-
-      let docType: "simplified_tax_invoice" | "tax_invoice" | "credit_note" =
-        "simplified_tax_invoice";
-      if (String(invoice.total).startsWith("-") || invoice.status === "credited") {
-        docType = "credit_note";
-      } else if (client?.vatNumber && isValidSaudiVatNumber(client.vatNumber)) {
-        docType = "tax_invoice";
-      }
-
-      snapshot = createSaudiInvoiceSnapshot({
-        snapshotId: invoice.id,
-        documentType: docType,
-        invoiceNumber: invoice.invoiceNumber || "DRAFT",
-        status:
-          invoice.status === "issued" ||
-          invoice.status === "partially_paid" ||
-          invoice.status === "paid" ||
-          invoice.status === "credited"
-            ? invoice.status
-            : "issued",
-        currency: invoice.currency || "SAR",
-        issuedAt: invoice.issueDate || invoice.createdAt || new Date(),
-        dueDate: invoice.dueDate || undefined,
-        seller: {
-          nameEn: practice?.name || "Clinic",
-          nameAr:
-            practiceSettings?.arabicName ||
-            practiceSettings?.nameAr ||
-            practice?.name ||
-            "عيادة بيطرية",
-          vatNumber: isTaxRegistered ? rawVatNumber : undefined,
-          crNumber: practiceSettings?.crNumber || undefined,
-          taxRegistrationStatus: taxRegStatus,
-          eInvoicePhase:
-            practiceSettings?.eInvoicePhase ||
-            (isTaxRegistered ? "phase_1" : "not_registered"),
-          branchName: practiceSettings?.branchName || undefined,
-          address: {
-            formattedAddress: practice?.address || undefined,
-            countryCode: practice?.country || "SA",
-          },
-          phone: practice?.phone || undefined,
-          email: practice?.email || undefined,
-        },
-        buyer: client
-          ? {
-              name: client.name,
-              arabicName: client.arabicName || undefined,
-              vatNumber: client.vatNumber || undefined,
-              crNumber: client.crNumber || undefined,
-              buyerType: client.vatNumber ? "business" : "individual",
-              address: {
-                formattedAddress: client.address || undefined,
-              },
-              phone: client.phone || undefined,
-              email: client.email || undefined,
-            }
-          : undefined,
-        lines: snapshotLines,
-        isTaxInclusive: invoice.isTaxInclusive,
-      });
-
-      if (invoice.status !== "draft" && snapshot.zatcaQrPayload) {
-        zatcaQrPayload = snapshot.zatcaQrPayload;
-        tlvData = decodeZatcaTlv(zatcaQrPayload);
-      }
+    snapshot = buildSaudiInvoiceSnapshot({ invoice, practice, client, lines });
+    if (snapshot && invoice.status !== "draft" && snapshot.zatcaQrPayload) {
+      zatcaQrPayload = snapshot.zatcaQrPayload;
+      tlvData = decodeZatcaTlv(zatcaQrPayload);
     }
   } catch (e) {
     console.warn("Could not generate snapshot for invoice:", e);
@@ -424,4 +335,110 @@ export async function loadFullSaudiInvoice(
     zatcaQrPayload,
     tlvData,
   };
+}
+
+/**
+ * The immutable snapshot of a stored invoice: its seller, buyer, lines and
+ * totals as the clinic issued them. Shared by the invoice view and by the
+ * ZATCA document builder, so both describe the same sale. Returns null for an
+ * invoice without lines; throws when the stored data cannot form a valid
+ * snapshot (for example a B2B buyer without an address).
+ */
+export function buildSaudiInvoiceSnapshot(params: {
+  invoice: any;
+  practice: any;
+  client: any;
+  lines: any[];
+}): SaudiInvoiceSnapshot | null {
+  const { invoice, practice, client, lines } = params;
+  const practiceSettings = practice?.settings || {};
+  const rawVatNumber = practice?.vatNumber || practiceSettings?.vatNumber;
+  const isExplicitlyUnregistered =
+    practiceSettings?.taxRegistrationStatus === "unregistered";
+  const hasValidVat = isValidSaudiVatNumber(rawVatNumber);
+  const isTaxRegistered = !isExplicitlyUnregistered && hasValidVat;
+  const taxRegStatus = isTaxRegistered ? "registered" : "unregistered";
+
+  if (lines.length > 0) {
+    const snapshotLines: SaudiSnapshotLineItemInput[] = lines.map((l: any) => ({
+      id: l.id,
+      itemCode: l.itemId || l.itemCode,
+      description: l.description,
+      arabicDescription: l.arabicDescription || null,
+      itemType: l.itemType || "service",
+      quantity: Number(l.quantity) || 1,
+      unitPriceSar: String(l.unitPrice),
+      isTaxInclusive: l.isTaxInclusive ?? invoice.isTaxInclusive,
+      taxCategory: (l.taxCategory as SaudiTaxCategory) || "standard_15",
+      discount:
+        l.discount && Number(l.discount) > 0
+          ? { type: "fixed" as const, amountSar: String(l.discount) }
+          : undefined,
+      productBarcode:
+        l.productBarcode ||
+        (l.barcode ? { code: l.barcode, type: "code128" as const } : undefined),
+    }));
+
+    let docType: "simplified_tax_invoice" | "tax_invoice" | "credit_note" =
+      "simplified_tax_invoice";
+    if (String(invoice.total).startsWith("-") || invoice.status === "credited") {
+      docType = "credit_note";
+    } else if (client?.vatNumber && isValidSaudiVatNumber(client.vatNumber)) {
+      docType = "tax_invoice";
+    }
+
+    return createSaudiInvoiceSnapshot({
+      snapshotId: invoice.id,
+      documentType: docType,
+      invoiceNumber: invoice.invoiceNumber || "DRAFT",
+      status:
+        invoice.status === "issued" ||
+        invoice.status === "partially_paid" ||
+        invoice.status === "paid" ||
+        invoice.status === "credited"
+          ? invoice.status
+          : "issued",
+      currency: invoice.currency || "SAR",
+      issuedAt: invoice.issueDate || invoice.createdAt || new Date(),
+      dueDate: invoice.dueDate || undefined,
+      seller: {
+        nameEn: practice?.name || "Clinic",
+        nameAr:
+          practiceSettings?.arabicName ||
+          practiceSettings?.nameAr ||
+          practice?.name ||
+          "عيادة بيطرية",
+        vatNumber: isTaxRegistered ? rawVatNumber : undefined,
+        crNumber: practiceSettings?.crNumber || undefined,
+        taxRegistrationStatus: taxRegStatus,
+        eInvoicePhase:
+          practiceSettings?.eInvoicePhase ||
+          (isTaxRegistered ? "phase_1" : "not_registered"),
+        branchName: practiceSettings?.branchName || undefined,
+        address: {
+          formattedAddress: practice?.address || undefined,
+          countryCode: practice?.country || "SA",
+        },
+        phone: practice?.phone || undefined,
+        email: practice?.email || undefined,
+      },
+      buyer: client
+        ? {
+            name: client.name,
+            arabicName: client.arabicName || undefined,
+            vatNumber: client.vatNumber || undefined,
+            crNumber: client.crNumber || undefined,
+            buyerType: client.vatNumber ? "business" : "individual",
+            address: {
+              formattedAddress: client.address || undefined,
+            },
+            phone: client.phone || undefined,
+            email: client.email || undefined,
+          }
+        : undefined,
+      lines: snapshotLines,
+      isTaxInclusive: invoice.isTaxInclusive,
+    });
+  }
+  return null;
 }

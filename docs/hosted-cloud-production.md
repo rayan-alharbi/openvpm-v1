@@ -835,6 +835,26 @@ subscription endpoints. OpenVPM de-duplicates it per endpoint, so both webhook
 endpoints must remain configured; each handler ignores sessions that belong to
 the other billing surface.
 
+## ZATCA Outbox
+
+Issuing a Saudi invoice, completing a POS sale, or raising a credit note
+creates its ZATCA document in the same transaction when the clinic has an
+active ZATCA device; clinics without one are unaffected. The every-five-minute
+`/api/cron/zatca-outbox` job then sends queued documents for every clinic:
+clearance for standard (B2B) documents, reporting for simplified (B2C) ones,
+which ZATCA expects within 24 hours of the sale. Each run handles up to 50
+documents in batches of 10, each batch in its own transaction; overlapping
+runs take different documents, so the job is safe to run in parallel and to
+re-run. It alerts ops when a document is dead-lettered and when a simplified
+document is still unreported 20 hours after issue. Self-hosted Docker installs
+run the same job from `docker/cron/crontab`.
+
+A document can only be signed once the clinic's seller details are complete:
+the CR number (`settings.crNumber`) and national address
+(`settings.nationalAddress`: `streetName`, `buildingNumber`, `district`, `city`,
+`postalCode`). Until then a sale still completes, a dead-letter outbox row
+records what is missing, and ops are alerted.
+
 ## Health Check
 
 Use:
@@ -864,7 +884,8 @@ set job-specific URLs (`CRON_HEARTBEAT_REMINDERS_URL`,
 `CRON_HEARTBEAT_SMS_OPERATIONS_URL`,
 `CRON_HEARTBEAT_SMS_PROVIDER_EVENTS_URL`,
 `CRON_HEARTBEAT_CONVERSION_RECONCILE_URL`,
-`CRON_HEARTBEAT_PRESCRIPTION_EXPIRY_URL`) when your external monitor expects one URL
+`CRON_HEARTBEAT_PRESCRIPTION_EXPIRY_URL`,
+`CRON_HEARTBEAT_ZATCA_OUTBOX_URL`) when your external monitor expects one URL
 per scheduled job. URL templates may include `{job}` and `{status}` tokens.
 
 ## Demo Mode
