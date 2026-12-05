@@ -52,6 +52,7 @@ import {
   invoiceBalanceCents,
   moneyToCents,
 } from "@/lib/billing/invoice-balance";
+import { invoiceIssueDateOnFinalise } from "@/lib/billing/clinic-invoice-finalise";
 import { canTransitionAppointmentStatus } from "@/lib/scheduling/appointment-status";
 import { formatDateInputForTimeZone } from "@/lib/date-input";
 import { clinicalDateInput } from "@/lib/records/clinical-inputs";
@@ -2386,7 +2387,11 @@ export const encountersRouter = createRouter({
 
             const [finalizedInvoice] = await tx
               .update(invoices)
-              .set({ status: "paid", updatedAt: new Date() })
+              .set({
+                status: "paid",
+                issueDate: invoiceIssueDateOnFinalise(),
+                updatedAt: new Date(),
+              })
               .where(
                 and(
                   eq(invoices.id, invoice.id),
@@ -2472,7 +2477,11 @@ export const encountersRouter = createRouter({
 
             const [presentedInvoice] = await tx
               .update(invoices)
-              .set({ status: "sent", dueDate: invoiceDueDate })
+              .set({
+                status: "sent",
+                dueDate: invoiceDueDate,
+                issueDate: invoiceIssueDateOnFinalise(),
+              })
               .where(
                 and(
                   eq(invoices.id, invoice.id),

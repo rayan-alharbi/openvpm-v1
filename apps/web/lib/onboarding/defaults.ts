@@ -484,6 +484,7 @@ export async function seedDemoData(
         clientId: insertedClients[cfg.clientIdx]!.id,
         patientId: insertedPatients[cfg.patientIdx]!.id,
         status: cfg.status,
+        issueDate: new Date(),
         subtotal: centsToMoney(totals.subtotalCents),
         tax: centsToMoney(totals.taxCents),
         total: centsToMoney(totals.totalCents),

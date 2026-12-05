@@ -28,10 +28,12 @@
  */
 
 import { z } from "zod";
-import { and, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   invoices as invoicesTable,
   invoiceItems as invoiceItemsTable,
+  invoiceAdjustments as invoiceAdjustmentsTable,
+  payments as corePaymentsTable,
   saudiPaymentLedger as saudiPaymentLedgerTable,
   saudiCreditNotes as saudiCreditNotesTable,
   practices as practicesTable,
@@ -82,6 +84,8 @@ export interface SaudiPaymentLedgerRecord {
   receivedBy?: string | null;
   receivedAt: Date | string | number;
   notes?: string | null;
+  /** Where the record came from. Unset means the Saudi payment ledger. */
+  source?: "saudi_ledger" | "clinic_billing";
 }
 
 export interface SaudiInvoiceRecord {
@@ -92,6 +96,8 @@ export interface SaudiInvoiceRecord {
   taxHalalas: number;
   totalHalalas: number;
   paidAmountHalalas?: number;
+  /** Credits and write-offs applied to the invoice (incl. standalone credit notes). */
+  adjustedHalalas?: number;
   discountHalalas?: number; // POS discounts
   currency?: string; // defaults to "SAR"
   exchangeRate?: number;
@@ -613,6 +619,101 @@ export function verifyPaymentLedgerParity(
 }
 
 // ---------------------------------------------------------------------------
+// Invoice balance & clinic-billing payments
+// ---------------------------------------------------------------------------
+
+/**
+ * What is still owed on one invoice: total less paid less applied credits and
+ * write-offs, never below zero. Standalone Saudi credit notes are recorded as
+ * invoice adjustments, so they are already included here. A credit note issued
+ * with a POS refund is not: the money went back to the client, so what the
+ * client owes did not change.
+ */
+export function invoiceOutstandingHalalas(
+  invoice: Pick<SaudiInvoiceRecord, "totalHalalas" | "paidAmountHalalas" | "adjustedHalalas">
+): number {
+  return Math.max(
+    0,
+    invoice.totalHalalas - (invoice.paidAmountHalalas ?? 0) - (invoice.adjustedHalalas ?? 0)
+  );
+}
+
+/** A row of the core `payments` table (clinic billing, card checkout, offline field). */
+export interface ClinicBillingPaymentRow {
+  id: string;
+  invoiceId: string;
+  amount: string; // decimal SAR; refunds are stored as negative rows
+  method: string;
+  externalId: string | null;
+  receivedBy?: string | null;
+  receivedAt: Date | string | number;
+  notes?: string | null;
+}
+
+const CLINIC_BILLING_METHODS: Record<string, SaudiPaymentMethod> = {
+  cash: "cash",
+  credit_card: "credit_card",
+  debit_card: "debit_card",
+  online: "electronic_provider",
+};
+
+/** Map a clinic-billing payment row onto the report's payment record shape. */
+export function clinicBillingPaymentToRecord(
+  row: ClinicBillingPaymentRow,
+  practiceId: string
+): SaudiPaymentLedgerRecord {
+  const amount = String(row.amount ?? "0").trim();
+  const isRefund = amount.startsWith("-");
+  return {
+    id: row.id,
+    practiceId,
+    invoiceId: row.invoiceId,
+    creditNoteId: null,
+    idempotencyKey: row.externalId ?? `payment:${row.id}`,
+    amountHalalas: sarToHalalas(isRefund ? amount.slice(1) : amount),
+    currency: "SAR",
+    method: CLINIC_BILLING_METHODS[row.method] ?? row.method,
+    status: isRefund ? "refunded" : "succeeded",
+    isRefund,
+    refundReason: null,
+    refundedPaymentId: null,
+    transactionRef: null,
+    receivedBy: row.receivedBy ?? null,
+    receivedAt: row.receivedAt,
+    notes: row.notes ?? null,
+    source: "clinic_billing",
+  };
+}
+
+/**
+ * Receipts and refunds from both payment ledgers. A payment present in both
+ * (same invoice, and the same id or operation key) counts once, from the core
+ * `payments` row: the rule the accounts-receivable summary uses.
+ */
+export function mergeClinicBillingPayments(
+  ledgerPayments: readonly SaudiPaymentLedgerRecord[],
+  clinicBillingPayments: readonly ClinicBillingPaymentRow[],
+  practiceId: string
+): SaudiPaymentLedgerRecord[] {
+  const dashboardKey = (key: string) => `dashboard-payment:${practiceId}:${key}`;
+  const ledgerOnly = ledgerPayments.filter(
+    (entry) =>
+      !clinicBillingPayments.some(
+        (p) =>
+          p.invoiceId === entry.invoiceId &&
+          (p.id === entry.id ||
+            (p.externalId !== null &&
+              (p.externalId === entry.idempotencyKey ||
+                p.externalId === dashboardKey(entry.idempotencyKey))))
+      )
+  );
+  return [
+    ...ledgerOnly,
+    ...clinicBillingPayments.map((row) => clinicBillingPaymentToRecord(row, practiceId)),
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Daily Financial Close Calculation
 // ---------------------------------------------------------------------------
 
@@ -720,6 +821,7 @@ export function calculateDailyFinancialClose(
     let salesTotalHalalas = 0;
     let discountsHalalas = 0;
     let paidAmountHalalas = 0;
+    let outstandingBalanceHalalas = 0;
 
     for (const inv of currInvoices) {
       salesSubtotalHalalas += inv.subtotalHalalas;
@@ -727,9 +829,8 @@ export function calculateDailyFinancialClose(
       salesTotalHalalas += inv.totalHalalas;
       discountsHalalas += inv.discountHalalas ?? 0;
       paidAmountHalalas += inv.paidAmountHalalas ?? 0;
+      outstandingBalanceHalalas += invoiceOutstandingHalalas(inv);
     }
-
-    const outstandingBalanceHalalas = Math.max(0, salesTotalHalalas - paidAmountHalalas);
 
     // Receipts & method breakdown
     const methodMap = new Map<
@@ -1105,6 +1206,9 @@ export type FinancialReportQueryInput = z.input<NonNullable<typeof financialRepo
  * - Phase 1b: Query line item discounts grouped by invoice.
  * - Phase 2: Query distinct payment ledger entries in date range.
  * - Phase 3: Query distinct credit notes in date range.
+ * - Phase 3b: Query applied credits and write-offs grouped by invoice.
+ * - Phase 3c: Query clinic-billing payments (core `payments`) and merge them
+ *   with the Saudi ledger, counting a payment present in both once.
  * - Phase 4: Pass decoupled record arrays into calculateDailyFinancialClose.
  */
 export async function generateFinancialReport(
@@ -1153,6 +1257,7 @@ export async function generateFinancialReport(
         isNull(invoicesTable.deletedAt),
         eq(invoicesTable.isEstimate, false),
         ne(invoicesTable.status, "void"),
+        ne(invoicesTable.status, "draft"),
         gte(invoicesTable.issueDate, rangeStart),
         lt(invoicesTable.issueDate, rangeEndExclusive)
       )
@@ -1289,13 +1394,82 @@ export async function generateFinancialReport(
     issueDate: r.issueDate,
   }));
 
+  // Phase 3b: Applied credits and write-offs per invoice (grouped, no JOIN)
+  if (invoiceIds.length > 0) {
+    const adjustmentRows = await db
+      .select({
+        invoiceId: invoiceAdjustmentsTable.invoiceId,
+        totalAdjusted: sql<string>`coalesce(sum(${invoiceAdjustmentsTable.amount}::numeric), 0)`,
+      })
+      .from(invoiceAdjustmentsTable)
+      .where(
+        and(
+          inArray(invoiceAdjustmentsTable.invoiceId, invoiceIds),
+          isNull(invoiceAdjustmentsTable.deletedAt)
+        )
+      )
+      .groupBy(invoiceAdjustmentsTable.invoiceId);
+
+    const adjustedByInvoice = new Map<string, number>();
+    for (const a of adjustmentRows ?? []) {
+      adjustedByInvoice.set(a.invoiceId, sarToHalalas(a.totalAdjusted ?? "0"));
+    }
+    for (const inv of mappedInvoices) {
+      inv.adjustedHalalas = adjustedByInvoice.get(inv.id) ?? 0;
+    }
+  }
+
+  // Phase 3c: Clinic-billing payments and refunds (core `payments` table:
+  // dashboard billing, card checkout, offline field visits). Rows outside the
+  // range are also read for invoices that have ledger entries, so a ledger
+  // entry mirrored by an older core row is still recognised as the same
+  // payment; the calculation keeps only rows received in range.
+  const ledgerInvoiceIds = Array.from(new Set(mappedPayments.map((p) => p.invoiceId)));
+  const receivedInRange = and(
+    gte(corePaymentsTable.receivedAt, rangeStart),
+    lt(corePaymentsTable.receivedAt, rangeEndExclusive)
+  );
+  const corePaymentRows: ClinicBillingPaymentRow[] = await db
+    .select({
+      id: corePaymentsTable.id,
+      invoiceId: corePaymentsTable.invoiceId,
+      amount: corePaymentsTable.amount,
+      method: corePaymentsTable.method,
+      externalId: corePaymentsTable.externalId,
+      receivedBy: corePaymentsTable.receivedBy,
+      receivedAt: corePaymentsTable.receivedAt,
+      notes: corePaymentsTable.notes,
+    })
+    .from(corePaymentsTable)
+    .where(
+      and(
+        isNull(corePaymentsTable.deletedAt),
+        practicePredicate,
+        sql`exists (
+          select 1 from ${invoicesTable}
+          where ${invoicesTable.id} = ${corePaymentsTable.invoiceId}
+            and ${invoicesTable.practiceId} = ${input.practiceId}
+            and ${invoicesTable.deletedAt} is null
+        )`,
+        ledgerInvoiceIds.length > 0
+          ? or(receivedInRange, inArray(corePaymentsTable.invoiceId, ledgerInvoiceIds))
+          : receivedInRange
+      )
+    );
+
+  const allPayments = mergeClinicBillingPayments(
+    mappedPayments,
+    corePaymentRows ?? [],
+    input.practiceId
+  );
+
   // Phase 4: Pass decoupled datasets into pure calculation engine
   return calculateDailyFinancialClose({
     practiceId: input.practiceId,
     startDate,
     endDate,
     invoices: mappedInvoices,
-    payments: mappedPayments,
+    payments: allPayments,
     creditNotes: mappedCreditNotes,
     declaredRegisterTotalHalalas: input.declaredRegisterTotalHalalas,
     rejectMixedCurrency: input.rejectMixedCurrency,

@@ -739,6 +739,7 @@ describe("encounter closeout safety", () => {
     expect(updateSet).toHaveBeenNthCalledWith(1, {
       status: "sent",
       dueDate: invoiceDueDate,
+      issueDate: expect.anything(),
     });
     expect(updateSet).toHaveBeenNthCalledWith(
       2,

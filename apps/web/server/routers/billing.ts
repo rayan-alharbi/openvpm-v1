@@ -47,6 +47,10 @@ import {
   InvoiceTaxCalculationError,
 } from "@/lib/billing/invoice-tax";
 import {
+  allocateClinicInvoiceLineTax,
+  invoiceIssueDateOnFinalise,
+} from "@/lib/billing/clinic-invoice-finalise";
+import {
   STRIPE_CONNECT_PROVIDER,
   stripeConnectAccountState,
   stripeConnectApplicationFeeAmount,
@@ -1125,6 +1129,28 @@ function invoiceLineTaxable(
   return taxable;
 }
 
+/** Per-line tax snapshot matching the header tax from `invoiceLineTaxTotals`. */
+function clinicLineTax(
+  items: readonly (Pick<
+    InvoiceLineInput,
+    "itemType" | "itemId" | "quantity" | "unitPrice"
+  > & {
+    taxable?: boolean;
+  })[],
+  invoiceTaxCents: number,
+  taxRatePercent: string,
+  taxabilityByReference: ReadonlyMap<string, boolean>,
+) {
+  return allocateClinicInvoiceLineTax(
+    items.map((item) => ({
+      lineTotalCents: quantityLineTotalCents(moneyToCents(item.unitPrice), item.quantity),
+      taxable: invoiceLineTaxable(item, taxabilityByReference),
+    })),
+    invoiceTaxCents,
+    taxRatePercent,
+  );
+}
+
 function invoiceLineTaxTotals(
   items: readonly (Pick<
     InvoiceLineInput,
@@ -2054,6 +2080,11 @@ export const billingRouter = createRouter({
           taxable: sourceProduct.taxable ?? true,
         };
         let invoiceId: string;
+        let newLineTax: ReturnType<typeof allocateClinicInvoiceLineTax>[number];
+        let existingLineTaxUpdates: {
+          id: string;
+          fields: ReturnType<typeof allocateClinicInvoiceLineTax>[number];
+        }[] = [];
         const [existingVisitInvoice] = source.appointmentId
           ? await tx
               .select({
@@ -2100,11 +2131,16 @@ export const billingRouter = createRouter({
           }
           const currentItems = await tx
             .select({
+              id: invoiceItems.id,
               itemType: invoiceItems.itemType,
               itemId: invoiceItems.itemId,
               quantity: invoiceItems.quantity,
               unitPrice: invoiceItems.unitPrice,
               taxable: invoiceItems.taxable,
+              taxCategory: invoiceItems.taxCategory,
+              taxRate: invoiceItems.taxRate,
+              taxAmount: invoiceItems.taxAmount,
+              grossAmount: invoiceItems.grossAmount,
             })
             .from(invoiceItems)
             .where(
@@ -2118,6 +2154,27 @@ export const billingRouter = createRouter({
             [...currentItems, newLine],
             practice.taxRatePercent ?? "8.00",
           );
+          const lineTax = allocateClinicInvoiceLineTax(
+            [...currentItems, newLine].map((line) => ({
+              lineTotalCents: quantityLineTotalCents(
+                moneyToCents(line.unitPrice),
+                line.quantity,
+              ),
+              taxable: line.taxable ?? true,
+            })),
+            totals.taxCents,
+            practice.taxRatePercent ?? "8.00",
+          );
+          newLineTax = lineTax[currentItems.length]!;
+          existingLineTaxUpdates = currentItems.flatMap((item, index) => {
+            const fields = lineTax[index]!;
+            const unchanged =
+              item.taxCategory === fields.taxCategory &&
+              item.taxRate === fields.taxRate &&
+              item.taxAmount === fields.taxAmount &&
+              item.grossAmount === fields.grossAmount;
+            return unchanged ? [] : [{ id: item.id, fields }];
+          });
           const [updatedInvoice] = await tx
             .update(invoices)
             .set({
@@ -2148,6 +2205,11 @@ export const billingRouter = createRouter({
             [newLine],
             practice.taxRatePercent ?? "8.00",
           );
+          newLineTax = allocateClinicInvoiceLineTax(
+            [{ lineTotalCents: subtotalCents, taxable: newLine.taxable }],
+            totals.taxCents,
+            practice.taxRatePercent ?? "8.00",
+          )[0]!;
           const [invoice] = await tx
             .insert(invoices)
             .values({
@@ -2166,6 +2228,18 @@ export const billingRouter = createRouter({
             .returning({ id: invoices.id });
           invoiceId = invoice!.id;
         }
+        // Keep each line's tax snapshot summing to the invoice tax.
+        for (const update of existingLineTaxUpdates) {
+          await tx
+            .update(invoiceItems)
+            .set(update.fields)
+            .where(
+              and(
+                eq(invoiceItems.id, update.id),
+                eq(invoiceItems.invoiceId, invoiceId),
+              ),
+            );
+        }
         const invoiceItemId = randomUUID();
         await tx.insert(invoiceItems).values({
           id: invoiceItemId,
@@ -2175,6 +2249,7 @@ export const billingRouter = createRouter({
           unitPrice: source.unitPriceSnapshot,
           total: centsToMoney(subtotalCents),
           taxable: sourceProduct.taxable ?? true,
+          ...newLineTax,
           itemType: "product",
           itemId: source.productId,
           sourceDispenseChargeId: source.id,
@@ -2636,6 +2711,10 @@ export const billingRouter = createRouter({
         });
       }
       const updates: Record<string, any> = { status: input.status };
+      if (existing.status === "draft" && input.status !== "draft") {
+        // Leaving draft finalises the invoice: the VAT report dates it from here.
+        updates.issueDate = invoiceIssueDateOnFinalise();
+      }
       const updateConditions: SQL[] = [
         eq(invoices.id, input.id),
         eq(invoices.practiceId, ctx.practiceId),
@@ -2978,8 +3057,14 @@ export const billingRouter = createRouter({
             id: randomUUID(),
             ...item,
           }));
+          const lineTax = clinicLineTax(
+            preparedItems,
+            totals.taxCents,
+            practice.taxRatePercent ?? "8.00",
+            taxabilityByReference,
+          );
           await tx.insert(invoiceItems).values(
-            preparedItems.map((item) => ({
+            preparedItems.map((item, index) => ({
               id: item.id,
               invoiceId: invoice!.id,
               description: item.description,
@@ -2989,6 +3074,7 @@ export const billingRouter = createRouter({
                 quantityLineTotalCents(moneyToCents(item.unitPrice), item.quantity),
               ),
               taxable: invoiceLineTaxable(item, taxabilityByReference),
+              ...lineTax[index]!,
               itemType: item.itemType as "service" | "product",
               itemId: item.itemId ?? null,
               sourcePrescriptionId: item.sourcePrescriptionId ?? null,
@@ -3187,8 +3273,14 @@ export const billingRouter = createRouter({
           id: randomUUID(),
           ...item,
         }));
+        const lineTax = clinicLineTax(
+          preparedItems,
+          totals.taxCents,
+          practice.taxRatePercent ?? "8.00",
+          taxabilityByReference,
+        );
         await tx.insert(invoiceItems).values(
-          preparedItems.map((item) => ({
+          preparedItems.map((item, index) => ({
             id: item.id,
             invoiceId: input.id,
             description: item.description,
@@ -3196,6 +3288,7 @@ export const billingRouter = createRouter({
             unitPrice: item.unitPrice,
             total: centsToMoney(quantityLineTotalCents(moneyToCents(item.unitPrice), item.quantity)),
             taxable: invoiceLineTaxable(item, taxabilityByReference),
+            ...lineTax[index]!,
             itemType: item.itemType,
             itemId: item.itemId ?? null,
             sourcePrescriptionId: item.sourcePrescriptionId ?? null,

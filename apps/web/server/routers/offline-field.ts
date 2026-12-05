@@ -49,6 +49,7 @@ import {
   fieldReceiptSnapshot,
 } from "@/lib/offline/field";
 import { centsToMoney } from "@/lib/billing/invoice-balance";
+import { invoiceIssueDateOnFinalise } from "@/lib/billing/clinic-invoice-finalise";
 import {
   saveAppointmentSoapDraft,
   SoapLifecycleError,
@@ -854,6 +855,7 @@ export const offlineFieldRouter = createRouter({
             .update(invoices)
             .set({
               status: totals.balanceCents === 0 ? "paid" : "sent",
+              issueDate: invoiceIssueDateOnFinalise(),
               paidAmount: centsToMoney(totals.paidCents),
             })
             .where(eq(invoices.id, invoice!.id));

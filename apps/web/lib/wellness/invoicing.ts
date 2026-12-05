@@ -152,6 +152,7 @@ export async function generateDueWellnessInvoices(opts: {
           clientId: row.clientId,
           patientId: row.patientId ?? null,
           status: "sent",
+          issueDate: new Date(),
           subtotal,
           tax,
           total,
