@@ -1164,6 +1164,19 @@ export class ZatcaClient {
         );
       }
 
+      // 429 rate limit / 409 conflict: ZATCA is busy or still processing the
+      // same document. Nothing is wrong with the document, so retry later.
+      if (res.status === 429 || res.status === 409) {
+        throw new ZatcaError(
+          `ZATCA API busy (${res.status} ${res.statusText}): retry later.`,
+          {
+            statusCode: res.status,
+            isTransient: true,
+            category: res.status === 429 ? "RATE_LIMIT" : "CONFLICT",
+          }
+        );
+      }
+
       // Other generic errors
       throw new ZatcaError(
         `ZATCA API error (${res.status} ${res.statusText}): ${JSON.stringify(rawData)}`,

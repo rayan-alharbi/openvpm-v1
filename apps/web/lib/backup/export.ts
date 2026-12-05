@@ -864,6 +864,7 @@ export const RESTORE_REFERENCE_RULES: readonly RestoreReferenceRule[] = [
   requiredRef("zatcaInvoices", "egsUnitId", "zatcaEgsUnits"),
   requiredRef("zatcaOutbox", "egsUnitId", "zatcaEgsUnits"),
   requiredRef("zatcaOutbox", "invoiceId", "invoices"),
+  optionalRef("zatcaOutbox", "zatcaInvoiceId", "zatcaInvoices"),
   optionalRef("fieldVisits", "appointmentId", "appointments"),
   requiredRef("fieldVisits", "clientId", "clients"),
   optionalRef("fieldVisits", "patientId", "patients"),

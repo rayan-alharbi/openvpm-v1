@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+
+const { alertOpsMock } = vi.hoisted(() => ({
+  alertOpsMock: vi.fn(async (_subject: string, _detail: string) => {}),
+}));
+vi.mock("@/lib/alerts", () => ({ alertOps: alertOpsMock }));
+
 import {
   issueAndEnqueueZatcaInvoice,
   processZatcaOutboxJobs,
@@ -8,7 +14,10 @@ import {
   getEgsUnitsList,
   onboardEgsDevice,
   calculateNextRetryTime,
+  zatcaRouting,
   RETRY_DELAYS_MS,
+  ZATCA_MAX_ATTEMPTS,
+  ZATCA_AUTH_RETRY_MS,
 } from "../zatca-outbox";
 import { ZATCA_INITIAL_PREVIOUS_HASH } from "@openpims/db";
 import {
@@ -18,6 +27,7 @@ import {
   ZatcaRejectionError,
 } from "../zatca-client";
 import { generateZatcaKeyPair, generateTestZatcaCertificate } from "../zatca-crypto";
+import { simulateOutboxClaim } from "./helpers/zatca-outbox-claim-mock";
 
 const PRACTICE_ID = "11111111-1111-4000-8000-111111111111";
 const EGS_UNIT_ID = "22222222-2222-4000-8000-222222222222";
@@ -158,6 +168,7 @@ function createMockOutboxDb() {
   const mockDb = {
     _tables: tables,
     transaction: async (fn: any) => fn(mockDb),
+    execute: async (query: any) => simulateOutboxClaim(tables.zatcaOutbox, query),
     select: () => {
       let currentTable: keyof typeof tables = "zatcaInvoices";
       let filterFn = (_row: any) => true;
@@ -228,8 +239,8 @@ function createMockOutboxDb() {
       const currentTable = getTableName(table);
       return {
         set: (patch: any) => ({
-          where: (condition: any) => ({
-            then: (onfulfilled: any) => {
+          where: (condition: any) => {
+            const apply = () => {
               const conds = extractConditions(condition);
               const rows = tables[currentTable].filter((r: any) =>
                 matchesConditions(r, conds, currentTable)
@@ -237,9 +248,13 @@ function createMockOutboxDb() {
               for (const r of rows) {
                 Object.assign(r, patch);
               }
-              return Promise.resolve(rows).then(onfulfilled);
-            },
-          }),
+              return rows;
+            };
+            return {
+              returning: async () => apply(),
+              then: (onfulfilled: any) => Promise.resolve(apply()).then(onfulfilled),
+            };
+          },
         }),
       };
     },
@@ -456,8 +471,8 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
         { db }
       );
 
-      // Simulate that this job is already on attempt 4 of 5
-      db._tables.zatcaOutbox[0].attemptCount = 4;
+      // Simulate that this job is already on its second-to-last attempt
+      db._tables.zatcaOutbox[0].attemptCount = ZATCA_MAX_ATTEMPTS - 1;
 
       const client = new ZatcaClient({
         environment: "local",
@@ -467,7 +482,6 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
       const processResult = await processZatcaOutboxJobs({
         db,
         zatcaClient: client,
-        maxRetries: 5,
       });
 
       expect(processResult.processed).toBe(1);
@@ -475,7 +489,7 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
 
       const outboxJob = db._tables.zatcaOutbox[0];
       expect(outboxJob.status).toBe("dead_letter");
-      expect(outboxJob.attemptCount).toBe(5);
+      expect(outboxJob.attemptCount).toBe(ZATCA_MAX_ATTEMPTS);
 
       // Document UUID and hashes remain unchanged
       expect(db._tables.zatcaInvoices[0].uuid).toBe(issueRes.uuid);
@@ -507,6 +521,243 @@ describe("ZATCA Phase 2 Outbox & Resilience Engine", () => {
       expect(processResult.deadLetter).toBe(1);
       expect(db._tables.zatcaOutbox[0].status).toBe("dead_letter");
       expect(db._tables.zatcaInvoices[0].zatcaStatus).toBe("rejected");
+    });
+  });
+
+  describe("2b. Delivery reliability", () => {
+    const issue = (
+      documentType: "standard" | "simplified" | "credit_note" | "debit_note",
+      invoiceId: string = randomUUID()
+    ) =>
+      issueAndEnqueueZatcaInvoice(
+        { practiceId: PRACTICE_ID, egsUnitId: EGS_UNIT_ID, invoiceId, documentType },
+        { db }
+      );
+
+    /** A client whose HTTP transport always answers with `status`. */
+    const httpClient = (status: number, body: unknown = { message: "x" }) =>
+      new ZatcaClient({
+        environment: "simulation",
+        csid: "cert",
+        secret: "sec",
+        fetchFn: (async () =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          })) as unknown as typeof fetch,
+      });
+
+    beforeEach(() => alertOpsMock.mockClear());
+
+    it("routes every document type to the endpoint ZATCA expects", () => {
+      const table: Record<string, string> = {
+        standard: "clearance",
+        credit_note: "clearance",
+        debit_note: "clearance",
+        standard_credit_note: "clearance",
+        standard_debit_note: "clearance",
+        simplified: "reporting",
+        simplified_credit_note: "reporting",
+        simplified_debit_note: "reporting",
+      };
+      for (const [documentType, endpoint] of Object.entries(table)) {
+        expect(zatcaRouting(documentType).endpoint, documentType).toBe(endpoint);
+      }
+      expect(() => zatcaRouting("receipt")).toThrow(/Unknown ZATCA document type/);
+    });
+
+    it("sends a debit note to clearance, not reporting", async () => {
+      const result = await issue("debit_note");
+      expect(JSON.parse(db._tables.zatcaOutbox[0].payload).endpoint).toBe(
+        "/invoices/clearance/single"
+      );
+
+      const client = new ZatcaClient({ environment: "local" });
+      const clear = vi.spyOn(client, "clearInvoice");
+      const report = vi.spyOn(client, "reportInvoice");
+      await processZatcaOutboxJobs({ db, zatcaClient: client });
+
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(clear.mock.calls[0][0].uuid).toBe(result.uuid);
+      expect(report).not.toHaveBeenCalled();
+    });
+
+    it("links each outbox job to its own document", async () => {
+      const invoiceId = randomUUID();
+      const original = await issue("standard", invoiceId);
+      const note = await issue("credit_note", invoiceId);
+      const jobs = db._tables.zatcaOutbox;
+      expect(jobs.map((j: any) => j.zatcaInvoiceId)).toEqual([
+        original.invoice.id,
+        note.invoice.id,
+      ]);
+    });
+
+    it("clears a credit note without overwriting its original invoice", async () => {
+      const invoiceId = randomUUID();
+      const client = new ZatcaClient({ environment: "local" });
+      const clear = vi.spyOn(client, "clearInvoice");
+
+      const original = await issue("standard", invoiceId);
+      await processZatcaOutboxJobs({ db, zatcaClient: client });
+      const originalRow = db._tables.zatcaInvoices.find((r: any) => r.uuid === original.uuid);
+      expect(originalRow.zatcaStatus).toBe("cleared");
+      const originalXml = originalRow.signedXml;
+      const originalResponse = originalRow.zatcaResponse;
+
+      const note = await issue("credit_note", invoiceId);
+      const result = await processZatcaOutboxJobs({ db, zatcaClient: client });
+
+      // The note itself went to ZATCA; it was not marked done because its
+      // invoice already was.
+      expect(result.succeeded).toBe(1);
+      expect(clear).toHaveBeenCalledTimes(2);
+      expect(clear.mock.calls[1][0].uuid).toBe(note.uuid);
+
+      const noteRow = db._tables.zatcaInvoices.find((r: any) => r.uuid === note.uuid);
+      expect(noteRow.zatcaStatus).toBe("cleared");
+      expect(originalRow.signedXml).toBe(originalXml);
+      expect(originalRow.zatcaResponse).toBe(originalResponse);
+    });
+
+    it("falls back to the payload UUID for jobs enqueued before the document link", async () => {
+      const invoiceId = randomUUID();
+      await issue("standard", invoiceId);
+      const note = await issue("credit_note", invoiceId);
+      for (const job of db._tables.zatcaOutbox) job.zatcaInvoiceId = null;
+
+      const client = new ZatcaClient({ environment: "local" });
+      await processZatcaOutboxJobs({ db, zatcaClient: client });
+
+      for (const row of db._tables.zatcaInvoices) expect(row.zatcaStatus).toBe("cleared");
+      expect(db._tables.zatcaOutbox.map((j: any) => j.status)).toEqual([
+        "succeeded",
+        "succeeded",
+      ]);
+      expect(note.uuid).toBeDefined();
+    });
+
+    it("retries a rate-limited (429) submission later", async () => {
+      await issue("standard");
+      const result = await processZatcaOutboxJobs({ db, zatcaClient: httpClient(429) });
+
+      expect(result.failed).toBe(1);
+      const job = db._tables.zatcaOutbox[0];
+      expect(job.status).toBe("failed");
+      expect(job.attemptCount).toBe(1);
+      expect(job.nextRetryAt.getTime()).toBeGreaterThan(Date.now());
+      expect(job.lockedBy).toBeNull();
+      expect(job.lockedUntil).toBeNull();
+      expect(alertOpsMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps a document queued for an hour when the device certificate is rejected", async () => {
+      await issue("standard");
+      const before = Date.now();
+      const result = await processZatcaOutboxJobs({ db, zatcaClient: httpClient(401) });
+
+      expect(result.failed).toBe(1);
+      const job = db._tables.zatcaOutbox[0];
+      expect(job.status).toBe("failed");
+      expect(job.lastError).toContain("Device certificate rejected — renew the device CSID");
+      expect(job.nextRetryAt.getTime()).toBeGreaterThanOrEqual(before + ZATCA_AUTH_RETRY_MS);
+      expect(db._tables.zatcaInvoices[0].zatcaStatus).toBe("pending_clearance");
+    });
+
+    it("dead-letters a validation rejection (400) and alerts operators", async () => {
+      const issued = await issue("standard");
+      const result = await processZatcaOutboxJobs({
+        db,
+        zatcaClient: httpClient(400, {
+          validationResults: {
+            status: "ERROR",
+            errorMessages: [{ type: "ERROR", code: "BR-01", message: "bad" }],
+          },
+        }),
+      });
+
+      expect(result.deadLetter).toBe(1);
+      expect(db._tables.zatcaOutbox[0].status).toBe("dead_letter");
+      expect(alertOpsMock).toHaveBeenCalledTimes(1);
+      const [, detail] = alertOpsMock.mock.calls[0];
+      expect(detail).toContain(PRACTICE_ID);
+      expect(detail).toContain(issued.uuid);
+      expect(detail).not.toContain("<");
+    });
+
+    it("gives up on a transient failure once the job is 48 hours old", async () => {
+      const issued = await issue("simplified");
+      db._tables.zatcaOutbox[0].createdAt = new Date(Date.now() - 49 * 60 * 60 * 1000);
+
+      const result = await processZatcaOutboxJobs({
+        db,
+        zatcaClient: new ZatcaClient({
+          environment: "local",
+          mockConfig: { simulateNetworkError: true },
+        }),
+      });
+
+      expect(result.deadLetter).toBe(1);
+      expect(db._tables.zatcaOutbox[0].status).toBe("dead_letter");
+      expect(alertOpsMock.mock.calls[0][1]).toContain(issued.uuid);
+    });
+
+    it("keeps retrying a transient failure past the old five-attempt limit", async () => {
+      await issue("standard");
+      db._tables.zatcaOutbox[0].attemptCount = 5;
+
+      const result = await processZatcaOutboxJobs({
+        db,
+        zatcaClient: new ZatcaClient({
+          environment: "local",
+          mockConfig: { simulateServerError: 503 },
+        }),
+      });
+
+      expect(result.failed).toBe(1);
+      expect(db._tables.zatcaOutbox[0].status).toBe("failed");
+      expect(db._tables.zatcaOutbox[0].attemptCount).toBe(6);
+    });
+
+    it("takes over a job whose worker lease has expired, but not a live one", async () => {
+      await issue("standard");
+      await issue("standard");
+      const [stale, live] = db._tables.zatcaOutbox;
+      Object.assign(stale, {
+        status: "processing",
+        lockedBy: randomUUID(),
+        lockedUntil: new Date(Date.now() - 1000),
+      });
+      Object.assign(live, {
+        status: "processing",
+        lockedBy: randomUUID(),
+        lockedUntil: new Date(Date.now() + 60_000),
+      });
+
+      const result = await processZatcaOutboxJobs({
+        db,
+        zatcaClient: new ZatcaClient({ environment: "local" }),
+      });
+
+      expect(result.processed).toBe(1);
+      expect(stale.status).toBe("succeeded");
+      expect(live.status).toBe("processing");
+    });
+
+    it("never submits a document twice when two workers run at once", async () => {
+      for (let i = 0; i < 6; i++) await issue("standard");
+      const client = new ZatcaClient({ environment: "local" });
+      const clear = vi.spyOn(client, "clearInvoice");
+
+      const [a, b] = await Promise.all([
+        processZatcaOutboxJobs({ db, zatcaClient: client }),
+        processZatcaOutboxJobs({ db, zatcaClient: client }),
+      ]);
+
+      expect(a.processed + b.processed).toBe(6);
+      const uuids = clear.mock.calls.map((call) => call[0].uuid);
+      expect(new Set(uuids).size).toBe(6);
+      expect(uuids).toHaveLength(6);
     });
   });
 
