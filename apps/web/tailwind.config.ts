@@ -8,6 +8,9 @@ const config: Config = {
     "./components/**/*.{ts,tsx}",
     "./lib/**/*.{ts,tsx}",
     "./offline/**/*.{ts,tsx}",
+    // Tests never ship styles; skipping them halves the files Tailwind scans.
+    "!./**/__tests__/**",
+    "!./**/*.test.{ts,tsx}",
   ],
 };
 

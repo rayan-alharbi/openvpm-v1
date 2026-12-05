@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node scripts/build-offline.mjs && next dev",
+    "dev": "node scripts/build-offline.mjs && next dev --turbopack",
+    "dev:webpack": "node scripts/build-offline.mjs && next dev",
     "build": "node scripts/build-offline.mjs && next build",
     "start": "next start",
     "lint": "next lint",
