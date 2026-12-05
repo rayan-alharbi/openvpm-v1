@@ -16,6 +16,7 @@ import { readJsonRequestBody } from "@/lib/request-json";
 import { db } from "@openpims/db/client";
 import { withTenant } from "@/lib/tenant-db";
 import { redactEgsUnit } from "@/server/lib/zatca-redact";
+import { publicZatcaError } from "@/server/lib/zatca-errors";
 
 export const dynamic = "force-dynamic";
 
@@ -36,9 +37,9 @@ export async function GET(req: Request) {
   const action = url.searchParams.get("action");
 
   if (action === "egs-units") {
-    const units = await getEgsUnitsList({
-      practiceId: auth.ctx.practiceId,
-    });
+    const units = await withTenant(db, auth.ctx.practiceId, (tx) =>
+      getEgsUnitsList({ practiceId: auth.ctx.practiceId, db: tx }),
+    );
     return NextResponse.json({
       ok: true,
       data: units.map((unit: Record<string, unknown>) => redactEgsUnit(unit)),
@@ -56,10 +57,9 @@ export async function GET(req: Request) {
     return apiError("invoiceId must be a valid UUID.", 400);
   }
 
-  const status = await getInvoiceZatcaStatus({
-    invoiceId,
-    practiceId: auth.ctx.practiceId,
-  });
+  const status = await withTenant(db, auth.ctx.practiceId, (tx) =>
+    getInvoiceZatcaStatus({ invoiceId, practiceId: auth.ctx.practiceId, db: tx }),
+  );
 
   if (!status) {
     return notFound(`ZATCA record not found for invoice: ${invoiceId}`);
@@ -99,11 +99,14 @@ export async function POST(req: Request) {
       const batchSize = typeof body?.batchSize === "number" ? body.batchSize : undefined;
       const maxRetries = typeof body?.maxRetries === "number" ? body.maxRetries : undefined;
 
-      const result = await processZatcaOutboxJobs({
-        batchSize,
-        maxRetries,
-        practiceId: auth.ctx.practiceId,
-      });
+      const result = await withTenant(db, auth.ctx.practiceId, (tx) =>
+        processZatcaOutboxJobs({
+          batchSize,
+          maxRetries,
+          practiceId: auth.ctx.practiceId,
+          db: tx,
+        }),
+      );
 
       return NextResponse.json({
         ok: true,
@@ -116,10 +119,13 @@ export async function POST(req: Request) {
         return apiError("invoiceId is required for reconciliation.", 400);
       }
 
-      const result = await reconcileZatcaInvoice({
-        invoiceId: body.invoiceId,
-        practiceId: auth.ctx.practiceId,
-      });
+      const result = await withTenant(db, auth.ctx.practiceId, (tx) =>
+        reconcileZatcaInvoice({
+          invoiceId: body.invoiceId,
+          practiceId: auth.ctx.practiceId,
+          db: tx,
+        }),
+      );
 
       return NextResponse.json({
         ok: true,
@@ -150,7 +156,8 @@ export async function POST(req: Request) {
     }
 
     return apiError(`Unknown action: ${action}`, 400);
-  } catch (err: any) {
-    return apiError(err.message || "Failed to process ZATCA request", 500);
+  } catch (err) {
+    const safe = publicZatcaError(err, `rest:${action}`);
+    return apiError(safe.message, safe.status);
   }
 }
