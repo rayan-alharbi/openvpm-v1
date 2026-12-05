@@ -964,11 +964,13 @@ describe("Saudi Inventory Batches & Reconcilable Ledger Acceptance Criteria", ()
         locationId: LOCATION_MAIN_ID,
         notes: "Test cycle count list parity",
       });
-      if (started.items.length > 0) {
-        const item = started.items[0] as any;
+      // Count one unit short on a line that has stock; a line already at zero
+      // cannot go lower, and the session's line order is not guaranteed.
+      const item = (started.items as any[]).find((line) => Number(line.systemQuantity) > 0);
+      if (item) {
         await adminCaller.submitCycleCount({
           cycleCountId: started.session.id,
-          items: [{ id: item.id, countedQuantity: Math.max(0, Number(item.systemQuantity) - 1) }],
+          items: [{ id: item.id, countedQuantity: Number(item.systemQuantity) - 1 }],
         });
         await adminCaller.approveCycleCount({ cycleCountId: started.session.id });
       }
@@ -979,7 +981,7 @@ describe("Saudi Inventory Batches & Reconcilable Ledger Acceptance Criteria", ()
       expect(typeof found!.itemCount).toBe("number");
       expect(typeof found!.varianceUnits).toBe("number");
       expect(typeof found!.varianceValueSar).toBe("number");
-      if (started.items.length > 0) {
+      if (item) {
         expect(found!.approvedByName).toBeTruthy();
         expect(found!.varianceUnits).toBe(-1);
       }
